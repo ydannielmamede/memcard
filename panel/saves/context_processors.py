@@ -1,6 +1,7 @@
 from django.conf import settings
 
 from .models import Conflict, ScanRun
+from .services.runtime_settings import get_setting
 
 
 def panel_summary(request):
@@ -12,5 +13,5 @@ def panel_summary(request):
         ).count(),
         "nav_last_scan": ScanRun.objects.order_by("-started_at").first(),
         "allow_restore": settings.ALLOW_RESTORE,
-        "has_steamgriddb_key": bool(settings.STEAMGRIDDB_API_KEY),
+        "has_steamgriddb_key": bool(get_setting("STEAMGRIDDB_API_KEY", "")),
     }

@@ -4,7 +4,12 @@ from django.core.management.base import BaseCommand, CommandError
 
 from saves.models import ScanRun
 from saves.services.covers import fetch_missing_covers
-from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
+from saves.services.notifications import (
+    check_low_disk_alert,
+    check_stale_sync_alert,
+    notify_open_conflicts,
+    notify_scan_error,
+)
 from saves.services.retention import prune_old_versions
 from saves.services.scanner import scan_saves
 
@@ -68,6 +73,8 @@ class Command(BaseCommand):
             return
 
         if run.status == ScanRun.Status.ERROR:
+            if options["notify"]:
+                notify_scan_error(run)
             raise CommandError(f"Erro na varredura: {run.error_message}")
 
         self.stdout.write(
@@ -100,6 +107,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"Telegram: {sent} alerta(s) de conflito enviado(s).")
 
         if options["check_alerts"]:
-            stale_sent = check_stale_sync_alert()
-            if stale_sent:
-                self.stdout.write("Telegram: alerta de inatividade de sync enviado.")
+            if check_stale_sync_alert():
+                self.stdout.write("Alerta de inatividade de sync enviado.")
+            if check_low_disk_alert():
+                self.stdout.write("Alerta de espaço livre baixo enviado.")

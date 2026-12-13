@@ -29,6 +29,7 @@ from saves.services.parser import (
     parse_save_path,
     use_cached_ignore_patterns,
 )
+from saves.services.runtime_settings import get_setting
 from saves.services.serials import resolve_serial_title
 from saves.services.webdav_audit import load_webdav_device_hints
 
@@ -344,7 +345,7 @@ def _detect_conflicts_for_version(
     if not _is_conflict_eligible(parsed):
         return 0
 
-    window = timedelta(minutes=settings.CONFLICT_WINDOW_MINUTES)
+    window = timedelta(minutes=int(get_setting("CONFLICT_WINDOW_MINUTES", 30)))
     opened = 0
 
     # Caso 1: Arquivo de conflito de sincronização (.sync-conflict-...)

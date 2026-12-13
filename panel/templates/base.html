@@ -47,6 +47,9 @@
         <a class="nav-link {% if 'connect' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'saves:connect_hub' %}">
           Conectar
         </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'settings_hub' %}active{% endif %}" href="{% url 'saves:settings_hub' %}">
+          Configurações
+        </a>
         {% if user.is_staff %}
         <a class="nav-link" href="{% url 'admin:index' %}">Admin</a>
         {% endif %}

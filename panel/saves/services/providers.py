@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from django.conf import settings
 
 from saves.models import SaveVersion
+from saves.services.runtime_settings import get_setting
 
 PASSWORD_PLACEHOLDER = "SUA_SENHA_WEBDAV"
 DEFAULT_WEBDAV_USER = "memcard"
@@ -74,14 +75,16 @@ def build_webdav_presets(request_host: str = "") -> list[dict[str, str]]:
     presets.append({"id": "lan", "label": "Rede local (LAN)", "url": lan_url})
     seen_urls.add(lan_url)
 
-    if settings.WEBDAV_TAILSCALE_IP:
-        ts_url = normalize_origin(f"http://{settings.WEBDAV_TAILSCALE_IP}:{port}")
+    tailscale_ip = get_setting("WEBDAV_TAILSCALE_IP", "")
+    if tailscale_ip:
+        ts_url = normalize_origin(f"http://{tailscale_ip}:{port}")
         if ts_url not in seen_urls:
             presets.append({"id": "tailscale", "label": "Tailscale", "url": ts_url})
             seen_urls.add(ts_url)
 
-    if settings.WEBDAV_PUBLIC_URL:
-        pub_url = normalize_origin(settings.WEBDAV_PUBLIC_URL)
+    public_url = get_setting("WEBDAV_PUBLIC_URL", "")
+    if public_url:
+        pub_url = normalize_origin(public_url)
         if pub_url not in seen_urls:
             presets.append({"id": "public", "label": "HTTPS / Domínio", "url": pub_url})
             seen_urls.add(pub_url)

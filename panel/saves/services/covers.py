@@ -8,7 +8,6 @@ import re
 import time
 from urllib.parse import quote, urlparse
 
-from django.conf import settings
 from django.core.files.base import ContentFile
 from django.utils import timezone
 from PIL import Image
@@ -16,6 +15,7 @@ import requests
 
 from saves.models import Game
 from saves.services.parser import search_query_name
+from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +193,7 @@ def search_cover_candidates(
     limit_grids_per_game: int = 4,
 ) -> list[dict]:
     """Busca múltiplos candidatos de capa no SteamGridDB para seleção manual no painel."""
-    api_key = settings.STEAMGRIDDB_API_KEY
+    api_key = get_setting("STEAMGRIDDB_API_KEY", "")
     cleaned_query = search_query_name((query or "").strip())
     if not api_key or not cleaned_query:
         return []
@@ -320,7 +320,7 @@ def apply_uploaded_cover(game: Game, uploaded_file) -> bool:
 
 def fetch_cover_for_game(game: Game, *, force: bool = False) -> bool:
     """Busca e salva localmente a capa de um jogo na API do SteamGridDB (Fase 8d)."""
-    api_key = settings.STEAMGRIDDB_API_KEY
+    api_key = get_setting("STEAMGRIDDB_API_KEY", "")
     if not api_key:
         return False
     if game.cover and not force:
@@ -395,7 +395,7 @@ def fetch_cover_for_game(game: Game, *, force: bool = False) -> bool:
 
 def fetch_missing_covers(*, force: bool = False, limit: int = 25) -> tuple[int, int]:
     """Busca capas para jogos sem capa salva. Retorna (baixadas, verificadas)."""
-    if not settings.STEAMGRIDDB_API_KEY:
+    if not get_setting("STEAMGRIDDB_API_KEY", ""):
         return (0, 0)
 
     qs = Game.objects.all().order_by("name")

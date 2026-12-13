@@ -1984,3 +1984,171 @@ class UxDevicesStorageAndDiagnosticsTests(TestCase):
             self.assertEqual(bad_resp.status_code, 200)
             self.assertFalse(bad_resp.json()["ok"])
             self.assertEqual(bad_resp.json()["status_code"], 401)
+
+
+class SecurityNotificationsAndOpsTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        User = get_user_model()
+        self.user = User.objects.create_user(username="secuser", password="secret-password")
+        self.client = Client()
+
+    def test_secret_key_production_validation(self):
+        from django.core.exceptions import ImproperlyConfigured
+        from config.settings import (
+            DEFAULT_DEV_SECRET_KEY,
+            validate_production_secret_key,
+        )
+
+        # Insecure keys rejected when DEBUG=False
+        for bad in ("", DEFAULT_DEV_SECRET_KEY, "django-insecure-abc", "short"):
+            with self.assertRaises(ImproperlyConfigured):
+                validate_production_secret_key(bad, debug=False)
+
+        # Allowed in DEBUG=True or strong key in production
+        validate_production_secret_key(DEFAULT_DEV_SECRET_KEY, debug=True)
+        validate_production_secret_key("prod-key-super-strong-0123456789", debug=False)
+
+    def test_rate_limit_middleware_protects_login_and_reveal(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        with override_settings(
+            RATE_LIMIT_ENABLED=True,
+            LOGIN_RATE_LIMIT_MAX=2,
+            LOGIN_RATE_LIMIT_WINDOW=60,
+            SENSITIVE_RATE_LIMIT_MAX=2,
+            SENSITIVE_RATE_LIMIT_WINDOW=60,
+        ):
+            login_url = reverse("login")
+            r1 = self.client.post(login_url, {"username": "secuser", "password": "wrong"})
+            r2 = self.client.post(login_url, {"username": "secuser", "password": "wrong"})
+            r3 = self.client.post(login_url, {"username": "secuser", "password": "wrong"})
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r3.status_code, 429)
+            self.assertIn("Retry-After", r3)
+
+            # Reveal password rate limit returns JSON 429
+            cache.clear()
+            self.client.force_login(self.user)
+            rev_url = reverse("saves:connect_reveal_password")
+            self.assertEqual(self.client.post(rev_url).status_code, 200)
+            self.assertEqual(self.client.post(rev_url).status_code, 200)
+            rev3 = self.client.post(rev_url)
+            self.assertEqual(rev3.status_code, 429)
+            self.assertEqual(rev3.json()["status"], "rate_limited")
+
+    def test_multi_provider_notifications_scan_error_and_low_disk_alerts(self):
+        from collections import namedtuple
+        from saves.services.notifications import (
+            check_low_disk_alert,
+            notify_scan_error,
+            send_notification,
+        )
+
+        class DummyResp:
+            def raise_for_status(self):
+                return None
+
+        with override_settings(
+            TELEGRAM_BOT_TOKEN="",
+            TELEGRAM_CHAT_ID="",
+            DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/1/abc",
+            NTFY_URL="https://ntfy.sh/memcard-test",
+            NTFY_TOKEN="tk_secret",
+            DISK_LOW_FREE_GB=5.0,
+            DISK_ALERT_COOLDOWN_HOURS=24,
+            SCAN_ERROR_COOLDOWN_MINUTES=60,
+        ):
+            with patch("saves.services.notifications.requests.post", return_value=DummyResp()) as m_post:
+                self.assertTrue(send_notification("Teste multi-canal", title="MemCard"))
+                self.assertEqual(m_post.call_count, 2)  # Discord + ntfy
+
+                # Test notification view
+                self.client.force_login(self.user)
+                resp = self.client.post(reverse("saves:test_notification"))
+                self.assertEqual(resp.status_code, 302)
+
+                # Scan error alert respects cooldown
+                err_run = ScanRun.objects.create(
+                    status=ScanRun.Status.ERROR,
+                    error_message="Disk mount error",
+                )
+                self.assertTrue(notify_scan_error(err_run))
+                self.assertFalse(notify_scan_error(err_run))  # cooldown
+
+                # Low disk alert triggers once and respects cooldown
+                DiskUsage = namedtuple("DiskUsage", ["total", "used", "free"])
+                low_du = DiskUsage(
+                    total=100 * 1024**3,
+                    used=99 * 1024**3,
+                    free=1 * 1024**3,
+                )
+                with patch("saves.services.notifications.shutil.disk_usage", return_value=low_du):
+                    self.assertTrue(check_low_disk_alert())
+                    self.assertFalse(check_low_disk_alert())  # cooldown
+                    self.assertTrue(check_low_disk_alert(force=True))
+
+    def test_runtime_settings_ui_overrides_env_and_hides_secrets(self):
+        from saves.models import AppSetting
+        from saves.services.runtime_settings import get_setting
+
+        self.client.force_login(self.user)
+        url = reverse("saves:settings_hub")
+
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Configurações do Sistema")
+
+        # Save overrides via UI (including a secret token, int, float, list, and bool)
+        resp = self.client.post(
+            url,
+            {
+                "setting_CONFLICT_WINDOW_MINUTES": "45",
+                "setting_RETENTION_KEEP_SAVES": "30",
+                "setting_RETENTION_KEEP_STATES": "8",
+                "setting_RETENTION_KEEP_OTHER": "15",
+                "setting_STALE_SYNC_DAYS": "14",
+                "setting_STALE_SYNC_COOLDOWN_HOURS": "24",
+                "setting_DISK_LOW_FREE_GB": "3.5",
+                "setting_DISK_ALERT_COOLDOWN_HOURS": "24",
+                "setting_SCAN_ERROR_COOLDOWN_MINUTES": "60",
+                "setting_LOGIN_RATE_LIMIT_MAX": "10",
+                "setting_LOGIN_RATE_LIMIT_WINDOW": "300",
+                "setting_EXTRA_IGNORED_PATTERNS": ".bsv, *.bak",
+                "setting_SCAN_WEBHOOK_TOKEN": "ui-super-secret-webhook-token",
+                "setting_SCAN_ASYNC_ENABLED": "1",
+                "setting_RATE_LIMIT_ENABLED": "1",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(get_setting("CONFLICT_WINDOW_MINUTES"), 45)
+        self.assertEqual(get_setting("RETENTION_KEEP_SAVES"), 30)
+        self.assertEqual(get_setting("DISK_LOW_FREE_GB"), 3.5)
+        self.assertEqual(get_setting("EXTRA_IGNORED_PATTERNS"), [".bsv", "*.bak"])
+        self.assertEqual(get_setting("SCAN_WEBHOOK_TOKEN"), "ui-super-secret-webhook-token")
+
+        # Secret must NEVER be echoed back in GET HTML
+        page_after = self.client.get(url)
+        self.assertNotContains(page_after, "ui-super-secret-webhook-token")
+        self.assertContains(page_after, "Editado no painel")
+
+        # Webhook API immediately honors the UI-configured token
+        with patch("saves.views.enqueue_scan", return_value=(True, "ok")):
+            wh = self.client.post(
+                reverse("saves:api_trigger_scan"),
+                HTTP_AUTHORIZATION="Bearer ui-super-secret-webhook-token",
+            )
+            self.assertEqual(wh.status_code, 202)
+
+        # Clear secret checkbox empties it
+        self.client.post(url, {"clear_SCAN_WEBHOOK_TOKEN": "1"})
+        self.assertEqual(get_setting("SCAN_WEBHOOK_TOKEN"), "")
+
+        # Reset all removes all AppSetting overrides
+        self.client.post(url, {"action": "reset_all"})
+        self.assertEqual(AppSetting.objects.count(), 0)
+        self.assertEqual(get_setting("CONFLICT_WINDOW_MINUTES"), 30)

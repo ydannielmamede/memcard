@@ -9,13 +9,28 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import connections
 
+from saves.models import ScanRun
 from saves.services.covers import fetch_missing_covers
-from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
+from saves.services.notifications import (
+    check_low_disk_alert,
+    check_stale_sync_alert,
+    notify_open_conflicts,
+    notify_scan_error,
+)
 from saves.services.retention import prune_old_versions
 from saves.services.scanner import scan_saves
 from saves.services.watcher import watch_saves_loop
 
 logger = logging.getLogger(__name__)
+
+
+def _touch_scanner_heartbeat() -> None:
+    try:
+        hb = Path(settings.DATA_DIR) / ".scanner-heartbeat"
+        hb.parent.mkdir(parents=True, exist_ok=True)
+        hb.touch()
+    except OSError:
+        pass
 
 
 class Command(BaseCommand):
@@ -86,6 +101,7 @@ class Command(BaseCommand):
                 pass
 
         def run_maintenance(label: str) -> None:
+            _touch_scanner_heartbeat()
             connections.close_all()
             run = scan_saves(root=root, skip_if_locked=True)
             if run is not None:
@@ -93,6 +109,8 @@ class Command(BaseCommand):
                     f"[{label}] Varredura #{run.pk}: {run.files_seen} vistos, "
                     f"{run.new_versions} novas versões, {run.conflicts_opened} conflitos."
                 )
+                if run.status == ScanRun.Status.ERROR and options["notify"]:
+                    notify_scan_error(run)
             if options["fetch_covers"]:
                 downloaded, checked = fetch_missing_covers()
                 if downloaded:
@@ -110,12 +128,16 @@ class Command(BaseCommand):
             if options["notify"]:
                 sent = notify_open_conflicts()
                 if sent:
-                    self.stdout.write(f"[{label}] Telegram: {sent} conflito(s) notificado(s).")
+                    self.stdout.write(f"[{label}] Alertas: {sent} conflito(s) notificado(s).")
             if options["check_alerts"]:
                 if check_stale_sync_alert():
-                    self.stdout.write(f"[{label}] Telegram: alerta de inatividade enviado.")
+                    self.stdout.write(f"[{label}] Alerta de inatividade enviado.")
+                if check_low_disk_alert():
+                    self.stdout.write(f"[{label}] Alerta de espaço em disco baixo enviado.")
+            _touch_scanner_heartbeat()
 
         def on_change(paths: list[str]) -> None:
+            _touch_scanner_heartbeat()
             connections.close_all()
             self.stdout.write(
                 f"[inotify] Alteração detectada ({len(paths)} arquivo(s)); disparando varredura..."
@@ -126,12 +148,24 @@ class Command(BaseCommand):
                     f"[inotify] Varredura #{run.pk}: {run.new_versions} novas versões, "
                     f"{run.conflicts_opened} conflitos."
                 )
+                if run.status == ScanRun.Status.ERROR and options["notify"]:
+                    notify_scan_error(run)
             if options["notify"]:
                 notify_open_conflicts()
             if options["fetch_covers"]:
                 fetch_missing_covers(limit=10)
+            _touch_scanner_heartbeat()
 
-        # Varredura inicial ao subir
+        def heartbeat_worker() -> None:
+            while not stop_event.wait(timeout=30.0):
+                _touch_scanner_heartbeat()
+
+        # Varredura inicial ao subir + thread de heartbeat para Docker healthcheck
+        _touch_scanner_heartbeat()
+        hb_thread = threading.Thread(
+            target=heartbeat_worker, name="memcard-heartbeat", daemon=True
+        )
+        hb_thread.start()
         run_maintenance("startup")
 
         watch_saves_loop(

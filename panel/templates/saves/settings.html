@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+
+{% block title %}Configurações — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.5rem;">Configurações do Sistema</h1>
+    <div class="muted" style="font-size:0.88rem;">
+      Ajuste capas, alertas, retenção, webhook e segurança diretamente pelo painel — as alterações valem imediatamente (sem reiniciar o Docker) e sobrescrevem o <span class="mono">.env</span>.
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+    {% if override_count %}
+      <span class="badge badge-accent">{{ override_count }} customizada(s) no painel</span>
+      <form method="post" action="{% url 'saves:settings_hub' %}" onsubmit="return confirm('Remover todas as sobrescritas salvas no painel e voltar aos valores do .env?');">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reset_all">
+        <button type="submit" class="btn btn-danger btn-sm">Restaurar tudo para o .env</button>
+      </form>
+    {% else %}
+      <span class="badge">Usando padrões do .env</span>
+    {% endif %}
+  </div>
+</div>
+
+<form method="post" action="{% url 'saves:settings_hub' %}" id="runtime-settings-form">
+  {% csrf_token %}
+
+  {% for section in sections %}
+  <section class="card" style="margin-bottom:1.1rem;" id="sec-{{ section.id }}">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.9rem;">
+      <div>
+        <h2 style="margin:0 0 0.2rem;font-size:1.1rem;">{{ section.title }}</h2>
+        <div class="muted" style="font-size:0.84rem;">{{ section.description }}</div>
+      </div>
+      {% if section.id == "notifications" %}
+      <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+        {% if notification_channels %}
+          {% for ch in notification_channels %}
+            <span class="badge badge-ok">{{ ch }}</span>
+          {% endfor %}
+        {% else %}
+          <span class="badge">Nenhum canal ativo</span>
+        {% endif %}
+        <button type="submit" form="form-test-notif" class="btn btn-sm" {% if not notification_channels %}disabled{% endif %}>
+          Enviar alerta de teste
+        </button>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="settings-grid">
+      {% for field in section.fields %}
+      <div class="setting-row">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.25rem;">
+          <label for="id-{{ field.spec.key }}" style="font-weight:600;font-size:0.9rem;">
+            {{ field.spec.label }}
+            <span class="mono muted" style="font-weight:400;font-size:0.74rem;margin-left:0.3rem;">{{ field.spec.key }}</span>
+          </label>
+          <div style="display:flex;gap:0.35rem;align-items:center;">
+            {% if field.is_overridden %}
+              <span class="badge badge-accent">Editado no painel</span>
+            {% else %}
+              <span class="badge">{{ field.env_summary }}</span>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="muted" style="font-size:0.79rem;margin-bottom:0.45rem;">
+          {{ field.spec.description }}
+        </div>
+
+        {% if field.spec.value_type == "bool" %}
+          <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.88rem;cursor:pointer;">
+            <input
+              id="id-{{ field.spec.key }}"
+              type="checkbox"
+              name="setting_{{ field.spec.key }}"
+              value="1"
+              {% if field.value %}checked{% endif %}
+            >
+            Ativado
+          </label>
+        {% elif field.spec.secret %}
+          <div class="input-row">
+            <input
+              id="id-{{ field.spec.key }}"
+              type="password"
+              name="setting_{{ field.spec.key }}"
+              class="input mono"
+              autocomplete="new-password"
+              placeholder="{% if field.has_value %}Configurado (deixe vazio para manter){% else %}{{ field.spec.placeholder }}{% endif %}"
+            >
+            {% if field.spec.generatable %}
+              <button type="button" class="btn btn-sm btn-gen-token" data-target="id-{{ field.spec.key }}">
+                Gerar token
+              </button>
+            {% endif %}
+          </div>
+          <div style="display:flex;gap:0.9rem;flex-wrap:wrap;margin-top:0.35rem;font-size:0.78rem;color:var(--text-muted);">
+            {% if field.has_value %}
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
+              <input type="checkbox" name="clear_{{ field.spec.key }}" value="1">
+              Limpar / desativar este valor
+            </label>
+            {% endif %}
+            {% if field.is_overridden %}
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
+              <input type="checkbox" name="reset_{{ field.spec.key }}" value="1">
+              Voltar para o valor do .env
+            </label>
+            {% endif %}
+          </div>
+        {% elif field.spec.value_type == "int" or field.spec.value_type == "float" %}
+          <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
+            <input
+              id="id-{{ field.spec.key }}"
+              type="number"
+              name="setting_{{ field.spec.key }}"
+              value="{{ field.value }}"
+              class="input mono"
+              style="max-width:160px;"
+              {% if field.spec.value_type == "float" %}step="0.1"{% else %}step="1"{% endif %}
+              {% if field.spec.min_value is not None %}min="{{ field.spec.min_value }}"{% endif %}
+              {% if field.spec.max_value is not None %}max="{{ field.spec.max_value }}"{% endif %}
+            >
+            {% if field.is_overridden %}
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" name="reset_{{ field.spec.key }}" value="1">
+              Voltar para o .env ({{ field.env_summary }})
+            </label>
+            {% endif %}
+          </div>
+        {% else %}
+          <input
+            id="id-{{ field.spec.key }}"
+            type="text"
+            name="setting_{{ field.spec.key }}"
+            value="{{ field.value }}"
+            class="input mono"
+            placeholder="{{ field.spec.placeholder }}"
+          >
+          {% if field.is_overridden %}
+          <label style="display:inline-flex;align-items:center;gap:0.3rem;margin-top:0.35rem;font-size:0.78rem;color:var(--text-muted);cursor:pointer;">
+            <input type="checkbox" name="reset_{{ field.spec.key }}" value="1">
+            Voltar para o .env ({{ field.env_summary }})
+          </label>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+
+  <div style="position:sticky;bottom:0.85rem;z-index:10;display:flex;justify-content:flex-end;">
+    <button type="submit" class="btn btn-primary" style="box-shadow:0 6px 20px rgba(0,0,0,0.35);padding:0.65rem 1.35rem;">
+      Salvar configurações
+    </button>
+  </div>
+</form>
+
+<form method="post" action="{% url 'saves:test_notification' %}" id="form-test-notif" hidden>
+  {% csrf_token %}
+</form>
+
+<section class="card" style="margin-top:1.35rem;">
+  <h2 style="margin:0 0 0.25rem;font-size:1.05rem;">Variáveis de Infraestrutura / Docker (somente <span class="mono">.env</span>)</h2>
+  <div class="muted" style="font-size:0.83rem;margin-bottom:0.8rem;">
+    Estes parâmetros controlam portas, permissões de volume (<span class="mono">ro</span>/<span class="mono">rw</span>) e inicialização do Django, por isso precisam ser alterados no <span class="mono">.env</span> seguidos de <span class="mono">docker compose up -d</span>.
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Variável</th>
+          <th>Valor ativo</th>
+          <th>Função</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for key, val, desc in infra_items %}
+        <tr>
+          <td class="mono">{{ key }}</td>
+          <td class="mono">{{ val }}</td>
+          <td class="muted">{{ desc }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+(function () {
+  document.querySelectorAll(".btn-gen-token").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var target = document.getElementById(btn.getAttribute("data-target"));
+      if (!target) return;
+      var bytes = new Uint8Array(24);
+      if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      var token = Array.from(bytes, function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+      target.type = "text";
+      target.value = token;
+    });
+  });
+})();
+</script>
+{% endblock %}

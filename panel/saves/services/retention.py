@@ -8,6 +8,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from saves.models import Conflict, SaveVersion
+from saves.services.runtime_settings import get_setting
 
 
 @dataclass
@@ -104,13 +105,15 @@ def prune_old_versions(
     limits = {
         SaveVersion.Kind.SRM: keep_saves
         if keep_saves is not None
-        else settings.RETENTION_KEEP_SAVES,
+        else int(get_setting("RETENTION_KEEP_SAVES", 20)),
         SaveVersion.Kind.STATE: keep_states
         if keep_states is not None
-        else settings.RETENTION_KEEP_STATES,
+        else int(get_setting("RETENTION_KEEP_STATES", 5)),
     }
     default_keep = (
-        keep_other if keep_other is not None else settings.RETENTION_KEEP_OTHER
+        keep_other
+        if keep_other is not None
+        else int(get_setting("RETENTION_KEEP_OTHER", 15))
     )
 
     protected_ids = set(

@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN chmod +x /app/entrypoint.sh \
     && mkdir -p /app/data/media /app/data/snapshots /app/staticfiles \
-    && SECRET_KEY=build-only-key DEBUG=False python manage.py collectstatic --noinput
+    && SECRET_KEY=build-only-static-key-0123456789 DEBUG=False python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

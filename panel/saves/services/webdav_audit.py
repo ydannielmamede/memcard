@@ -9,6 +9,8 @@ from urllib.parse import unquote
 
 from django.conf import settings
 
+from saves.services.runtime_settings import get_setting
+
 logger = logging.getLogger(__name__)
 
 # Nginx / Apache / NPM Combined Log Format:
@@ -166,12 +168,12 @@ def parse_webdav_access_log(
 
 def load_webdav_device_hints() -> dict[str, str]:
     """Carrega hints `relative_path -> device_name` a partir de WEBDAV_ACCESS_LOG configurado."""
-    raw_log = getattr(settings, "WEBDAV_ACCESS_LOG", "")
+    raw_log = str(get_setting("WEBDAV_ACCESS_LOG", "") or "")
     if not raw_log:
         return {}
     log_path = Path(os.path.expandvars(raw_log)).expanduser()
-    user_map = _parse_kv_map(getattr(settings, "WEBDAV_USER_DEVICE_MAP", ""))
-    ip_map = _parse_kv_map(getattr(settings, "WEBDAV_IP_DEVICE_MAP", ""))
+    user_map = _parse_kv_map(str(get_setting("WEBDAV_USER_DEVICE_MAP", "") or ""))
+    ip_map = _parse_kv_map(str(get_setting("WEBDAV_IP_DEVICE_MAP", "") or ""))
     generic_user = getattr(settings, "WEBDAV_USER", "")
     return parse_webdav_access_log(
         log_path,

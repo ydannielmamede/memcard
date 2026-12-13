@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from .models import (
     AlertState,
+    AppSetting,
     Conflict,
     Device,
     Game,
@@ -109,3 +110,9 @@ class TitleSerialAdmin(admin.ModelAdmin):
     list_display = ("serial", "title", "platform", "created_at")
     list_filter = ("platform",)
     search_fields = ("serial", "title")
+
+
+@admin.register(AppSetting)
+class AppSettingAdmin(admin.ModelAdmin):
+    list_display = ("key", "updated_at")
+    search_fields = ("key",)

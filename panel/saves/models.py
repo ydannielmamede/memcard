@@ -275,3 +275,19 @@ class TitleSerial(models.Model):
 
     def __str__(self) -> str:
         return f"{self.serial} -> {self.title}"
+
+
+class AppSetting(models.Model):
+    """Sobrescrita em tempo de execução de configurações do .env editadas pelo painel web."""
+
+    key = models.CharField(max_length=80, unique=True, db_index=True)
+    value = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["key"]
+        verbose_name = "Configuração do Painel"
+        verbose_name_plural = "Configurações do Painel"
+
+    def __str__(self) -> str:
+        return self.key

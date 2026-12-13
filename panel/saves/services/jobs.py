@@ -3,13 +3,13 @@ from __future__ import annotations
 import logging
 import threading
 
-from django.conf import settings
 from django.db import connections
 
 from saves.models import Game
 from saves.services.covers import fetch_cover_for_game, fetch_missing_covers
 from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
 from saves.services.retention import prune_old_versions
+from saves.services.runtime_settings import get_setting
 from saves.services.scanner import is_scan_locked, scan_saves
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,11 @@ def enqueue_scan(
     Retorna `(started, message)`.
     """
     global _SCAN_STARTING
-    use_async = settings.SCAN_ASYNC_ENABLED if async_mode is None else async_mode
+    use_async = (
+        bool(get_setting("SCAN_ASYNC_ENABLED", True))
+        if async_mode is None
+        else async_mode
+    )
 
     if not use_async:
         run = scan_saves(full=full, skip_if_locked=True)
@@ -142,7 +146,11 @@ def enqueue_cover_fetch(
     async_mode: bool | None = None,
 ) -> tuple[bool, str]:
     """Dispara a busca de capa no SteamGridDB em segundo plano (sem travar o worker HTTP)."""
-    use_async = settings.SCAN_ASYNC_ENABLED if async_mode is None else async_mode
+    use_async = (
+        bool(get_setting("SCAN_ASYNC_ENABLED", True))
+        if async_mode is None
+        else async_mode
+    )
 
     if not use_async:
         game = Game.objects.filter(pk=game_id).first()

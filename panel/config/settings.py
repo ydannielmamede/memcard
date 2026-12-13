@@ -1,5 +1,8 @@
 from pathlib import Path
 import os
+import sys
+
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR / "data"))
@@ -18,12 +21,41 @@ def _env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY",
-    "django-insecure-memcard-dev-key-change-in-production",
-)
+DEFAULT_DEV_SECRET_KEY = "django-insecure-memcard-dev-key-change-in-production"
+INSECURE_SECRET_PLACEHOLDERS = {
+    DEFAULT_DEV_SECRET_KEY,
+    "gere-uma-chave-secreta-longa-e-aleatoria",
+    "changeme",
+    "secret",
+}
+
+
+def validate_production_secret_key(
+    secret_key: str, *, debug: bool, allow_insecure: bool = False
+) -> None:
+    if debug or allow_insecure:
+        return
+    cleaned = (secret_key or "").strip()
+    if (
+        not cleaned
+        or cleaned in INSECURE_SECRET_PLACEHOLDERS
+        or cleaned.startswith("django-insecure-")
+        or len(cleaned) < 16
+    ):
+        raise ImproperlyConfigured(
+            "SECRET_KEY insegura ou padrão com DEBUG=False. "
+            "Defina uma SECRET_KEY aleatória com pelo menos 16 caracteres no .env."
+        )
+
+
+SECRET_KEY = os.environ.get("SECRET_KEY", DEFAULT_DEV_SECRET_KEY)
 
 DEBUG = _env_bool("DEBUG", default=False)
+
+_RUNNING_TESTS = "test" in sys.argv or "pytest" in sys.modules
+validate_production_secret_key(
+    SECRET_KEY, debug=DEBUG, allow_insecure=_RUNNING_TESTS
+)
 
 ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = _env_list("CSRF_TRUSTED_ORIGINS", "")
@@ -44,6 +76,7 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "saves.middleware.RateLimitMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -153,11 +186,26 @@ RETENTION_KEEP_SAVES = int(os.environ.get("RETENTION_KEEP_SAVES", "20"))
 RETENTION_KEEP_STATES = int(os.environ.get("RETENTION_KEEP_STATES", "5"))
 RETENTION_KEEP_OTHER = int(os.environ.get("RETENTION_KEEP_OTHER", "15"))
 
-# Alertas (Phase 9 - Telegram)
+# Alertas (Phase 9 — Telegram, Discord Webhook e ntfy)
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+NTFY_URL = os.environ.get("NTFY_URL", "").strip().rstrip("/")
+NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
 STALE_SYNC_DAYS = int(os.environ.get("STALE_SYNC_DAYS", "7"))
 STALE_SYNC_COOLDOWN_HOURS = int(os.environ.get("STALE_SYNC_COOLDOWN_HOURS", "24"))
+DISK_LOW_FREE_GB = float(os.environ.get("DISK_LOW_FREE_GB", "2.0"))
+DISK_ALERT_COOLDOWN_HOURS = int(os.environ.get("DISK_ALERT_COOLDOWN_HOURS", "24"))
+SCAN_ERROR_COOLDOWN_MINUTES = int(os.environ.get("SCAN_ERROR_COOLDOWN_MINUTES", "60"))
+
+# Rate limiting (proteção contra força bruta)
+RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", default=True)
+LOGIN_RATE_LIMIT_MAX = int(os.environ.get("LOGIN_RATE_LIMIT_MAX", "10"))
+LOGIN_RATE_LIMIT_WINDOW = int(os.environ.get("LOGIN_RATE_LIMIT_WINDOW", "300"))
+SENSITIVE_RATE_LIMIT_MAX = int(os.environ.get("SENSITIVE_RATE_LIMIT_MAX", "15"))
+SENSITIVE_RATE_LIMIT_WINDOW = int(os.environ.get("SENSITIVE_RATE_LIMIT_WINDOW", "300"))
+API_SCAN_RATE_LIMIT_MAX = int(os.environ.get("API_SCAN_RATE_LIMIT_MAX", "30"))
+API_SCAN_RATE_LIMIT_WINDOW = int(os.environ.get("API_SCAN_RATE_LIMIT_WINDOW", "60"))
 
 # WebDAV connection helper (used by the "Conectar" tab)
 WEBDAV_USER = os.environ.get("WEBDAV_USER", "").strip()

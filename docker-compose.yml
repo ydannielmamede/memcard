@@ -22,6 +22,11 @@ services:
     volumes:
       - "${SAVES_DIR:-/srv/saves}:/data"
       - "${PANEL_DATA_DIR:-./data/panel}:/panel-data:ro"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   panel:
     build:
@@ -69,3 +74,15 @@ services:
       --interval "${SCAN_INTERVAL:-300}"
       --debounce "${SCAN_DEBOUNCE_SECONDS:-5}"
       --notify --prune --fetch-covers --check-alerts'
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, time; p = '/app/data/.scanner-heartbeat'; sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 120 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

@@ -7,10 +7,10 @@ import fnmatch
 from pathlib import PurePosixPath
 import re
 
-from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 
 from saves.models import SaveVersion
+from saves.services.runtime_settings import get_setting
 from saves.services.serials import resolve_serial_title
 
 _CACHED_IGNORE_PATTERNS: ContextVar[tuple[str, ...] | None] = ContextVar(
@@ -255,7 +255,7 @@ def get_custom_ignore_patterns() -> list[str]:
     cached = _CACHED_IGNORE_PATTERNS.get()
     if cached is not None:
         return list(cached)
-    patterns: list[str] = list(getattr(settings, "EXTRA_IGNORED_PATTERNS", []) or [])
+    patterns: list[str] = list(get_setting("EXTRA_IGNORED_PATTERNS", []) or [])
     try:
         from saves.models import IgnoreRule
 
@@ -428,7 +428,6 @@ def parse_save_path(
         if sub == "deleted":
             # retroarch/deleted/saves/<core>/<file> or retroarch/deleted/<core>/<file>
             inner_parts = parts[2:]
-            inner_rel = "/".join(inner_parts)
             # Reconstruct origin path under retroarch/
             origin_parts = list(inner_parts)
             if origin_parts:

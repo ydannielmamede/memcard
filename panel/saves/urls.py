@@ -82,6 +82,7 @@ urlpatterns = [
         name="conflict_resolve",
     ),
     path("scans/", views.scan_history, name="scan_history"),
+    path("settings/", views.settings_hub, name="settings_hub"),
     path("settings/ignore-rules/add/", views.ignore_rule_add, name="ignore_rule_add"),
     path(
         "settings/ignore-rules/<int:rule_id>/toggle/",
@@ -108,6 +109,11 @@ urlpatterns = [
         "settings/reprocess-serials/",
         views.reprocess_serials,
         name="reprocess_serials",
+    ),
+    path(
+        "settings/test-notification/",
+        views.test_notification,
+        name="test_notification",
     ),
     path("devices/", views.device_list, name="device_list"),
     path("devices/create/", views.device_create, name="device_create"),

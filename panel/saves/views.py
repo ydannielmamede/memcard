@@ -44,6 +44,10 @@ from .services.covers import (
     search_cover_candidates,
 )
 from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
+from .services.notifications import (
+    get_configured_notification_channels,
+    send_test_notification,
+)
 from .services.providers import (
     DEFAULT_EMULATOR_FOLDER,
     DEFAULT_WEBDAV_USER,
@@ -67,6 +71,12 @@ from .services.providers import (
     render_switch_sync_systemd_timer,
 )
 from .services.retention import prune_old_versions
+from .services.runtime_settings import (
+    build_settings_context,
+    get_setting,
+    reset_all_runtime_settings,
+    save_runtime_settings,
+)
 from .services.scanner import (
     cleanup_ignored_records,
     merge_games,
@@ -243,7 +253,7 @@ def _parse_bool_flag(raw, default: bool = False) -> bool:
 @csrf_exempt
 @require_POST
 def api_trigger_scan(request):
-    expected = settings.SCAN_WEBHOOK_TOKEN
+    expected = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
     if not expected:
         return JsonResponse(
             {
@@ -515,7 +525,7 @@ def game_merge(request, game_id: int):
 @require_GET
 def game_cover_search(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
-    if not settings.STEAMGRIDDB_API_KEY:
+    if not get_setting("STEAMGRIDDB_API_KEY", ""):
         return JsonResponse(
             {
                 "error": "Configure STEAMGRIDDB_API_KEY no ambiente para buscar capas.",
@@ -595,7 +605,7 @@ def game_cover(request, game_id: int):
 @require_POST
 def game_fetch_cover(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
-    if not settings.STEAMGRIDDB_API_KEY:
+    if not get_setting("STEAMGRIDDB_API_KEY", ""):
         messages.warning(
             request,
             "Configure STEAMGRIDDB_API_KEY no ambiente para baixar capas automaticamente.",
@@ -915,14 +925,46 @@ def scan_history(request):
         {
             "runs": runs,
             "saves_root": str(settings.SAVES_ROOT),
-            "conflict_window": settings.CONFLICT_WINDOW_MINUTES,
+            "conflict_window": get_setting("CONFLICT_WINDOW_MINUTES", 30),
             "scan_is_running": is_scan_active(),
-            "has_webhook_token": bool(settings.SCAN_WEBHOOK_TOKEN),
+            "has_webhook_token": bool(get_setting("SCAN_WEBHOOK_TOKEN", "")),
             "ignore_rules": IgnoreRule.objects.all(),
-            "env_ignore_patterns": settings.EXTRA_IGNORED_PATTERNS,
+            "env_ignore_patterns": get_setting("EXTRA_IGNORED_PATTERNS", []),
             "title_serials": TitleSerial.objects.all(),
+            "notification_channels": get_configured_notification_channels(),
         },
     )
+
+
+@login_required
+@require_POST
+def test_notification(request):
+    channels = get_configured_notification_channels()
+    if not channels:
+        messages.warning(
+            request,
+            "Nenhum canal de notificação configurado (.env: TELEGRAM_BOT_TOKEN/CHAT_ID, "
+            "DISCORD_WEBHOOK_URL ou NTFY_URL).",
+        )
+        return redirect("saves:scan_history")
+
+    succeeded, failed = send_test_notification()
+    if succeeded and not failed:
+        messages.success(
+            request,
+            f"Alerta de teste enviado com sucesso para: {', '.join(succeeded)}.",
+        )
+    elif succeeded and failed:
+        messages.warning(
+            request,
+            f"Alerta enviado para {', '.join(succeeded)}, mas falhou em: {', '.join(failed)}.",
+        )
+    else:
+        messages.error(
+            request,
+            f"Falha ao enviar alerta de teste em: {', '.join(failed)}. Verifique as credenciais no .env.",
+        )
+    return redirect("saves:scan_history")
 
 
 @login_required
@@ -1334,9 +1376,9 @@ def storage_dashboard(request):
         "saves/storage.html",
         {
             **summary,
-            "keep_saves": settings.RETENTION_KEEP_SAVES,
-            "keep_states": settings.RETENTION_KEEP_STATES,
-            "keep_other": settings.RETENTION_KEEP_OTHER,
+            "keep_saves": get_setting("RETENTION_KEEP_SAVES", 20),
+            "keep_states": get_setting("RETENTION_KEEP_STATES", 5),
+            "keep_other": get_setting("RETENTION_KEEP_OTHER", 15),
             "prune_preview": None,
         },
     )
@@ -1353,8 +1395,8 @@ def storage_prune(request):
         except (TypeError, ValueError):
             return default
 
-    keep_saves = _parse_int("keep_saves", settings.RETENTION_KEEP_SAVES)
-    keep_states = _parse_int("keep_states", settings.RETENTION_KEEP_STATES)
+    keep_saves = _parse_int("keep_saves", int(get_setting("RETENTION_KEEP_SAVES", 20)))
+    keep_states = _parse_int("keep_states", int(get_setting("RETENTION_KEEP_STATES", 5)))
     gc_orphans = request.POST.get("gc_orphans") == "1"
     dry_run = request.POST.get("mode", "dry_run") != "apply"
 
@@ -1373,7 +1415,7 @@ def storage_prune(request):
                 **summary,
                 "keep_saves": keep_saves,
                 "keep_states": keep_states,
-                "keep_other": settings.RETENTION_KEEP_OTHER,
+                "keep_other": get_setting("RETENTION_KEEP_OTHER", 15),
                 "gc_orphans": gc_orphans,
                 "prune_preview": report,
             },
@@ -1387,3 +1429,32 @@ def storage_prune(request):
         f"({total_freed} bytes liberados).",
     )
     return redirect("saves:storage_dashboard")
+
+
+@login_required
+def settings_hub(request):
+    if request.method == "POST":
+        if request.POST.get("action") == "reset_all":
+            removed = reset_all_runtime_settings()
+            messages.success(
+                request,
+                f"{removed} sobrescrita(s) removida(s). Todas as configurações voltaram para os valores do .env.",
+            )
+            return redirect("saves:settings_hub")
+
+        changed, errors = save_runtime_settings(request.POST)
+        if errors:
+            for err in errors:
+                messages.error(request, err)
+        elif changed:
+            messages.success(
+                request,
+                f"Configurações salvas ({changed} alteração(ões) aplicada(s) imediatamente).",
+            )
+        else:
+            messages.info(request, "Nenhuma alteração detectada.")
+        return redirect("saves:settings_hub")
+
+    ctx = build_settings_context()
+    ctx["notification_channels"] = get_configured_notification_channels()
+    return render(request, "saves/settings.html", ctx)
