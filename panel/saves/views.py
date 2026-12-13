@@ -71,6 +71,7 @@ from .services.providers import (
     render_switch_sync_systemd_install_cmd,
     render_switch_sync_systemd_service,
     render_switch_sync_systemd_timer,
+    save_switch_sync_payload,
 )
 from .services.retention import prune_old_versions
 from .services.runtime_settings import (
@@ -1215,10 +1216,7 @@ def connect_download(request, artifact: str):
                         "Configuração JSON excede o limite permitido.", status=400
                     )
                 try:
-                    parsed_cfg = json.loads(cfg_override)
-                    if not isinstance(parsed_cfg, dict):
-                        raise ValueError("Objeto JSON esperado")
-                    cfg_override = json.dumps(parsed_cfg, indent=2, ensure_ascii=False)
+                    cfg_override = save_switch_sync_payload(cfg_override)
                 except ValueError:
                     return HttpResponse("JSON de configuração inválido.", status=400)
             content = render_switch_sync_all_in_one_installer(
@@ -1247,6 +1245,29 @@ def connect_download(request, artifact: str):
     response["Cache-Control"] = "no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@login_required
+@require_POST
+def connect_save_switch_sync(request):
+    raw_json = request.POST.get("config_json", "").strip()
+    if not raw_json or len(raw_json.encode("utf-8")) > MAX_CUSTOM_CONFIG_BYTES:
+        return JsonResponse(
+            {"ok": False, "detail": "Configuração vazia ou excede o limite."},
+            status=400,
+        )
+    try:
+        save_switch_sync_payload(raw_json)
+    except ValueError as exc:
+        return JsonResponse({"ok": False, "detail": str(exc)}, status=400)
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "detail": "Lista de jogos salva no painel! Na próxima vez ela já abrirá preenchida.",
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @login_required

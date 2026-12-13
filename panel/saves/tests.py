@@ -880,11 +880,13 @@ class WebViewsTests(TestCase):
             dl_inst.content.decode("utf-8"),
         )
 
-        # Auto-discover multiple JKSV folders + download self-contained all-in-one installer
+        # Auto-discover multiple JKSV folders in datalist (no noisy button wall) + save + all-in-one installer
         (self.tmp_root / "jksv" / "Super Mario Odyssey").mkdir(parents=True, exist_ok=True)
         (self.tmp_root / "jksv" / "Metroid Dread").mkdir(parents=True, exist_ok=True)
         page2 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page2, "Metroid Dread")
+        self.assertContains(page2, 'id="input-pick-jksv-game"')
+        self.assertNotContains(page2, "btn-quick-add-jksv")
         self.assertContains(page2, 'id="switch-games-builder"')
         self.assertContains(page2, 'id="form-switch-all-in-one"')
 
@@ -905,10 +907,25 @@ class WebViewsTests(TestCase):
                         "jksv_folder": "Super Mario Odyssey",
                         "local_dir": "~/Games/SuperOdysseyRecomp/save",
                         "required_files": ["Common.bin"],
-                    }
+                    },
+                    {
+                        "name": "Metroid Dread",
+                        "jksv_folder": "Metroid Dread",
+                        "local_dir": "~/Games/MetroidDreadRecomp/save",
+                    },
                 ],
             }
         )
+        save_resp = self.client.post(
+            reverse("saves:connect_save_switch_sync"),
+            {"config_json": custom_cfg},
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        self.assertTrue(save_resp.json()["ok"])
+
+        # Reloading connect_hub preserves the saved multi-game list
+        page3 = self.client.get(reverse("saves:connect_hub"))
+        self.assertContains(page3, "MetroidDreadRecomp")
         dl_all = self.client.post(
             reverse("saves:connect_download", args=["switch-sync-all-in-one"]),
             {

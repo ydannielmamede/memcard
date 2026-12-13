@@ -142,4 +142,9 @@ urlpatterns = [
         views.connect_create_folders,
         name="connect_create_folders",
     ),
+    path(
+        "connect/switch-sync/save/",
+        views.connect_save_switch_sync,
+        name="connect_save_switch_sync",
+    ),
 ]

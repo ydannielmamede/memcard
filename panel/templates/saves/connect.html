@@ -333,47 +333,55 @@
 
   <!-- 2. Jogos específicos / Recomps -->
   <div class="manage-box" style="margin-bottom:0.95rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.6rem;">
-      <div>
-        <strong>2. Jogos específicos e Recomps (ex.: Super Mario Odyssey Recomp)</strong>
-        <div class="muted" style="font-size:0.8rem;">
-          Adicione quantos jogos quiser — todos são sincronizados juntos pelo mesmo timer automático.
-        </div>
+    <div style="margin-bottom:0.65rem;">
+      <strong>2. Jogos específicos e Recomps (ex.: Super Mario Odyssey Recomp)</strong>
+      <div class="muted" style="font-size:0.8rem;">
+        Busque um jogo já enviado pelo JKSV{% if jksv_folders %} ({{ jksv_folders|length }} detectado(s) em <span class="mono">/jksv/</span>){% endif %} ou digite o nome para adicionar à lista.
       </div>
-      <button type="button" class="btn btn-primary btn-sm" id="btn-add-switch-game">+ Adicionar jogo</button>
     </div>
 
-    {% if jksv_folders %}
-    <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;margin-bottom:0.7rem;font-size:0.8rem;">
-      <span class="muted">Detectados em <span class="mono">/jksv/</span>:</span>
-      {% for folder in jksv_folders %}
-        <button type="button" class="btn btn-sm btn-quick-add-jksv" data-jksv-folder="{{ folder }}">+ {{ folder }}</button>
-      {% endfor %}
+    <div class="input-row" style="margin-bottom:0.75rem;">
+      <input
+        type="search"
+        id="input-pick-jksv-game"
+        list="jksv-folders-datalist"
+        class="input"
+        placeholder="{% if jksv_folders %}Buscar entre {{ jksv_folders|length }} jogos de /jksv/ (ex.: Super Mario, Zelda, Metroid)...{% else %}Digite o nome exato da pasta do jogo no JKSV...{% endif %}"
+        autocomplete="off"
+      >
+      <button type="button" class="btn btn-primary btn-sm" id="btn-add-switch-game">
+        + Adicionar jogo
+      </button>
     </div>
-    {% endif %}
 
     <div id="switch-games-builder" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
   </div>
 
   <!-- 3. Instalador tudo-em-um (1 clique) -->
   <div class="endpoint-box" style="margin-bottom:1rem;border-color:rgba(91,140,255,0.45);">
-    <div>
-      <strong style="display:block;margin-bottom:0.2rem;">3. Instalar tudo no PC em 1 passo</strong>
+    <div style="flex:1 1 320px;">
+      <strong style="display:block;margin-bottom:0.2rem;">3. Salvar lista e instalar no PC em 1 passo</strong>
       <div class="muted" style="font-size:0.83rem;">
-        O instalador inclui o agente <span class="mono">memcard-switch-sync</span> (não precisa clonar o git), configura o <span class="mono">rclone</span>, grava todos os jogos acima e ativa o timer automático (15 min). Depois de baixar, rode no terminal: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+        O instalador inclui o agente <span class="mono">memcard-switch-sync</span>, salva sua lista no painel, configura o <span class="mono">rclone</span>, grava todos os jogos acima e ativa o timer (15 min). Depois de baixar, rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
       </div>
+      <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
     </div>
-    <form method="post" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}" class="download-config-form" id="form-switch-all-in-one">
-      {% csrf_token %}
-      <input type="hidden" name="origin" value="{{ default_origin }}">
-      <input type="hidden" name="username" value="{{ webdav_user }}">
-      <input type="hidden" name="password" value="">
-      <input type="hidden" name="use_env_password" value="0">
-      <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
-      <button type="submit" class="btn btn-primary">
-        Baixar instalador automático (.sh)
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="btn btn-sm" id="btn-save-switch-list">
+        Salvar lista no painel
       </button>
-    </form>
+      <form method="post" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}" class="download-config-form" id="form-switch-all-in-one">
+        {% csrf_token %}
+        <input type="hidden" name="origin" value="{{ default_origin }}">
+        <input type="hidden" name="username" value="{{ webdav_user }}">
+        <input type="hidden" name="password" value="">
+        <input type="hidden" name="use_env_password" value="0">
+        <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
+        <button type="submit" class="btn btn-primary">
+          Baixar instalador automático (.sh)
+        </button>
+      </form>
+    </div>
   </div>
 
   <details style="margin-top:0.5rem;">
@@ -879,6 +887,7 @@
   const DEFAULT_EMU = "{{ default_emulator|escapejs }}";
   const REVEAL_URL = "{% url 'saves:connect_reveal_password' %}";
   const TEST_WEBDAV_URL = "{% url 'saves:connect_test_webdav' %}";
+  const SAVE_SWITCH_SYNC_URL = "{% url 'saves:connect_save_switch_sync' %}";
 
   const originInput = document.getElementById("cfg-origin");
   const userInput = document.getElementById("cfg-username");
@@ -1611,18 +1620,62 @@
 
         const row2 = document.createElement("div");
         row2.style.display = "flex";
-        row2.style.gap = "0.5rem";
-        row2.style.flexWrap = "wrap";
-        row2.style.alignItems = "center";
+        row2.style.flexDirection = "column";
+        row2.style.gap = "0.25rem";
+
+        const dirLabel = document.createElement("label");
+        dirLabel.className = "muted";
+        dirLabel.style.fontSize = "0.75rem";
+        dirLabel.textContent = "Pasta de saves no PC";
 
         const dirInput = document.createElement("input");
         dirInput.type = "text";
         dirInput.className = "input mono";
-        dirInput.style.flex = "2 1 260px";
-        dirInput.placeholder = "Pasta de saves no PC (ex: ~/Games/SuperOdysseyRecomp/save)";
+        dirInput.style.width = "100%";
+        dirInput.placeholder = "Ex.: ~/Games/SuperOdysseyRecomp/save";
         dirInput.value = g.local_dir || "";
         dirInput.addEventListener("input", function () {
           g.local_dir = dirInput.value.trim();
+          pushStateToJson();
+        });
+
+        row2.appendChild(dirLabel);
+        row2.appendChild(dirInput);
+        card.appendChild(row2);
+
+        const adv = document.createElement("details");
+        adv.style.marginTop = "0.15rem";
+        const advSummary = document.createElement("summary");
+        advSummary.className = "muted";
+        advSummary.style.fontSize = "0.76rem";
+        advSummary.style.cursor = "pointer";
+        advSummary.textContent = "Opções avançadas (processos, arquivos obrigatórios e remapear slot)";
+        adv.appendChild(advSummary);
+
+        const advGrid = document.createElement("div");
+        advGrid.style.display = "grid";
+        advGrid.style.gridTemplateColumns = "repeat(auto-fit, minmax(170px, 1fr))";
+        advGrid.style.gap = "0.45rem";
+        advGrid.style.marginTop = "0.45rem";
+
+        const procInput = document.createElement("input");
+        procInput.type = "text";
+        procInput.className = "input mono";
+        procInput.placeholder = "Processos (vírgula)";
+        procInput.title = "Nomes dos processos que pausam o sync enquanto o jogo está aberto";
+        procInput.value = (g.process_names || []).join(", ");
+        procInput.addEventListener("input", function () {
+          g.process_names = procInput.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+          pushStateToJson();
+        });
+
+        const reqInput = document.createElement("input");
+        reqInput.type = "text";
+        reqInput.className = "input mono";
+        reqInput.placeholder = "Arquivos obrigatórios (ex: Common.bin)";
+        reqInput.value = (g.required_files || []).join(", ");
+        reqInput.addEventListener("input", function () {
+          g.required_files = reqInput.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
           pushStateToJson();
         });
 
@@ -1630,15 +1683,13 @@
         const pcSlot = document.createElement("input");
         pcSlot.type = "text";
         pcSlot.className = "input mono";
-        pcSlot.style.width = "120px";
-        pcSlot.placeholder = "Slot PC (opc.)";
+        pcSlot.placeholder = "Slot no PC (ex: File1.bin)";
         pcSlot.value = existingSlotEntries.length ? existingSlotEntries[0][0] : "";
 
         const swSlot = document.createElement("input");
         swSlot.type = "text";
         swSlot.className = "input mono";
-        swSlot.style.width = "130px";
-        swSlot.placeholder = "Slot Switch (opc.)";
+        swSlot.placeholder = "Slot no Switch (ex: File2.bin)";
         swSlot.value = existingSlotEntries.length ? existingSlotEntries[0][1] : "";
 
         function updateSlotMap() {
@@ -1650,10 +1701,12 @@
         pcSlot.addEventListener("input", updateSlotMap);
         swSlot.addEventListener("input", updateSlotMap);
 
-        row2.appendChild(dirInput);
-        row2.appendChild(pcSlot);
-        row2.appendChild(swSlot);
-        card.appendChild(row2);
+        advGrid.appendChild(procInput);
+        advGrid.appendChild(reqInput);
+        advGrid.appendChild(pcSlot);
+        advGrid.appendChild(swSlot);
+        adv.appendChild(advGrid);
+        card.appendChild(adv);
 
         gamesContainer.appendChild(card);
       });
@@ -1661,13 +1714,19 @@
 
     function addGameEntry(folderName) {
       const cleanName = (folderName || "").trim();
+      if (cleanName) {
+        const exists = stateObj.games.some(function (g) {
+          return (g.jksv_folder || "").toLowerCase() === cleanName.toLowerCase();
+        });
+        if (exists) return;
+      }
       const isOdyssey = cleanName.toLowerCase().indexOf("odyssey") !== -1;
       stateObj.games.push({
         name: cleanName || "Novo Jogo",
         jksv_folder: cleanName,
         local_dir: isOdyssey
           ? "~/Games/SuperOdysseyRecomp/save"
-          : (cleanName ? "~/Games/" + cleanName + "/save" : "~/Games/MeuJogo/save"),
+          : (cleanName ? "~/Games/" + cleanName + "/save" : "~/Games/MeuRecomp/save"),
         process_names: isOdyssey ? ["OdysseyRecomp", "SuperOdyssey"] : [],
         required_files: isOdyssey ? ["Common.bin"] : [],
         slot_map: {},
@@ -1689,8 +1748,59 @@
       pushStateToJson();
     }
 
+    const pickInput = document.getElementById("input-pick-jksv-game");
     const btnAddGame = document.getElementById("btn-add-switch-game");
-    if (btnAddGame) btnAddGame.addEventListener("click", function () { addGameEntry(""); });
+    function handleAddFromPicker() {
+      const picked = pickInput ? pickInput.value.trim() : "";
+      addGameEntry(picked);
+      if (pickInput) {
+        pickInput.value = "";
+        pickInput.focus();
+      }
+    }
+    if (btnAddGame) btnAddGame.addEventListener("click", handleAddFromPicker);
+    if (pickInput) {
+      pickInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          handleAddFromPicker();
+        }
+      });
+    }
+
+    const btnSaveList = document.getElementById("btn-save-switch-list");
+    const saveStatusEl = document.getElementById("switch-sync-save-status");
+    if (btnSaveList && saveStatusEl) {
+      btnSaveList.addEventListener("click", function () {
+        btnSaveList.disabled = true;
+        saveStatusEl.textContent = "Salvando lista no painel...";
+        saveStatusEl.style.color = "";
+        const body = new URLSearchParams();
+        body.set("config_json", jsonTa.value);
+        fetch(SAVE_SWITCH_SYNC_URL, {
+          method: "POST",
+          headers: {
+            "X-CSRFToken": getCsrfToken(),
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          credentials: "same-origin",
+          body: body.toString(),
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            saveStatusEl.textContent = data.detail || "Salvo!";
+            saveStatusEl.style.color = data.ok ? "var(--ok)" : "var(--danger)";
+          })
+          .catch(function () {
+            saveStatusEl.textContent = "Erro ao salvar lista no painel.";
+            saveStatusEl.style.color = "var(--danger)";
+          })
+          .finally(function () {
+            btnSaveList.disabled = false;
+          });
+      });
+    }
 
     const btnEden = document.getElementById("btn-add-emu-eden");
     if (btnEden) {
@@ -1710,16 +1820,6 @@
         addEmuRoot("Emulador Switch", "~/.local/share/emulador/nand/user/save/0000000000000000", []);
       });
     }
-
-    document.querySelectorAll(".btn-quick-add-jksv").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const folder = btn.getAttribute("data-jksv-folder") || "";
-        const exists = stateObj.games.some(function (g) {
-          return (g.jksv_folder || "").toLowerCase() === folder.toLowerCase();
-        });
-        if (!exists) addGameEntry(folder);
-      });
-    });
 
     renderEmuRoots();
     renderGames();

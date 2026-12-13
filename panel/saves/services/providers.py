@@ -202,33 +202,16 @@ def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
     )
 
 
-def render_switch_sync_json(discovered_folders: list[str] | None = None) -> str:
-    folders = discovered_folders if discovered_folders is not None else list_jksv_game_folders()
-    games: list[dict] = []
-    if folders:
-        for folder in folders:
-            is_odyssey = "odyssey" in folder.lower()
-            games.append(
-                {
-                    "name": folder,
-                    "jksv_folder": folder,
-                    "local_dir": (
-                        "~/Games/SuperOdysseyRecomp/save"
-                        if is_odyssey
-                        else f"~/Games/{folder}/save"
-                    ),
-                    "process_names": (
-                        ["OdysseyRecomp", "SuperOdyssey", "eden", "Ryujinx"]
-                        if is_odyssey
-                        else ["eden", "Ryujinx", "yuzu", "sudachi"]
-                    ),
-                    "required_files": ["Common.bin"] if is_odyssey else [],
-                    "slot_map": {},
-                    "enabled": True,
-                }
-            )
-    else:
-        games.append(
+SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
+
+
+def default_switch_sync_payload() -> dict:
+    return {
+        "remote": "memcard-jksv:",
+        "state_dir": "~/.local/state/memcard/switch-sync",
+        "pc_prefix": "PC - ",
+        "emulator_save_roots": [],
+        "games": [
             {
                 "name": "Super Mario Odyssey",
                 "jksv_folder": "Super Mario Odyssey",
@@ -238,15 +221,48 @@ def render_switch_sync_json(discovered_folders: list[str] | None = None) -> str:
                 "slot_map": {},
                 "enabled": True,
             }
-        )
-
-    payload = {
-        "remote": "memcard-jksv:",
-        "state_dir": "~/.local/state/memcard/switch-sync",
-        "pc_prefix": "PC - ",
-        "emulator_save_roots": [],
-        "games": games,
+        ],
     }
+
+
+def load_saved_switch_sync_payload() -> dict:
+    """Carrega a lista Switch <-> PC salva no painel (AppSetting) ou retorna o modelo inicial limpo."""
+    try:
+        from saves.models import AppSetting
+
+        row = AppSetting.objects.filter(key=SWITCH_SYNC_SETTING_KEY).only("value").first()
+        if row and row.value.strip():
+            parsed = json.loads(row.value)
+            if isinstance(parsed, dict):
+                base = default_switch_sync_payload()
+                base.update(parsed)
+                if not isinstance(base.get("games"), list):
+                    base["games"] = []
+                if not isinstance(base.get("emulator_save_roots"), list):
+                    base["emulator_save_roots"] = []
+                return base
+    except Exception:
+        pass
+    return default_switch_sync_payload()
+
+
+def save_switch_sync_payload(raw_json: str) -> str:
+    """Valida e persiste o JSON da lista Switch <-> PC em AppSetting para futuras edições."""
+    from saves.models import AppSetting
+
+    parsed = json.loads(raw_json)
+    if not isinstance(parsed, dict):
+        raise ValueError("O JSON de configuração precisa ser um objeto { ... }.")
+    normalized = json.dumps(parsed, indent=2, ensure_ascii=False) + "\n"
+    AppSetting.objects.update_or_create(
+        key=SWITCH_SYNC_SETTING_KEY,
+        defaults={"value": normalized},
+    )
+    return normalized
+
+
+def render_switch_sync_json(discovered_folders: list[str] | None = None) -> str:
+    payload = load_saved_switch_sync_payload()
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
