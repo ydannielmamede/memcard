@@ -300,9 +300,9 @@
 
   <div class="provider-header" style="margin-bottom:0.85rem;">
     <div>
-      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Todos os jogos — sem editar JSON)</h3>
+      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Zero cadastro manual)</h3>
       <div class="muted" style="font-size:0.86rem;">
-        Configure abaixo seus emuladores (auto-descoberta de <strong>todos</strong> os jogos pelo Title ID do <span class="mono">.nx_save_meta.bin</span>) e/ou recomps específicos, e baixe <strong>1 único instalador</strong> para rodar no PC.
+        O agente no PC descobre <strong>emuladores pelo Title ID</strong> e <strong>recomps nativos pela assinatura dos arquivos de save</strong> automaticamente. Instale 1 vez — depois basta salvar alterações aqui no painel.
       </div>
     </div>
   </div>
@@ -312,6 +312,39 @@
       <option value="{{ folder }}">
     {% endfor %}
   </datalist>
+
+  <!-- 0. Automação & Descoberta Automática -->
+  <div class="manage-box" style="margin-bottom:0.9rem;">
+    <div style="margin-bottom:0.55rem;">
+      <strong>Descoberta automática e comportamento no PC</strong>
+      <div class="muted" style="font-size:0.8rem;">
+        Sem precisar criar preset por jogo: basta abrir o recomp 1 vez no PC e fazer 1 backup no JKSV do Switch.
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:0.45rem;font-size:0.84rem;">
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-auto-discover-recomps">
+        <span>Detectar <strong>recomps de PC</strong> automaticamente pela assinatura dos arquivos do <span class="mono">.zip</span> (<span class="mono">~/.local/share</span>, <span class="mono">~/.config</span>, <span class="mono">~/Games</span>)</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-remote-config-sync">
+        <span>Sincronizar alterações desta tela automaticamente para o PC via <span class="mono">/jksv/.memcard-switch-sync.json</span> (sem baixar o <span class="mono">.sh</span> de novo)</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-auto-wrap-desktop">
+        <span>Envolver atalhos <span class="mono">.desktop</span> automaticamente (estilo Steam Cloud: puxa ao abrir, envia ao fechar)</span>
+      </label>
+      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
+        <label for="sel-initial-conflict-policy" class="muted" style="font-size:0.8rem;">1º sync se Switch e PC já tiverem save:</label>
+        <select id="sel-initial-conflict-policy" class="select" style="max-width:340px;">
+          <option value="newest">Preferir o mais recente (faz backup local antes)</option>
+          <option value="prefer_switch">Preferir o do Switch na 1ª vez (faz backup do PC)</option>
+          <option value="prefer_pc">Preferir o do PC na 1ª vez</option>
+          <option value="ask">Perguntar / abrir conflito manual</option>
+        </select>
+      </div>
+    </div>
+  </div>
 
   <!-- 1. Pastas automáticas de Emuladores -->
   <div class="manage-box" style="margin-bottom:0.9rem;">
@@ -334,9 +367,9 @@
   <!-- 2. Jogos específicos / Recomps -->
   <div class="manage-box" style="margin-bottom:0.95rem;">
     <div style="margin-bottom:0.65rem;">
-      <strong>2. Jogos específicos e Recomps (ex.: Super Mario Odyssey Recomp)</strong>
+      <strong>2. Regras manuais de jogos / Recomps (opcional)</strong>
       <div class="muted" style="font-size:0.8rem;">
-        Busque um jogo já enviado pelo JKSV{% if jksv_folders %} ({{ jksv_folders|length }} detectado(s) em <span class="mono">/jksv/</span>){% endif %} ou digite o nome para adicionar à lista.
+        Só é necessário se você quiser forçar uma pasta fora do padrão ou remapear slots (<span class="mono">File1.bin ↔ File2.bin</span>). Recomps em pastas padrão já são descobertos sozinhos acima{% if jksv_folders %} ({{ jksv_folders|length }} pasta(s) em <span class="mono">/jksv/</span>){% endif %}.
       </div>
     </div>
 
@@ -360,9 +393,9 @@
   <!-- 3. Instalador tudo-em-um (1 clique) -->
   <div class="endpoint-box" style="margin-bottom:1rem;border-color:rgba(91,140,255,0.45);">
     <div style="flex:1 1 320px;">
-      <strong style="display:block;margin-bottom:0.2rem;">3. Salvar lista e instalar no PC em 1 passo</strong>
+      <strong style="display:block;margin-bottom:0.2rem;">3. Salvar e instalar no PC (apenas 1 vez)</strong>
       <div class="muted" style="font-size:0.83rem;">
-        O instalador inclui o agente <span class="mono">memcard-switch-sync</span>, salva sua lista no painel, configura o <span class="mono">rclone</span>, grava todos os jogos acima e ativa o timer (15 min). Depois de baixar, rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+        O instalador instala o agente <span class="mono">memcard-switch-sync</span>, configura o <span class="mono">rclone</span>, ativa o timer automático (5 min) e já descobre seus jogos. Depois, novas mudanças aqui no painel sincronizam sozinhas. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
       </div>
       <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
     </div>
@@ -1404,7 +1437,13 @@
         label: "Super Mario Odyssey Recomp",
         process_names: ["OdysseyRecomp", "SuperOdyssey"],
         required_files: ["Common.bin"],
-        default_dir: "~/Games/SuperOdysseyRecomp/save",
+        default_dir: "~/.local/share/super-odyssey-pc-recomp/save/save_0",
+      },
+      wonder: {
+        label: "SuperWonders (Mario Wonder Recomp)",
+        process_names: ["SuperWonders", "wonder"],
+        required_files: ["game_data.sav"],
+        default_dir: "~/.local/share/superwonders/user/save",
       },
       recomp: {
         label: "Recomp genérico (PC)",
@@ -1430,6 +1469,12 @@
       remote: "memcard-jksv:",
       state_dir: "~/.local/state/memcard/switch-sync",
       pc_prefix: "PC - ",
+      auto_discover_recomps: true,
+      recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
+      initial_conflict_policy: "newest",
+      remote_config_sync: true,
+      auto_wrap_desktop: false,
+      save_debounce_seconds: 3,
       emulator_save_roots: [],
       games: [],
     };
@@ -1443,10 +1488,47 @@
       }
     } catch (err) {}
 
+    const chkAutoRecomps = document.getElementById("chk-auto-discover-recomps");
+    const chkRemoteCfg = document.getElementById("chk-remote-config-sync");
+    const chkAutoWrap = document.getElementById("chk-auto-wrap-desktop");
+    const selInitPolicy = document.getElementById("sel-initial-conflict-policy");
+
+    function syncAutoControlsFromState() {
+      if (chkAutoRecomps) chkAutoRecomps.checked = stateObj.auto_discover_recomps !== false;
+      if (chkRemoteCfg) chkRemoteCfg.checked = stateObj.remote_config_sync !== false;
+      if (chkAutoWrap) chkAutoWrap.checked = Boolean(stateObj.auto_wrap_desktop);
+      if (selInitPolicy) selInitPolicy.value = stateObj.initial_conflict_policy || "newest";
+    }
+    if (chkAutoRecomps) {
+      chkAutoRecomps.addEventListener("change", function () {
+        stateObj.auto_discover_recomps = chkAutoRecomps.checked;
+        pushStateToJson();
+      });
+    }
+    if (chkRemoteCfg) {
+      chkRemoteCfg.addEventListener("change", function () {
+        stateObj.remote_config_sync = chkRemoteCfg.checked;
+        pushStateToJson();
+      });
+    }
+    if (chkAutoWrap) {
+      chkAutoWrap.addEventListener("change", function () {
+        stateObj.auto_wrap_desktop = chkAutoWrap.checked;
+        pushStateToJson();
+      });
+    }
+    if (selInitPolicy) {
+      selInitPolicy.addEventListener("change", function () {
+        stateObj.initial_conflict_policy = selInitPolicy.value;
+        pushStateToJson();
+      });
+    }
+
     function detectProfile(g) {
       const req = (g.required_files || []).map(function (x) { return String(x).toLowerCase(); });
       const procs = (g.process_names || []).map(function (x) { return String(x).toLowerCase(); });
       if (req.indexOf("common.bin") !== -1 || procs.indexOf("odysseyrecomp") !== -1) return "odyssey";
+      if (req.indexOf("game_data.sav") !== -1 || procs.indexOf("superwonders") !== -1) return "wonder";
       if (procs.indexOf("ryujinx") !== -1 && procs.indexOf("eden") === -1) return "ryujinx";
       if (procs.indexOf("eden") !== -1 || procs.indexOf("yuzu") !== -1) return "eden";
       return "recomp";
@@ -1720,15 +1802,23 @@
         });
         if (exists) return;
       }
-      const isOdyssey = cleanName.toLowerCase().indexOf("odyssey") !== -1;
+      const lowName = cleanName.toLowerCase();
+      const isOdyssey = lowName.indexOf("odyssey") !== -1;
+      const isWonder = lowName.indexOf("wonder") !== -1;
       stateObj.games.push({
         name: cleanName || "Novo Jogo",
         jksv_folder: cleanName,
         local_dir: isOdyssey
-          ? "~/Games/SuperOdysseyRecomp/save"
-          : (cleanName ? "~/Games/" + cleanName + "/save" : "~/Games/MeuRecomp/save"),
-        process_names: isOdyssey ? ["OdysseyRecomp", "SuperOdyssey"] : [],
-        required_files: isOdyssey ? ["Common.bin"] : [],
+          ? "~/.local/share/super-odyssey-pc-recomp/save/save_0"
+          : (isWonder
+            ? "~/.local/share/superwonders/user/save"
+            : (cleanName ? "~/Games/" + cleanName + "/save" : "~/Games/MeuRecomp/save")),
+        process_names: isOdyssey
+          ? ["OdysseyRecomp", "SuperOdyssey"]
+          : (isWonder ? ["SuperWonders", "wonder"] : []),
+        required_files: isOdyssey
+          ? ["Common.bin"]
+          : (isWonder ? ["game_data.sav"] : []),
         slot_map: {},
         enabled: true,
       });
@@ -1775,8 +1865,12 @@
         btnSaveList.disabled = true;
         saveStatusEl.textContent = "Salvando lista no painel...";
         saveStatusEl.style.color = "";
+        const { origin, username, rawPass } = currentValues();
         const body = new URLSearchParams();
         body.set("config_json", jsonTa.value);
+        body.set("origin", origin);
+        body.set("username", username);
+        if (rawPass) body.set("password", rawPass);
         fetch(SAVE_SWITCH_SYNC_URL, {
           method: "POST",
           headers: {
@@ -1821,6 +1915,7 @@
       });
     }
 
+    syncAutoControlsFromState();
     renderEmuRoots();
     renderGames();
     syncDownloadForms();

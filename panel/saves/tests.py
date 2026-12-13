@@ -922,10 +922,21 @@ class WebViewsTests(TestCase):
         )
         self.assertEqual(save_resp.status_code, 200)
         self.assertTrue(save_resp.json()["ok"])
+        self.assertTrue(save_resp.json()["published"])
+        published_cfg = self.tmp_root / "jksv" / ".memcard-switch-sync.json"
+        self.assertTrue(published_cfg.is_file())
+        self.assertIn("MetroidDreadRecomp", published_cfg.read_text(encoding="utf-8"))
+        from saves.services.parser import is_ignored_file
 
-        # Reloading connect_hub preserves the saved multi-game list
+        self.assertTrue(is_ignored_file("jksv/.memcard-switch-sync.json"))
+
+        # Reloading connect_hub preserves the saved multi-game list and shows auto-discovery controls
         page3 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page3, "MetroidDreadRecomp")
+        self.assertContains(page3, 'id="chk-auto-discover-recomps"')
+        self.assertContains(page3, 'id="chk-remote-config-sync"')
+        self.assertContains(page3, 'id="chk-auto-wrap-desktop"')
+        self.assertContains(page3, 'id="sel-initial-conflict-policy"')
         dl_all = self.client.post(
             reverse("saves:connect_download", args=["switch-sync-all-in-one"]),
             {
@@ -939,6 +950,7 @@ class WebViewsTests(TestCase):
         self.assertIn('filename="instalar-switch-sync.sh"', dl_all["Content-Disposition"])
         installer_body = dl_all.content.decode("utf-8")
         self.assertIn("extract_title_id_from_nx_meta", installer_body)
+        self.assertIn("discover_recomp_games", installer_body)
         self.assertIn("rclone config create memcard-jksv webdav", installer_body)
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
         self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
@@ -1211,6 +1223,276 @@ class ClientScriptsTests(TestCase):
             (totk_dir / "slot_00/progress.sav").read_bytes(),
             b"TOTK-PROGRESS-FROM-SWITCH",
         )
+
+    def test_switch_pc_sync_auto_discovers_recomps_by_signature_and_wraps_desktop(self):
+        import shutil
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-recomp-auto-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        remote_root = tmp / "remote"
+        scan_root = tmp / "local_share"
+        desktop_dir = tmp / "applications"
+        state_dir = tmp / "state"
+        desktop_dir.mkdir(parents=True, exist_ok=True)
+
+        # PC recomps (no manual preset!) + decoy backup folder + unrelated app
+        wonder_save = scan_root / "superwonders" / "user" / "save"
+        wonder_save.mkdir(parents=True, exist_ok=True)
+        for fname in ("game_data.sav", "game_sub_data.sav", "game_account.sav", "option_data.sav"):
+            (wonder_save / fname).write_bytes(b"PC-WONDER-" + fname.encode("ascii"))
+
+        odyssey_save = scan_root / "super-odyssey-pc-recomp" / "save" / "save_0"
+        odyssey_save.mkdir(parents=True, exist_ok=True)
+        (odyssey_save / "Common.bin").write_bytes(b"PC-ODYSSEY-COMMON")
+        (odyssey_save / "File1.bin").write_bytes(b"PC-ODYSSEY-FILE1")
+
+        # Backup directory must be skipped by scanner
+        odyssey_bak = scan_root / "super-odyssey-pc-recomp" / "save_0.backup-20261213-1222"
+        odyssey_bak.mkdir(parents=True, exist_ok=True)
+        (odyssey_bak / "Common.bin").write_bytes(b"OLD-BACKUP")
+        (odyssey_bak / "File1.bin").write_bytes(b"OLD-BACKUP")
+
+        unrelated = scan_root / "random-app" / "cfg"
+        unrelated.mkdir(parents=True, exist_ok=True)
+        (unrelated / "config.ini").write_bytes(b"key=val")
+
+        # Desktop entry with main Exec and a secondary Action Exec
+        wonder_desktop = desktop_dir / "superwonders.desktop"
+        wonder_desktop.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=SuperWonders\n"
+            "Exec=/home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage\n\n"
+            "[Desktop Action Configuration]\n"
+            "Name=SuperWonders Launcher\n"
+            "Exec=/home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage --config\n",
+            encoding="utf-8",
+        )
+
+        # Remote JKSV zips
+        wonder_zip = remote_root / "Super Mario Bros. Wonder" / "Switch - 2026-12-13.zip"
+        wonder_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(wonder_zip, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"WONDER-META")
+            zf.writestr("game_data.sav", b"SW-WONDER-DATA")
+            zf.writestr("game_sub_data.sav", b"SW-WONDER-SUB")
+            zf.writestr("game_account.sav", b"SW-WONDER-ACC")
+            zf.writestr("option_data.sav", b"SW-WONDER-OPT")
+
+        odyssey_zip = remote_root / "Super Mario Odyssey" / "Switch - 2026-12-13.zip"
+        odyssey_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(odyssey_zip, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"ODYSSEY-META")
+            zf.writestr("Common.bin", b"SW-ODYSSEY-COMMON")
+            zf.writestr("File1.bin", b"SW-ODYSSEY-FILE1")
+
+        # Unrelated remote game with only generic config.ini should NOT false-match random-app
+        generic_zip = remote_root / "Other Unrelated Game" / "Switch - 2026-12-13.zip"
+        generic_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(generic_zip, "w") as zf:
+            zf.writestr("config.ini", b"a=b")
+
+        class RecompFakeBackend:
+            def __init__(self, root: Path):
+                self.root = root
+
+            def list_folders(self):
+                return sorted(p.name for p in self.root.iterdir() if p.is_dir())
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                return [
+                    mod.RemoteZipEntry(name=p.name, mod_time="1", size=p.stat().st_size)
+                    for p in sorted(folder.glob("*.zip"))
+                ]
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+        backend = RecompFakeBackend(remote_root)
+        config = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(),
+            auto_discover_recomps=True,
+            recomp_scan_roots=(scan_root,),
+        )
+        state: dict = {"games": {}}
+        discovered = mod.discover_recomp_games(
+            config, backend, state, desktop_dirs=(desktop_dir,)
+        )
+        by_folder = {g.jksv_folder: g for g in discovered}
+        self.assertEqual(
+            set(by_folder.keys()),
+            {"Super Mario Bros. Wonder", "Super Mario Odyssey"},
+        )
+        self.assertEqual(by_folder["Super Mario Bros. Wonder"].local_dir, wonder_save)
+        self.assertEqual(by_folder["Super Mario Odyssey"].local_dir, odyssey_save)
+        self.assertIn("SuperWonders", by_folder["Super Mario Bros. Wonder"].process_names)
+
+        # Second call hits cache without needing disk scan
+        discovered_cached = mod.discover_recomp_games(
+            config, backend, state, desktop_dirs=(desktop_dir,)
+        )
+        self.assertEqual(len(discovered_cached), 2)
+
+        # Auto-wrap .desktop (only [Desktop Entry] Exec=, idempotent, backup created)
+        fake_bin = tmp / "memcard-switch-sync"
+        wrapped = mod.install_desktop_wrappers(
+            discovered, desktop_dirs=(desktop_dir,), sync_bin=fake_bin
+        )
+        self.assertEqual(len(wrapped), 1)
+        self.assertTrue((desktop_dir / "superwonders.desktop.memcard.bak").is_file())
+        content = wonder_desktop.read_text(encoding="utf-8")
+        self.assertIn("--game 'Super Mario Bros. Wonder' --wrap -- /home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage", content)
+        self.assertIn(
+            "\nExec=/home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage --config\n",
+            content,
+        )
+        # Running again is idempotent
+        wrapped_again = mod.install_desktop_wrappers(
+            discovered, desktop_dirs=(desktop_dir,), sync_bin=fake_bin
+        )
+        self.assertEqual(wrapped_again, [])
+
+    def test_switch_pc_sync_remote_config_refresh_and_initial_policy(self):
+        import json
+        import shutil
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-swcfg-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        remote_root = tmp / "remote"
+        remote_root.mkdir(parents=True, exist_ok=True)
+        local_dir = tmp / "pc-save"
+        local_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = tmp / "state"
+
+        # 1. Remote config refresh preserves local remote/state_dir while adopting server games/policy
+        local_cfg_path = tmp / "switch-sync.json"
+        local_cfg_path.write_text(
+            json.dumps(
+                {
+                    "remote": "custom-remote:",
+                    "state_dir": str(state_dir),
+                    "games": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        remote_cfg_path = remote_root / mod.REMOTE_CONFIG_FILENAME
+        remote_cfg_path.write_text(
+            json.dumps(
+                {
+                    "remote": "memcard-jksv:",
+                    "initial_conflict_policy": "newest",
+                    "auto_discover_recomps": True,
+                    "games": [
+                        {
+                            "name": "Super Mario Bros. Wonder",
+                            "jksv_folder": "Super Mario Bros. Wonder",
+                            "local_dir": str(local_dir),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        class CfgFakeBackend:
+            def __init__(self, root: Path):
+                self.root = root
+
+            def download_root_file(self, filename: str, dest: Path) -> bool:
+                src = self.root / filename
+                if not src.is_file():
+                    return False
+                shutil.copy2(src, dest)
+                return True
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                if not folder.is_dir():
+                    return []
+                out = []
+                for p in sorted(folder.glob("*.zip")):
+                    st = p.stat()
+                    out.append(
+                        mod.RemoteZipEntry(
+                            name=p.name,
+                            mod_time=f"{st.st_mtime_ns}",
+                            size=st.st_size,
+                        )
+                    )
+                out.sort(key=lambda e: (e.mod_time, e.name))
+                return out
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+            def upload_file(self, src: Path, jksv_folder: str, filename: str):
+                dest = self.root / jksv_folder / filename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+
+        backend = CfgFakeBackend(remote_root)
+        cfg0 = mod.SyncConfig.from_file(local_cfg_path)
+        cfg1 = mod.refresh_config_from_remote(cfg0, local_cfg_path, backend)
+        self.assertEqual(cfg1.remote, "custom-remote:")
+        self.assertEqual(cfg1.initial_conflict_policy, "newest")
+        self.assertEqual(len(cfg1.games), 1)
+        self.assertEqual(cfg1.games[0].name, "Super Mario Bros. Wonder")
+
+        # 2. First sync with initial_conflict_policy="newest": Switch zip is newer -> pulls with backup!
+        pc_sav = local_dir / "game_data.sav"
+        pc_sav.write_bytes(b"PC-OLD-SAVE")
+        os.utime(pc_sav, (1700000100, 1700000100))
+
+        sw_zip = remote_root / "Super Mario Bros. Wonder" / "Switch - 2026-12-13.zip"
+        sw_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(sw_zip, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"WONDER-META")
+            zf.writestr("game_data.sav", b"SWITCH-NEWER-SAVE")
+        os.utime(sw_zip, (1700000500, 1700000500))
+
+        state: dict = {"games": {}}
+        res1 = mod.sync_game(
+            cfg1.games[0],
+            config=cfg1,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res1.action, "pulled")
+        self.assertEqual(pc_sav.read_bytes(), b"SWITCH-NEWER-SAVE")
+        self.assertEqual(len(list((state_dir / "backups" / cfg1.games[0].slug).iterdir())), 1)
+
+        # 3. After initial sync, real divergence on BOTH sides STILL triggers safe conflict!
+        pc_sav.write_bytes(b"PC-POST-SYNC-EDIT")
+        sw_zip2 = remote_root / "Super Mario Bros. Wonder" / "Switch - 2026-12-14.zip"
+        with zipfile.ZipFile(sw_zip2, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"WONDER-META")
+            zf.writestr("game_data.sav", b"SWITCH-POST-SYNC-EDIT")
+        os.utime(sw_zip2, (1700000900, 1700000900))
+
+        with patch.object(mod, "notify_desktop"):
+            res2 = mod.sync_game(
+                cfg1.games[0],
+                config=cfg1,
+                backend=backend,
+                state=state,
+                process_checker=lambda _: [],
+            )
+        self.assertEqual(res2.action, "conflict")
+        self.assertEqual(pc_sav.read_bytes(), b"PC-POST-SYNC-EDIT")
 
     def test_n64_recomp_srm_converter_roundtrip_and_base_preservation(self):
         import shutil

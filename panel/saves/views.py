@@ -1216,7 +1216,12 @@ def connect_download(request, artifact: str):
                         "Configuração JSON excede o limite permitido.", status=400
                     )
                 try:
-                    cfg_override = save_switch_sync_payload(cfg_override)
+                    cfg_override = save_switch_sync_payload(
+                        cfg_override,
+                        origin=origin,
+                        username=username,
+                        password=password if password != PASSWORD_PLACEHOLDER else None,
+                    )
                 except ValueError:
                     return HttpResponse("JSON de configuração inválido.", status=400)
             content = render_switch_sync_all_in_one_installer(
@@ -1256,16 +1261,35 @@ def connect_save_switch_sync(request):
             {"ok": False, "detail": "Configuração vazia ou excede o limite."},
             status=400,
         )
+    presets = build_webdav_presets(request_host=request.get_host())
+    origin = normalize_origin(
+        request.POST.get("origin", ""), fallback=presets[0]["url"]
+    )
+    username = (
+        request.POST.get("username", "").strip()
+        or settings.WEBDAV_USER
+        or DEFAULT_WEBDAV_USER
+    )
+    custom_password = request.POST.get("password", "")
+    password = custom_password or settings.WEBDAV_PASS or ""
     try:
-        save_switch_sync_payload(raw_json)
+        _, published, method = save_switch_sync_payload(
+            raw_json,
+            origin=origin,
+            username=username,
+            password=password or None,
+            return_meta=True,
+        )
     except ValueError as exc:
         return JsonResponse({"ok": False, "detail": str(exc)}, status=400)
-    resp = JsonResponse(
-        {
-            "ok": True,
-            "detail": "Lista de jogos salva no painel! Na próxima vez ela já abrirá preenchida.",
-        }
-    )
+    if published:
+        detail = (
+            "Configuração salva no painel e publicada em /jksv/ — "
+            "o PC já vai receber a atualização automaticamente sem precisar baixar o instalador de novo!"
+        )
+    else:
+        detail = "Lista de jogos salva no painel! Na próxima vez ela já abrirá preenchida."
+    resp = JsonResponse({"ok": True, "published": published, "method": method, "detail": detail})
     resp["Cache-Control"] = "no-store"
     return resp
 

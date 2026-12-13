@@ -203,6 +203,7 @@ def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
 
 
 SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
+REMOTE_SWITCH_SYNC_CONFIG_NAME = ".memcard-switch-sync.json"
 
 
 def default_switch_sync_payload() -> dict:
@@ -210,6 +211,17 @@ def default_switch_sync_payload() -> dict:
         "remote": "memcard-jksv:",
         "state_dir": "~/.local/state/memcard/switch-sync",
         "pc_prefix": "PC - ",
+        "auto_discover_recomps": True,
+        "recomp_scan_roots": [
+            "~/.local/share",
+            "~/.config",
+            "~/Games",
+            "~/.var/app",
+        ],
+        "initial_conflict_policy": "newest",
+        "remote_config_sync": True,
+        "auto_wrap_desktop": False,
+        "save_debounce_seconds": 3,
         "emulator_save_roots": [],
         "games": [
             {
@@ -240,14 +252,63 @@ def load_saved_switch_sync_payload() -> dict:
                     base["games"] = []
                 if not isinstance(base.get("emulator_save_roots"), list):
                     base["emulator_save_roots"] = []
+                if not isinstance(base.get("recomp_scan_roots"), list):
+                    base["recomp_scan_roots"] = default_switch_sync_payload()["recomp_scan_roots"]
                 return base
     except Exception:
         pass
     return default_switch_sync_payload()
 
 
-def save_switch_sync_payload(raw_json: str) -> str:
-    """Valida e persiste o JSON da lista Switch <-> PC em AppSetting para futuras edições."""
+def publish_switch_sync_config_to_jksv(
+    normalized_json: str,
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[bool, str]:
+    """Publica `.memcard-switch-sync.json` em `/jksv/` para o agente no PC atualizar sem rebaixar o instalador."""
+    jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+    if jksv_dir.is_dir():
+        target = jksv_dir / REMOTE_SWITCH_SYNC_CONFIG_NAME
+        try:
+            target.write_text(normalized_json, encoding="utf-8")
+            return True, "filesystem"
+        except OSError:
+            pass
+
+    # Fallback: se /saves está montado read-only no painel, tenta PUT direto no WebDAV
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    if origin and webdav_user and webdav_pass:
+        try:
+            import requests
+
+            put_url = f"{normalize_origin(origin)}/jksv/{REMOTE_SWITCH_SYNC_CONFIG_NAME}"
+            resp = requests.put(
+                put_url,
+                data=normalized_json.encode("utf-8"),
+                auth=(webdav_user, webdav_pass),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                timeout=5,
+            )
+            if resp.status_code in {200, 201, 204}:
+                return True, "webdav"
+        except Exception:
+            pass
+
+    return False, "panel_only"
+
+
+def save_switch_sync_payload(
+    raw_json: str,
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    return_meta: bool = False,
+):
+    """Valida e persiste o JSON da lista Switch <-> PC em AppSetting e publica em `/jksv/` quando possível."""
     from saves.models import AppSetting
 
     parsed = json.loads(raw_json)
@@ -258,6 +319,14 @@ def save_switch_sync_payload(raw_json: str) -> str:
         key=SWITCH_SYNC_SETTING_KEY,
         defaults={"value": normalized},
     )
+    published, method = publish_switch_sync_config_to_jksv(
+        normalized,
+        origin=origin,
+        username=username,
+        password=password,
+    )
+    if return_meta:
+        return normalized, published, method
     return normalized
 
 
@@ -283,7 +352,7 @@ def render_switch_sync_systemd_timer() -> str:
         "[Unit]\n"
         "Description=Timer de sincronização Switch (JKSV) <-> PC (MemCard)\n\n"
         "[Timer]\n"
-        "OnCalendar=*:0/15\n"
+        "OnCalendar=*:0/5\n"
         "Persistent=true\n\n"
         "[Install]\n"
         "WantedBy=timers.target\n"
@@ -380,7 +449,7 @@ def render_switch_sync_all_in_one_installer(
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
-        "echo '[4/5] Instalando e ativando timer automático (a cada 15 min) ...'\n"
+        "echo '[4/5] Instalando e ativando timer automático (a cada 5 min) ...'\n"
         f"cat <<'{svc_delim}' > ~/.config/systemd/user/switch-sync.service\n"
         f"{svc_src}\n"
         f"{svc_delim}\n\n"
@@ -394,10 +463,13 @@ def render_switch_sync_all_in_one_installer(
         "else\n"
         "  echo 'Aviso: systemctl não encontrado; agende ~/.local/bin/memcard-switch-sync pelo cron.'\n"
         "fi\n\n"
-        "echo '[5/5] Executando simulação inicial (--dry-run) ...'\n"
+        "echo '[5/5] Descobrindo jogos (Emuladores + Recomps) e simulando (--dry-run) ...'\n"
+        "~/.local/bin/memcard-switch-sync --scan || true\n"
         "~/.local/bin/memcard-switch-sync --dry-run || true\n\n"
         "echo ''\n"
-        "echo 'Pronto! Se a simulação acima estiver certa, rode a 1ª sincronização agora:'\n"
+        "echo 'Pronto! Daqui em diante, novos jogos são descobertos automaticamente e alterações no painel'\n"
+        "echo 'são baixadas sem precisar rodar este instalador novamente.'\n"
+        "echo 'Para rodar a 1ª sincronização agora:'\n"
         "echo '  ~/.local/bin/memcard-switch-sync'\n"
     )
 
