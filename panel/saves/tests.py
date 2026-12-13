@@ -887,12 +887,14 @@ class WebViewsTests(TestCase):
         (self.tmp_root / "jksv" / "Super Mario Odyssey" / "Daniel - 2026-12-13.zip").write_bytes(b"zip")
         (self.tmp_root / "jksv" / "Super Mario Odyssey" / "MarioWonde - 2026-12-13.zip").write_bytes(b"zip")
         (self.tmp_root / "jksv" / "Super Mario Odyssey" / "PC - 2026-12-13.zip").write_bytes(b"zip")
+        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "AUTO - Odyssey - 2026-12-13_19-27-12.zip").write_bytes(b"zip")
         page2 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page2, "Metroid Dread")
         self.assertContains(page2, 'id="input-jksv-profile"')
         self.assertContains(page2, 'data-profile="Daniel"')
         self.assertContains(page2, 'data-profile="MarioWonde"')
         self.assertNotContains(page2, 'data-profile="PC"')
+        self.assertNotContains(page2, 'data-profile="AUTO"')
         self.assertContains(page2, 'id="input-pick-jksv-game"')
         self.assertNotContains(page2, "btn-quick-add-jksv")
         self.assertContains(page2, 'id="switch-games-builder"')
@@ -1886,13 +1888,19 @@ class ClientScriptsTests(TestCase):
         self.assertTrue((game_remote / "Daniel - 2026-12-13_10-00-00.zip").is_file())
         self.assertTrue((game_remote / "MarioWonde - 2026-12-13_11-00-00.zip").is_file())
 
-        # 3. Even if MarioWonde makes a newer backup, profile "daniel" stays up_to_date
+        # 3. Even if MarioWonde makes a newer backup (or JKSV uploads an AUTO pre-restore backup),
+        #    profile "daniel" stays up_to_date AND unprofiled mode also ignores AUTO backups!
         _mkzip(game_remote / "MarioWonde - 2026-12-14_10-00-00.zip", b"SAVE-MARIOWONDE-V2", 1700001000)
+        _mkzip(game_remote / "AUTO - Daniel - 2026-12-14_11-00-00.zip", b"OLD-PRE-RESTORE-SAVE", 1700002000)
         res3 = mod.sync_game(
             game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
         )
         self.assertEqual(res3.action, "up_to_date")
         self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-DANIEL-FROM-PC")
+        _, unprof_entries = mod._resolve_remote_folder_and_zips(
+            backend, "Super Mario Bros. Wonder", "", "PC - "
+        )
+        self.assertTrue(all(not e.name.startswith("AUTO - ") for e in unprof_entries))
 
         # 4. Switching profile in panel to "MarioWonde" pulls MarioWonde V2 cleanly (with backup of Daniel)
         cfg_mw = mod.SyncConfig(

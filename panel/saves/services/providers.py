@@ -182,6 +182,9 @@ def _extract_profile_from_jksv_filename(filename: str) -> str:
     stem = name[:-4].strip()
     if not stem:
         return ""
+    # Ignora backups automáticos pré-restauração criados pelo JKSV (`AUTO - <Perfil> - <data>.zip`)
+    if stem.lower().startswith(("auto - ", "auto-", "auto_")) or stem.lower() == "auto":
+        return ""
     # Remove prefixo de dispositivo ("PC - " ou "Android - ")
     for dev_pfx in ("pc - ", "android - "):
         if stem.lower().startswith(dev_pfx):

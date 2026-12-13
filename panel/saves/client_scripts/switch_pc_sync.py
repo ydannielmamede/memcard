@@ -902,8 +902,16 @@ def _parse_remote_mtime(raw: str) -> float | None:
         return None
 
 
+def _is_jksv_auto_backup(zip_name: str) -> bool:
+    """Detecta backups automáticos pré-restauração criados pelo JKSV (`AUTO - <Perfil> - <data>.zip`)."""
+    low = (zip_name or "").strip().lower()
+    return low.startswith(("auto - ", "auto-", "auto_"))
+
+
 def _zip_matches_profile(zip_name: str, profile: str, pc_prefix: str = DEFAULT_PC_PREFIX) -> bool:
     """Verifica se um `.zip` do JKSV pertence ao perfil informado (case-insensitive)."""
+    if _is_jksv_auto_backup(zip_name):
+        return False
     prof = (profile or "").strip().lower()
     if not prof:
         return True
@@ -969,8 +977,10 @@ def _resolve_remote_folder_and_zips(
     profile: str,
     pc_prefix: str,
 ) -> tuple[str, list[RemoteZipEntry]]:
-    """Lista `.zip` filtrados pelo perfil; suporta tanto prefixo no `.zip` quanto subpasta `<jogo>/<perfil>/`."""
-    all_entries = backend.list_zips(jksv_folder)
+    """Lista `.zip` filtrados pelo perfil (ignorando backups `AUTO - ` do JKSV); suporta prefixo ou subpasta."""
+    all_entries = [
+        e for e in backend.list_zips(jksv_folder) if not _is_jksv_auto_backup(e.name)
+    ]
     prof = (profile or "").strip()
     if not prof:
         return jksv_folder, all_entries
@@ -988,7 +998,11 @@ def _resolve_remote_folder_and_zips(
         for sub in subs:
             if sub.lower() == prof.lower():
                 sub_folder = f"{jksv_folder}/{sub}"
-                return sub_folder, backend.list_zips(sub_folder)
+                return sub_folder, [
+                    e
+                    for e in backend.list_zips(sub_folder)
+                    if not _is_jksv_auto_backup(e.name)
+                ]
 
     return jksv_folder, []
 
