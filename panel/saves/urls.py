@@ -42,4 +42,15 @@ urlpatterns = [
         name="conflict_resolve",
     ),
     path("scans/", views.scan_history, name="scan_history"),
+    path("connect/", views.connect_hub, name="connect_hub"),
+    path(
+        "connect/reveal-password/",
+        views.connect_reveal_password,
+        name="connect_reveal_password",
+    ),
+    path(
+        "connect/download/<str:artifact>/",
+        views.connect_download,
+        name="connect_download",
+    ),
 ]

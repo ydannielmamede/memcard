@@ -28,6 +28,9 @@
         <a class="nav-link {% if request.resolver_match.url_name == 'scan_history' %}active{% endif %}" href="{% url 'saves:scan_history' %}">
           Varreduras
         </a>
+        <a class="nav-link {% if 'connect' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'saves:connect_hub' %}">
+          Conectar
+        </a>
         {% if user.is_staff %}
         <a class="nav-link" href="{% url 'admin:index' %}">Admin</a>
         {% endif %}

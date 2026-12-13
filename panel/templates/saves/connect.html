@@ -1,0 +1,998 @@
+{% extends "base.html" %}
+
+{% block title %}Conectar Dispositivos — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.55rem;">Conectar Dispositivos</h1>
+    <div class="muted" style="font-size:0.9rem;">
+      Um único servidor WebDAV para sincronizar RetroArch, Nintendo Switch (JKSV), PC (Ludusavi) e emuladores standalone.
+    </div>
+  </div>
+  <div class="mono muted" style="font-size:0.8rem;">
+    SAVES_ROOT: {{ saves_root }}
+  </div>
+</div>
+
+<!-- Barra de configuração da conexão WebDAV -->
+<section class="card" id="connect-config">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+    <div>
+      <strong>Dados do servidor WebDAV</strong>
+      <div class="muted" style="font-size:0.83rem;">
+        Ajuste os campos abaixo ou edite diretamente qualquer arquivo gerado antes de copiar ou baixar.
+      </div>
+    </div>
+    {% if has_webdav_pass %}
+    <div class="inline-form">
+      <button type="button" class="btn btn-sm" id="btn-reveal-env-pass">
+        Usar senha do .env
+      </button>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if presets|length > 1 %}
+  <div class="connect-presets">
+    <span class="muted" style="font-size:0.82rem;">Endereço rápido:</span>
+    {% for preset in presets %}
+      <button
+        type="button"
+        class="btn btn-sm preset-btn {% if forloop.first %}btn-primary{% endif %}"
+        data-origin="{{ preset.url }}"
+      >
+        {{ preset.label }} · <span class="mono">{{ preset.url }}</span>
+      </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="connect-grid">
+    <div class="form-field" style="margin-bottom:0;">
+      <label for="cfg-origin">Endereço base do WebDAV (sem barra no final)</label>
+      <input
+        id="cfg-origin"
+        type="url"
+        class="input mono"
+        value="{{ default_origin }}"
+        placeholder="http://192.168.0.10:8080"
+        autocomplete="off"
+      >
+    </div>
+
+    <div class="form-field" style="margin-bottom:0;">
+      <label for="cfg-username">Usuário WebDAV</label>
+      <input
+        id="cfg-username"
+        type="text"
+        class="input mono"
+        value="{{ webdav_user }}"
+        placeholder="memcard"
+        autocomplete="off"
+      >
+    </div>
+
+    <div class="form-field" style="margin-bottom:0;">
+      <label for="cfg-password">
+        Senha WebDAV
+        <span class="muted">(vazio usa <span class="mono">{{ password_placeholder }}</span>)</span>
+      </label>
+      <div class="input-row">
+        <input
+          id="cfg-password"
+          type="password"
+          class="input mono"
+          value=""
+          placeholder="{{ password_placeholder }}"
+          autocomplete="off"
+        >
+        <button type="button" class="btn btn-sm" id="btn-toggle-pass" title="Mostrar ou ocultar senha">
+          Mostrar
+        </button>
+      </div>
+    </div>
+  </div>
+  <div id="reveal-status" class="muted" style="font-size:0.8rem;margin-top:0.5rem;min-height:1.1em;"></div>
+</section>
+
+<!-- Abas dos provedores -->
+<div class="tabs" role="tablist" aria-label="Provedores de sincronização">
+  <button type="button" class="tab tab-button active" role="tab" data-provider-tab="retroarch" aria-selected="true">
+    RetroArch
+    {% if folder_status.retroarch.exists %}
+      <span class="badge badge-ok">{{ folder_status.retroarch.games_count }}</span>
+    {% else %}
+      <span class="badge badge-warn">pasta ausente</span>
+    {% endif %}
+  </button>
+
+  <button type="button" class="tab tab-button" role="tab" data-provider-tab="jksv" aria-selected="false">
+    Switch (JKSV)
+    {% if folder_status.jksv.exists %}
+      <span class="badge badge-ok">{{ folder_status.jksv.games_count }}</span>
+    {% else %}
+      <span class="badge badge-warn">pasta ausente</span>
+    {% endif %}
+  </button>
+
+  <button type="button" class="tab tab-button" role="tab" data-provider-tab="pc" aria-selected="false">
+    PC (Ludusavi + rclone)
+    {% if folder_status.pc.exists %}
+      <span class="badge badge-ok">{{ folder_status.pc.games_count }}</span>
+    {% else %}
+      <span class="badge badge-warn">pasta ausente</span>
+    {% endif %}
+  </button>
+
+  <button type="button" class="tab tab-button" role="tab" data-provider-tab="standalone" aria-selected="false">
+    Standalone / Android
+    {% if folder_status.standalone.exists %}
+      <span class="badge badge-ok">{{ folder_status.standalone.games_count }}</span>
+    {% else %}
+      <span class="badge badge-warn">pasta ausente</span>
+    {% endif %}
+  </button>
+
+  <button type="button" class="tab tab-button" role="tab" data-provider-tab="diagnostics" aria-selected="false">
+    Testar &amp; Pastas
+    {% if missing_folders %}
+      <span class="badge badge-warn">{{ missing_folders|length }} faltando</span>
+    {% else %}
+      <span class="badge badge-ok">OK</span>
+    {% endif %}
+  </button>
+</div>
+
+<!-- 1. RETROARCH -->
+<section class="card provider-panel active" data-provider-panel="retroarch">
+  <div class="provider-header">
+    <div>
+      <h2>RetroArch (PC, Android, iPhone, RG35XX / muOS, Switch)</h2>
+      <div class="muted" style="font-size:0.88rem;">
+        Usa o <strong>Cloud Sync</strong> nativo do RetroArch 1.22+ via WebDAV. Sincroniza ao abrir o app e ao fechar o jogo.
+      </div>
+    </div>
+    <div>
+      {% if folder_status.retroarch.exists %}
+        <span class="badge badge-ok">Pasta /retroarch pronta · {{ folder_status.retroarch.versions_count }} versão(ões)</span>
+      {% else %}
+        <span class="badge badge-warn">Crie a pasta retroarch/ no servidor</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="endpoint-box">
+    <div>
+      <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.04em;">
+        URL WebDAV (barra final obrigatória)
+      </div>
+      <div class="endpoint-url" id="url-retroarch">{{ default_origin }}/retroarch/</div>
+    </div>
+    <button type="button" class="btn btn-sm copy-btn" data-copy-target="url-retroarch">Copiar URL</button>
+  </div>
+
+  <div class="checklist-grid">
+    <div class="checklist-item">
+      <strong>1. Pastas por core (obrigatório)</strong>
+      Em <em>Settings → Saving</em>, desligue <em>Write Saves/States to Content Directory</em> e ligue <em>Sort Saves/States into Folders by Core Name</em> em todos os aparelhos.
+    </div>
+    <div class="checklist-item">
+      <strong>2. Destructive Cloud Sync desligado</strong>
+      Deixe <em>Destructive Cloud Sync</em> em <strong>OFF</strong> e sincronize apenas <em>Saves</em> (desligue Configs, Thumbnails e System).
+    </div>
+    <div class="checklist-item">
+      <strong>3. Dica para RG35XX / muOS</strong>
+      Desligue <em>Auto Load State</em>, conecte o Wi-Fi antes de abrir o jogo e salve via <em>Configuration File → Save Current Configuration</em>.
+    </div>
+  </div>
+
+  <div class="code-block" data-editor-block="retroarch">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">retroarch.cfg.snippet</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-retroarch">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-retroarch">Copiar</button>
+        <form method="post" action="{% url 'saves:connect_download' 'retroarch' %}" class="download-config-form" data-editor-source="code-retroarch">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar retroarch.cfg.snippet</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-retroarch"
+      class="code-editor"
+      rows="16"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="retroarch"
+      aria-label="Conteúdo do retroarch.cfg.snippet"
+    >{{ snippets.retroarch }}</textarea>
+    <div class="editor-hint">
+      <span>Editável: ajuste qualquer chave diretamente acima antes de copiar ou baixar (edite o retroarch.cfg com o RetroArch fechado).</span>
+    </div>
+  </div>
+</section>
+
+<!-- 2. SWITCH (JKSV) -->
+<section class="card provider-panel" data-provider-panel="jksv">
+  <div class="provider-header">
+    <div>
+      <h2>Nintendo Switch — JKSV</h2>
+      <div class="muted" style="font-size:0.88rem;">
+        Backups nomeados em <code>.zip</code> por jogo e data diretamente pelo WebDAV nativo do JKSV.
+      </div>
+    </div>
+    <div>
+      {% if folder_status.jksv.exists %}
+        <span class="badge badge-ok">Pasta /jksv pronta · {{ folder_status.jksv.versions_count }} backup(s)</span>
+      {% else %}
+        <span class="badge badge-warn">Crie a pasta jksv/ no servidor</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="endpoint-box">
+    <div>
+      <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.04em;">
+        Onde salvar no cartão SD do Switch
+      </div>
+      <div class="endpoint-url" id="path-jksv">sdmc:/config/JKSV/webdav.json</div>
+    </div>
+    <button type="button" class="btn btn-sm copy-btn" data-copy-target="path-jksv">Copiar caminho</button>
+  </div>
+
+  <div class="code-block" data-editor-block="jksv">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">webdav.json</span>
+        <span class="badge badge-ok" id="jksv-json-status">JSON válido</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-jksv">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-jksv">Copiar JSON</button>
+        <form method="post" action="{% url 'saves:connect_download' 'jksv' %}" class="download-config-form" data-editor-source="code-jksv">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar webdav.json</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-jksv"
+      class="code-editor"
+      rows="8"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="jksv"
+      aria-label="Conteúdo do webdav.json do JKSV"
+    >{{ snippets.jksv }}</textarea>
+    <div class="editor-hint">
+      <span>Editável com validação de JSON em tempo real: altere qualquer campo e clique em <strong>Baixar webdav.json</strong>.</span>
+      <span id="jksv-json-error" class="mono" style="color:#ff9c9c;"></span>
+    </div>
+  </div>
+
+  <ol class="steps-list">
+    <li>Baixe o arquivo <span class="mono">webdav.json</span> acima e copie para <span class="mono">sdmc:/config/JKSV/webdav.json</span> no cartão SD do Switch (atenção para não salvar como <span class="mono">.txt</span>).</li>
+    <li>Note que <span class="mono">origin</span> fica <strong>sem barra no final</strong> e <span class="mono">basepath</span> é exatamente <span class="mono">jksv</span> (sem barras).</li>
+    <li>Conecte o Switch no Wi-Fi da rede local (mesmo com DNS MITM/90DNS, IPs locais funcionam normalmente).</li>
+    <li>Abra o <strong>JKSV</strong>, selecione seu perfil e um jogo de teste, crie um backup (<strong>New</strong>) e aperte <strong>ZR</strong> sobre ele para enviar ao servidor.</li>
+    <li>Depois que testar o envio e a restauração, você pode habilitar o <strong>Auto-Upload</strong> nas opções do JKSV.</li>
+  </ol>
+</section>
+
+<!-- 3. PC (LUDUSAVI + RCLONE) -->
+<section class="card provider-panel" data-provider-panel="pc">
+  <div class="provider-header">
+    <div>
+      <h2>PC moderno — Ludusavi + rclone</h2>
+      <div class="muted" style="font-size:0.88rem;">
+        Detecta automaticamente saves de jogos nativos e Proton no PC e sincroniza para <span class="mono">/pc/</span>.
+      </div>
+    </div>
+    <div>
+      {% if folder_status.pc.exists %}
+        <span class="badge badge-ok">Pasta /pc pronta · {{ folder_status.pc.versions_count }} arquivo(s)</span>
+      {% else %}
+        <span class="badge badge-warn">Crie a pasta pc/ no servidor</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="endpoint-box">
+    <div>
+      <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.04em;">
+        URL WebDAV (Ludusavi / rclone)
+      </div>
+      <div class="endpoint-url" id="url-pc">{{ default_origin }}/pc/</div>
+    </div>
+    <button type="button" class="btn btn-sm copy-btn" data-copy-target="url-pc">Copiar URL</button>
+  </div>
+
+  <div class="code-block" data-editor-block="ludusavi_rclone">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">ludusavi-rclone.sh</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-ludusavi-rclone">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-ludusavi-rclone">Copiar</button>
+        <form method="post" action="{% url 'saves:connect_download' 'ludusavi-rclone' %}" class="download-config-form" data-editor-source="code-ludusavi-rclone">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar .sh</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-ludusavi-rclone"
+      class="code-editor"
+      rows="7"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="ludusavi_rclone"
+      aria-label="Comandos rclone para Ludusavi"
+    >{{ snippets.ludusavi_rclone }}</textarea>
+  </div>
+
+  <div class="conflict-grid" style="margin-top:0.5rem;">
+    <div class="code-block" style="margin-bottom:0;" data-editor-block="ludusavi_service">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">ludusavi-sync.service</span>
+          <span class="badge badge-accent editor-dirty-badge">Editado</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-ludusavi-service">Restaurar</button>
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-ludusavi-service">Copiar</button>
+          <form method="post" action="{% url 'saves:connect_download' 'ludusavi-service' %}" class="download-config-form" data-editor-source="code-ludusavi-service">
+            {% csrf_token %}
+            <input type="hidden" name="custom_content" value="">
+            <button type="submit" class="btn btn-sm">Baixar</button>
+          </form>
+        </div>
+      </div>
+      <textarea
+        id="code-ludusavi-service"
+        class="code-editor"
+        rows="10"
+        spellcheck="false"
+        autocapitalize="off"
+        autocomplete="off"
+        data-editor-key="ludusavi_service"
+        aria-label="Arquivo systemd ludusavi-sync.service"
+      >{{ snippets.ludusavi_service }}</textarea>
+    </div>
+
+    <div class="code-block" style="margin-bottom:0;" data-editor-block="ludusavi_timer">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">ludusavi-sync.timer</span>
+          <span class="badge badge-accent editor-dirty-badge">Editado</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-ludusavi-timer">Restaurar</button>
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-ludusavi-timer">Copiar</button>
+          <form method="post" action="{% url 'saves:connect_download' 'ludusavi-timer' %}" class="download-config-form" data-editor-source="code-ludusavi-timer">
+            {% csrf_token %}
+            <input type="hidden" name="custom_content" value="">
+            <button type="submit" class="btn btn-sm">Baixar</button>
+          </form>
+        </div>
+      </div>
+      <textarea
+        id="code-ludusavi-timer"
+        class="code-editor"
+        rows="10"
+        spellcheck="false"
+        autocapitalize="off"
+        autocomplete="off"
+        data-editor-key="ludusavi_timer"
+        aria-label="Arquivo systemd ludusavi-sync.timer"
+      >{{ snippets.ludusavi_timer }}</textarea>
+    </div>
+  </div>
+
+  <div class="muted" style="font-size:0.84rem;margin-top:0.75rem;">
+    Salve em <span class="mono">~/.config/systemd/user/</span> e ative com: <span class="mono">systemctl --user daemon-reload &amp;&amp; systemctl --user enable --now ludusavi-sync.timer</span>
+  </div>
+</section>
+
+<!-- 4. STANDALONE / ANDROID -->
+<section class="card provider-panel" data-provider-panel="standalone">
+  <div class="provider-header">
+    <div>
+      <h2>Emuladores Standalone (Android, PC, muOS)</h2>
+      <div class="muted" style="font-size:0.88rem;">
+        Para emuladores fora do RetroArch (PPSSPP, DraStic, PCSX2, Dolphin, DuckStation, Azahar/Citra) via <strong>rclone</strong>, <strong>Termux</strong> ou apps WebDAV como <strong>FolderSync</strong> / <strong>Round Sync</strong>.
+      </div>
+    </div>
+    <div>
+      {% if folder_status.standalone.exists %}
+        <span class="badge badge-ok">Pasta /standalone pronta · {{ folder_status.standalone.versions_count }} arquivo(s)</span>
+      {% else %}
+        <span class="badge badge-warn">Crie a pasta standalone/ no servidor</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="form-field" style="max-width:360px;">
+    <label for="cfg-emulator">Nome da pasta do emulador</label>
+    <div class="input-row">
+      <input
+        id="cfg-emulator"
+        type="text"
+        class="input mono"
+        value="{{ default_emulator }}"
+        placeholder="PPSSPP-Ext"
+        list="emulator-suggestions"
+      >
+      <datalist id="emulator-suggestions">
+        <option value="PPSSPP-Ext">
+        <option value="DraStic">
+        <option value="PCSX2">
+        <option value="Dolphin">
+        <option value="DuckStation">
+        <option value="Azahar">
+        <option value="switch-retroarch">
+      </datalist>
+    </div>
+  </div>
+
+  <div class="endpoint-box">
+    <div>
+      <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.04em;">
+        URL WebDAV do emulador
+      </div>
+      <div class="endpoint-url" id="url-standalone">{{ default_origin }}/standalone/{{ default_emulator }}/</div>
+    </div>
+    <button type="button" class="btn btn-sm copy-btn" data-copy-target="url-standalone">Copiar URL</button>
+  </div>
+
+  <div class="code-block" data-editor-block="standalone">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">standalone-rclone.sh</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-standalone">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-standalone">Copiar</button>
+        <form method="post" action="{% url 'saves:connect_download' 'standalone-rclone' %}" class="download-config-form" data-editor-source="code-standalone">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="emulator" value="{{ default_emulator }}">
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar .sh</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-standalone"
+      class="code-editor"
+      rows="7"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="standalone"
+      aria-label="Script rclone para emulador standalone"
+    >{{ snippets.standalone_rclone }}</textarea>
+    <div class="editor-hint">
+      <span>Editável: substitua <span class="mono">/caminho/dos/saves/...</span> pelo caminho real no seu aparelho e baixe o script pronto.</span>
+    </div>
+  </div>
+
+  <div class="alert alert-warning" style="margin-bottom:0;">
+    <strong>Atenção a emuladores baseados em pasta:</strong> sistemas como <strong>PPSSPP</strong> e <strong>Dolphin</strong> gravam vários arquivos dentro de uma subpasta por jogo. Sincronize sempre a pasta inteira, nunca arquivos soltos.
+  </div>
+</section>
+
+<!-- 5. TESTAR & PASTAS -->
+<section class="card provider-panel" data-provider-panel="diagnostics">
+  <div class="provider-header">
+    <div>
+      <h2>Diagnóstico das Pastas &amp; Teste WebDAV</h2>
+      <div class="muted" style="font-size:0.88rem;">
+        Confira se o servidor já tem todas as pastas de destino e valide leitura/escrita no WebDAV antes de conectar um aparelho novo.
+      </div>
+    </div>
+  </div>
+
+  <div class="table-wrap" style="margin-bottom:1.1rem;">
+    <table>
+      <thead>
+        <tr>
+          <th>Pasta</th>
+          <th>Provedor</th>
+          <th>Status em SAVES_ROOT</th>
+          <th>Jogos</th>
+          <th>Versões</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in folder_status_list %}
+        <tr>
+          <td class="mono">/{{ item.folder }}/</td>
+          <td>{{ item.label }}</td>
+          <td>
+            {% if item.exists %}
+              <span class="badge badge-ok">Pronta</span>
+            {% else %}
+              <span class="badge badge-warn">Não encontrada</span>
+            {% endif %}
+          </td>
+          <td>{{ item.games_count }}</td>
+          <td>{{ item.versions_count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if missing_folders %}
+  <div class="alert alert-warning" style="margin-bottom:1rem;">
+    <strong>Pastas faltando no servidor:</strong> crie-as no host antes de apontar o cliente:
+    <div class="mono" style="margin-top:0.35rem;">./scripts/setup-server-dirs.sh /srv/saves</div>
+  </div>
+  {% endif %}
+
+  <div class="form-field" style="max-width:280px;">
+    <label for="cfg-curl-folder">Pasta para testar com curl</label>
+    <select id="cfg-curl-folder" class="select">
+      <option value="retroarch" selected>retroarch/</option>
+      <option value="jksv">jksv/</option>
+      <option value="pc">pc/</option>
+      <option value="standalone">standalone/</option>
+    </select>
+  </div>
+
+  <div class="code-block" style="margin-bottom:0;" data-editor-block="curl">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">Teste rápido de upload e remoção</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-curl">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-curl">Copiar teste</button>
+      </div>
+    </div>
+    <textarea
+      id="code-curl"
+      class="code-editor"
+      rows="4"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="curl"
+      aria-label="Comando curl para testar o WebDAV"
+    >{{ snippets.curl_test }}</textarea>
+  </div>
+</section>
+
+<script>
+(function () {
+  const PLACEHOLDER_PASS = "{{ password_placeholder|escapejs }}";
+  const DEFAULT_ORIGIN = "{{ default_origin|escapejs }}";
+  const DEFAULT_USER = "{{ webdav_user|escapejs }}";
+  const DEFAULT_EMU = "{{ default_emulator|escapejs }}";
+  const REVEAL_URL = "{% url 'saves:connect_reveal_password' %}";
+
+  const originInput = document.getElementById("cfg-origin");
+  const userInput = document.getElementById("cfg-username");
+  const passInput = document.getElementById("cfg-password");
+  const emuInput = document.getElementById("cfg-emulator");
+  const curlFolderSelect = document.getElementById("cfg-curl-folder");
+  const togglePassBtn = document.getElementById("btn-toggle-pass");
+  const revealEnvBtn = document.getElementById("btn-reveal-env-pass");
+  const revealStatus = document.getElementById("reveal-status");
+  const jksvJsonStatus = document.getElementById("jksv-json-status");
+  const jksvJsonError = document.getElementById("jksv-json-error");
+
+  const INITIAL_STATIC_DEFAULTS = {
+    ludusavi_service: document.getElementById("code-ludusavi-service")
+      ? document.getElementById("code-ludusavi-service").value
+      : "",
+    ludusavi_timer: document.getElementById("code-ludusavi-timer")
+      ? document.getElementById("code-ludusavi-timer").value
+      : "",
+  };
+
+  let usingEnvPassword = false;
+
+  function getCsrfToken() {
+    const input = document.querySelector("input[name='csrfmiddlewaretoken']");
+    if (input && input.value) return input.value;
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  function normalizeOrigin(raw) {
+    let val = (raw || "").trim().replace(/\/+$/, "");
+    if (!val) return DEFAULT_ORIGIN;
+    if (!/^https?:\/\//i.test(val)) val = "http://" + val;
+    return val;
+  }
+
+  function sanitizeSegment(raw) {
+    const cleaned = (raw || "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+    return cleaned || DEFAULT_EMU;
+  }
+
+  function escapeCfg(val) {
+    return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  }
+
+  function shellSingleQuote(val) {
+    return "'" + val.replace(/'/g, "'\"'\"'") + "'";
+  }
+
+  function currentValues() {
+    const origin = normalizeOrigin(originInput.value);
+    const username = (userInput.value || "").trim() || DEFAULT_USER;
+    const rawPass = passInput.value || "";
+    const password = rawPass || PLACEHOLDER_PASS;
+    const emulator = sanitizeSegment(emuInput ? emuInput.value : DEFAULT_EMU);
+    const curlFolder = curlFolderSelect ? curlFolderSelect.value : "retroarch";
+    return { origin, username, rawPass, password, emulator, curlFolder };
+  }
+
+  function generateSnippet(key) {
+    const { origin, username, password, emulator, curlFolder } = currentValues();
+    if (key === "retroarch") {
+      return (
+        "# MemCard — RetroArch 1.22+ Cloud Sync (WebDAV)\n" +
+        "# Edite o retroarch.cfg sempre com o RetroArch FECHADO.\n" +
+        'cloud_sync_enable = "true"\n' +
+        'cloud_sync_driver = "webdav"\n' +
+        'webdav_url = "' + escapeCfg(origin) + '/retroarch/"\n' +
+        'webdav_username = "' + escapeCfg(username) + '"\n' +
+        'webdav_password = "' + escapeCfg(password) + '"\n' +
+        'cloud_sync_destructive = "false"\n' +
+        'cloud_sync_sync_saves = "true"\n' +
+        'cloud_sync_sync_configs = "false"\n' +
+        'cloud_sync_sync_thumbs = "false"\n' +
+        'cloud_sync_sync_system = "false"\n' +
+        'savefiles_in_content_dir = "false"\n' +
+        'savestates_in_content_dir = "false"\n' +
+        'sort_savefiles_enable = "true"\n' +
+        'sort_savestates_enable = "true"\n'
+      );
+    }
+    if (key === "jksv") {
+      return (
+        JSON.stringify(
+          {
+            origin: origin,
+            basepath: "jksv",
+            username: username,
+            password: password,
+          },
+          null,
+          4
+        ) + "\n"
+      );
+    }
+    if (key === "ludusavi_rclone") {
+      return (
+        "# 1. Criar o remote WebDAV no rclone (uma única vez)\n" +
+        "rclone config create memcard-pc webdav url=" + shellSingleQuote(origin + "/pc/") +
+        " vendor=other user=" + shellSingleQuote(username) +
+        " pass=" + shellSingleQuote(password) + "\n\n" +
+        "# 2. Fazer backup com o Ludusavi e enviar ao MemCard\n" +
+        "ludusavi backup --force\n" +
+        "rclone sync ~/ludusavi-backup memcard-pc:\n"
+      );
+    }
+    if (key === "standalone") {
+      return (
+        "# 1. Criar o remote WebDAV (uma única vez)\n" +
+        "rclone config create memcard-standalone webdav url=" + shellSingleQuote(origin + "/standalone/") +
+        " vendor=other user=" + shellSingleQuote(username) +
+        " pass=" + shellSingleQuote(password) + "\n\n" +
+        "# 2. Enviar a pasta inteira de saves do emulador (" + emulator + ")\n" +
+        "rclone sync /caminho/dos/saves/" + emulator + " memcard-standalone:" + emulator + "\n"
+      );
+    }
+    if (key === "curl") {
+      const creds = shellSingleQuote(username + ":" + password);
+      const target = shellSingleQuote(origin + "/" + curlFolder + "/memcard-teste.txt");
+      return (
+        "curl -f -u " + creds + " -T /etc/hostname " + target + "\n" +
+        "curl -f -u " + creds + " -X DELETE " + target + "\n"
+      );
+    }
+    if (key in INITIAL_STATIC_DEFAULTS) {
+      return INITIAL_STATIC_DEFAULTS[key];
+    }
+    return "";
+  }
+
+  function setDirtyState(textarea, isDirty) {
+    textarea.dataset.dirty = isDirty ? "1" : "0";
+    const block = textarea.closest(".code-block");
+    if (block) {
+      block.classList.toggle("is-dirty", isDirty);
+    }
+  }
+
+  function validateJksvJson() {
+    const ta = document.getElementById("code-jksv");
+    if (!ta || !jksvJsonStatus || !jksvJsonError) return;
+    try {
+      const parsed = JSON.parse(ta.value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        jksvJsonStatus.textContent = "JSON válido";
+        jksvJsonStatus.className = "badge badge-ok";
+        jksvJsonError.textContent = "";
+      } else {
+        jksvJsonStatus.textContent = "JSON inválido";
+        jksvJsonStatus.className = "badge badge-danger";
+        jksvJsonError.textContent = "O conteúdo precisa ser um objeto JSON { ... }.";
+      }
+    } catch (err) {
+      jksvJsonStatus.textContent = "JSON inválido";
+      jksvJsonStatus.className = "badge badge-danger";
+      jksvJsonError.textContent = err && err.message ? err.message : "Erro de sintaxe JSON.";
+    }
+  }
+
+  function syncDownloadForms() {
+    const { origin, username, rawPass, emulator } = currentValues();
+    document.querySelectorAll(".download-config-form").forEach(function (form) {
+      const o = form.querySelector("input[name='origin']");
+      const u = form.querySelector("input[name='username']");
+      const p = form.querySelector("input[name='password']");
+      const e = form.querySelector("input[name='emulator']");
+      const envFlag = form.querySelector("input[name='use_env_password']");
+      const customField = form.querySelector("input[name='custom_content']");
+      const sourceId = form.getAttribute("data-editor-source");
+      const sourceEl = sourceId ? document.getElementById(sourceId) : null;
+
+      if (o) o.value = origin;
+      if (u) u.value = username;
+      if (p) p.value = rawPass;
+      if (e) e.value = emulator;
+      if (envFlag) envFlag.value = usingEnvPassword ? "1" : "0";
+      if (customField && sourceEl) customField.value = sourceEl.value;
+    });
+  }
+
+  function updateAllSnippets(forceKeys) {
+    const { origin, emulator } = currentValues();
+
+    const urlRa = document.getElementById("url-retroarch");
+    if (urlRa) urlRa.textContent = origin + "/retroarch/";
+
+    const urlPc = document.getElementById("url-pc");
+    if (urlPc) urlPc.textContent = origin + "/pc/";
+
+    const urlStandalone = document.getElementById("url-standalone");
+    if (urlStandalone) urlStandalone.textContent = origin + "/standalone/" + emulator + "/";
+
+    document.querySelectorAll("textarea.code-editor[data-editor-key]").forEach(function (ta) {
+      const key = ta.getAttribute("data-editor-key");
+      const shouldForce = Array.isArray(forceKeys) && forceKeys.indexOf(key) !== -1;
+      if (shouldForce) {
+        ta.value = generateSnippet(key);
+        setDirtyState(ta, false);
+      } else if (ta.dataset.dirty !== "1" && !(key in INITIAL_STATIC_DEFAULTS)) {
+        ta.value = generateSnippet(key);
+      }
+    });
+
+    validateJksvJson();
+    syncDownloadForms();
+  }
+
+  // Track direct edits in any code editor textarea
+  document.querySelectorAll("textarea.code-editor[data-editor-key]").forEach(function (ta) {
+    ta.dataset.dirty = "0";
+    ta.addEventListener("input", function () {
+      const key = ta.getAttribute("data-editor-key");
+      const generated = generateSnippet(key);
+      setDirtyState(ta, ta.value !== generated);
+      if (key === "jksv") validateJksvJson();
+      syncDownloadForms();
+    });
+  });
+
+  // Always sync custom_content right before submit
+  document.querySelectorAll(".download-config-form").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      syncDownloadForms();
+    });
+  });
+
+  // Reset editor to generated default
+  document.querySelectorAll(".reset-editor-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const targetId = btn.getAttribute("data-reset-target");
+      const ta = targetId ? document.getElementById(targetId) : null;
+      if (!ta) return;
+      const key = ta.getAttribute("data-editor-key");
+      ta.value = generateSnippet(key);
+      setDirtyState(ta, false);
+      if (key === "jksv") validateJksvJson();
+      syncDownloadForms();
+    });
+  });
+
+  // Provider tabs
+  const tabButtons = document.querySelectorAll("[data-provider-tab]");
+  const panels = document.querySelectorAll("[data-provider-panel]");
+
+  function activateTab(tabName, updateHash) {
+    let matched = false;
+    tabButtons.forEach(function (btn) {
+      const isMatch = btn.getAttribute("data-provider-tab") === tabName;
+      if (isMatch) matched = true;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+    });
+    if (!matched) return;
+    panels.forEach(function (panel) {
+      panel.classList.toggle("active", panel.getAttribute("data-provider-panel") === tabName);
+    });
+    if (updateHash) {
+      try {
+        history.replaceState(null, "", "#" + tabName);
+      } catch (err) {}
+    }
+  }
+
+  tabButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activateTab(btn.getAttribute("data-provider-tab"), true);
+    });
+  });
+
+  if (window.location.hash) {
+    const initial = window.location.hash.replace(/^#/, "");
+    activateTab(initial, false);
+  }
+
+  // Presets
+  const presetBtns = document.querySelectorAll(".preset-btn");
+  presetBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      originInput.value = btn.getAttribute("data-origin") || DEFAULT_ORIGIN;
+      presetBtns.forEach(function (b) { b.classList.remove("btn-primary"); });
+      btn.classList.add("btn-primary");
+      updateAllSnippets();
+    });
+  });
+
+  // Live updates from top bar
+  [originInput, userInput, passInput, emuInput, curlFolderSelect].forEach(function (el) {
+    if (!el) return;
+    el.addEventListener("input", function () {
+      if (el === passInput) {
+        usingEnvPassword = false;
+      }
+      updateAllSnippets();
+    });
+    el.addEventListener("change", function () {
+      updateAllSnippets();
+    });
+  });
+
+  // Show/hide password
+  if (togglePassBtn) {
+    togglePassBtn.addEventListener("click", function () {
+      const hidden = passInput.type === "password";
+      passInput.type = hidden ? "text" : "password";
+      togglePassBtn.textContent = hidden ? "Ocultar" : "Mostrar";
+    });
+  }
+
+  // Fill password from .env on explicit POST click
+  if (revealEnvBtn) {
+    revealEnvBtn.addEventListener("click", function () {
+      revealEnvBtn.disabled = true;
+      revealStatus.textContent = "Carregando senha configurada no servidor...";
+      fetch(REVEAL_URL, {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+          "Accept": "application/json",
+        },
+        credentials: "same-origin",
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error("Falha HTTP " + res.status);
+          return res.json();
+        })
+        .then(function (data) {
+          if (data.configured && data.password) {
+            passInput.value = data.password;
+            usingEnvPassword = true;
+            updateAllSnippets();
+            revealStatus.textContent = "Senha do .env preenchida nos arquivos não editados manualmente e nos downloads.";
+          } else {
+            revealStatus.textContent = "WEBDAV_PASS não está definida no ambiente do painel.";
+          }
+        })
+        .catch(function () {
+          revealStatus.textContent = "Não foi possível carregar a senha do servidor.";
+        })
+        .finally(function () {
+          revealEnvBtn.disabled = false;
+        });
+    });
+  }
+
+  // Copy buttons (supports both textarea values and plain elements)
+  document.querySelectorAll(".copy-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const targetId = btn.getAttribute("data-copy-target");
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      const text = "value" in target && target.tagName === "TEXTAREA"
+        ? target.value
+        : (target.textContent || "");
+      const originalLabel = btn.textContent;
+
+      function markCopied() {
+        btn.textContent = "Copiado!";
+        btn.classList.add("btn-ok");
+        setTimeout(function () {
+          btn.textContent = originalLabel;
+          btn.classList.remove("btn-ok");
+        }, 1500);
+      }
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(markCopied).catch(function () {
+          fallbackCopy(text, markCopied);
+        });
+      } else {
+        fallbackCopy(text, markCopied);
+      }
+    });
+  });
+
+  function fallbackCopy(text, onDone) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      onDone();
+    } catch (err) {}
+    document.body.removeChild(ta);
+  }
+
+  validateJksvJson();
+  syncDownloadForms();
+})();
+</script>
+{% endblock %}

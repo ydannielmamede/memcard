@@ -147,7 +147,15 @@ RETENTION_KEEP_SAVES = int(os.environ.get("RETENTION_KEEP_SAVES", "20"))
 RETENTION_KEEP_STATES = int(os.environ.get("RETENTION_KEEP_STATES", "5"))
 RETENTION_KEEP_OTHER = int(os.environ.get("RETENTION_KEEP_OTHER", "15"))
 
-# Alerts (Phase 9 - Telegram)
+# Alertas (Phase 9 - Telegram)
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 STALE_SYNC_DAYS = int(os.environ.get("STALE_SYNC_DAYS", "7"))
+
+# WebDAV connection helper (used by the "Conectar" tab)
+WEBDAV_USER = os.environ.get("WEBDAV_USER", "").strip()
+WEBDAV_PASS = os.environ.get("WEBDAV_PASS", "")
+WEBDAV_BIND_IP = os.environ.get("WEBDAV_BIND_IP", "").strip()
+WEBDAV_PORT = os.environ.get("WEBDAV_PORT", "8080").strip() or "8080"
+WEBDAV_TAILSCALE_IP = os.environ.get("WEBDAV_TAILSCALE_IP", "").strip()
+WEBDAV_PUBLIC_URL = os.environ.get("WEBDAV_PUBLIC_URL", "").strip().rstrip("/")

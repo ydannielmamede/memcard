@@ -490,3 +490,159 @@ class WebViewsTests(TestCase):
         # Active file restored to PC bytes, while both historical versions remain intact
         self.assertEqual(target.read_bytes(), b"PROGRESS-FROM-PC")
         self.assertGreaterEqual(SaveVersion.objects.filter(game=game).count(), 2)
+
+    def test_connect_hub_requires_auth_and_hides_password_on_get(self):
+        url = reverse("saves:connect_hub")
+        anon = self.client.get(url)
+        self.assertEqual(anon.status_code, 302)
+
+        (self.tmp_root / "retroarch").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+
+        self.client.force_login(self.user)
+        with override_settings(
+            WEBDAV_BIND_IP="192.168.0.50",
+            WEBDAV_PORT="8085",
+            WEBDAV_USER="memcard-user",
+            WEBDAV_PASS="super-secret-webdav-pass",
+            WEBDAV_TAILSCALE_IP="100.64.0.10",
+            WEBDAV_PUBLIC_URL="https://dav.example.com/",
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "Conectar Dispositivos")
+            self.assertContains(resp, "http://192.168.0.50:8085/retroarch/")
+            self.assertContains(resp, "http://100.64.0.10:8085")
+            self.assertContains(resp, "https://dav.example.com")
+            self.assertContains(resp, "sdmc:/config/JKSV/webdav.json")
+            self.assertContains(resp, "SUA_SENHA_WEBDAV")
+            # Raw WebDAV password must NOT be embedded in GET HTML
+            self.assertNotContains(resp, "super-secret-webdav-pass")
+
+    def test_connect_reveal_password_and_config_downloads(self):
+        import json
+
+        self.client.force_login(self.user)
+        with override_settings(
+            WEBDAV_BIND_IP="192.168.0.50",
+            WEBDAV_PORT="8080",
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="env-secret-123",
+        ):
+            # Reveal password via POST returns JSON with Cache-Control: no-store
+            reveal = self.client.post(reverse("saves:connect_reveal_password"))
+            self.assertEqual(reveal.status_code, 200)
+            self.assertEqual(reveal["Cache-Control"], "no-store")
+            self.assertEqual(
+                reveal.json(),
+                {"configured": True, "password": "env-secret-123"},
+            )
+
+            # Download JKSV webdav.json using env password and trailing-slash normalization
+            dl_jksv = self.client.post(
+                reverse("saves:connect_download", args=["jksv"]),
+                {
+                    "origin": "http://192.168.0.50:8080/",
+                    "username": "memcard",
+                    "use_env_password": "1",
+                },
+            )
+            self.assertEqual(dl_jksv.status_code, 200)
+            self.assertEqual(dl_jksv["Cache-Control"], "no-store")
+            self.assertIn('filename="webdav.json"', dl_jksv["Content-Disposition"])
+            payload = json.loads(dl_jksv.content.decode("utf-8"))
+            self.assertEqual(
+                payload,
+                {
+                    "origin": "http://192.168.0.50:8080",
+                    "basepath": "jksv",
+                    "username": "memcard",
+                    "password": "env-secret-123",
+                },
+            )
+
+            # Download RetroArch snippet with custom password
+            dl_ra = self.client.post(
+                reverse("saves:connect_download", args=["retroarch"]),
+                {
+                    "origin": "https://dav.example.com/",
+                    "username": "player1",
+                    "password": "custom-pass",
+                },
+            )
+            self.assertEqual(dl_ra.status_code, 200)
+            self.assertIn(
+                'filename="retroarch.cfg.snippet"', dl_ra["Content-Disposition"]
+            )
+            body = dl_ra.content.decode("utf-8")
+            self.assertIn('webdav_url = "https://dav.example.com/retroarch/"', body)
+            self.assertIn('webdav_username = "player1"', body)
+            self.assertIn('webdav_password = "custom-pass"', body)
+            self.assertIn('cloud_sync_destructive = "false"', body)
+
+            # Download systemd service/timer and reject unknown artifacts
+            dl_svc = self.client.post(
+                reverse("saves:connect_download", args=["ludusavi-service"])
+            )
+            self.assertEqual(dl_svc.status_code, 200)
+            self.assertIn("ludusavi backup --force", dl_svc.content.decode("utf-8"))
+
+            dl_tmr = self.client.post(
+                reverse("saves:connect_download", args=["ludusavi-timer"])
+            )
+            self.assertEqual(dl_tmr.status_code, 200)
+            self.assertIn("OnCalendar=hourly", dl_tmr.content.decode("utf-8"))
+
+            bad = self.client.post(
+                reverse("saves:connect_download", args=["invalid-provider"])
+            )
+            self.assertEqual(bad.status_code, 404)
+
+    def test_connect_download_accepts_edited_custom_content_and_enforces_limit(self):
+        self.client.force_login(self.user)
+
+        # Page renders editable textareas for provider files
+        page = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'id="code-jksv"')
+        self.assertContains(page, 'id="code-retroarch"')
+        self.assertContains(page, 'name="custom_content"')
+
+        # Custom edited webdav.json with CRLF is normalized to LF and downloaded verbatim
+        edited_json = '{\r\n  "origin": "http://10.0.0.5:8080",\r\n  "basepath": "jksv-custom"\r\n}'
+        dl = self.client.post(
+            reverse("saves:connect_download", args=["jksv"]),
+            {"custom_content": edited_json},
+        )
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl["Cache-Control"], "no-store")
+        self.assertEqual(dl["X-Content-Type-Options"], "nosniff")
+        self.assertIn('filename="webdav.json"', dl["Content-Disposition"])
+        self.assertEqual(
+            dl.content.decode("utf-8"),
+            '{\n  "origin": "http://10.0.0.5:8080",\n  "basepath": "jksv-custom"\n}\n',
+        )
+
+        # New shell script downloads work both generated and edited
+        dl_sh = self.client.post(
+            reverse("saves:connect_download", args=["standalone-rclone"]),
+            {"origin": "http://10.0.0.5:8080", "emulator": "DraStic"},
+        )
+        self.assertEqual(dl_sh.status_code, 200)
+        self.assertIn('filename="standalone-rclone.sh"', dl_sh["Content-Disposition"])
+        self.assertIn("memcard-standalone:DraStic", dl_sh.content.decode("utf-8"))
+
+        dl_lud = self.client.post(
+            reverse("saves:connect_download", args=["ludusavi-rclone"]),
+            {"custom_content": "#!/bin/sh\necho ok"},
+        )
+        self.assertEqual(dl_lud.status_code, 200)
+        self.assertIn('filename="ludusavi-rclone.sh"', dl_lud["Content-Disposition"])
+        self.assertEqual(dl_lud.content.decode("utf-8"), "#!/bin/sh\necho ok\n")
+
+        # Oversized custom_content is rejected
+        too_big = self.client.post(
+            reverse("saves:connect_download", args=["retroarch"]),
+            {"custom_content": "a" * 70000},
+        )
+        self.assertEqual(too_big.status_code, 400)

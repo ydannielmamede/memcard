@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Max, OuterRef, Q, Subquery
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -15,6 +15,21 @@ from django.views.decorators.http import require_GET, require_POST
 from .models import Conflict, Device, Game, SaveVersion, ScanRun
 from .services.archive import resolve_download_path, restore_version_to_active
 from .services.covers import fetch_cover_for_game
+from .services.providers import (
+    DEFAULT_EMULATOR_FOLDER,
+    DEFAULT_WEBDAV_USER,
+    PASSWORD_PLACEHOLDER,
+    build_webdav_presets,
+    get_provider_folder_status,
+    normalize_origin,
+    render_curl_test_cmd,
+    render_jksv_webdav_json,
+    render_ludusavi_rclone_cmd,
+    render_ludusavi_systemd_service,
+    render_ludusavi_systemd_timer,
+    render_retroarch_cfg,
+    render_standalone_rclone_cmd,
+)
 from .services.scanner import scan_saves
 
 
@@ -375,3 +390,139 @@ def scan_history(request):
             "conflict_window": settings.CONFLICT_WINDOW_MINUTES,
         },
     )
+
+
+@login_required
+@require_GET
+def connect_hub(request):
+    presets = build_webdav_presets(request_host=request.get_host())
+    default_origin = presets[0]["url"]
+    webdav_user = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    folder_status = get_provider_folder_status()
+    missing_folders = [
+        name for name, info in folder_status.items() if not info["exists"]
+    ]
+
+    context = {
+        "presets": presets,
+        "default_origin": default_origin,
+        "webdav_user": webdav_user,
+        "password_placeholder": PASSWORD_PLACEHOLDER,
+        "has_webdav_pass": bool(settings.WEBDAV_PASS),
+        "default_emulator": DEFAULT_EMULATOR_FOLDER,
+        "folder_status": folder_status,
+        "folder_status_list": list(folder_status.values()),
+        "missing_folders": missing_folders,
+        "saves_root": str(settings.SAVES_ROOT),
+        "snippets": {
+            "retroarch": render_retroarch_cfg(
+                default_origin, webdav_user, PASSWORD_PLACEHOLDER
+            ),
+            "jksv": render_jksv_webdav_json(
+                default_origin, webdav_user, PASSWORD_PLACEHOLDER
+            ),
+            "ludusavi_rclone": render_ludusavi_rclone_cmd(
+                default_origin, webdav_user, PASSWORD_PLACEHOLDER
+            ),
+            "ludusavi_service": render_ludusavi_systemd_service(),
+            "ludusavi_timer": render_ludusavi_systemd_timer(),
+            "standalone_rclone": render_standalone_rclone_cmd(
+                default_origin,
+                webdav_user,
+                PASSWORD_PLACEHOLDER,
+                DEFAULT_EMULATOR_FOLDER,
+            ),
+            "curl_test": render_curl_test_cmd(
+                default_origin, webdav_user, PASSWORD_PLACEHOLDER, "retroarch"
+            ),
+        },
+    }
+    return render(request, "saves/connect.html", context)
+
+
+@login_required
+@require_POST
+def connect_reveal_password(request):
+    if not settings.WEBDAV_PASS:
+        response = JsonResponse(
+            {"configured": False, "password": ""}, status=200
+        )
+    else:
+        response = JsonResponse(
+            {"configured": True, "password": settings.WEBDAV_PASS}, status=200
+        )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
+    "jksv": ("webdav.json", "application/json; charset=utf-8"),
+    "retroarch": ("retroarch.cfg.snippet", "text/plain; charset=utf-8"),
+    "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
+    "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
+    "ludusavi-timer": ("ludusavi-sync.timer", "text/plain; charset=utf-8"),
+    "standalone-rclone": ("standalone-rclone.sh", "text/x-shellscript; charset=utf-8"),
+}
+MAX_CUSTOM_CONFIG_BYTES = 65536
+
+
+@login_required
+@require_POST
+def connect_download(request, artifact: str):
+    spec = CONNECT_DOWNLOAD_SPECS.get(artifact)
+    if spec is None:
+        raise Http404("Arquivo de configuração não suportado.")
+    filename, content_type = spec
+
+    custom_content = request.POST.get("custom_content")
+    if custom_content is not None and custom_content.strip():
+        normalized = custom_content.replace("\r\n", "\n").replace("\r", "\n")
+        if len(normalized.encode("utf-8")) > MAX_CUSTOM_CONFIG_BYTES:
+            return HttpResponse(
+                "Conteúdo do arquivo excede o limite permitido.", status=400
+            )
+        if not normalized.endswith("\n"):
+            normalized += "\n"
+        content = normalized
+    else:
+        presets = build_webdav_presets(request_host=request.get_host())
+        origin = normalize_origin(
+            request.POST.get("origin", ""), fallback=presets[0]["url"]
+        )
+        username = (
+            request.POST.get("username", "").strip()
+            or settings.WEBDAV_USER
+            or DEFAULT_WEBDAV_USER
+        )
+        custom_password = request.POST.get("password", "")
+        use_env_password = request.POST.get("use_env_password") == "1"
+
+        if custom_password:
+            password = custom_password
+        elif use_env_password and settings.WEBDAV_PASS:
+            password = settings.WEBDAV_PASS
+        else:
+            password = PASSWORD_PLACEHOLDER
+
+        emulator = request.POST.get("emulator", "") or DEFAULT_EMULATOR_FOLDER
+
+        if artifact == "jksv":
+            content = render_jksv_webdav_json(origin, username, password)
+        elif artifact == "retroarch":
+            content = render_retroarch_cfg(origin, username, password)
+        elif artifact == "ludusavi-rclone":
+            content = render_ludusavi_rclone_cmd(origin, username, password)
+        elif artifact == "ludusavi-service":
+            content = render_ludusavi_systemd_service()
+        elif artifact == "ludusavi-timer":
+            content = render_ludusavi_systemd_timer()
+        elif artifact == "standalone-rclone":
+            content = render_standalone_rclone_cmd(origin, username, password, emulator)
+        else:
+            raise Http404("Arquivo de configuração não suportado.")
+
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
