@@ -63,7 +63,7 @@
 <section class="card">
   {% if runs %}
   <div class="table-wrap">
-    <table>
+    <table class="mobile-cards">
       <thead>
         <tr>
           <th>#</th>
@@ -79,8 +79,8 @@
       <tbody>
         {% for run in runs %}
         <tr>
-          <td class="mono">#{{ run.pk }}</td>
-          <td>
+          <td data-label="Varredura" class="mono">#{{ run.pk }}</td>
+          <td data-label="Status">
             {% if run.status == 'ok' %}
               <span class="badge badge-ok">Concluída</span>
             {% elif run.status == 'running' %}
@@ -89,16 +89,16 @@
               <span class="badge badge-danger">Erro</span>
             {% endif %}
           </td>
-          <td>{{ run.started_at|date:"d/m/Y H:i:s" }}</td>
-          <td>{% if run.finished_at %}{{ run.finished_at|date:"d/m/Y H:i:s" }}{% else %}—{% endif %}</td>
-          <td>{{ run.files_seen }}</td>
-          <td>{{ run.files_skipped }}</td>
-          <td><strong>{{ run.new_versions }}</strong></td>
-          <td>{{ run.conflicts_opened }}</td>
+          <td data-label="Início">{{ run.started_at|date:"d/m/Y H:i:s" }}</td>
+          <td data-label="Fim">{% if run.finished_at %}{{ run.finished_at|date:"d/m/Y H:i:s" }}{% else %}—{% endif %}</td>
+          <td data-label="Vistos">{{ run.files_seen }}</td>
+          <td data-label="Ignorados">{{ run.files_skipped }}</td>
+          <td data-label="Novas versões"><strong>{{ run.new_versions }}</strong></td>
+          <td data-label="Conflitos">{{ run.conflicts_opened }}</td>
         </tr>
         {% if run.error_message %}
-        <tr>
-          <td colspan="8" class="mono" style="color:#ff9c9c;font-size:0.8rem;">{{ run.error_message }}</td>
+        <tr class="mobile-error-row">
+          <td colspan="8" class="mono" style="color:var(--danger);font-size:0.8rem;">{{ run.error_message }}</td>
         </tr>
         {% endif %}
         {% endfor %}

@@ -1860,7 +1860,8 @@ class UxDevicesStorageAndDiagnosticsTests(TestCase):
         p1 = self.client.get(reverse("saves:dashboard"))
         self.assertEqual(p1.status_code, 200)
         self.assertContains(p1, "Página 1 de 2")
-        self.assertContains(p1, 'id="btn-theme-toggle"')
+        self.assertContains(p1, '<meta name="color-scheme" content="dark light">')
+        self.assertNotContains(p1, 'id="btn-theme-toggle"')
 
         p2 = self.client.get(reverse("saves:dashboard"), {"page": "2"})
         self.assertEqual(p2.status_code, 200)

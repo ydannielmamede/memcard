@@ -85,7 +85,7 @@
   {% endif %}
   {% if stats.total_versions %}
     <a
-      class="btn btn-sm"
+      class="btn btn-sm toolbar-export"
       style="margin-left:auto;"
       href="{% url 'saves:export_saves_zip' %}{% if platform_filter %}?platform={{ platform_filter|urlencode }}{% endif %}"
       title="Baixar o save mais recente de cada jogo em um único .zip"

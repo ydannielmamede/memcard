@@ -189,7 +189,7 @@
   {% endif %}
   {% if versions %}
   <div class="table-wrap">
-    <table>
+    <table class="mobile-cards">
       <thead>
         <tr>
           <th>Modificado em</th>
@@ -204,11 +204,13 @@
       <tbody>
         {% for ver in versions %}
         <tr>
-          <td>
-            <div>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</div>
-            <div class="muted" style="font-size:0.78rem;">Detectado {{ ver.detected_at|date:"d/m H:i" }}</div>
+          <td data-label="Modificado">
+            <div>
+              <div>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</div>
+              <div class="muted" style="font-size:0.78rem;">Detectado {{ ver.detected_at|date:"d/m H:i" }}</div>
+            </div>
           </td>
-          <td>
+          <td data-label="Arquivo" class="mobile-cell-stack">
             <div style="display:flex;align-items:center;gap:0.65rem;">
               {% if ver.has_screenshot %}
                 <a href="{% url 'saves:version_screenshot' ver.pk %}" target="_blank" rel="noopener" title="Abrir screenshot do save state">
@@ -220,13 +222,13 @@
                   >
                 </a>
               {% endif %}
-              <div>
+              <div style="min-width:0;">
                 <div class="mono">{{ ver.filename }}</div>
-                <div class="muted mono" style="font-size:0.75rem;">{{ ver.relative_path }}</div>
+                <div class="muted mono" style="font-size:0.75rem;word-break:break-all;">{{ ver.relative_path }}</div>
               </div>
             </div>
           </td>
-          <td>
+          <td data-label="Tipo">
             {% if ver.is_deleted_copy %}
               <span class="badge badge-warn">{{ ver.get_kind_display }}</span>
             {% elif ver.kind == 'state' %}
@@ -235,9 +237,9 @@
               <span class="badge badge-accent">{{ ver.get_kind_display }}</span>
             {% endif %}
           </td>
-          <td>{{ ver.size|human_bytes }}</td>
-          <td class="mono" title="{{ ver.sha256 }}">{{ ver.short_hash }}</td>
-          <td>
+          <td data-label="Tamanho">{{ ver.size|human_bytes }}</td>
+          <td data-label="SHA-256" class="mono" title="{{ ver.sha256 }}">{{ ver.short_hash }}</td>
+          <td data-label="Dispositivo">
             <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form" style="gap:0.3rem;flex-wrap:wrap;">
               {% csrf_token %}
               <select name="device_id" class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;" onchange="if (this.value === '__new__') { var inp = this.form.querySelector('input[name=new_device_name]'); inp.hidden = false; inp.focus(); } else { this.form.submit(); }">
@@ -250,8 +252,8 @@
               <input type="text" name="new_device_name" class="input" placeholder="Nome + Enter" maxlength="50" style="padding:0.22rem 0.45rem;font-size:0.78rem;width:110px;" hidden>
             </form>
           </td>
-          <td>
-            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <td data-label="Ações">
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;">
               {% if ver.pruned_at %}
                 <span class="badge">Podado</span>
               {% else %}

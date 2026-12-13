@@ -26,7 +26,7 @@
   <h2 style="margin-top:0;font-size:1.05rem;">Dispositivos cadastrados ({{ devices|length }})</h2>
   {% if devices %}
   <div class="table-wrap">
-    <table>
+    <table class="mobile-cards">
       <thead>
         <tr>
           <th>Nome</th>
@@ -39,24 +39,24 @@
       <tbody>
         {% for dev in devices %}
         <tr>
-          <td>
-            <form method="post" action="{% url 'saves:device_update' dev.pk %}" id="dev-form-{{ dev.pk }}" style="display:flex;gap:0.4rem;align-items:center;">
+          <td data-label="Nome" class="mobile-cell-stack">
+            <form method="post" action="{% url 'saves:device_update' dev.pk %}" id="dev-form-{{ dev.pk }}" style="display:flex;gap:0.4rem;align-items:center;width:100%;">
               {% csrf_token %}
-              <input type="text" name="name" value="{{ dev.name }}" maxlength="50" class="input" style="padding:0.3rem 0.5rem;min-width:120px;" required>
+              <input type="text" name="name" value="{{ dev.name }}" maxlength="50" class="input" style="padding:0.3rem 0.5rem;width:100%;" required>
           </td>
-          <td>
-              <input type="text" name="notes" value="{{ dev.notes }}" maxlength="200" class="input" style="padding:0.3rem 0.5rem;width:100%;min-width:180px;" placeholder="Sem observações">
+          <td data-label="Observações" class="mobile-cell-stack">
+              <input type="text" name="notes" value="{{ dev.notes }}" maxlength="200" class="input" style="padding:0.3rem 0.5rem;width:100%;" placeholder="Sem observações">
           </td>
-          <td>
+          <td data-label="Versões">
             <a href="{% url 'saves:dashboard' %}?device={{ dev.pk }}" class="badge badge-accent">
               {{ dev.version_count }} ver.
             </a>
           </td>
-          <td class="muted" style="font-size:0.84rem;">
+          <td data-label="Último save" class="muted" style="font-size:0.84rem;">
             {% if dev.last_seen %}{{ dev.last_seen|date:"d/m/Y H:i" }}{% else %}—{% endif %}
           </td>
-          <td>
-            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <td data-label="Ações">
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;">
               <button type="submit" form="dev-form-{{ dev.pk }}" class="btn btn-primary btn-sm">Salvar</button>
             </form>
               <form method="post" action="{% url 'saves:device_delete' dev.pk %}" onsubmit="return confirm('Remover o dispositivo {{ dev.name|escapejs }}? Os saves vinculados continuam intactos.');">

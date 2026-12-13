@@ -3,18 +3,9 @@
 <html lang="pt-br">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <title>{% block title %}MemCard — Sincronização de Saves{% endblock %}</title>
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem("memcard-theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.setAttribute("data-theme", saved);
-        }
-      } catch (e) {}
-    })();
-  </script>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
 </head>
 <body>
@@ -25,7 +16,7 @@
         <span class="brand-mark">MC</span>
         <span>MemCard</span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Navegação principal">
         <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'saves:dashboard' %}">
           Jogos
         </a>
@@ -55,9 +46,6 @@
         {% endif %}
       </nav>
       <div class="nav-actions">
-        <button type="button" class="btn btn-sm" id="btn-theme-toggle" title="Alternar tema claro/escuro" aria-label="Alternar tema">
-          Tema
-        </button>
         <form method="post" action="{% url 'saves:trigger_scan' %}">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -83,24 +71,5 @@
 
     {% block content %}{% endblock %}
   </main>
-
-  <script>
-    (function () {
-      var btn = document.getElementById("btn-theme-toggle");
-      if (!btn) return;
-      function syncLabel() {
-        var cur = document.documentElement.getAttribute("data-theme") || "dark";
-        btn.textContent = cur === "light" ? "Escuro" : "Claro";
-      }
-      syncLabel();
-      btn.addEventListener("click", function () {
-        var cur = document.documentElement.getAttribute("data-theme") || "dark";
-        var next = cur === "light" ? "dark" : "light";
-        document.documentElement.setAttribute("data-theme", next);
-        try { localStorage.setItem("memcard-theme", next); } catch (e) {}
-        syncLabel();
-      });
-    })();
-  </script>
 </body>
 </html>
