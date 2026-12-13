@@ -646,3 +646,35 @@ class WebViewsTests(TestCase):
             {"custom_content": "a" * 70000},
         )
         self.assertEqual(too_big.status_code, 400)
+
+    def test_ludusavi_one_command_systemd_installer(self):
+        from saves.services.providers import render_ludusavi_systemd_install_cmd
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'id="code-ludusavi-install"')
+        self.assertContains(page, "mkdir -p ~/.config/systemd/user")
+        self.assertContains(page, "ludusavi-sync.service")
+        self.assertContains(page, "ludusavi-sync.timer")
+        self.assertContains(page, "systemctl --user enable --now ludusavi-sync.timer")
+
+        dl_install = self.client.post(
+            reverse("saves:connect_download", args=["ludusavi-install"])
+        )
+        self.assertEqual(dl_install.status_code, 200)
+        self.assertIn(
+            'filename="install-ludusavi-timer.sh"',
+            dl_install["Content-Disposition"],
+        )
+        script = dl_install.content.decode("utf-8")
+        self.assertIn("cat <<'EOF' > ~/.config/systemd/user/ludusavi-sync.service", script)
+        self.assertIn("cat <<'EOF' > ~/.config/systemd/user/ludusavi-sync.timer", script)
+
+        # Heredoc delimiter avoids collision if custom content contains "EOF"
+        safe_cmd = render_ludusavi_systemd_install_cmd(
+            service_content="[Service]\n# EOF\nEOF\n",
+            timer_content="[Timer]\nOnCalendar=daily\n",
+        )
+        self.assertIn("cat <<'EOF_1' > ~/.config/systemd/user/ludusavi-sync.service", safe_cmd)
+        self.assertIn("cat <<'EOF' > ~/.config/systemd/user/ludusavi-sync.timer", safe_cmd)

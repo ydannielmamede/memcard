@@ -25,6 +25,7 @@ from .services.providers import (
     render_curl_test_cmd,
     render_jksv_webdav_json,
     render_ludusavi_rclone_cmd,
+    render_ludusavi_systemd_install_cmd,
     render_ludusavi_systemd_service,
     render_ludusavi_systemd_timer,
     render_retroarch_cfg,
@@ -426,6 +427,7 @@ def connect_hub(request):
             ),
             "ludusavi_service": render_ludusavi_systemd_service(),
             "ludusavi_timer": render_ludusavi_systemd_timer(),
+            "ludusavi_systemd_install": render_ludusavi_systemd_install_cmd(),
             "standalone_rclone": render_standalone_rclone_cmd(
                 default_origin,
                 webdav_user,
@@ -461,6 +463,7 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
     "ludusavi-timer": ("ludusavi-sync.timer", "text/plain; charset=utf-8"),
+    "ludusavi-install": ("install-ludusavi-timer.sh", "text/x-shellscript; charset=utf-8"),
     "standalone-rclone": ("standalone-rclone.sh", "text/x-shellscript; charset=utf-8"),
 }
 MAX_CUSTOM_CONFIG_BYTES = 65536
@@ -516,6 +519,8 @@ def connect_download(request, artifact: str):
             content = render_ludusavi_systemd_service()
         elif artifact == "ludusavi-timer":
             content = render_ludusavi_systemd_timer()
+        elif artifact == "ludusavi-install":
+            content = render_ludusavi_systemd_install_cmd()
         elif artifact == "standalone-rclone":
             content = render_standalone_rclone_cmd(origin, username, password, emulator)
         else:

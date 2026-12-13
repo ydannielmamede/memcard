@@ -415,8 +415,35 @@
     </div>
   </div>
 
-  <div class="muted" style="font-size:0.84rem;margin-top:0.75rem;">
-    Salve em <span class="mono">~/.config/systemd/user/</span> e ative com: <span class="mono">systemctl --user daemon-reload &amp;&amp; systemctl --user enable --now ludusavi-sync.timer</span>
+  <div class="code-block" style="margin-top:1rem;margin-bottom:0;" data-editor-block="ludusavi_install">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">Instalar e ativar o timer em 1 comando (~/.config/systemd/user/)</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-ludusavi-install">Restaurar padrão</button>
+        <button type="button" class="btn btn-primary btn-sm copy-btn" data-copy-target="code-ludusavi-install">Copiar comando</button>
+        <form method="post" action="{% url 'saves:connect_download' 'ludusavi-install' %}" class="download-config-form" data-editor-source="code-ludusavi-install">
+          {% csrf_token %}
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-sm">Baixar .sh</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-ludusavi-install"
+      class="code-editor"
+      rows="16"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="ludusavi_install"
+      aria-label="Comando único para criar ludusavi-sync.service, ludusavi-sync.timer e ativar o timer"
+    >{{ snippets.ludusavi_systemd_install }}</textarea>
+    <div class="editor-hint">
+      <span>Copie e cole no terminal do Linux para gravar os dois arquivos acima e já ativar o timer automático (atualiza ao vivo se você editar o .service ou .timer).</span>
+    </div>
   </div>
 </section>
 
@@ -652,6 +679,17 @@
     return "'" + val.replace(/'/g, "'\"'\"'") + "'";
   }
 
+  function heredocDelimiter(content, base) {
+    const lines = new Set((content || "").split(/\r?\n/));
+    let delim = base || "EOF";
+    let suffix = 1;
+    while (lines.has(delim)) {
+      delim = (base || "EOF") + "_" + suffix;
+      suffix += 1;
+    }
+    return delim;
+  }
+
   function currentValues() {
     const origin = normalizeOrigin(originInput.value);
     const username = (userInput.value || "").trim() || DEFAULT_USER;
@@ -725,6 +763,25 @@
       return (
         "curl -f -u " + creds + " -T /etc/hostname " + target + "\n" +
         "curl -f -u " + creds + " -X DELETE " + target + "\n"
+      );
+    }
+    if (key === "ludusavi_install") {
+      const svcEl = document.getElementById("code-ludusavi-service");
+      const tmrEl = document.getElementById("code-ludusavi-timer");
+      const svc = (svcEl ? svcEl.value : INITIAL_STATIC_DEFAULTS.ludusavi_service).replace(/\n+$/, "");
+      const tmr = (tmrEl ? tmrEl.value : INITIAL_STATIC_DEFAULTS.ludusavi_timer).replace(/\n+$/, "");
+      const svcDelim = heredocDelimiter(svc, "EOF");
+      const tmrDelim = heredocDelimiter(tmr, "EOF");
+      return (
+        "mkdir -p ~/.config/systemd/user\n\n" +
+        "cat <<'" + svcDelim + "' > ~/.config/systemd/user/ludusavi-sync.service\n" +
+        svc + "\n" +
+        svcDelim + "\n\n" +
+        "cat <<'" + tmrDelim + "' > ~/.config/systemd/user/ludusavi-sync.timer\n" +
+        tmr + "\n" +
+        tmrDelim + "\n\n" +
+        "systemctl --user daemon-reload\n" +
+        "systemctl --user enable --now ludusavi-sync.timer\n"
       );
     }
     if (key in INITIAL_STATIC_DEFAULTS) {
@@ -818,6 +875,12 @@
       const generated = generateSnippet(key);
       setDirtyState(ta, ta.value !== generated);
       if (key === "jksv") validateJksvJson();
+      if (key === "ludusavi_service" || key === "ludusavi_timer") {
+        const installTa = document.getElementById("code-ludusavi-install");
+        if (installTa && installTa.dataset.dirty !== "1") {
+          installTa.value = generateSnippet("ludusavi_install");
+        }
+      }
       syncDownloadForms();
     });
   });
@@ -839,6 +902,12 @@
       ta.value = generateSnippet(key);
       setDirtyState(ta, false);
       if (key === "jksv") validateJksvJson();
+      if (key === "ludusavi_service" || key === "ludusavi_timer") {
+        const installTa = document.getElementById("code-ludusavi-install");
+        if (installTa && installTa.dataset.dirty !== "1") {
+          installTa.value = generateSnippet("ludusavi_install");
+        }
+      }
       syncDownloadForms();
     });
   });

@@ -189,6 +189,45 @@ def render_ludusavi_systemd_timer() -> str:
     )
 
 
+def _heredoc_delimiter(content: str, base: str = "EOF") -> str:
+    delim = base
+    suffix = 1
+    lines = set(content.splitlines())
+    while delim in lines:
+        delim = f"{base}_{suffix}"
+        suffix += 1
+    return delim
+
+
+def render_ludusavi_systemd_install_cmd(
+    service_content: str | None = None,
+    timer_content: str | None = None,
+) -> str:
+    svc = (
+        service_content
+        if service_content is not None
+        else render_ludusavi_systemd_service()
+    ).rstrip("\n")
+    tmr = (
+        timer_content
+        if timer_content is not None
+        else render_ludusavi_systemd_timer()
+    ).rstrip("\n")
+    svc_delim = _heredoc_delimiter(svc, "EOF")
+    tmr_delim = _heredoc_delimiter(tmr, "EOF")
+    return (
+        "mkdir -p ~/.config/systemd/user\n\n"
+        f"cat <<'{svc_delim}' > ~/.config/systemd/user/ludusavi-sync.service\n"
+        f"{svc}\n"
+        f"{svc_delim}\n\n"
+        f"cat <<'{tmr_delim}' > ~/.config/systemd/user/ludusavi-sync.timer\n"
+        f"{tmr}\n"
+        f"{tmr_delim}\n\n"
+        "systemctl --user daemon-reload\n"
+        "systemctl --user enable --now ludusavi-sync.timer\n"
+    )
+
+
 def render_standalone_rclone_cmd(
     origin: str,
     username: str,
