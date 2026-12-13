@@ -1521,11 +1521,21 @@ class ClientScriptsTests(TestCase):
         self.assertEqual(by_folder["Super Mario Odyssey"].local_dir, odyssey_save)
         self.assertIn("SuperWonders", by_folder["Super Mario Bros. Wonder"].process_names)
 
-        # Second call hits cache without needing disk scan
+        # Second call hits both positive and negative cache (zero extra downloads!)
+        self.assertIn("Other Unrelated Game", state.get("unmatched_recomps", {}))
+        downloads_called = []
+        orig_dl = backend.download_file
+
+        def _counting_dl(folder, filename, dest):
+            downloads_called.append((folder, filename))
+            return orig_dl(folder, filename, dest)
+
+        backend.download_file = _counting_dl
         discovered_cached = mod.discover_recomp_games(
             config, backend, state, desktop_dirs=(desktop_dir,)
         )
         self.assertEqual(len(discovered_cached), 2)
+        self.assertEqual(downloads_called, [])
 
         # Auto-wrap .desktop (only [Desktop Entry] Exec=, idempotent, backup created)
         fake_bin = tmp / "memcard-switch-sync"

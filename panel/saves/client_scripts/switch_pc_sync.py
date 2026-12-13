@@ -1634,6 +1634,8 @@ def discover_recomp_games(
     already_mapped_folders: set[str] | None = None,
     desktop_dirs: tuple[Path, ...] | None = None,
     dry_run: bool = False,
+    force_rescan: bool = False,
+    unmatched_ttl_seconds: float = 3600.0,
 ) -> list[GameMapping]:
     """Descobre automaticamente recomps/apps nativos no PC pela assinatura de arquivos dos `.zip` de `/jksv/`."""
     if not config.auto_discover_recomps:
@@ -1654,10 +1656,12 @@ def discover_recomp_games(
         return []
 
     recomp_cache = state.setdefault("discovered_recomps", {})
+    unmatched_cache = state.setdefault("unmatched_recomps", {})
+    now_ts = time.time()
     discovered: list[GameMapping] = []
     need_scan: list[str] = []
 
-    # 1. Reaproveita vínculos já descobertos em cache (instantâneo, sem re-escanear disco)
+    # 1. Reaproveita vínculos já descobertos (e cache negativo de pastas sem match/ambíguas)
     for folder in pending_folders:
         cached = recomp_cache.get(folder)
         if isinstance(cached, dict) and cached.get("local_dir"):
@@ -1674,6 +1678,17 @@ def discover_recomp_games(
                     )
                 )
                 continue
+        if not force_rescan:
+            neg = unmatched_cache.get(folder)
+            if isinstance(neg, dict):
+                checked_at = float(neg.get("checked_at") or 0.0)
+                if checked_at > 0 and (now_ts - checked_at) < unmatched_ttl_seconds:
+                    logger.debug(
+                        "[auto:recomp:skip] '%s' em cache negativo (%s).",
+                        folder,
+                        neg.get("reason", "unmatched"),
+                    )
+                    continue
         need_scan.append(folder)
 
     if not need_scan:
@@ -1736,6 +1751,11 @@ def discover_recomp_games(
                 scored.append((score, cand_dir, matched, affinity))
 
         if not scored:
+            if not dry_run:
+                unmatched_cache[folder] = {
+                    "reason": "no_match",
+                    "checked_at": time.time(),
+                }
             continue
 
         scored.sort(key=lambda item: item[0], reverse=True)
@@ -1747,7 +1767,15 @@ def discover_recomp_games(
                 best_dir,
                 scored[1][1],
             )
+            if not dry_run:
+                unmatched_cache[folder] = {
+                    "reason": "ambiguous",
+                    "candidates": [str(best_dir), str(scored[1][1])],
+                    "checked_at": time.time(),
+                }
             continue
+
+        unmatched_cache.pop(folder, None)
 
         desktop_match = find_matching_desktop_entry(
             folder, best_dir, desktop_dirs=desktop_dirs
@@ -2120,8 +2148,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--watch-interval",
         type=float,
-        default=3.0,
-        help="Intervalo em segundos do modo --watch (padrão: 3.0).",
+        default=2.0,
+        help="Intervalo em segundos do modo --watch (padrão: 2.0).",
     )
     parser.add_argument(
         "--ignore-running",
@@ -2188,6 +2216,7 @@ def main(argv: list[str] | None = None) -> int:
         state,
         already_mapped_folders={g.jksv_folder for g in discovered_emu},
         dry_run=args.dry_run,
+        force_rescan=args.scan,
     )
     games = list(config.games) + discovered_emu + discovered_recomps
 

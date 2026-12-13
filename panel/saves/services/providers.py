@@ -623,7 +623,7 @@ def render_switch_sync_watch_service() -> str:
         "Wants=network-online.target\n\n"
         "[Service]\n"
         "Type=simple\n"
-        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 3\n"
+        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 2\n"
         "Restart=on-failure\n"
         "RestartSec=5\n\n"
         "[Install]\n"
