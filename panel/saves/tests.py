@@ -72,6 +72,31 @@ class ParserTests(TestCase):
         ):
             self.assertIsNone(parse_save_path(rel), msg=f"Should ignore {rel}")
 
+    def test_retroarch_shaders_configs_and_non_save_dirs_are_ignored(self):
+        for rel in (
+            "retroarch/config/Snes9x/Snes9x.slangp",
+            "retroarch/shaders/presets/Snes9x/Snes9x.slangp",
+            "retroarch/Snes9x.slangp",
+            "retroarch/deleted/config/Snes9x/Snes9x.20261213-112000.slangp",
+            "retroarch/deleted/shaders/presets/Snes9x/Snes9x.slangp",
+            "retroarch/config/Snes9x/Snes9x.opt",
+            "retroarch/config/remaps/Snes9x/Snes9x.rmp",
+            "retroarch/remaps/Snes9x/Snes9x.rmp",
+            "retroarch/cheats/Nintendo - SNES/Super Mario World.cht",
+            "retroarch/playlists/logs/Super Mario World.lrtl",
+            "retroarch/system/scph5501.bin",
+            "retroarch/thumbnails/Nintendo - SNES/Named_Boxarts/Super Mario World.png",
+            "file/Snes9x/Snes9x.slangp",
+            "retroarch/saves/Snes9x/Snes9x.glslp",
+        ):
+            self.assertIsNone(parse_save_path(rel), msg=f"Should ignore {rel}")
+
+        # Real saves must still be parsed normally
+        real = parse_save_path("retroarch/saves/Snes9x/System Shock (USA).srm")
+        self.assertIsNotNone(real)
+        self.assertEqual(real.game_name, "System Shock")
+        self.assertEqual(real.platform, "SNES")
+
     def test_clean_and_query_names(self):
         self.assertEqual(
             clean_game_name("Legend of Zelda, The - Majora's Mask (USA).srm"),
@@ -350,6 +375,135 @@ class ScannerConflictAndRetentionTests(TestCase):
             TrackedFile.objects.filter(relative_path="retroarch/manifest.server").exists()
         )
         self.assertEqual(Conflict.objects.count(), 0)
+        self.assertTrue(Game.objects.filter(pk=real_game.pk).exists())
+        self.assertEqual(SaveVersion.objects.filter(game=real_game).count(), 1)
+        self.assertTrue(
+            TrackedFile.objects.filter(
+                relative_path="retroarch/saves/Snes9x/Super Mario World (USA).srm"
+            ).exists()
+        )
+
+    def test_retroarch_shader_presets_never_index_or_conflict(self):
+        self._write_save(
+            "retroarch/config/Snes9x/Snes9x.slangp",
+            b'shaders = "1"\n',
+            mtime=1700000000,
+        )
+        self._write_save(
+            "retroarch/shaders/presets/Snes9x/Snes9x.slangp",
+            b'shaders = "2"\n',
+            mtime=1700000060,
+        )
+        run = scan_saves()
+        self.assertEqual(run.files_seen, 0)
+        self.assertEqual(Game.objects.count(), 0)
+        self.assertEqual(SaveVersion.objects.count(), 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+
+    def test_non_save_cleanup_migration_removes_shader_and_config_records_only(self):
+        from importlib import import_module
+        from django.apps import apps as django_apps
+
+        migration_mod = import_module(
+            "saves.migrations.0005_cleanup_retroarch_non_save_files"
+        )
+        now = timezone.now()
+
+        # Real game save + an unwanted .opt attached to the same game
+        real_game = Game.objects.create(
+            name="Super Mario World",
+            canonical_key="super-mario-world",
+            platform="SNES",
+            core="Snes9x",
+        )
+        SaveVersion.objects.create(
+            game=real_game,
+            relative_path="retroarch/saves/Snes9x/Super Mario World (USA).srm",
+            sha256="a" * 64,
+            size=2048,
+            modified_at=now,
+        )
+        SaveVersion.objects.create(
+            game=real_game,
+            relative_path="retroarch/config/Snes9x/Super Mario World (USA).opt",
+            sha256="d" * 64,
+            size=64,
+            modified_at=now,
+        )
+        TrackedFile.objects.create(
+            relative_path="retroarch/saves/Snes9x/Super Mario World (USA).srm",
+            size=2048,
+            mtime_ns=1,
+            last_sha256="a" * 64,
+        )
+        TrackedFile.objects.create(
+            relative_path="retroarch/config/Snes9x/Super Mario World (USA).opt",
+            size=64,
+            mtime_ns=2,
+            last_sha256="d" * 64,
+        )
+
+        # False Snes9x.slangp game, versions, tracked file, and conflict
+        shader_game = Game.objects.create(
+            name="Snes9x.slangp",
+            canonical_key="snes9x-slangp",
+            platform="RetroArch",
+        )
+        sv1 = SaveVersion.objects.create(
+            game=shader_game,
+            relative_path="retroarch/config/Snes9x/Snes9x.slangp",
+            sha256="b" * 64,
+            size=100,
+            modified_at=now,
+        )
+        sv2 = SaveVersion.objects.create(
+            game=shader_game,
+            relative_path="retroarch/deleted/config/Snes9x/Snes9x.20261213-112000.slangp",
+            origin_path="retroarch/config/Snes9x/Snes9x.slangp",
+            sha256="c" * 64,
+            size=120,
+            modified_at=now,
+            is_deleted_copy=True,
+        )
+        TrackedFile.objects.create(
+            relative_path="retroarch/config/Snes9x/Snes9x.slangp",
+            size=100,
+            mtime_ns=3,
+            last_sha256="b" * 64,
+        )
+        conflict = Conflict.objects.create(
+            game=shader_game,
+            relative_path="retroarch/config/Snes9x/Snes9x.slangp",
+            reason=Conflict.Reason.DELETED_COPY,
+        )
+        conflict.versions.add(sv1, sv2)
+
+        migration_mod.cleanup_retroarch_non_save_files(django_apps, None)
+
+        self.assertFalse(Game.objects.filter(pk=shader_game.pk).exists())
+        self.assertFalse(
+            SaveVersion.objects.filter(
+                relative_path="retroarch/config/Snes9x/Snes9x.slangp"
+            ).exists()
+        )
+        self.assertFalse(
+            SaveVersion.objects.filter(
+                relative_path="retroarch/config/Snes9x/Super Mario World (USA).opt"
+            ).exists()
+        )
+        self.assertFalse(
+            TrackedFile.objects.filter(
+                relative_path="retroarch/config/Snes9x/Snes9x.slangp"
+            ).exists()
+        )
+        self.assertFalse(
+            TrackedFile.objects.filter(
+                relative_path="retroarch/config/Snes9x/Super Mario World (USA).opt"
+            ).exists()
+        )
+        self.assertEqual(Conflict.objects.count(), 0)
+
+        # Real game and its real save remain untouched
         self.assertTrue(Game.objects.filter(pk=real_game.pk).exists())
         self.assertEqual(SaveVersion.objects.filter(game=real_game).count(), 1)
         self.assertTrue(

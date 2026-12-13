@@ -77,6 +77,38 @@ IGNORED_EXTENSIONS: set[str] = {
     ".ini",
     ".cfg",
     ".lpl",
+    ".lrtl",
+    ".slangp",
+    ".slang",
+    ".glslp",
+    ".glsl",
+    ".cgp",
+    ".cg",
+    ".params",
+    ".rmp",
+    ".opt",
+    ".cht",
+}
+
+RETROARCH_IGNORED_SUBDIRS: set[str] = {
+    "assets",
+    "autoconfig",
+    "cheats",
+    "config",
+    "cores",
+    "database",
+    "downloads",
+    "filters",
+    "info",
+    "logs",
+    "overlays",
+    "playlists",
+    "records",
+    "remaps",
+    "screenshots",
+    "shaders",
+    "system",
+    "thumbnails",
 }
 
 IGNORED_FILENAMES: set[str] = {
@@ -135,7 +167,9 @@ def infer_platform(core: str, fallback: str = "Outro") -> str:
 
 
 def is_ignored_file(rel_posix: str) -> bool:
-    path = PurePosixPath(rel_posix)
+    norm = rel_posix.replace("\\", "/").lstrip("/")
+    path = PurePosixPath(norm)
+    parts_lower = tuple(part.lower() for part in path.parts)
     name_lower = path.name.lower()
     if not name_lower or name_lower.startswith("."):
         return True
@@ -145,6 +179,16 @@ def is_ignored_file(rel_posix: str) -> bool:
         return True
     if path.suffix.lower() in IGNORED_EXTENSIONS:
         return True
+    # Non-save RetroArch directories (config, shaders, remaps, playlists, thumbnails, system, etc.)
+    if len(parts_lower) >= 3 and parts_lower[0] == "retroarch":
+        if parts_lower[1] in RETROARCH_IGNORED_SUBDIRS:
+            return True
+        if (
+            len(parts_lower) >= 4
+            and parts_lower[1] == "deleted"
+            and parts_lower[2] in RETROARCH_IGNORED_SUBDIRS
+        ):
+            return True
     # RetroArch cloud sync internal metadata files (including backups / conflict / deleted copies)
     if name_lower.startswith((".retroarch", "manifest.server.", "manifest.local.")) or (
         name_lower == "retroarch-cloud-sync.json"
