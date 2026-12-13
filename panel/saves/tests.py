@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+
+from saves.models import Conflict, Device, Game, SaveVersion, ScanRun
+from saves.services.archive import resolve_download_path
+from saves.services.covers import fetch_cover_for_game
+from saves.services.parser import clean_game_name, parse_save_path, search_query_name
+from saves.services.retention import prune_old_versions
+from saves.services.scanner import scan_saves
+
+
+class ParserTests(TestCase):
+    def test_retroarch_plan_layout(self):
+        parsed = parse_save_path("retroarch/saves/Snes9x/Super Mario World (USA).srm")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.game_name, "Super Mario World")
+        self.assertEqual(parsed.platform, "SNES")
+        self.assertEqual(parsed.core, "Snes9x")
+        self.assertEqual(parsed.kind, SaveVersion.Kind.SRM)
+        self.assertFalse(parsed.is_deleted_copy)
+
+    def test_retroarch_deleted_copy(self):
+        parsed = parse_save_path(
+            "retroarch/deleted/saves/gpSP/Metroid Fusion (USA).20261212-103000.srm"
+        )
+        self.assertIsNotNone(parsed)
+        self.assertTrue(parsed.is_deleted_copy)
+        self.assertEqual(parsed.kind, SaveVersion.Kind.DELETED)
+        self.assertEqual(parsed.origin_path, "retroarch/saves/gpSP/Metroid Fusion (USA).srm")
+        self.assertEqual(parsed.platform, "GBA")
+        self.assertEqual(parsed.game_name, "Metroid Fusion")
+
+    def test_jksv_and_pc_layouts(self):
+        jksv = parse_save_path("jksv/Zelda Tears of the Kingdom/2026-12-12.zip")
+        self.assertEqual(jksv.platform, "Nintendo Switch")
+        self.assertEqual(jksv.kind, SaveVersion.Kind.JKSV)
+        self.assertEqual(jksv.device_hint, "switch")
+
+        pc = parse_save_path("pc/Hades II/Profile1.sav")
+        self.assertEqual(pc.platform, "PC")
+        self.assertEqual(pc.kind, SaveVersion.Kind.PC)
+        self.assertEqual(pc.device_hint, "pc")
+
+    def test_sync_conflict_and_ignored_screenshots(self):
+        self.assertIsNone(
+            parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
+        )
+        parsed = parse_save_path(
+            "file/gpSP/Metroid Fusion (USA, Australia).sync-conflict-20240730-000540-RWYEDED.srm"
+        )
+        self.assertTrue(parsed.is_sync_conflict)
+        self.assertTrue(parsed.is_deleted_copy)
+        self.assertEqual(
+            parsed.origin_path, "file/gpSP/Metroid Fusion (USA, Australia).srm"
+        )
+
+    def test_clean_and_query_names(self):
+        self.assertEqual(
+            clean_game_name("Legend of Zelda, The - Majora's Mask (USA).srm"),
+            "Legend of Zelda, The - Majora's Mask",
+        )
+        self.assertEqual(
+            search_query_name("Legend of Zelda, The - Majora's Mask"),
+            "The Legend of Zelda - Majora's Mask",
+        )
+
+
+class ScannerConflictAndRetentionTests(TestCase):
+    def setUp(self):
+        self.tmp_root = Path(self._create_tmp_dir("saves"))
+        self.tmp_archive = Path(self._create_tmp_dir("archive"))
+        self.tmp_media = Path(self._create_tmp_dir("media"))
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            MEDIA_ROOT=self.tmp_media,
+            CONFLICT_WINDOW_MINUTES=30,
+            ALLOW_RESTORE=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+    def _create_tmp_dir(self, suffix: str) -> Path:
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix=f"memcard-{suffix}-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        return d
+
+    def _write_save(self, rel: str, data: bytes, mtime: float | None = None) -> Path:
+        full = self.tmp_root / rel
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(data)
+        if mtime is not None:
+            os.utime(full, (mtime, mtime))
+        return full
+
+    def test_incremental_scan_and_historical_download(self):
+        rel = "retroarch/saves/Snes9x/Chrono Trigger (USA).srm"
+        self._write_save(rel, b"SAVE-V1-BYTES", mtime=1700000000)
+
+        run1 = scan_saves()
+        self.assertEqual(run1.status, ScanRun.Status.OK)
+        self.assertEqual(run1.new_versions, 1)
+        self.assertEqual(run1.files_skipped, 0)
+
+        # Second scan without changes skips the file
+        run2 = scan_saves()
+        self.assertEqual(run2.files_skipped, 1)
+        self.assertEqual(run2.new_versions, 0)
+
+        # Overwrite file with new content 2 hours later (outside conflict window)
+        self._write_save(rel, b"SAVE-V2-NEWER", mtime=1700007200)
+        run3 = scan_saves()
+        self.assertEqual(run3.new_versions, 1)
+
+        versions = list(SaveVersion.objects.filter(relative_path=rel).order_by("modified_at"))
+        self.assertEqual(len(versions), 2)
+        v1, v2 = versions
+        self.assertEqual(resolve_download_path(v1).read_bytes(), b"SAVE-V1-BYTES")
+        self.assertEqual(resolve_download_path(v2).read_bytes(), b"SAVE-V2-NEWER")
+
+    def test_conflict_detected_on_two_hashes_within_window(self):
+        rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
+        self._write_save(rel, b"DEVICE-A-PROGRESS", mtime=1700000000)
+        scan_saves()
+
+        # Different hash 5 minutes later -> conflict!
+        self._write_save(rel, b"DEVICE-B-PROGRESS", mtime=1700000300)
+        run2 = scan_saves()
+
+        self.assertEqual(run2.conflicts_opened, 1)
+        conflict = Conflict.objects.get()
+        self.assertEqual(conflict.reason, Conflict.Reason.TWO_HASHES)
+        self.assertTrue(conflict.is_open)
+        self.assertEqual(conflict.versions.count(), 2)
+
+    def test_conflict_detected_on_deleted_copy(self):
+        active_rel = "retroarch/saves/Snes9x/Super Mario World (USA).srm"
+        deleted_rel = "retroarch/deleted/saves/Snes9x/Super Mario World (USA).srm"
+        self._write_save(active_rel, b"VERSION-NEW", mtime=1700000500)
+        self._write_save(deleted_rel, b"VERSION-OLD-PRESERVED", mtime=1700000400)
+
+        run = scan_saves()
+        self.assertEqual(run.conflicts_opened, 1)
+        conflict = Conflict.objects.get()
+        self.assertEqual(conflict.reason, Conflict.Reason.DELETED_COPY)
+        self.assertEqual(conflict.relative_path, active_rel)
+        self.assertEqual(conflict.versions.count(), 2)
+
+    def test_states_and_jksv_do_not_trigger_conflicts(self):
+        state_rel = "retroarch/states/Snes9x/Super Mario World (USA).state1"
+        self._write_save(state_rel, b"STATE-A", mtime=1700000000)
+        scan_saves()
+        self._write_save(state_rel, b"STATE-B", mtime=1700000060)
+        run = scan_saves()
+        self.assertEqual(run.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+
+    def test_retention_prunes_old_states_and_protects_open_conflicts(self):
+        state_rel = "retroarch/states/Snes9x/Star Fox (USA).state"
+        for i in range(6):
+            self._write_save(state_rel, f"STATE-{i}".encode(), mtime=1700000000 + i * 3600)
+            scan_saves()
+
+        # Also create an open conflict on an .srm file
+        srm_rel = "retroarch/saves/Snes9x/Star Fox (USA).srm"
+        self._write_save(srm_rel, b"SRM-A", mtime=1700000000)
+        scan_saves()
+        self._write_save(srm_rel, b"SRM-B", mtime=1700000060)
+        scan_saves()
+        self.assertEqual(Conflict.objects.filter(resolved_at__isnull=True).count(), 1)
+
+        report = prune_old_versions(keep_saves=1, keep_states=2)
+        # 4 oldest state versions pruned; 0 srm versions pruned because both are in open conflict
+        self.assertEqual(report.versions_pruned, 4)
+        self.assertEqual(
+            SaveVersion.objects.filter(relative_path=state_rel, pruned_at__isnull=True).count(),
+            2,
+        )
+        self.assertEqual(
+            SaveVersion.objects.filter(relative_path=srm_rel, pruned_at__isnull=True).count(),
+            2,
+        )
+
+    @patch("saves.services.covers.requests.get")
+    def test_cover_fetch_saves_locally(self, mock_get):
+        game = Game.objects.create(
+            name="Super Mario World",
+            canonical_key="super-mario-world",
+            platform="SNES",
+        )
+
+        class DummyResp:
+            def __init__(self, payload=None, content=b""):
+                self._payload = payload
+                self.content = content
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self._payload
+
+        mock_get.side_effect = [
+            DummyResp(payload={"data": [{"id": 12345}]}),
+            DummyResp(payload={"data": [{"url": "https://cdn.example/cover.png"}]}),
+            DummyResp(content=b"\x89PNG\r\n\x1a\nfake-image"),
+        ]
+
+        with override_settings(STEAMGRIDDB_API_KEY="test-key"):
+            ok = fetch_cover_for_game(game)
+
+        self.assertTrue(ok)
+        game.refresh_from_db()
+        self.assertTrue(bool(game.cover))
+        self.assertEqual(game.cover_source_id, "12345")
+
+
+class WebViewsTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-web-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-web-arch-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp_archive, ignore_errors=True))
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            CONFLICT_WINDOW_MINUTES=30,
+            ALLOW_RESTORE=True,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="player", password="secret-password")
+        self.client = Client()
+
+    def test_auth_required_and_healthz_open(self):
+        self.assertEqual(self.client.get(reverse("saves:healthz")).status_code, 200)
+        resp = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/accounts/login/", resp["Location"])
+
+    def test_dashboard_download_and_conflict_restore_flow(self):
+        rel = "retroarch/saves/Snes9x/Donkey Kong Country 2 (USA).srm"
+        target = self.tmp_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        target.write_bytes(b"PROGRESS-FROM-PC")
+        os.utime(target, (1700000000, 1700000000))
+        scan_saves()
+
+        target.write_bytes(b"PROGRESS-FROM-HANDHELD")
+        os.utime(target, (1700000120, 1700000120))
+        scan_saves()
+
+        self.client.force_login(self.user)
+
+        # Dashboard lists the game and shows open conflict
+        dash = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "Donkey Kong Country 2")
+
+        game = Game.objects.get()
+        detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
+        self.assertEqual(detail.status_code, 200)
+
+        v_pc = SaveVersion.objects.order_by("modified_at").first()
+        dl = self.client.get(reverse("saves:version_download", args=[v_pc.pk]))
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(b"".join(dl.streaming_content), b"PROGRESS-FROM-PC")
+
+        # Resolve conflict by choosing PC version with restore action
+        conflict = Conflict.objects.get()
+        res = self.client.post(
+            reverse("saves:conflict_resolve", args=[conflict.pk]),
+            {"chosen_version_id": v_pc.pk, "action": "restore"},
+        )
+        self.assertEqual(res.status_code, 302)
+
+        conflict.refresh_from_db()
+        self.assertFalse(conflict.is_open)
+        self.assertEqual(conflict.chosen_id, v_pc.pk)
+        # Active file restored to PC bytes, while both historical versions remain intact
+        self.assertEqual(target.read_bytes(), b"PROGRESS-FROM-PC")
+        self.assertGreaterEqual(SaveVersion.objects.filter(game=game).count(), 2)

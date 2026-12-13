@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}Entrar — MemCard{% endblock %}
+{% block main_class %}auth-wrap{% endblock %}
+
+{% block content %}
+<div class="auth-card">
+  <div style="display:flex;align-items:center;gap:0.65rem;margin-bottom:1.25rem;">
+    <span class="brand-mark">MC</span>
+    <div>
+      <div style="font-weight:700;font-size:1.15rem;">MemCard</div>
+      <div class="muted" style="font-size:0.84rem;">Painel de saves e histórico</div>
+    </div>
+  </div>
+
+  {% if form.errors %}
+    <div class="alert alert-danger" style="margin-bottom:1rem;">
+      Usuário ou senha inválidos. Tente novamente.
+    </div>
+  {% endif %}
+
+  <form method="post">
+    {% csrf_token %}
+    <div class="form-field">
+      <label for="id_username">Usuário</label>
+      <input class="input" type="text" name="username" id="id_username" autofocus required autocomplete="username">
+    </div>
+    <div class="form-field">
+      <label for="id_password">Senha</label>
+      <input class="input" type="password" name="password" id="id_password" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="btn btn-primary" style="width:100%;">Entrar</button>
+  </form>
+</div>
+{% endblock %}

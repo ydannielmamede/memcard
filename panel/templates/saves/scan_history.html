@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Varreduras — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.5rem;">Histórico de Varreduras</h1>
+    <div class="muted" style="font-size:0.86rem;">
+      Diretório monitorado: <span class="mono">{{ saves_root }}</span> · Janela de conflito: {{ conflict_window }} min
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;">
+    <form method="post" action="{% url 'saves:trigger_scan' %}">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'saves:scan_history' %}">
+      <button type="submit" class="btn btn-primary btn-sm">Varredura incremental</button>
+    </form>
+    <form method="post" action="{% url 'saves:trigger_scan' %}">
+      {% csrf_token %}
+      <input type="hidden" name="full" value="1">
+      <input type="hidden" name="next" value="{% url 'saves:scan_history' %}">
+      <button type="submit" class="btn btn-sm">Reverificar hashes (--full)</button>
+    </form>
+  </div>
+</div>
+
+<section class="card">
+  {% if runs %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Status</th>
+          <th>Início</th>
+          <th>Fim</th>
+          <th>Vistos</th>
+          <th>Ignorados</th>
+          <th>Novas versões</th>
+          <th>Conflitos</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td class="mono">#{{ run.pk }}</td>
+          <td>
+            {% if run.status == 'ok' %}
+              <span class="badge badge-ok">Concluída</span>
+            {% elif run.status == 'running' %}
+              <span class="badge badge-warn">Em execução</span>
+            {% else %}
+              <span class="badge badge-danger">Erro</span>
+            {% endif %}
+          </td>
+          <td>{{ run.started_at|date:"d/m/Y H:i:s" }}</td>
+          <td>{% if run.finished_at %}{{ run.finished_at|date:"d/m/Y H:i:s" }}{% else %}—{% endif %}</td>
+          <td>{{ run.files_seen }}</td>
+          <td>{{ run.files_skipped }}</td>
+          <td><strong>{{ run.new_versions }}</strong></td>
+          <td>{{ run.conflicts_opened }}</td>
+        </tr>
+        {% if run.error_message %}
+        <tr>
+          <td colspan="8" class="mono" style="color:#ff9c9c;font-size:0.8rem;">{{ run.error_message }}</td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">Nenhuma varredura executada ainda.</p>
+  {% endif %}
+</section>
+{% endblock %}

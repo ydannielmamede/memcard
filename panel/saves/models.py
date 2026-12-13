@@ -1,0 +1,190 @@
+from pathlib import Path
+from django.db import models
+from django.utils.text import slugify
+
+
+class Device(models.Model):
+    name = models.CharField(max_length=50, unique=True)
+    slug = models.SlugField(max_length=60, unique=True, blank=True)
+    notes = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Dispositivo"
+        verbose_name_plural = "Dispositivos"
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Game(models.Model):
+    name = models.CharField(max_length=200)
+    canonical_key = models.CharField(max_length=255, db_index=True)
+    platform = models.CharField(max_length=50, db_index=True)
+    core = models.CharField(max_length=80, blank=True)
+    cover = models.ImageField(upload_to="covers/", blank=True)
+    cover_source_id = models.CharField(max_length=64, blank=True)
+    cover_checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Jogo"
+        verbose_name_plural = "Jogos"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["canonical_key", "platform"],
+                name="uniq_game_canonical_platform",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.platform})"
+
+
+class SaveVersion(models.Model):
+    class Kind(models.TextChoices):
+        SRM = "srm", "Save de bateria / Memory Card"
+        STATE = "state", "Save State"
+        JKSV = "jksv", "Nintendo Switch (JKSV)"
+        PC = "pc", "PC (Ludusavi)"
+        STANDALONE = "standalone", "Emulador Standalone"
+        DELETED = "deleted", "Cópia preservada (deleted/)"
+        OTHER = "other", "Outro"
+
+    game = models.ForeignKey(
+        Game, on_delete=models.CASCADE, related_name="versions"
+    )
+    device = models.ForeignKey(
+        Device,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="versions",
+    )
+    relative_path = models.CharField(max_length=500, db_index=True)
+    origin_path = models.CharField(max_length=500, blank=True, db_index=True)
+    sha256 = models.CharField(max_length=64, db_index=True)
+    size = models.PositiveBigIntegerField()
+    modified_at = models.DateTimeField(db_index=True)
+    detected_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    kind = models.CharField(
+        max_length=20, choices=Kind.choices, default=Kind.SRM, db_index=True
+    )
+    is_deleted_copy = models.BooleanField(default=False, db_index=True)
+    archived_path = models.CharField(max_length=500, blank=True)
+    pruned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-modified_at", "-detected_at"]
+        verbose_name = "Versão de Save"
+        verbose_name_plural = "Versões de Save"
+        indexes = [
+            models.Index(fields=["relative_path", "-modified_at"]),
+            models.Index(fields=["origin_path", "-modified_at"]),
+            models.Index(fields=["relative_path", "sha256"]),
+        ]
+
+    @property
+    def short_hash(self) -> str:
+        return self.sha256[:12]
+
+    @property
+    def filename(self) -> str:
+        return Path(self.relative_path).name
+
+    @property
+    def canonical_target_path(self) -> str:
+        return self.origin_path or self.relative_path
+
+    def __str__(self) -> str:
+        return f"{self.game.name} [{self.kind}] {self.short_hash}"
+
+
+class TrackedFile(models.Model):
+    """Cache de tamanho e mtime para pular arquivos inalterados sem recalcular SHA-256."""
+
+    relative_path = models.CharField(max_length=500, unique=True)
+    size = models.PositiveBigIntegerField()
+    mtime_ns = models.BigIntegerField()
+    last_sha256 = models.CharField(max_length=64)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    missing = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = "Arquivo Rastreado"
+        verbose_name_plural = "Arquivos Rastreados"
+
+    def __str__(self) -> str:
+        return self.relative_path
+
+
+class Conflict(models.Model):
+    class Reason(models.TextChoices):
+        TWO_HASHES = "dois_hashes", "Dois hashes diferentes em intervalo curto"
+        DELETED_COPY = "copia_em_deleted", "Cópia preservada em deleted/"
+        SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
+
+    game = models.ForeignKey(
+        Game, on_delete=models.CASCADE, related_name="conflicts"
+    )
+    relative_path = models.CharField(max_length=500, db_index=True)
+    versions = models.ManyToManyField(SaveVersion, related_name="conflicts")
+    reason = models.CharField(max_length=30, choices=Reason.choices)
+    detected_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    chosen = models.ForeignKey(
+        SaveVersion,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    resolution_note = models.CharField(max_length=300, blank=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["resolved_at", "-detected_at"]
+        verbose_name = "Conflito"
+        verbose_name_plural = "Conflitos"
+
+    @property
+    def is_open(self) -> bool:
+        return self.resolved_at is None
+
+    def __str__(self) -> str:
+        state = "aberto" if self.is_open else "resolvido"
+        return f"Conflito ({state}): {self.game.name} — {self.relative_path}"
+
+
+class ScanRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "Em execução"
+        OK = "ok", "Concluída"
+        ERROR = "error", "Erro"
+
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.RUNNING
+    )
+    files_seen = models.PositiveIntegerField(default=0)
+    files_skipped = models.PositiveIntegerField(default=0)
+    new_versions = models.PositiveIntegerField(default=0)
+    conflicts_opened = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+        verbose_name = "Varredura"
+        verbose_name_plural = "Varreduras"
+
+    def __str__(self) -> str:
+        return f"Varredura #{self.pk} ({self.status})"

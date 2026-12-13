@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Conflitos — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+  <h1 style="margin:0;font-size:1.5rem;">Conflitos de Save</h1>
+  <div class="tabs" style="margin:0;">
+    <a class="tab {% if show == 'open' %}active{% endif %}" href="?status=open">
+      Abertos ({{ open_count }})
+    </a>
+    <a class="tab {% if show == 'resolved' %}active{% endif %}" href="?status=resolved">
+      Resolvidos ({{ resolved_count }})
+    </a>
+    <a class="tab {% if show == 'all' %}active{% endif %}" href="?status=all">
+      Todos
+    </a>
+  </div>
+</div>
+
+{% if conflicts %}
+<section class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Jogo</th>
+          <th>Arquivo em disputa</th>
+          <th>Motivo</th>
+          <th>Candidatas</th>
+          <th>Detectado em</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for conflict in conflicts %}
+        <tr>
+          <td>
+            {% if conflict.is_open %}
+              <span class="badge badge-danger">Aberto</span>
+            {% else %}
+              <span class="badge badge-ok">Resolvido</span>
+            {% endif %}
+          </td>
+          <td>
+            <a href="{% url 'saves:game_detail' conflict.game_id %}" style="font-weight:600;">
+              {{ conflict.game.name }}
+            </a>
+            <div class="muted" style="font-size:0.78rem;">{{ conflict.game.platform }}</div>
+          </td>
+          <td class="mono">{{ conflict.relative_path }}</td>
+          <td>{{ conflict.get_reason_display }}</td>
+          <td>{{ conflict.versions.count }}</td>
+          <td>{{ conflict.detected_at|date:"d/m/Y H:i" }}</td>
+          <td>
+            <a class="btn btn-sm {% if conflict.is_open %}btn-primary{% endif %}" href="{% url 'saves:conflict_detail' conflict.pk %}">
+              {% if conflict.is_open %}Revisar{% else %}Detalhes{% endif %}
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% else %}
+<div class="empty-state">
+  <h3 style="margin-top:0;color:var(--text);">
+    {% if show == 'open' %}Nenhum conflito aberto{% else %}Nenhum conflito registrado{% endif %}
+  </h3>
+  <p>Todas as versões de saves estão consistentes no momento.</p>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+
+from saves.models import Conflict, SaveVersion
+
+
+@dataclass
+class PruneReport:
+    versions_pruned: int = 0
+    blobs_deleted: int = 0
+    bytes_freed: int = 0
+
+
+def prune_old_versions(
+    *,
+    keep_saves: int | None = None,
+    keep_states: int | None = None,
+    keep_other: int | None = None,
+    dry_run: bool = False,
+) -> PruneReport:
+    """Remove snapshots antigos além do limite de retenção (Fase 9).
+
+    - Nunca apaga arquivos em `/saves` (apenas snapshots arquivados do painel).
+    - Nunca poda versões associadas a um conflito ainda aberto.
+    - Só apaga o arquivo físico do snapshot se nenhuma outra versão ativa referenciar o mesmo SHA-256.
+    """
+    limits = {
+        SaveVersion.Kind.SRM: keep_saves
+        if keep_saves is not None
+        else settings.RETENTION_KEEP_SAVES,
+        SaveVersion.Kind.STATE: keep_states
+        if keep_states is not None
+        else settings.RETENTION_KEEP_STATES,
+    }
+    default_keep = (
+        keep_other if keep_other is not None else settings.RETENTION_KEEP_OTHER
+    )
+
+    protected_ids = set(
+        Conflict.objects.filter(resolved_at__isnull=True).values_list(
+            "versions__id", flat=True
+        )
+    )
+
+    report = PruneReport()
+    paths = (
+        SaveVersion.objects.filter(pruned_at__isnull=True)
+        .exclude(archived_path="")
+        .order_by()
+        .values_list("relative_path", "kind")
+        .distinct()
+    )
+
+    candidate_prune: list[SaveVersion] = []
+    for rel_path, kind in paths:
+        keep_n = limits.get(kind, default_keep)
+        if keep_n <= 0:
+            continue
+        versions = list(
+            SaveVersion.objects.filter(
+                relative_path=rel_path,
+                kind=kind,
+                pruned_at__isnull=True,
+            )
+            .exclude(archived_path="")
+            .order_by("-modified_at", "-detected_at")
+        )
+        for ver in versions[keep_n:]:
+            if ver.pk in protected_ids:
+                continue
+            candidate_prune.append(ver)
+
+    if not candidate_prune:
+        return report
+
+    now = timezone.now()
+    archive_root = Path(settings.SNAPSHOT_ARCHIVE_DIR).resolve()
+    pruning_ids = {v.pk for v in candidate_prune}
+    touched_blobs = {v.archived_path for v in candidate_prune if v.archived_path}
+
+    report.versions_pruned = len(candidate_prune)
+    if not dry_run:
+        SaveVersion.objects.filter(pk__in=pruning_ids).update(
+            pruned_at=now, archived_path=""
+        )
+
+    for blob_rel in touched_blobs:
+        still_referenced = (
+            SaveVersion.objects.filter(archived_path=blob_rel, pruned_at__isnull=True)
+            .exclude(pk__in=pruning_ids)
+            .exists()
+        )
+        if still_referenced:
+            continue
+
+        blob_path = (archive_root / blob_rel).resolve()
+        try:
+            blob_path.relative_to(archive_root)
+        except ValueError:
+            continue
+
+        if blob_path.is_file():
+            size = blob_path.stat().st_size
+            report.blobs_deleted += 1
+            report.bytes_freed += size
+            if not dry_run:
+                blob_path.unlink(missing_ok=True)
+
+    return report

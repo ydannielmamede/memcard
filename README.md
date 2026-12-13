@@ -1,1 +1,199 @@
-# memcard
+# MemCard — Servidor de Sync de Saves
+
+Servidor próprio para sincronizar, versionar e proteger seus saves de jogos entre PC, Android, iPhone, RG35XX Plus (muOS) e Nintendo Switch.
+
+Ele sobe tudo pronto em Docker com 3 serviços:
+- **WebDAV (`saves-webdav`)**: recebe e envia os saves na porta `8080` (compatível nativamente com RetroArch 1.22+ e JKSV).
+- **Painel Web (`memcard-panel`)**: interface na porta `8000` para ver seus jogos, baixar versões antigas e resolver conflitos.
+- **Scanner (`memcard-scanner`)**: verifica automaticamente os saves a cada 5 minutos, guarda snapshots de cada alteração e limpa versões antigas.
+
+---
+
+## Pré-requisitos
+
+Um servidor Linux (PC antigo, mini PC, Raspberry Pi, VPS, etc.) com:
+- **Git**
+- **Docker** e **Docker Compose** (`docker compose version`)
+
+---
+
+## Instalação rápida (5 passos)
+
+### 1. Baixe o projeto
+
+```bash
+git clone https://github.com/ydannielmamede/memcard.git
+cd memcard
+```
+
+### 2. Crie as pastas no servidor
+
+```bash
+./scripts/setup-server-dirs.sh /srv/saves
+mkdir -p data/panel
+```
+
+> Isso cria `/srv/saves/{retroarch,jksv,pc,standalone}` para os seus saves e `data/panel` para o banco de dados e snapshots do painel, já com as permissões do seu usuário.
+
+### 3. Configure o arquivo `.env`
+
+Copie o modelo:
+
+```bash
+cp .env.example .env
+```
+
+Antes de editar o `.env`, pegue estas 3 informações no terminal do servidor:
+
+```bash
+# 1. Seu UID e GID (geralmente ambos são 1000)
+id -u && id -g
+
+# 2. IP do servidor na rede local (ex: 192.168.0.10)
+hostname -I
+
+# 3. Gere uma SECRET_KEY aleatória
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+```
+
+Agora abra o `.env` (`nano .env`) e preencha apenas o essencial:
+
+```env
+PUID=1000
+PGID=1000
+
+# Usuário e senha para conectar seus aparelhos (evite espaços, aspas e $)
+WEBDAV_USER=memcard
+WEBDAV_PASS=crie-uma-senha-forte
+
+# IP do servidor na rede local
+WEBDAV_BIND_IP=192.168.0.10
+
+# Cole a chave gerada acima (não use $ na chave)
+SECRET_KEY=cole-aqui-a-chave-gerada
+```
+
+Escolha como você vai acessar o painel web no mesmo `.env`:
+
+- **Opção A — Só na rede local (mais simples, via HTTP):**
+  ```env
+  PANEL_BIND_IP=0.0.0.0
+  ALLOWED_HOSTS=localhost,127.0.0.1,192.168.0.10
+  CSRF_TRUSTED_ORIGINS=http://192.168.0.10:8000
+  SESSION_COOKIE_SECURE=False
+  CSRF_COOKIE_SECURE=False
+  ```
+- **Opção B — Com domínio próprio e HTTPS (via Nginx Proxy Manager / reverse proxy):**
+  ```env
+  PANEL_BIND_IP=127.0.0.1
+  ALLOWED_HOSTS=localhost,127.0.0.1,saves.seu-dominio.com
+  CSRF_TRUSTED_ORIGINS=https://saves.seu-dominio.com
+  SESSION_COOKIE_SECURE=True
+  CSRF_COOKIE_SECURE=True
+  ```
+
+### 4. Suba o servidor
+
+```bash
+docker compose up -d --build
+```
+
+Confirme que os 3 containers estão rodando:
+
+```bash
+docker compose ps
+```
+
+### 5. Crie seu login do painel e teste
+
+Crie o usuário administrador do painel:
+
+```bash
+docker compose exec panel python manage.py createsuperuser
+```
+
+Pronto! Agora:
+- **Painel Web:** acesse `http://<IP-DO-SERVIDOR>:8000` (Opção A) ou `https://saves.seu-dominio.com` (Opção B).
+- **Teste rápido do WebDAV** (troque usuário, senha e IP pelos do seu `.env`):
+  ```bash
+  curl -f -u "memcard:sua-senha" -T /etc/hostname http://192.168.0.10:8080/retroarch/teste.txt
+  curl -f -u "memcard:sua-senha" -X DELETE http://192.168.0.10:8080/retroarch/teste.txt
+  ```
+  Se ambos executarem sem erro, o servidor está 100% funcionando.
+
+---
+
+## Conectando seus dispositivos
+
+Use o usuário e a senha definidos em `WEBDAV_USER` e `WEBDAV_PASS`:
+
+- **RetroArch (PC, Android, iPhone, RG35XX Plus / muOS, Switch):**
+  - URL WebDAV: `http://<IP-DO-SERVIDOR>:8080/retroarch/`
+  - Modelo pronto em `clients/retroarch.cfg.snippet` (edite sempre com o RetroArch **fechado**).
+  - Deixe *Write Saves/States to Content Directory* **desligado**, organização por core **ligada** e *Destructive Cloud Sync* **desligado**. No muOS, desligue *Auto Load State*.
+- **Nintendo Switch (JKSV):**
+  - Copie `clients/jksv/webdav.json.example` para `sd:/config/JKSV/webdav.json` e preencha o IP, usuário e senha.
+- **PC moderno (Ludusavi + rclone):**
+  - Configure um remote WebDAV no `rclone config` apontando para `http://<IP-DO-SERVIDOR>:8080/pc/` e use os arquivos em `clients/systemd/ludusavi-sync.{service,timer}` em `~/.config/systemd/user/`, ativando com:
+    ```bash
+    systemctl --user enable --now ludusavi-sync.timer
+    ```
+
+---
+
+## Extras opcionais
+
+Depois que o servidor estiver rodando, você pode ativar o que quiser editando o `.env` e rodando `docker compose up -d`:
+
+- **Sincronizar fora de casa (Tailscale):** defina `WEBDAV_TAILSCALE_IP=100.x.y.z` no `.env` e descomente a linha correspondente em `docker-compose.yml`.
+- **Domínio com HTTPS (Nginx Proxy Manager):** crie um Proxy Host apontando para a porta `8000` do container `memcard-panel` (os arquivos estáticos já são servidos pelo próprio container).
+- **Capas automáticas dos jogos:** crie uma chave gratuita no SteamGridDB e preencha `STEAMGRIDDB_API_KEY`.
+- **Alertas no Telegram (conflitos e falta de sync):** preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`.
+- **Restaurar saves direto pelo painel:** por segurança, o painel monta `/srv/saves` em modo somente leitura (`SAVES_MOUNT_MODE=ro`). Se quiser liberar o botão **Usar esta versão**, mude no `.env`:
+  ```env
+  SAVES_MOUNT_MODE=rw
+  ALLOW_RESTORE=True
+  ```
+- **Backup externo dos saves:** configure um destino (HD externo ou nuvem via `rclone`) e rode:
+  ```bash
+  BACKUP_DEST="remoto:memcard-backup" ./scripts/backup-server.sh
+  ```
+
+---
+
+## Resolução de conflitos
+
+O painel nunca sobrescreve um save sozinho:
+
+1. Se chegarem duas versões diferentes de um save de bateria (`.srm`/`.sav`/`.dsv`) dentro de `CONFLICT_WINDOW_MINUTES` (padrão: 30 min), ou aparecer uma cópia em `deleted/` / `.sync-conflict-*`, um conflito é aberto no painel.
+2. Abra o conflito, baixe as versões candidatas e teste no emulador.
+3. No modo padrão (somente leitura), coloque o arquivo escolhido na pasta de saves e clique em **Escolher esta e marcar resolvido**. Com `ALLOW_RESTORE=True`, clique em **Usar esta versão** (todas as outras versões continuam no histórico).
+4. No aparelho que ficou desatualizado, mova o save local antigo para fora da pasta antes do próximo sync.
+
+---
+
+## Comandos úteis (Docker)
+
+| Ação | Comando |
+| --- | --- |
+| Ver logs em tempo real | `docker compose logs -f` |
+| Atualizar e reiniciar | `git pull && docker compose up -d --build` |
+| Forçar varredura de saves agora | `docker compose exec panel python manage.py scan_saves` |
+| Recalcular SHA-256 de tudo | `docker compose exec panel python manage.py scan_saves --full` |
+| Baixar capas faltantes | `docker compose exec panel python manage.py fetch_covers` |
+| Simular limpeza de versões antigas | `docker compose exec panel python manage.py prune_versions --dry-run` |
+| Testar envio de alertas Telegram | `docker compose exec panel python manage.py check_alerts` |
+
+---
+
+## Desenvolvimento local (sem Docker)
+
+```bash
+cd panel
+uv venv .venv
+uv pip install --python .venv/bin/python -r requirements.txt pytest pytest-django
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py createsuperuser
+.venv/bin/python manage.py scan_saves
+DEBUG=True .venv/bin/python manage.py runserver
+```

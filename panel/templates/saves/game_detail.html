@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% load saves_extras %}
+
+{% block title %}{{ game.name }} — MemCard{% endblock %}
+
+{% block content %}
+<div style="margin-bottom:0.9rem;">
+  <a href="{% url 'saves:dashboard' %}" class="muted">← Voltar para jogos</a>
+</div>
+
+<section class="card">
+  <div class="detail-header">
+    <div class="detail-cover">
+      {% if game.cover %}
+        <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}">
+      {% else %}
+        <div class="cover-placeholder">
+          <div class="cover-placeholder-platform">{{ game.platform }}</div>
+          <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="detail-info">
+      <h1>{{ game.name }}</h1>
+      <div class="game-meta" style="margin-bottom:0.9rem;">
+        <span class="badge badge-accent">{{ game.platform }}</span>
+        {% if game.core %}
+          <span class="badge">Core: {{ game.core }}</span>
+        {% endif %}
+        <span class="badge">{{ total_versions }} versão(ões)</span>
+      </div>
+
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+        {% if has_steamgriddb_key %}
+        <form method="post" action="{% url 'saves:game_fetch_cover' game.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm">
+            {% if game.cover %}Atualizar capa{% else %}Buscar capa (SteamGridDB){% endif %}
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if open_conflicts %}
+<section class="alert alert-danger" style="margin-bottom:1.1rem;">
+  <strong>Possível conflito detectado para este jogo:</strong>
+  <ul style="margin:0.5rem 0 0;padding-left:1.25rem;">
+    {% for conflict in open_conflicts %}
+    <li style="margin-bottom:0.35rem;">
+      <span class="mono">{{ conflict.relative_path }}</span>
+      ({{ conflict.get_reason_display }}) —
+      <a href="{% url 'saves:conflict_detail' conflict.pk %}" style="font-weight:600;color:#fff;text-decoration:underline;">
+        Revisar e escolher versão
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<div class="tabs">
+  <a class="tab {% if not kind_filter %}active{% endif %}" href="{% url 'saves:game_detail' game.pk %}">
+    Todos ({{ total_versions }})
+  </a>
+  {% for value, label in kind_choices %}
+    {% with cnt=kind_counts|get_item:value %}
+      {% if cnt %}
+      <a class="tab {% if kind_filter == value %}active{% endif %}" href="?kind={{ value }}">
+        {{ label }} ({{ cnt }})
+      </a>
+      {% endif %}
+    {% endwith %}
+  {% endfor %}
+</div>
+
+<section class="card">
+  <h2 style="margin-top:0;font-size:1.1rem;">Linha do tempo de versões</h2>
+  {% if versions %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Modificado em</th>
+          <th>Arquivo / Caminho</th>
+          <th>Tipo</th>
+          <th>Tamanho</th>
+          <th>SHA-256</th>
+          <th>Dispositivo</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ver in versions %}
+        <tr>
+          <td>
+            <div>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</div>
+            <div class="muted" style="font-size:0.78rem;">Detectado {{ ver.detected_at|date:"d/m H:i" }}</div>
+          </td>
+          <td>
+            <div class="mono">{{ ver.filename }}</div>
+            <div class="muted mono" style="font-size:0.75rem;">{{ ver.relative_path }}</div>
+          </td>
+          <td>
+            {% if ver.is_deleted_copy %}
+              <span class="badge badge-warn">{{ ver.get_kind_display }}</span>
+            {% elif ver.kind == 'state' %}
+              <span class="badge">{{ ver.get_kind_display }}</span>
+            {% else %}
+              <span class="badge badge-accent">{{ ver.get_kind_display }}</span>
+            {% endif %}
+          </td>
+          <td>{{ ver.size|human_bytes }}</td>
+          <td class="mono" title="{{ ver.sha256 }}">{{ ver.short_hash }}</td>
+          <td>
+            <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form">
+              {% csrf_token %}
+              <select name="device_id" class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;" onchange="this.form.submit()">
+                <option value="">—</option>
+                {% for dev in devices %}
+                  <option value="{{ dev.pk }}" {% if ver.device_id == dev.pk %}selected{% endif %}>{{ dev.name }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </td>
+          <td>
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              {% if ver.pruned_at %}
+                <span class="badge">Podado</span>
+              {% else %}
+                <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
+                {% if allow_restore and not ver.is_deleted_copy %}
+                <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para o caminho ativo?');">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-ok btn-sm">Restaurar</button>
+                </form>
+                {% endif %}
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">Nenhuma versão encontrada para este filtro.</p>
+  {% endif %}
+</section>
+{% endblock %}

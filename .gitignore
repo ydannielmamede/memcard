@@ -1,0 +1,41 @@
+# Plano de implementação local
+Plano de implementação — Plataforma de sync de saves.md
+
+# Dados locais de saves (nunca commitar saves pessoais)
+/saves/
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Banco de dados, mídia e estáticos gerados
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+/panel/data/
+/panel/media/
+/panel/staticfiles/
+/data/
+
+# Configurações locais de clientes com credenciais
+clients/jksv/webdav.json
+clients/retroarch.cfg
+
+# Editores / SO
+.DS_Store
+.vscode/
+.idea/
+*.swp

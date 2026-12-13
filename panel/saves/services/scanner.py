@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone as dt_timezone
+import logging
+import os
+from pathlib import Path
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from saves.models import Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
+from saves.services.archive import compute_sha256, store_snapshot
+from saves.services.parser import ParsedSavePath, parse_save_path
+
+logger = logging.getLogger(__name__)
+
+
+def _get_or_create_device(device_hint: str) -> Device | None:
+    if not device_hint:
+        return None
+    device, _ = Device.objects.get_or_create(name=device_hint)
+    return device
+
+
+def _get_or_create_game(parsed: ParsedSavePath) -> Game:
+    # Se o caminho não trouxe o core (ex: state solto na raiz), tenta reaproveitar
+    # um jogo já indexado com a mesma canonical_key e plataforma específica.
+    if parsed.platform == "RetroArch":
+        existing = (
+            Game.objects.filter(canonical_key=parsed.canonical_key)
+            .exclude(platform="RetroArch")
+            .first()
+        )
+        if existing:
+            return existing
+
+    game, created = Game.objects.get_or_create(
+        canonical_key=parsed.canonical_key,
+        platform=parsed.platform,
+        defaults={
+            "name": parsed.game_name,
+            "core": parsed.core,
+        },
+    )
+    if not created and not game.core and parsed.core:
+        game.core = parsed.core
+        game.save(update_fields=["core", "updated_at"])
+    return game
+
+
+def _is_conflict_eligible(parsed: ParsedSavePath) -> bool:
+    """Política por tipo de arquivo (Fase 8f):
+    - Save states, JKSV e PC (Ludusavi) ficam fora dos alertas de conflito.
+    - Saves de bateria, memory cards e standalone entram nos alertas.
+    """
+    if parsed.is_state_like:
+        return False
+    if parsed.kind in {
+        SaveVersion.Kind.STATE,
+        SaveVersion.Kind.JKSV,
+        SaveVersion.Kind.PC,
+    }:
+        return False
+    return True
+
+
+def _open_or_update_conflict(
+    *,
+    game: Game,
+    target_path: str,
+    reason: str,
+    candidate_versions: list[SaveVersion],
+) -> tuple[Conflict, bool]:
+    existing = Conflict.objects.filter(
+        relative_path=target_path, resolved_at__isnull=True
+    ).first()
+    if existing:
+        existing.versions.add(*candidate_versions)
+        return existing, False
+
+    conflict = Conflict.objects.create(
+        game=game,
+        relative_path=target_path,
+        reason=reason,
+    )
+    conflict.versions.add(*candidate_versions)
+    return conflict, True
+
+
+def _detect_conflicts_for_version(
+    version: SaveVersion, parsed: ParsedSavePath
+) -> int:
+    if not _is_conflict_eligible(parsed):
+        return 0
+
+    window = timedelta(minutes=settings.CONFLICT_WINDOW_MINUTES)
+    opened = 0
+
+    # Caso 1: Arquivo de conflito de sincronização (.sync-conflict-...)
+    if parsed.is_sync_conflict and version.origin_path:
+        active = (
+            SaveVersion.objects.filter(
+                relative_path=version.origin_path, is_deleted_copy=False
+            )
+            .order_by("-modified_at", "-detected_at")
+            .first()
+        )
+        if active and active.sha256 != version.sha256:
+            _, created = _open_or_update_conflict(
+                game=version.game,
+                target_path=version.origin_path,
+                reason=Conflict.Reason.SYNC_CONFLICT,
+                candidate_versions=[active, version],
+            )
+            if created:
+                opened += 1
+        return opened
+
+    # Caso 2: Cópia preservada em deleted/
+    if parsed.is_deleted_copy and version.origin_path:
+        active = (
+            SaveVersion.objects.filter(
+                relative_path=version.origin_path, is_deleted_copy=False
+            )
+            .order_by("-modified_at", "-detected_at")
+            .first()
+        )
+        if active and active.sha256 != version.sha256:
+            mod_gap = abs(active.modified_at - version.modified_at)
+            det_gap = abs(active.detected_at - version.detected_at)
+            if mod_gap <= window or det_gap <= window:
+                _, created = _open_or_update_conflict(
+                    game=version.game,
+                    target_path=version.origin_path,
+                    reason=Conflict.Reason.DELETED_COPY,
+                    candidate_versions=[active, version],
+                )
+                if created:
+                    opened += 1
+        return opened
+
+    # Caso 3: Save ativo recebeu nova versão com hash diferente em intervalo curto
+    recent_other = (
+        SaveVersion.objects.filter(
+            relative_path=version.relative_path,
+            is_deleted_copy=False,
+        )
+        .exclude(pk=version.pk)
+        .exclude(sha256=version.sha256)
+        .order_by("-modified_at", "-detected_at")
+        .first()
+    )
+    if recent_other:
+        mod_gap = abs(version.modified_at - recent_other.modified_at)
+        det_gap = abs(version.detected_at - recent_other.detected_at)
+        if mod_gap <= window or det_gap <= window:
+            _, created = _open_or_update_conflict(
+                game=version.game,
+                target_path=version.relative_path,
+                reason=Conflict.Reason.TWO_HASHES,
+                candidate_versions=[recent_other, version],
+            )
+            if created:
+                opened += 1
+
+    # Caso 4: Já existia um .sync-conflict- ou deleted/ esperando o arquivo ativo chegar
+    pending_copies = (
+        SaveVersion.objects.filter(
+            origin_path=version.relative_path,
+            is_deleted_copy=True,
+        )
+        .exclude(sha256=version.sha256)
+        .order_by("-modified_at")[:5]
+    )
+    for copy_ver in pending_copies:
+        is_sync = ".sync-conflict-" in copy_ver.relative_path.lower()
+        mod_gap = abs(version.modified_at - copy_ver.modified_at)
+        det_gap = abs(version.detected_at - copy_ver.detected_at)
+        if is_sync or mod_gap <= window or det_gap <= window:
+            reason = (
+                Conflict.Reason.SYNC_CONFLICT
+                if is_sync
+                else Conflict.Reason.DELETED_COPY
+            )
+            _, created = _open_or_update_conflict(
+                game=version.game,
+                target_path=version.relative_path,
+                reason=reason,
+                candidate_versions=[version, copy_ver],
+            )
+            if created:
+                opened += 1
+
+    return opened
+
+
+def scan_saves(
+    root: Path | None = None,
+    *,
+    full: bool = False,
+) -> ScanRun:
+    """Varre SAVES_ROOT, calcula SHA-256 apenas de arquivos novos/alterados e detecta conflitos."""
+    saves_root = (root or Path(settings.SAVES_ROOT)).resolve()
+    run = ScanRun.objects.create(status=ScanRun.Status.RUNNING)
+
+    if not saves_root.exists():
+        run.status = ScanRun.Status.ERROR
+        run.error_message = f"Diretório de saves não encontrado: {saves_root}"
+        run.finished_at = timezone.now()
+        run.save(update_fields=["status", "error_message", "finished_at"])
+        return run
+
+    tracked_map: dict[str, TrackedFile] = {
+        tf.relative_path: tf for tf in TrackedFile.objects.all()
+    }
+    seen_paths: set[str] = set()
+    files_seen = 0
+    files_skipped = 0
+    new_versions = 0
+    conflicts_opened = 0
+
+    try:
+        for dirpath, dirnames, filenames in os.walk(saves_root):
+            # Ignora pastas ocultas (.git, .stfolder, etc.)
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for fname in sorted(filenames):
+                full_path = Path(dirpath) / fname
+                if full_path.is_symlink():
+                    try:
+                        resolved = full_path.resolve(strict=True)
+                        resolved.relative_to(saves_root)
+                    except (OSError, ValueError):
+                        continue
+
+                rel_posix = full_path.relative_to(saves_root).as_posix()
+                parsed = parse_save_path(rel_posix)
+                if parsed is None:
+                    continue
+
+                try:
+                    stat = full_path.stat()
+                except OSError:
+                    continue
+
+                if stat.st_size == 0:
+                    continue
+
+                files_seen += 1
+                seen_paths.add(rel_posix)
+
+                tracked = tracked_map.get(rel_posix)
+                if (
+                    not full
+                    and tracked is not None
+                    and not tracked.missing
+                    and tracked.size == stat.st_size
+                    and tracked.mtime_ns == stat.st_mtime_ns
+                ):
+                    files_skipped += 1
+                    continue
+
+                sha256 = compute_sha256(full_path)
+                modified_at = datetime.fromtimestamp(
+                    stat.st_mtime, tz=dt_timezone.utc
+                )
+
+                with transaction.atomic():
+                    if tracked is None:
+                        tracked = TrackedFile.objects.create(
+                            relative_path=rel_posix,
+                            size=stat.st_size,
+                            mtime_ns=stat.st_mtime_ns,
+                            last_sha256=sha256,
+                            missing=False,
+                        )
+                        tracked_map[rel_posix] = tracked
+                    else:
+                        tracked.size = stat.st_size
+                        tracked.mtime_ns = stat.st_mtime_ns
+                        tracked.last_sha256 = sha256
+                        tracked.missing = False
+                        tracked.save(
+                            update_fields=[
+                                "size",
+                                "mtime_ns",
+                                "last_sha256",
+                                "missing",
+                                "last_seen_at",
+                            ]
+                        )
+
+                    latest = (
+                        SaveVersion.objects.filter(relative_path=rel_posix)
+                        .order_by("-modified_at", "-detected_at")
+                        .first()
+                    )
+
+                    # Só cria nova versão se o hash for inédito em relação à última versão desse caminho
+                    if latest is not None and latest.sha256 == sha256:
+                        if not latest.archived_path:
+                            latest.archived_path = store_snapshot(full_path, sha256)
+                            latest.save(update_fields=["archived_path"])
+                        continue
+
+                    archived_rel = store_snapshot(full_path, sha256)
+                    game = _get_or_create_game(parsed)
+                    device = _get_or_create_device(parsed.device_hint)
+
+                    version = SaveVersion.objects.create(
+                        game=game,
+                        device=device,
+                        relative_path=rel_posix,
+                        origin_path=parsed.origin_path,
+                        sha256=sha256,
+                        size=stat.st_size,
+                        modified_at=modified_at,
+                        kind=parsed.kind,
+                        is_deleted_copy=parsed.is_deleted_copy,
+                        archived_path=archived_rel,
+                    )
+                    new_versions += 1
+                    conflicts_opened += _detect_conflicts_for_version(version, parsed)
+
+        # Marca arquivos que sumiram do disco (mantendo todo o histórico de SaveVersion)
+        missing_paths = [
+            rel
+            for rel, tf in tracked_map.items()
+            if rel not in seen_paths and not tf.missing
+        ]
+        if missing_paths:
+            TrackedFile.objects.filter(relative_path__in=missing_paths).update(
+                missing=True
+            )
+
+        run.status = ScanRun.Status.OK
+    except Exception as exc:
+        logger.exception("Erro ao varrer saves em %s", saves_root)
+        run.status = ScanRun.Status.ERROR
+        run.error_message = str(exc)
+    finally:
+        run.files_seen = files_seen
+        run.files_skipped = files_skipped
+        run.new_versions = new_versions
+        run.conflicts_opened = conflicts_opened
+        run.finished_at = timezone.now()
+        run.save(
+            update_fields=[
+                "status",
+                "files_seen",
+                "files_skipped",
+                "new_versions",
+                "conflicts_opened",
+                "error_message",
+                "finished_at",
+            ]
+        )
+
+    return run

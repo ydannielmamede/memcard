@@ -1,0 +1,62 @@
+{% load static %}
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}MemCard — Sincronização de Saves{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+  {% if user.is_authenticated %}
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{% url 'saves:dashboard' %}">
+        <span class="brand-mark">MC</span>
+        <span>MemCard</span>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'saves:dashboard' %}">
+          Jogos
+        </a>
+        <a class="nav-link {% if 'conflict' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'saves:conflict_list' %}">
+          Conflitos
+          {% if nav_open_conflicts_count %}
+            <span class="badge badge-danger">{{ nav_open_conflicts_count }}</span>
+          {% endif %}
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'scan_history' %}active{% endif %}" href="{% url 'saves:scan_history' %}">
+          Varreduras
+        </a>
+        {% if user.is_staff %}
+        <a class="nav-link" href="{% url 'admin:index' %}">Admin</a>
+        {% endif %}
+      </nav>
+      <div class="nav-actions">
+        <form method="post" action="{% url 'saves:trigger_scan' %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-primary btn-sm">Varrer agora</button>
+        </form>
+        <form method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm">Sair</button>
+        </form>
+      </div>
+    </div>
+  </header>
+  {% endif %}
+
+  <main class="{% block main_class %}container{% endblock %}">
+    {% if messages %}
+    <div class="messages">
+      {% for message in messages %}
+        <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

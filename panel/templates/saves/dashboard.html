@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block title %}Jogos — MemCard{% endblock %}
+
+{% block content %}
+<section class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Jogos indexados</div>
+    <div class="stat-value">{{ stats.total_games }}</div>
+    <div class="stat-sub">em {{ platforms|length }} plataforma(s)</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Versões guardadas</div>
+    <div class="stat-value">{{ stats.total_versions }}</div>
+    <div class="stat-sub">histórico com download imutável</div>
+  </div>
+  <a href="{% url 'saves:conflict_list' %}" class="stat-card {% if stats.open_conflicts %}stat-alert{% endif %}" style="color:inherit;display:block;">
+    <div class="stat-label">Conflitos abertos</div>
+    <div class="stat-value">{{ stats.open_conflicts }}</div>
+    <div class="stat-sub">
+      {% if stats.open_conflicts %}
+        Clique para revisar e resolver
+      {% else %}
+        Nenhum conflito pendente
+      {% endif %}
+    </div>
+  </a>
+  <a href="{% url 'saves:scan_history' %}" class="stat-card" style="color:inherit;display:block;">
+    <div class="stat-label">Última varredura</div>
+    <div class="stat-value" style="font-size:1.1rem;margin-top:0.45rem;">
+      {% if last_scan %}
+        {{ last_scan.finished_at|default:last_scan.started_at|date:"d/m H:i" }}
+      {% else %}
+        Nunca executada
+      {% endif %}
+    </div>
+    <div class="stat-sub">
+      {% if last_scan %}
+        {{ last_scan.get_status_display }} · {{ last_scan.files_seen }} arquivo(s)
+      {% else %}
+        Clique em "Varrer agora"
+      {% endif %}
+    </div>
+  </a>
+</section>
+
+<form method="get" class="toolbar">
+  <input
+    class="input search-input"
+    type="search"
+    name="q"
+    value="{{ query }}"
+    placeholder="Buscar jogo, plataforma ou core..."
+  >
+  <select class="select" name="platform">
+    <option value="">Todas as plataformas</option>
+    {% for plat in platforms %}
+      <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat }}</option>
+    {% endfor %}
+  </select>
+  <select class="select" name="sort">
+    <option value="recent" {% if sort_by == 'recent' %}selected{% endif %}>Save mais recente</option>
+    <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Nome (A–Z)</option>
+    <option value="versions" {% if sort_by == 'versions' %}selected{% endif %}>Mais versões</option>
+  </select>
+  <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.88rem;color:var(--text-muted);cursor:pointer;">
+    <input type="checkbox" name="conflicts" value="1" {% if only_conflicts %}checked{% endif %}>
+    Só com conflito
+  </label>
+  <button type="submit" class="btn btn-primary btn-sm">Filtrar</button>
+  {% if query or platform_filter or only_conflicts %}
+    <a class="btn btn-sm" href="{% url 'saves:dashboard' %}">Limpar</a>
+  {% endif %}
+</form>
+
+{% if games %}
+<section class="games-grid">
+  {% for game in games %}
+  <a class="game-card" href="{% url 'saves:game_detail' game.pk %}">
+    <div class="game-cover">
+      {% if game.cover %}
+        <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy">
+      {% else %}
+        <div class="cover-placeholder">
+          <div class="cover-placeholder-platform">{{ game.platform }}</div>
+          <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
+        </div>
+      {% endif %}
+      {% if game.open_conflicts %}
+        <span class="badge badge-danger game-card-conflict">
+          {{ game.open_conflicts }} conflito{% if game.open_conflicts > 1 %}s{% endif %}
+        </span>
+      {% endif %}
+    </div>
+    <div class="game-body">
+      <div class="game-title">{{ game.name }}</div>
+      <div class="game-meta">
+        <span class="badge badge-accent">{{ game.platform }}</span>
+        {% if game.core %}
+          <span class="badge">{{ game.core }}</span>
+        {% endif %}
+        <span class="badge">{{ game.version_count }} ver.</span>
+      </div>
+      <div class="game-footer">
+        <span>
+          {% if game.last_modified %}
+            {{ game.last_modified|date:"d/m/Y H:i" }}
+          {% else %}
+            —
+          {% endif %}
+        </span>
+        <span>{{ game.last_device_name|default:"WebDAV" }}</span>
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% else %}
+<div class="empty-state">
+  <h3 style="margin-top:0;color:var(--text);">Nenhum jogo encontrado</h3>
+  <p>
+    {% if query or platform_filter or only_conflicts %}
+      Tente ajustar os filtros ou limpar a busca.
+    {% else %}
+      Ainda não há saves indexados. Clique em <strong>Varrer agora</strong> ou rode <code>python manage.py scan_saves</code>.
+    {% endif %}
+  </p>
+</div>
+{% endif %}
+{% endblock %}

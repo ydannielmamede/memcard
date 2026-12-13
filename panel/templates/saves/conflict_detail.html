@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% load saves_extras %}
+
+{% block title %}Resolver conflito — {{ conflict.game.name }} — MemCard{% endblock %}
+
+{% block content %}
+<div style="margin-bottom:0.9rem;">
+  <a href="{% url 'saves:conflict_list' %}" class="muted">← Voltar para conflitos</a>
+</div>
+
+<section class="card">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+    <div>
+      <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.4rem;">
+        {% if conflict.is_open %}
+          <span class="badge badge-danger">Conflito aberto</span>
+        {% else %}
+          <span class="badge badge-ok">Resolvido em {{ conflict.resolved_at|date:"d/m/Y H:i" }}</span>
+        {% endif %}
+        <span class="badge badge-accent">{{ conflict.game.platform }}</span>
+      </div>
+      <h1 style="margin:0 0 0.35rem;font-size:1.45rem;">
+        <a href="{% url 'saves:game_detail' conflict.game_id %}" style="color:var(--text);">
+          {{ conflict.game.name }}
+        </a>
+      </h1>
+      <div class="mono muted">{{ conflict.relative_path }}</div>
+    </div>
+    <div style="text-align:right;">
+      <div class="muted" style="font-size:0.82rem;">Motivo</div>
+      <div><strong>{{ conflict.get_reason_display }}</strong></div>
+    </div>
+  </div>
+</section>
+
+<div class="alert alert-warning" style="margin-bottom:1rem;">
+  <strong>Como resolver com segurança:</strong>
+  Baixe as versões candidatas abaixo e teste no emulador antes de decidir.
+  {% if not allow_restore %}
+    O painel está montado em modo <strong>somente leitura</strong>: depois de testar, coloque manualmente o arquivo escolhido na pasta de saves e clique em <em>Marcar como escolhida</em>.
+  {% else %}
+    Ao clicar em <em>Usar esta versão</em>, o arquivo escolhido será copiado para o caminho ativo como uma nova versão e todas as outras continuarão preservadas no histórico.
+  {% endif %}
+  <div style="margin-top:0.35rem;">
+    <strong>Lembrete:</strong> depois de resolver, mova o save local do aparelho que ficou com a outra versão para fora da pasta de saves antes do próximo sync, para o RetroArch não reportar o mesmo conflito novamente.
+  </div>
+</div>
+
+<section class="conflict-grid">
+  {% for ver in candidates %}
+  <article class="candidate-card {% if conflict.chosen_id == ver.pk %}chosen{% endif %}">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+      <strong class="mono">{{ ver.short_hash }}</strong>
+      {% if conflict.chosen_id == ver.pk %}
+        <span class="badge badge-ok">Versão escolhida</span>
+      {% elif ver.is_deleted_copy %}
+        <span class="badge badge-warn">Cópia preservada</span>
+      {% else %}
+        <span class="badge badge-accent">Caminho ativo</span>
+      {% endif %}
+    </div>
+
+    <dl class="kv-list">
+      <dt>Modificado</dt>
+      <dd>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</dd>
+      <dt>Detectado</dt>
+      <dd>{{ ver.detected_at|date:"d/m/Y H:i:s" }}</dd>
+      <dt>Tamanho</dt>
+      <dd>{{ ver.size|human_bytes }} ({{ ver.size }} B)</dd>
+      <dt>Dispositivo</dt>
+      <dd>{{ ver.device.name|default:"Não identificado (WebDAV)" }}</dd>
+      <dt>Origem</dt>
+      <dd class="mono" style="font-size:0.78rem;">{{ ver.relative_path }}</dd>
+      <dt>SHA-256</dt>
+      <dd class="mono" style="font-size:0.74rem;">{{ ver.sha256 }}</dd>
+    </dl>
+
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:0.5rem;padding-top:0.5rem;border-top:1px solid var(--border);">
+      <a class="btn" href="{% url 'saves:version_download' ver.pk %}">
+        Baixar para testar
+      </a>
+
+      {% if conflict.is_open %}
+        {% if allow_restore %}
+        <form method="post" action="{% url 'saves:conflict_resolve' conflict.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
+          <input type="hidden" name="action" value="restore">
+          <button type="submit" class="btn btn-ok" style="width:100%;" onclick="return confirm('Copiar a versão {{ ver.short_hash }} para o caminho ativo e resolver o conflito?');">
+            Usar esta versão
+          </button>
+        </form>
+        {% endif %}
+
+        <form method="post" action="{% url 'saves:conflict_resolve' conflict.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
+          <input type="hidden" name="action" value="mark">
+          <button type="submit" class="btn btn-primary" style="width:100%;">
+            {% if allow_restore %}Apenas marcar como escolhida{% else %}Escolher esta e marcar resolvido{% endif %}
+          </button>
+        </form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}
