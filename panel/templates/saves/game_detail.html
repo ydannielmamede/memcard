@@ -238,14 +238,16 @@
           <td>{{ ver.size|human_bytes }}</td>
           <td class="mono" title="{{ ver.sha256 }}">{{ ver.short_hash }}</td>
           <td>
-            <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form">
+            <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form" style="gap:0.3rem;flex-wrap:wrap;">
               {% csrf_token %}
-              <select name="device_id" class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;" onchange="this.form.submit()">
+              <select name="device_id" class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;" onchange="if (this.value === '__new__') { var inp = this.form.querySelector('input[name=new_device_name]'); inp.hidden = false; inp.focus(); } else { this.form.submit(); }">
                 <option value="">—</option>
                 {% for dev in devices %}
                   <option value="{{ dev.pk }}" {% if ver.device_id == dev.pk %}selected{% endif %}>{{ dev.name }}</option>
                 {% endfor %}
+                <option value="__new__">+ Novo dispositivo...</option>
               </select>
+              <input type="text" name="new_device_name" class="input" placeholder="Nome + Enter" maxlength="50" style="padding:0.22rem 0.45rem;font-size:0.78rem;width:110px;" hidden>
             </form>
           </td>
           <td>
@@ -268,6 +270,19 @@
       </tbody>
     </table>
   </div>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <nav class="pagination" aria-label="Paginação de versões">
+    {% if page_obj.has_previous %}
+      <a class="btn btn-sm" href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>
+    {% endif %}
+    <span class="muted" style="font-size:0.86rem;">
+      Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} versões)
+    </span>
+    {% if page_obj.has_next %}
+      <a class="btn btn-sm" href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Próxima →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
   {% else %}
     <p class="muted">Nenhuma versão encontrada para este filtro.</p>
   {% endif %}

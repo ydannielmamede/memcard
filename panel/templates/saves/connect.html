@@ -744,20 +744,32 @@
   </div>
 
   {% if missing_folders %}
-  <div class="alert alert-warning" style="margin-bottom:1rem;">
-    <strong>Pastas faltando no servidor:</strong> crie-as no host antes de apontar o cliente:
-    <div class="mono" style="margin-top:0.35rem;">./scripts/setup-server-dirs.sh /srv/saves</div>
+  <div class="alert alert-warning" style="margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <strong>Pastas faltando no servidor:</strong> crie-as no host antes de apontar o cliente:
+      <div class="mono" style="margin-top:0.35rem;">./scripts/setup-server-dirs.sh /srv/saves</div>
+    </div>
+    <form method="post" action="{% url 'saves:connect_create_folders' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary btn-sm">Criar pastas ausentes agora</button>
+    </form>
   </div>
   {% endif %}
 
-  <div class="form-field" style="max-width:280px;">
-    <label for="cfg-curl-folder">Pasta para testar com curl</label>
-    <select id="cfg-curl-folder" class="select">
-      <option value="retroarch" selected>retroarch/</option>
-      <option value="jksv">jksv/</option>
-      <option value="pc">pc/</option>
-      <option value="standalone">standalone/</option>
-    </select>
+  <div style="display:flex;gap:0.75rem;align-items:flex-end;flex-wrap:wrap;margin-bottom:0.85rem;">
+    <div class="form-field" style="max-width:280px;margin-bottom:0;">
+      <label for="cfg-curl-folder">Pasta para testar WebDAV</label>
+      <select id="cfg-curl-folder" class="select">
+        <option value="retroarch" selected>retroarch/</option>
+        <option value="jksv">jksv/</option>
+        <option value="pc">pc/</option>
+        <option value="standalone">standalone/</option>
+      </select>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" id="btn-test-webdav">
+      Testar WebDAV agora
+    </button>
+    <span id="webdav-test-result" class="muted" style="font-size:0.84rem;"></span>
   </div>
 
   <div class="code-block" style="margin-bottom:0;" data-editor-block="curl">
@@ -791,6 +803,7 @@
   const DEFAULT_USER = "{{ webdav_user|escapejs }}";
   const DEFAULT_EMU = "{{ default_emulator|escapejs }}";
   const REVEAL_URL = "{% url 'saves:connect_reveal_password' %}";
+  const TEST_WEBDAV_URL = "{% url 'saves:connect_test_webdav' %}";
 
   const originInput = document.getElementById("cfg-origin");
   const userInput = document.getElementById("cfg-username");
@@ -1289,6 +1302,46 @@
 
   validateJksvJson();
   syncDownloadForms();
+
+  // Active WebDAV diagnostic button
+  const testWebdavBtn = document.getElementById("btn-test-webdav");
+  const testWebdavRes = document.getElementById("webdav-test-result");
+  if (testWebdavBtn && testWebdavRes) {
+    testWebdavBtn.addEventListener("click", function () {
+      const { origin, username, rawPass, curlFolder } = currentValues();
+      testWebdavBtn.disabled = true;
+      testWebdavRes.textContent = "Testando PROPFIND em " + origin + "/" + curlFolder + "/...";
+      testWebdavRes.style.color = "";
+      const body = new URLSearchParams();
+      body.set("origin", origin);
+      body.set("username", username);
+      body.set("password", rawPass);
+      body.set("use_env_password", usingEnvPassword ? "1" : "0");
+      body.set("folder", curlFolder);
+      fetch(TEST_WEBDAV_URL, {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+          "Accept": "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        credentials: "same-origin",
+        body: body.toString(),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          testWebdavRes.textContent = data.detail || "Teste concluído.";
+          testWebdavRes.style.color = data.ok ? "var(--ok)" : "var(--danger)";
+        })
+        .catch(function () {
+          testWebdavRes.textContent = "Erro ao executar teste no servidor.";
+          testWebdavRes.style.color = "var(--danger)";
+        })
+        .finally(function () {
+          testWebdavBtn.disabled = false;
+        });
+    });
+  }
 })();
 </script>
 {% endblock %}

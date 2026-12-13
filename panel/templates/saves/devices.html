@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Dispositivos — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.5rem;">Dispositivos</h1>
+    <div class="muted" style="font-size:0.88rem;">
+      Gerencie seus aparelhos (PC, RG35XX, Android, iPhone, Switch) para identificar a origem dos saves e conflitos.
+    </div>
+  </div>
+</div>
+
+<section class="card" style="margin-bottom:1.1rem;">
+  <h2 style="margin-top:0;font-size:1.05rem;">Adicionar dispositivo</h2>
+  <form method="post" action="{% url 'saves:device_create' %}" style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+    {% csrf_token %}
+    <input type="text" name="name" class="input" placeholder="Ex.: rg35xx, steam-deck, notebook" maxlength="50" style="flex:1;min-width:180px;" required>
+    <input type="text" name="notes" class="input" placeholder="Observações (opcional, ex.: muOS, IP local)" maxlength="200" style="flex:2;min-width:220px;">
+    <button type="submit" class="btn btn-primary btn-sm">Criar dispositivo</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;font-size:1.05rem;">Dispositivos cadastrados ({{ devices|length }})</h2>
+  {% if devices %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Nome</th>
+          <th>Observações</th>
+          <th>Versões</th>
+          <th>Último save</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for dev in devices %}
+        <tr>
+          <td>
+            <form method="post" action="{% url 'saves:device_update' dev.pk %}" id="dev-form-{{ dev.pk }}" style="display:flex;gap:0.4rem;align-items:center;">
+              {% csrf_token %}
+              <input type="text" name="name" value="{{ dev.name }}" maxlength="50" class="input" style="padding:0.3rem 0.5rem;min-width:120px;" required>
+          </td>
+          <td>
+              <input type="text" name="notes" value="{{ dev.notes }}" maxlength="200" class="input" style="padding:0.3rem 0.5rem;width:100%;min-width:180px;" placeholder="Sem observações">
+          </td>
+          <td>
+            <a href="{% url 'saves:dashboard' %}?device={{ dev.pk }}" class="badge badge-accent">
+              {{ dev.version_count }} ver.
+            </a>
+          </td>
+          <td class="muted" style="font-size:0.84rem;">
+            {% if dev.last_seen %}{{ dev.last_seen|date:"d/m/Y H:i" }}{% else %}—{% endif %}
+          </td>
+          <td>
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              <button type="submit" form="dev-form-{{ dev.pk }}" class="btn btn-primary btn-sm">Salvar</button>
+            </form>
+              <form method="post" action="{% url 'saves:device_delete' dev.pk %}" onsubmit="return confirm('Remover o dispositivo {{ dev.name|escapejs }}? Os saves vinculados continuam intactos.');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger btn-sm">Remover</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">Nenhum dispositivo cadastrado.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1805,3 +1805,182 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
         with zipfile.ZipFile(io.BytesIO(b"".join(all_zip.streaming_content)), "r") as zf:
             self.assertIn(snes_rel, zf.namelist())
             self.assertIn(gba_rel, zf.namelist())
+
+
+class UxDevicesStorageAndDiagnosticsTests(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-s4-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-s4-arch-"))
+        self.tmp_media = Path(tempfile.mkdtemp(prefix="memcard-s4-media-"))
+        self.tmp_lock = Path(tempfile.mkdtemp(prefix="memcard-s4-lock-")) / ".scan.lock"
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_archive, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_media, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_lock.parent, ignore_errors=True))
+
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            MEDIA_ROOT=self.tmp_media,
+            SCAN_LOCK_FILE=self.tmp_lock,
+            SCAN_ASYNC_ENABLED=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="uxuser", password="secret-password")
+        self.client = Client()
+        self.client.force_login(self.user)
+
+    def test_dashboard_pagination_and_device_kind_filters(self):
+        dev_pc, _ = Device.objects.get_or_create(name="pc")
+        dev_sw, _ = Device.objects.get_or_create(name="switch")
+        now = timezone.now()
+
+        for i in range(26):
+            g = Game.objects.create(
+                name=f"Game {i:02d}",
+                canonical_key=f"game-{i:02d}",
+                platform="SNES" if i < 20 else "Nintendo Switch",
+            )
+            SaveVersion.objects.create(
+                game=g,
+                device=dev_pc if i < 20 else dev_sw,
+                relative_path=f"retroarch/saves/Snes9x/Game_{i:02d}.srm",
+                sha256=f"{i:064x}",
+                size=512,
+                modified_at=now,
+                kind=SaveVersion.Kind.SRM if i < 20 else SaveVersion.Kind.JKSV,
+            )
+
+        p1 = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(p1.status_code, 200)
+        self.assertContains(p1, "Página 1 de 2")
+        self.assertContains(p1, 'id="btn-theme-toggle"')
+
+        p2 = self.client.get(reverse("saves:dashboard"), {"page": "2"})
+        self.assertEqual(p2.status_code, 200)
+        self.assertContains(p2, "Página 2 de 2")
+
+        # Filter by device + kind
+        filtered = self.client.get(
+            reverse("saves:dashboard"),
+            {"device": str(dev_sw.pk), "kind": SaveVersion.Kind.JKSV},
+        )
+        self.assertEqual(filtered.status_code, 200)
+        self.assertContains(filtered, "Game 25")
+        self.assertNotContains(filtered, "Game 00")
+
+    def test_game_detail_pagination(self):
+        game = Game.objects.create(
+            name="Super Mario World",
+            canonical_key="super-mario-world",
+            platform="SNES",
+        )
+        now = timezone.now()
+        for i in range(35):
+            SaveVersion.objects.create(
+                game=game,
+                relative_path="retroarch/saves/Snes9x/SMW.srm",
+                sha256=f"{i:064x}",
+                size=1024,
+                modified_at=now,
+            )
+
+        r1 = self.client.get(reverse("saves:game_detail", args=[game.pk]))
+        self.assertContains(r1, "Página 1 de 2")
+        r2 = self.client.get(reverse("saves:game_detail", args=[game.pk]), {"page": "2"})
+        self.assertContains(r2, "Página 2 de 2")
+
+    def test_device_management_crud_views(self):
+        r_create = self.client.post(
+            reverse("saves:device_create"),
+            {"name": "steam-deck", "notes": "Arch / SteamOS"},
+        )
+        self.assertEqual(r_create.status_code, 302)
+        dev = Device.objects.get(name="steam-deck")
+        self.assertEqual(dev.notes, "Arch / SteamOS")
+
+        r_upd = self.client.post(
+            reverse("saves:device_update", args=[dev.pk]),
+            {"name": "steam-deck-oled", "notes": "Atualizado"},
+        )
+        self.assertEqual(r_upd.status_code, 302)
+        dev.refresh_from_db()
+        self.assertEqual(dev.name, "steam-deck-oled")
+        self.assertEqual(dev.notes, "Atualizado")
+
+        page = self.client.get(reverse("saves:device_list"))
+        self.assertContains(page, "steam-deck-oled")
+
+        r_del = self.client.post(reverse("saves:device_delete", args=[dev.pk]))
+        self.assertEqual(r_del.status_code, 302)
+        self.assertFalse(Device.objects.filter(pk=dev.pk).exists())
+
+    def test_storage_dashboard_dry_run_and_apply_prune(self):
+        rel = "retroarch/states/Snes9x/Star Fox (USA).state"
+        for i in range(4):
+            p = self.tmp_root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(f"STATE-VERSION-{i}".encode())
+            os.utime(p, (1700000000 + i * 3600, 1700000000 + i * 3600))
+            scan_saves()
+
+        dash = self.client.get(reverse("saves:storage_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "Star Fox")
+
+        # Dry run shows preview without pruning
+        dry = self.client.post(
+            reverse("saves:storage_prune"),
+            {"keep_saves": "5", "keep_states": "2", "gc_orphans": "1", "mode": "dry_run"},
+        )
+        self.assertEqual(dry.status_code, 200)
+        self.assertContains(dry, "Resultado da simulação")
+        self.assertEqual(SaveVersion.objects.filter(pruned_at__isnull=True).count(), 4)
+
+        # Apply actually prunes down to 2
+        apply_resp = self.client.post(
+            reverse("saves:storage_prune"),
+            {"keep_saves": "5", "keep_states": "2", "gc_orphans": "1", "mode": "apply"},
+        )
+        self.assertEqual(apply_resp.status_code, 302)
+        self.assertEqual(SaveVersion.objects.filter(pruned_at__isnull=True).count(), 2)
+
+    def test_connect_active_diagnostics_and_create_folders(self):
+        # Create missing provider folders
+        resp_mk = self.client.post(reverse("saves:connect_create_folders"))
+        self.assertEqual(resp_mk.status_code, 302)
+        for folder in ("retroarch", "jksv", "pc", "standalone"):
+            self.assertTrue((self.tmp_root / folder).is_dir())
+
+        class DummyPropfindResp:
+            def __init__(self, status_code: int):
+                self.status_code = status_code
+
+        with patch("saves.views.requests.request", return_value=DummyPropfindResp(207)):
+            ok_resp = self.client.post(
+                reverse("saves:connect_test_webdav"),
+                {
+                    "origin": "http://192.168.0.10:8080",
+                    "username": "memcard",
+                    "password": "secret",
+                    "folder": "retroarch",
+                },
+            )
+            self.assertEqual(ok_resp.status_code, 200)
+            self.assertTrue(ok_resp.json()["ok"])
+            self.assertEqual(ok_resp.json()["status_code"], 207)
+
+        with patch("saves.views.requests.request", return_value=DummyPropfindResp(401)):
+            bad_resp = self.client.post(
+                reverse("saves:connect_test_webdav"),
+                {"origin": "http://192.168.0.10:8080", "folder": "jksv"},
+            )
+            self.assertEqual(bad_resp.status_code, 200)
+            self.assertFalse(bad_resp.json()["ok"])
+            self.assertEqual(bad_resp.json()["status_code"], 401)

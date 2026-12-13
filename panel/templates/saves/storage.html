@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% load saves_extras %}
+
+{% block title %}Armazenamento & Retenção — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.5rem;">Armazenamento &amp; Retenção</h1>
+    <div class="muted" style="font-size:0.88rem;">
+      Espaço ocupado pelos saves ativos, histórico de snapshots, capas e limpeza segura com simulação prévia.
+    </div>
+  </div>
+</div>
+
+<section class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Saves ativos (/saves)</div>
+    <div class="stat-value">{{ saves_usage.total_bytes|human_bytes }}</div>
+    <div class="stat-sub">{{ saves_usage.files_count }} arquivo(s)</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Snapshots históricos</div>
+    <div class="stat-value">{{ snapshots_usage.total_bytes|human_bytes }}</div>
+    <div class="stat-sub">{{ snapshots_usage.files_count }} blob(s) imutável(is)</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Capas &amp; Banco</div>
+    <div class="stat-value">{{ media_usage.total_bytes|human_bytes }}</div>
+    <div class="stat-sub">{{ media_usage.files_count }} capa(s) · DB {{ db_usage.total_bytes|human_bytes }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Disco livre (servidor)</div>
+    <div class="stat-value">
+      {% if data_disk %}{{ data_disk.free|human_bytes }}{% else %}—{% endif %}
+    </div>
+    <div class="stat-sub">
+      {% if data_disk %}{{ data_disk.used_pct }}% usado de {{ data_disk.total|human_bytes }}{% else %}Indisponível{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card" style="margin-bottom:1.15rem;">
+  <h2 style="margin-top:0;font-size:1.1rem;">Política de Retenção &amp; Garbage Collection</h2>
+  <p class="muted" style="margin-top:0;font-size:0.86rem;">
+    Nunca apaga arquivos em <span class="mono">/saves</span> nem versões ligadas a conflitos abertos. Use <strong>Simular (dry-run)</strong> antes de aplicar.
+  </p>
+
+  <form method="post" action="{% url 'saves:storage_prune' %}" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
+    {% csrf_token %}
+    <div>
+      <label for="id-keep-saves" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Manter saves (.srm/.sav)</label>
+      <input id="id-keep-saves" type="number" name="keep_saves" min="1" value="{{ keep_saves }}" class="input" style="width:120px;">
+    </div>
+    <div>
+      <label for="id-keep-states" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Manter save states</label>
+      <input id="id-keep-states" type="number" name="keep_states" min="1" value="{{ keep_states }}" class="input" style="width:120px;">
+    </div>
+    <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.86rem;color:var(--text-muted);padding-bottom:0.45rem;cursor:pointer;">
+      <input type="checkbox" name="gc_orphans" value="1" {% if gc_orphans|default:True %}checked{% endif %}>
+      Incluir GC de snapshots órfãos
+    </label>
+    <div style="display:flex;gap:0.5rem;">
+      <button type="submit" name="mode" value="dry_run" class="btn btn-sm">Simular limpeza (dry-run)</button>
+      <button type="submit" name="mode" value="apply" class="btn btn-danger btn-sm" onclick="return confirm('Executar a limpeza de snapshots antigos e blobs órfãos agora?');">
+        Executar limpeza agora
+      </button>
+    </div>
+  </form>
+
+  {% if prune_preview is not None %}
+  <div class="alert alert-warning" style="margin-top:0.95rem;margin-bottom:0;">
+    <strong>Resultado da simulação (dry-run — nada foi apagado):</strong>
+    <ul style="margin:0.4rem 0 0;padding-left:1.2rem;">
+      <li>Versões que seriam podadas: <strong>{{ prune_preview.versions_pruned }}</strong></li>
+      <li>Snapshots de versões removidos: <strong>{{ prune_preview.blobs_deleted }}</strong> ({{ prune_preview.bytes_freed|human_bytes }})</li>
+      <li>Blobs órfãos removidos (GC): <strong>{{ prune_preview.orphan_blobs_deleted }}</strong> ({{ prune_preview.orphan_bytes_freed|human_bytes }})</li>
+    </ul>
+  </div>
+  {% endif %}
+</section>
+
+<div class="conflict-grid">
+  <section class="card" style="margin-bottom:0;">
+    <h2 style="margin-top:0;font-size:1.05rem;">Uso por Plataforma</h2>
+    {% if by_platform %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Plataforma</th>
+            <th>Jogos</th>
+            <th>Versões</th>
+            <th>Tamanho acumulado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in by_platform %}
+          <tr>
+            <td>
+              <a href="{% url 'saves:dashboard' %}?platform={{ row.game__platform|urlencode }}">
+                {{ row.game__platform }}
+              </a>
+            </td>
+            <td>{{ row.game_count }}</td>
+            <td>{{ row.version_count }}</td>
+            <td><strong>{{ row.total_size|human_bytes }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="muted">Sem dados de versões indexadas ainda.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" style="margin-bottom:0;">
+    <h2 style="margin-top:0;font-size:1.05rem;">Jogos que mais ocupam espaço</h2>
+    {% if top_games %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Jogo</th>
+            <th>Plataforma</th>
+            <th>Versões</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in top_games %}
+          <tr>
+            <td><a href="{% url 'saves:game_detail' g.pk %}">{{ g.name }}</a></td>
+            <td><span class="badge">{{ g.platform }}</span></td>
+            <td>{{ g.version_count }}</td>
+            <td><strong>{{ g.total_size|human_bytes }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="muted">Sem jogos indexados ainda.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

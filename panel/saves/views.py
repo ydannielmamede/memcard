@@ -8,12 +8,15 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
+import requests
 
 from .models import (
     Conflict,
@@ -45,6 +48,7 @@ from .services.providers import (
     DEFAULT_EMULATOR_FOLDER,
     DEFAULT_WEBDAV_USER,
     PASSWORD_PLACEHOLDER,
+    PROVIDER_FOLDERS,
     build_webdav_presets,
     get_provider_folder_status,
     normalize_origin,
@@ -62,6 +66,7 @@ from .services.providers import (
     render_switch_sync_systemd_service,
     render_switch_sync_systemd_timer,
 )
+from .services.retention import prune_old_versions
 from .services.scanner import (
     cleanup_ignored_records,
     merge_games,
@@ -69,6 +74,7 @@ from .services.scanner import (
     reprocess_serial_games,
     scan_saves,
 )
+from .services.storage import compute_storage_summary
 
 
 @require_GET
@@ -81,6 +87,8 @@ def healthz(request):
 def dashboard(request):
     query = request.GET.get("q", "").strip()
     platform_filter = request.GET.get("platform", "").strip()
+    device_filter = request.GET.get("device", "").strip()
+    kind_filter = request.GET.get("kind", "").strip()
     only_conflicts = request.GET.get("conflicts") == "1"
     sort_by = request.GET.get("sort", "recent")
 
@@ -110,6 +118,12 @@ def dashboard(request):
     if platform_filter:
         games = games.filter(platform=platform_filter)
 
+    if device_filter.isdigit():
+        games = games.filter(versions__device_id=int(device_filter)).distinct()
+
+    if kind_filter:
+        games = games.filter(versions__kind=kind_filter).distinct()
+
     if only_conflicts:
         games = games.filter(open_conflicts__gt=0)
 
@@ -120,28 +134,42 @@ def dashboard(request):
     else:
         games = games.order_by("-last_modified", "name")
 
+    paginator = Paginator(games, 24)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    base_qs = query_params.urlencode()
+
     platforms = (
         Game.objects.values_list("platform", flat=True)
         .distinct()
         .order_by("platform")
     )
+    devices = Device.objects.all()
 
     stats = {
         "total_games": Game.objects.count(),
         "total_versions": SaveVersion.objects.count(),
         "open_conflicts": Conflict.objects.filter(resolved_at__isnull=True).count(),
-        "total_devices": Device.objects.count(),
+        "total_devices": devices.count(),
     }
 
     return render(
         request,
         "saves/dashboard.html",
         {
-            "games": games,
+            "games": page_obj,
+            "page_obj": page_obj,
+            "base_qs": base_qs,
             "platforms": platforms,
+            "devices": devices,
+            "kind_choices": SaveVersion.Kind.choices,
             "stats": stats,
             "query": query,
             "platform_filter": platform_filter,
+            "device_filter": device_filter,
+            "kind_filter": kind_filter,
             "only_conflicts": only_conflicts,
             "sort_by": sort_by,
             "last_scan": ScanRun.objects.order_by("-started_at").first(),
@@ -279,7 +307,9 @@ def game_detail(request, game_id: int):
     if kind_filter:
         versions_qs = versions_qs.filter(kind=kind_filter)
 
-    versions = list(versions_qs)
+    paginator = Paginator(versions_qs, 30)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    versions = list(page_obj.object_list)
     for ver in versions:
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
 
@@ -316,6 +346,7 @@ def game_detail(request, game_id: int):
         {
             "game": game,
             "versions": versions,
+            "page_obj": page_obj,
             "kind_filter": kind_filter,
             "kind_counts": kind_counts,
             "kind_choices": SaveVersion.Kind.choices,
@@ -1149,3 +1180,210 @@ def connect_download(request, artifact: str):
     response["Cache-Control"] = "no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@login_required
+@require_POST
+def connect_test_webdav(request):
+    presets = build_webdav_presets(request_host=request.get_host())
+    origin = normalize_origin(
+        request.POST.get("origin", ""), fallback=presets[0]["url"]
+    )
+    username = (
+        request.POST.get("username", "").strip()
+        or settings.WEBDAV_USER
+        or DEFAULT_WEBDAV_USER
+    )
+    custom_password = request.POST.get("password", "")
+    use_env_password = request.POST.get("use_env_password") == "1"
+    if custom_password:
+        password = custom_password
+    elif use_env_password and settings.WEBDAV_PASS:
+        password = settings.WEBDAV_PASS
+    else:
+        password = settings.WEBDAV_PASS or ""
+
+    allowed_folders = {name for name, _ in PROVIDER_FOLDERS}
+    folder = request.POST.get("folder", "retroarch").strip().lower()
+    if folder not in allowed_folders:
+        folder = "retroarch"
+
+    target_url = f"{origin}/{folder}/"
+    try:
+        resp = requests.request(
+            "PROPFIND",
+            target_url,
+            auth=(username, password),
+            headers={"Depth": "0", "User-Agent": "MemCard-Diagnostic/1.0"},
+            timeout=6,
+        )
+        ok = resp.status_code in {200, 207}
+        if ok:
+            detail = f"Conexão WebDAV OK (HTTP {resp.status_code}) em {target_url}."
+        elif resp.status_code == 401:
+            detail = f"Autenticação recusada (HTTP 401) em {target_url}. Confira usuário e senha."
+        elif resp.status_code == 404:
+            detail = f"Servidor respondeu, mas a pasta /{folder}/ não existe (HTTP 404)."
+        else:
+            detail = f"Resposta inesperada HTTP {resp.status_code} em {target_url}."
+        payload = {"ok": ok, "status_code": resp.status_code, "url": target_url, "detail": detail}
+    except Exception as exc:
+        payload = {
+            "ok": False,
+            "status_code": None,
+            "url": target_url,
+            "detail": f"Não foi possível conectar em {target_url}: {exc}",
+        }
+
+    response = JsonResponse(payload)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@login_required
+@require_POST
+def connect_create_folders(request):
+    saves_root = Path(settings.SAVES_ROOT)
+    created: list[str] = []
+    try:
+        for folder, _ in PROVIDER_FOLDERS:
+            target = saves_root / folder
+            if not target.exists():
+                target.mkdir(parents=True, exist_ok=True)
+                created.append(folder)
+        if created:
+            messages.success(
+                request,
+                f"Pasta(s) criada(s) em SAVES_ROOT: {', '.join(f'/{f}/' for f in created)}.",
+            )
+        else:
+            messages.info(request, "Todas as pastas de provedores já existem em SAVES_ROOT.")
+    except OSError as exc:
+        messages.warning(
+            request,
+            f"Não foi possível criar pastas (SAVES_ROOT provavelmente montado em somente leitura): {exc}",
+        )
+    return redirect("saves:connect_hub")
+
+
+@login_required
+@require_GET
+def device_list(request):
+    devices = Device.objects.annotate(
+        version_count=Count("versions", distinct=True),
+        last_seen=Max("versions__modified_at"),
+    ).order_by("name")
+    return render(request, "saves/devices.html", {"devices": devices})
+
+
+@login_required
+@require_POST
+def device_create(request):
+    name = request.POST.get("name", "").strip()[:50]
+    notes = request.POST.get("notes", "").strip()[:200]
+    if not name:
+        messages.error(request, "Informe o nome do dispositivo.")
+        return redirect("saves:device_list")
+    if Device.objects.filter(name__iexact=name).exists():
+        messages.warning(request, f"Já existe um dispositivo chamado '{name}'.")
+        return redirect("saves:device_list")
+    Device.objects.create(name=name, notes=notes)
+    messages.success(request, f"Dispositivo '{name}' criado.")
+    return redirect("saves:device_list")
+
+
+@login_required
+@require_POST
+def device_update(request, device_id: int):
+    device = get_object_or_404(Device, pk=device_id)
+    new_name = request.POST.get("name", "").strip()[:50]
+    notes = request.POST.get("notes", "").strip()[:200]
+    if not new_name:
+        messages.error(request, "O nome do dispositivo não pode ficar vazio.")
+        return redirect("saves:device_list")
+    if Device.objects.filter(name__iexact=new_name).exclude(pk=device.pk).exists():
+        messages.error(request, f"Já existe outro dispositivo chamado '{new_name}'.")
+        return redirect("saves:device_list")
+    device.name = new_name
+    device.slug = slugify(new_name) or device.slug
+    device.notes = notes
+    device.save(update_fields=["name", "slug", "notes"])
+    messages.success(request, f"Dispositivo '{device.name}' atualizado.")
+    return redirect("saves:device_list")
+
+
+@login_required
+@require_POST
+def device_delete(request, device_id: int):
+    device = get_object_or_404(Device, pk=device_id)
+    name = device.name
+    device.delete()
+    messages.success(
+        request,
+        f"Dispositivo '{name}' removido (todos os saves associados foram preservados).",
+    )
+    return redirect("saves:device_list")
+
+
+@login_required
+@require_GET
+def storage_dashboard(request):
+    summary = compute_storage_summary()
+    return render(
+        request,
+        "saves/storage.html",
+        {
+            **summary,
+            "keep_saves": settings.RETENTION_KEEP_SAVES,
+            "keep_states": settings.RETENTION_KEEP_STATES,
+            "keep_other": settings.RETENTION_KEEP_OTHER,
+            "prune_preview": None,
+        },
+    )
+
+
+@login_required
+@require_POST
+def storage_prune(request):
+    def _parse_int(key: str, default: int) -> int:
+        raw = request.POST.get(key, "").strip()
+        try:
+            val = int(raw)
+            return max(1, val)
+        except (TypeError, ValueError):
+            return default
+
+    keep_saves = _parse_int("keep_saves", settings.RETENTION_KEEP_SAVES)
+    keep_states = _parse_int("keep_states", settings.RETENTION_KEEP_STATES)
+    gc_orphans = request.POST.get("gc_orphans") == "1"
+    dry_run = request.POST.get("mode", "dry_run") != "apply"
+
+    report = prune_old_versions(
+        keep_saves=keep_saves,
+        keep_states=keep_states,
+        dry_run=dry_run,
+        gc_orphans=gc_orphans,
+    )
+    if dry_run:
+        summary = compute_storage_summary()
+        return render(
+            request,
+            "saves/storage.html",
+            {
+                **summary,
+                "keep_saves": keep_saves,
+                "keep_states": keep_states,
+                "keep_other": settings.RETENTION_KEEP_OTHER,
+                "gc_orphans": gc_orphans,
+                "prune_preview": report,
+            },
+        )
+
+    total_freed = report.bytes_freed + report.orphan_bytes_freed
+    messages.success(
+        request,
+        f"Limpeza concluída: {report.versions_pruned} versão(ões) podada(s), "
+        f"{report.blobs_deleted} snapshot(s) + {report.orphan_blobs_deleted} órfão(s) removidos "
+        f"({total_freed} bytes liberados).",
+    )
+    return redirect("saves:storage_dashboard")

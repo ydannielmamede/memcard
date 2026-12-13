@@ -109,6 +109,12 @@ urlpatterns = [
         views.reprocess_serials,
         name="reprocess_serials",
     ),
+    path("devices/", views.device_list, name="device_list"),
+    path("devices/create/", views.device_create, name="device_create"),
+    path("devices/<int:device_id>/update/", views.device_update, name="device_update"),
+    path("devices/<int:device_id>/delete/", views.device_delete, name="device_delete"),
+    path("storage/", views.storage_dashboard, name="storage_dashboard"),
+    path("storage/prune/", views.storage_prune, name="storage_prune"),
     path("connect/", views.connect_hub, name="connect_hub"),
     path(
         "connect/reveal-password/",
@@ -119,5 +125,15 @@ urlpatterns = [
         "connect/download/<str:artifact>/",
         views.connect_download,
         name="connect_download",
+    ),
+    path(
+        "connect/test-webdav/",
+        views.connect_test_webdav,
+        name="connect_test_webdav",
+    ),
+    path(
+        "connect/create-folders/",
+        views.connect_create_folders,
+        name="connect_create_folders",
     ),
 ]

@@ -52,23 +52,35 @@
     value="{{ query }}"
     placeholder="Buscar jogo, plataforma ou core..."
   >
-  <select class="select" name="platform">
+  <select class="select" name="platform" onchange="this.form.submit()">
     <option value="">Todas as plataformas</option>
     {% for plat in platforms %}
       <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat }}</option>
     {% endfor %}
   </select>
-  <select class="select" name="sort">
+  <select class="select" name="device" onchange="this.form.submit()">
+    <option value="">Todos os dispositivos</option>
+    {% for dev in devices %}
+      <option value="{{ dev.pk }}" {% if device_filter == dev.pk|stringformat:"s" %}selected{% endif %}>{{ dev.name }}</option>
+    {% endfor %}
+  </select>
+  <select class="select" name="kind" onchange="this.form.submit()">
+    <option value="">Todos os tipos</option>
+    {% for value, label in kind_choices %}
+      <option value="{{ value }}" {% if value == kind_filter %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="select" name="sort" onchange="this.form.submit()">
     <option value="recent" {% if sort_by == 'recent' %}selected{% endif %}>Save mais recente</option>
     <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Nome (A–Z)</option>
     <option value="versions" {% if sort_by == 'versions' %}selected{% endif %}>Mais versões</option>
   </select>
   <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.88rem;color:var(--text-muted);cursor:pointer;">
-    <input type="checkbox" name="conflicts" value="1" {% if only_conflicts %}checked{% endif %}>
+    <input type="checkbox" name="conflicts" value="1" {% if only_conflicts %}checked{% endif %} onchange="this.form.submit()">
     Só com conflito
   </label>
   <button type="submit" class="btn btn-primary btn-sm">Filtrar</button>
-  {% if query or platform_filter or only_conflicts %}
+  {% if query or platform_filter or device_filter or kind_filter or only_conflicts %}
     <a class="btn btn-sm" href="{% url 'saves:dashboard' %}">Limpar</a>
   {% endif %}
   {% if stats.total_versions %}
@@ -125,6 +137,19 @@
   </a>
   {% endfor %}
 </section>
+{% if page_obj.paginator.num_pages > 1 %}
+<nav class="pagination" aria-label="Paginação de jogos">
+  {% if page_obj.has_previous %}
+    <a class="btn btn-sm" href="?{% if base_qs %}{{ base_qs }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>
+  {% endif %}
+  <span class="muted" style="font-size:0.86rem;">
+    Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} jogos)
+  </span>
+  {% if page_obj.has_next %}
+    <a class="btn btn-sm" href="?{% if base_qs %}{{ base_qs }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Próxima →</a>
+  {% endif %}
+</nav>
+{% endif %}
 {% else %}
 <div class="empty-state">
   <h3 style="margin-top:0;color:var(--text);">Nenhum jogo encontrado</h3>
