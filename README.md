@@ -66,8 +66,9 @@ PGID=1000
 WEBDAV_USER=memcard
 WEBDAV_PASS=crie-uma-senha-forte
 
-# IP do servidor na rede local
+# IP do servidor na rede local (e porta, caso 8080 já esteja ocupada)
 WEBDAV_BIND_IP=192.168.0.10
+WEBDAV_PORT=8080
 
 # Cole a chave gerada acima (não use $ na chave)
 SECRET_KEY=cole-aqui-a-chave-gerada
@@ -91,6 +92,8 @@ Escolha como você vai acessar o painel web no mesmo `.env`:
   SESSION_COOKIE_SECURE=True
   CSRF_COOKIE_SECURE=True
   ```
+
+> **Porta já em uso?** Se o servidor já usar a porta `8080` ou `8000` em outro serviço, basta alterar `WEBDAV_PORT` (ex: `8085`) ou `PANEL_PORT` (ex: `8005`) no `.env` — e lembrar de atualizar a porta em `CSRF_TRUSTED_ORIGINS` (se usar a Opção A) e nos clientes.
 
 ### 4. Suba o servidor
 

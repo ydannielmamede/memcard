@@ -10,9 +10,9 @@ services:
       --user ${WEBDAV_USER}
       --pass ${WEBDAV_PASS}
     ports:
-      - "${WEBDAV_BIND_IP:-127.0.0.1}:8080:8080"
+      - "${WEBDAV_BIND_IP:-127.0.0.1}:${WEBDAV_PORT:-8080}:8080"
       # Para acesso via Tailscale, descomente e informe o IP 100.x.y.z no .env:
-      # - "${WEBDAV_TAILSCALE_IP}:8080:8080"
+      # - "${WEBDAV_TAILSCALE_IP}:${WEBDAV_PORT:-8080}:8080"
     volumes:
       - "${SAVES_DIR:-/srv/saves}:/data"
 
