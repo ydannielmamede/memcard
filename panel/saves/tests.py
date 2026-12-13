@@ -1336,3 +1336,285 @@ class ReliabilityAndWatcherTests(TestCase):
 
         self.assertIn("retroarch/saves/Snes9x/Chrono Trigger (USA).srm", events)
         self.assertNotIn("retroarch/config/Snes9x/Snes9x.slangp", events)
+
+
+class OrganizationCoversAndSerialsTests(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-s2-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-s2-arch-"))
+        self.tmp_media = Path(tempfile.mkdtemp(prefix="memcard-s2-media-"))
+        self.tmp_lock = Path(tempfile.mkdtemp(prefix="memcard-s2-lock-")) / ".scan.lock"
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_archive, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_media, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_lock.parent, ignore_errors=True))
+
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            MEDIA_ROOT=self.tmp_media,
+            SCAN_LOCK_FILE=self.tmp_lock,
+            SCAN_ASYNC_ENABLED=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="curator", password="secret-password")
+        self.client = Client()
+        self.client.force_login(self.user)
+
+    def _make_png_bytes(self) -> bytes:
+        from io import BytesIO
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (32, 48), color=(91, 140, 255)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def test_expanded_core_platform_map_and_libretro_suffixes(self):
+        from saves.services.parser import infer_platform
+
+        self.assertEqual(infer_platform("aethersx2"), "PS2")
+        self.assertEqual(infer_platform("nethersx2"), "PS2")
+        self.assertEqual(infer_platform("cemu"), "Wii U")
+        self.assertEqual(infer_platform("eden"), "Nintendo Switch")
+        self.assertEqual(infer_platform("ryujinx"), "Nintendo Switch")
+        self.assertEqual(infer_platform("sudachi"), "Nintendo Switch")
+        self.assertEqual(infer_platform("rpcs3"), "PS3")
+        self.assertEqual(infer_platform("xemu"), "Xbox")
+        self.assertEqual(infer_platform("vita3k"), "PS Vita")
+        self.assertEqual(infer_platform("snes9x_libretro.so"), "SNES")
+        self.assertEqual(infer_platform("mgba_libretro"), "GBA")
+
+    def test_serial_mapping_translates_ps2_psp_switch_and_reprocesses_existing(self):
+        from saves.models import TitleSerial
+        from saves.services.scanner import reprocess_serial_games
+
+        ps2_1 = parse_save_path("memcards/ps2-saves.ps2/BASLUS-20624Save1/BASLUS-20624Save1")
+        ps2_2 = parse_save_path("memcards/ps2-saves.ps2/BASLUS-20624Save2/BASLUS-20624Save2")
+        self.assertEqual(ps2_1.game_name, "The Simpsons: Hit & Run")
+        self.assertEqual(ps2_1.canonical_key, ps2_2.canonical_key)
+
+        ps2_kart = parse_save_path("memcards/ps2-saves.ps2/BASLUS-20649all/BASLUS-20649all")
+        self.assertEqual(ps2_kart.game_name, "Crash Nitro Kart")
+
+        psp = parse_save_path("standalone/PPSSPP-Ext/ULUS10336DATA00/DATA.BIN")
+        self.assertEqual(psp.platform, "PSP")
+        sw = parse_save_path("standalone/eden/0100000000010000/File1.bin")
+        self.assertEqual(sw.platform, "Nintendo Switch")
+
+        # Custom DB serial override + reprocess existing games
+        TitleSerial.objects.create(serial="SLUS-99999", title="Custom PS2 Classic")
+        g1 = Game.objects.create(
+            name="BASLUS-99999Save1",
+            canonical_key="baslus-99999save1",
+            platform="PS2",
+            core="PCSX2",
+        )
+        g2 = Game.objects.create(
+            name="BASLUS-99999Save2",
+            canonical_key="baslus-99999save2",
+            platform="PS2",
+            core="PCSX2",
+        )
+        SaveVersion.objects.create(
+            game=g1,
+            relative_path="memcards/ps2.ps2/BASLUS-99999Save1/s1",
+            sha256="1" * 64,
+            size=10,
+            modified_at=timezone.now(),
+        )
+        SaveVersion.objects.create(
+            game=g2,
+            relative_path="memcards/ps2.ps2/BASLUS-99999Save2/s2",
+            sha256="2" * 64,
+            size=10,
+            modified_at=timezone.now(),
+        )
+        res = reprocess_serial_games()
+        self.assertEqual(res, {"renamed": 1, "merged": 1})
+        merged = Game.objects.get(platform="PS2")
+        self.assertEqual(merged.name, "Custom PS2 Classic")
+        self.assertEqual(merged.versions.count(), 2)
+
+    def test_rename_and_merge_games_persist_aliases_across_rescans(self):
+        p1 = self.tmp_root / "file/gpSP/Pokemon - Fire Red (BR).srm"
+        p2 = self.tmp_root / "file/gpSP/Pokemon - FireRed Version (USA).srm"
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(b"FIRE-RED-BR")
+        p2.write_bytes(b"FIRERED-USA")
+        scan_saves()
+        self.assertEqual(Game.objects.count(), 2)
+
+        g_br = Game.objects.get(name="Pokemon - Fire Red")
+        g_usa = Game.objects.get(name="Pokemon - FireRed Version")
+
+        # Merge g_br into g_usa via view
+        resp_merge = self.client.post(
+            reverse("saves:game_merge", args=[g_br.pk]),
+            {"target_game_id": g_usa.pk},
+        )
+        self.assertEqual(resp_merge.status_code, 302)
+        self.assertEqual(Game.objects.count(), 1)
+        self.assertEqual(g_usa.versions.count(), 2)
+
+        # Rename merged game
+        resp_ren = self.client.post(
+            reverse("saves:game_rename", args=[g_usa.pk]),
+            {"name": "Pokemon FireRed"},
+        )
+        self.assertEqual(resp_ren.status_code, 302)
+        g_usa.refresh_from_db()
+        self.assertEqual(g_usa.name, "Pokemon FireRed")
+
+        # New save under old BR filename must route to the same merged/renamed Game via GameAlias
+        p1.write_bytes(b"FIRE-RED-BR-UPDATED")
+        os.utime(p1, (1700005000, 1700005000))
+        scan_saves()
+        self.assertEqual(Game.objects.count(), 1)
+        self.assertEqual(g_usa.versions.count(), 3)
+
+    def test_platform_aware_cover_ranking_picker_and_manual_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from saves.services.covers import apply_cover_from_url, rank_sgdb_results
+
+        # 1993 GB release vs 2019 Switch remake
+        raw_results = [
+            {
+                "id": 2019,
+                "name": "The Legend of Zelda: Link's Awakening",
+                "release_date": 1568937600,  # 2019
+                "verified": True,
+            },
+            {
+                "id": 1993,
+                "name": "The Legend of Zelda: Link's Awakening",
+                "release_date": 739324800,  # 1993
+                "verified": True,
+            },
+        ]
+        gb_ranked = rank_sgdb_results(
+            raw_results, "The Legend of Zelda: Link's Awakening", "GB / GBC"
+        )
+        sw_ranked = rank_sgdb_results(
+            raw_results, "The Legend of Zelda: Link's Awakening", "Nintendo Switch"
+        )
+        self.assertEqual(gb_ranked[0]["id"], 1993)
+        self.assertEqual(sw_ranked[0]["id"], 2019)
+
+        game = Game.objects.create(
+            name="Link's Awakening",
+            canonical_key="links-awakening",
+            platform="GB / GBC",
+        )
+
+        # SSRF protection on apply_cover_from_url
+        with self.assertRaises(ValueError):
+            apply_cover_from_url(game, "http://127.0.0.1:8080/internal.png")
+
+        # Manual upload via view
+        png_data = self._make_png_bytes()
+        upload = SimpleUploadedFile("cover.png", png_data, content_type="image/png")
+        resp_up = self.client.post(
+            reverse("saves:game_cover_upload", args=[game.pk]),
+            {"cover": upload},
+        )
+        self.assertEqual(resp_up.status_code, 302)
+        game.refresh_from_db()
+        self.assertTrue(bool(game.cover))
+        self.assertEqual(game.cover_source_id, "manual-upload")
+
+        # Interactive search + select endpoints
+        with override_settings(STEAMGRIDDB_API_KEY="test-key"):
+            with patch(
+                "saves.views.search_cover_candidates",
+                return_value=[
+                    {
+                        "sgdb_game_id": "1993",
+                        "sgdb_game_name": "Link's Awakening",
+                        "release_year": 1993,
+                        "url": "https://cdn2.steamgriddb.com/grid/sample.png",
+                        "thumb": "https://cdn2.steamgriddb.com/thumb/sample.png",
+                    }
+                ],
+            ):
+                sr = self.client.get(
+                    reverse("saves:game_cover_search", args=[game.pk]), {"q": "Zelda"}
+                )
+                self.assertEqual(sr.status_code, 200)
+                self.assertEqual(len(sr.json()["candidates"]), 1)
+
+            class DummyImgResp:
+                content = png_data
+
+                def raise_for_status(self):
+                    return None
+
+            with patch("saves.services.covers.requests.get", return_value=DummyImgResp()):
+                sel = self.client.post(
+                    reverse("saves:game_cover_select", args=[game.pk]),
+                    {
+                        "image_url": "https://cdn2.steamgriddb.com/grid/sample.png",
+                        "sgdb_game_id": "1993",
+                    },
+                )
+                self.assertEqual(sel.status_code, 302)
+                game.refresh_from_db()
+                self.assertEqual(game.cover_source_id, "1993")
+
+    def test_configurable_ignore_rules_and_cleanup_action(self):
+        from saves.models import IgnoreRule
+
+        f_keep = self.tmp_root / "retroarch/saves/Snes9x/Super Mario World (USA).srm"
+        f_junk = self.tmp_root / "retroarch/saves/Snes9x/Super Mario World (USA).bsv"
+        f_keep.parent.mkdir(parents=True, exist_ok=True)
+        f_keep.write_bytes(b"REAL-SAVE")
+        f_junk.write_bytes(b"MOVIE-REPLAY")
+        scan_saves()
+        self.assertEqual(SaveVersion.objects.count(), 2)
+
+        # Add ignore rule via UI and run cleanup
+        self.client.post(
+            reverse("saves:ignore_rule_add"),
+            {"pattern": ".bsv", "notes": "Replays RetroArch"},
+        )
+        self.assertTrue(IgnoreRule.objects.filter(pattern=".bsv", enabled=True).exists())
+
+        self.client.post(reverse("saves:cleanup_ignored"))
+        self.assertEqual(SaveVersion.objects.count(), 1)
+        self.assertFalse(SaveVersion.objects.filter(relative_path__endswith=".bsv").exists())
+
+        # Re-scanning with active rule must not re-index .bsv
+        scan_saves(full=True)
+        self.assertEqual(SaveVersion.objects.count(), 1)
+
+    def test_save_state_screenshot_archived_served_and_protected_from_gc(self):
+        from saves.services.retention import gc_orphan_snapshots
+
+        state_file = self.tmp_root / "retroarch/states/Snes9x/Super Mario World (USA).state1"
+        shot_file = self.tmp_root / "retroarch/states/Snes9x/Super Mario World (USA).state1.png"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        png_bytes = self._make_png_bytes()
+        state_file.write_bytes(b"STATE-DATA")
+        shot_file.write_bytes(png_bytes)
+
+        scan_saves()
+        sv = SaveVersion.objects.get()
+        self.assertTrue(bool(sv.screenshot_path))
+
+        # Even if live screenshot is deleted, archived screenshot is served and kept by GC
+        shot_file.unlink()
+        gc_rep = gc_orphan_snapshots(dry_run=False)
+        self.assertEqual(gc_rep.blobs_deleted, 0)
+
+        shot_resp = self.client.get(reverse("saves:version_screenshot", args=[sv.pk]))
+        self.assertEqual(shot_resp.status_code, 200)
+        self.assertEqual(shot_resp["Content-Type"], "image/png")
+        self.assertEqual(b"".join(shot_resp.streaming_content), png_bytes)
+
+        detail = self.client.get(reverse("saves:game_detail", args=[sv.game_id]))
+        self.assertContains(detail, reverse("saves:version_screenshot", args=[sv.pk]))

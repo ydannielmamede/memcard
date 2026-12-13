@@ -45,6 +45,13 @@ def gc_orphan_snapshots(*, dry_run: bool = False) -> GcReport:
         )
         if rel
     }
+    referenced.update(
+        rel.replace("\\", "/").lstrip("/")
+        for rel in SaveVersion.objects.exclude(screenshot_path="").values_list(
+            "screenshot_path", flat=True
+        )
+        if rel
+    )
 
     for dirpath, dirnames, filenames in os.walk(archive_root, topdown=False):
         current_dir = Path(dirpath)

@@ -65,6 +65,17 @@
       {% endif %}
     </div>
 
+    {% if ver.has_screenshot %}
+    <a href="{% url 'saves:version_screenshot' ver.pk %}" target="_blank" rel="noopener" style="display:block;margin:0.55rem 0;">
+      <img
+        src="{% url 'saves:version_screenshot' ver.pk %}"
+        alt="Screenshot de {{ ver.filename }}"
+        class="state-thumb-lg"
+        loading="lazy"
+      >
+    </a>
+    {% endif %}
+
     <dl class="kv-list">
       <dt>Modificado</dt>
       <dd>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</dd>

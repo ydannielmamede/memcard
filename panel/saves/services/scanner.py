@@ -11,9 +11,25 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from saves.models import Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
+from saves.models import (
+    Conflict,
+    Device,
+    Game,
+    GameAlias,
+    SaveVersion,
+    ScanRun,
+    TrackedFile,
+)
 from saves.services.archive import compute_sha256, store_snapshot
-from saves.services.parser import ParsedSavePath, parse_save_path
+from saves.services.parser import (
+    ParsedSavePath,
+    get_custom_ignore_patterns,
+    is_ignored_file,
+    make_canonical_key,
+    parse_save_path,
+    use_cached_ignore_patterns,
+)
+from saves.services.serials import resolve_serial_title
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +93,26 @@ def _get_or_create_device(device_hint: str) -> Device | None:
 
 
 def _get_or_create_game(parsed: ParsedSavePath) -> Game:
-    # Se o caminho não trouxe o core (ex: state solto na raiz), tenta reaproveitar
-    # um jogo já indexado com a mesma canonical_key e plataforma específica.
+    # 1. Respeita aliases criados ao renomear ou mesclar jogos no painel
+    alias = (
+        GameAlias.objects.select_related("game")
+        .filter(canonical_key=parsed.canonical_key, platform=parsed.platform)
+        .first()
+    )
+    if alias:
+        return alias.game
+
+    # 2. Se o caminho não trouxe o core (ex: state solto na raiz), tenta reaproveitar
+    # um jogo/alias já indexado com a mesma canonical_key e plataforma específica.
     if parsed.platform == "RetroArch":
+        alias_any = (
+            GameAlias.objects.select_related("game")
+            .filter(canonical_key=parsed.canonical_key)
+            .exclude(platform="RetroArch")
+            .first()
+        )
+        if alias_any:
+            return alias_any.game
         existing = (
             Game.objects.filter(canonical_key=parsed.canonical_key)
             .exclude(platform="RetroArch")
@@ -100,6 +133,166 @@ def _get_or_create_game(parsed: ParsedSavePath) -> Game:
         game.core = parsed.core
         game.save(update_fields=["core", "updated_at"])
     return game
+
+
+def rename_game(
+    game: Game,
+    new_name: str,
+    *,
+    reset_cover_check: bool = True,
+) -> Game:
+    """Renomeia um jogo preservando o canonical_key antigo em GameAlias."""
+    cleaned = new_name.strip()
+    if not cleaned:
+        raise ValueError("O nome do jogo não pode ficar vazio.")
+
+    new_key = make_canonical_key(cleaned)
+    with transaction.atomic():
+        old_key = game.canonical_key
+        if old_key != new_key:
+            GameAlias.objects.update_or_create(
+                canonical_key=old_key,
+                platform=game.platform,
+                defaults={"game": game},
+            )
+            # Só troca canonical_key se não colidir com outro jogo da mesma plataforma
+            collision = (
+                Game.objects.filter(canonical_key=new_key, platform=game.platform)
+                .exclude(pk=game.pk)
+                .exists()
+            )
+            if not collision:
+                game.canonical_key = new_key
+
+        game.name = cleaned
+        update_fields = ["name", "canonical_key", "updated_at"]
+        if reset_cover_check and not game.cover:
+            game.cover_checked_at = None
+            update_fields.append("cover_checked_at")
+        game.save(update_fields=update_fields)
+    return game
+
+
+def merge_games(source: Game, target: Game) -> dict[str, int]:
+    """Mescla `source` dentro de `target`, preservando versões, conflitos e aliases."""
+    if source.pk == target.pk:
+        raise ValueError("Selecione um jogo diferente para mesclar.")
+
+    with transaction.atomic():
+        versions_moved = source.versions.update(game=target)
+        conflicts_moved = source.conflicts.update(game=target)
+        aliases_moved = source.aliases.update(game=target)
+
+        GameAlias.objects.update_or_create(
+            canonical_key=source.canonical_key,
+            platform=source.platform,
+            defaults={"game": target},
+        )
+
+        if not target.cover and source.cover:
+            target.cover = source.cover
+            target.cover_source_id = source.cover_source_id
+            target.cover_checked_at = source.cover_checked_at
+            target.save(
+                update_fields=[
+                    "cover",
+                    "cover_source_id",
+                    "cover_checked_at",
+                    "updated_at",
+                ]
+            )
+        if not target.core and source.core:
+            target.core = source.core
+            target.save(update_fields=["core", "updated_at"])
+
+        source.delete()
+
+    return {
+        "versions_moved": versions_moved,
+        "conflicts_moved": conflicts_moved,
+        "aliases_moved": aliases_moved,
+    }
+
+
+def cleanup_ignored_records() -> dict[str, int]:
+    """Remove do banco versões, conflitos, rastreados e jogos órfãos que agora são ignorados."""
+    patterns = get_custom_ignore_patterns()
+    affected_game_ids: set[int] = set()
+    conflicts_deleted = 0
+    versions_deleted = 0
+    tracked_deleted = 0
+    games_deleted = 0
+
+    with transaction.atomic():
+        conflict_ids: list[int] = []
+        for conflict in Conflict.objects.all().only("id", "game_id", "relative_path"):
+            if is_ignored_file(conflict.relative_path, extra_patterns=patterns):
+                conflict_ids.append(conflict.id)
+                affected_game_ids.add(conflict.game_id)
+        if conflict_ids:
+            conflicts_deleted, _ = Conflict.objects.filter(id__in=conflict_ids).delete()
+
+        version_ids: list[int] = []
+        for version in SaveVersion.objects.all().only(
+            "id", "game_id", "relative_path", "origin_path"
+        ):
+            if is_ignored_file(version.relative_path, extra_patterns=patterns) or (
+                version.origin_path
+                and is_ignored_file(version.origin_path, extra_patterns=patterns)
+            ):
+                version_ids.append(version.id)
+                affected_game_ids.add(version.game_id)
+        if version_ids:
+            versions_deleted, _ = SaveVersion.objects.filter(id__in=version_ids).delete()
+
+        tracked_ids = [
+            tf.id
+            for tf in TrackedFile.objects.all().only("id", "relative_path")
+            if is_ignored_file(tf.relative_path, extra_patterns=patterns)
+        ]
+        if tracked_ids:
+            tracked_deleted, _ = TrackedFile.objects.filter(id__in=tracked_ids).delete()
+
+        for game_id in affected_game_ids:
+            if (
+                not SaveVersion.objects.filter(game_id=game_id).exists()
+                and not Conflict.objects.filter(game_id=game_id).exists()
+            ):
+                deleted, _ = Game.objects.filter(id=game_id).delete()
+                if deleted:
+                    games_deleted += 1
+
+    return {
+        "conflicts_deleted": conflicts_deleted,
+        "versions_deleted": versions_deleted,
+        "tracked_deleted": tracked_deleted,
+        "games_deleted": games_deleted,
+    }
+
+
+def reprocess_serial_games() -> dict[str, int]:
+    """Renomeia ou mescla jogos existentes cujo nome contém um serial conhecido (PS2/PS1/PSP/Switch)."""
+    renamed = 0
+    merged = 0
+    for game in list(Game.objects.all().order_by("id")):
+        if not Game.objects.filter(pk=game.pk).exists():
+            continue
+        _, title = resolve_serial_title(game.name)
+        if not title or title == game.name:
+            continue
+        target_key = make_canonical_key(title)
+        existing = (
+            Game.objects.filter(canonical_key=target_key, platform=game.platform)
+            .exclude(pk=game.pk)
+            .first()
+        )
+        if existing:
+            merge_games(game, existing)
+            merged += 1
+        else:
+            rename_game(game, title)
+            renamed += 1
+    return {"renamed": renamed, "merged": merged}
 
 
 def _is_conflict_eligible(parsed: ParsedSavePath) -> bool:
@@ -310,6 +503,7 @@ def _scan_saves_locked(
         run.save(update_fields=["status", "error_message", "finished_at"])
         return run
 
+    extra_ignore_patterns = get_custom_ignore_patterns()
     tracked_map: dict[str, TrackedFile] = {
         tf.relative_path: tf for tf in TrackedFile.objects.all()
     }
@@ -319,107 +513,136 @@ def _scan_saves_locked(
     new_versions = 0
     conflicts_opened = 0
 
+    def _archive_state_screenshot(state_path: Path, is_state_like: bool) -> str:
+        if not is_state_like:
+            return ""
+        sidecar = Path(f"{state_path}.png")
+        try:
+            if not sidecar.is_file() or sidecar.stat().st_size == 0:
+                return ""
+            png_sha = compute_sha256(sidecar)
+            return store_snapshot(sidecar, png_sha)
+        except OSError:
+            return ""
+
     try:
-        for dirpath, dirnames, filenames in os.walk(saves_root):
-            # Ignora pastas ocultas (.git, .stfolder, etc.)
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            for fname in sorted(filenames):
-                full_path = Path(dirpath) / fname
-                if full_path.is_symlink():
+        with use_cached_ignore_patterns(extra_ignore_patterns):
+            for dirpath, dirnames, filenames in os.walk(saves_root):
+                # Ignora pastas ocultas (.git, .stfolder, etc.)
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+                for fname in sorted(filenames):
+                    full_path = Path(dirpath) / fname
+                    if full_path.is_symlink():
+                        try:
+                            resolved = full_path.resolve(strict=True)
+                            resolved.relative_to(saves_root)
+                        except (OSError, ValueError):
+                            continue
+
+                    rel_posix = full_path.relative_to(saves_root).as_posix()
+                    parsed = parse_save_path(rel_posix)
+                    if parsed is None:
+                        continue
+
                     try:
-                        resolved = full_path.resolve(strict=True)
-                        resolved.relative_to(saves_root)
-                    except (OSError, ValueError):
+                        stat = full_path.stat()
+                    except OSError:
                         continue
 
-                rel_posix = full_path.relative_to(saves_root).as_posix()
-                parsed = parse_save_path(rel_posix)
-                if parsed is None:
-                    continue
+                    if stat.st_size == 0:
+                        continue
 
-                try:
-                    stat = full_path.stat()
-                except OSError:
-                    continue
+                    files_seen += 1
+                    seen_paths.add(rel_posix)
 
-                if stat.st_size == 0:
-                    continue
+                    tracked = tracked_map.get(rel_posix)
+                    if (
+                        not full
+                        and tracked is not None
+                        and not tracked.missing
+                        and tracked.size == stat.st_size
+                        and tracked.mtime_ns == stat.st_mtime_ns
+                    ):
+                        files_skipped += 1
+                        continue
 
-                files_seen += 1
-                seen_paths.add(rel_posix)
+                    sha256 = compute_sha256(full_path)
+                    modified_at = datetime.fromtimestamp(
+                        stat.st_mtime, tz=dt_timezone.utc
+                    )
 
-                tracked = tracked_map.get(rel_posix)
-                if (
-                    not full
-                    and tracked is not None
-                    and not tracked.missing
-                    and tracked.size == stat.st_size
-                    and tracked.mtime_ns == stat.st_mtime_ns
-                ):
-                    files_skipped += 1
-                    continue
+                    with transaction.atomic():
+                        if tracked is None:
+                            tracked = TrackedFile.objects.create(
+                                relative_path=rel_posix,
+                                size=stat.st_size,
+                                mtime_ns=stat.st_mtime_ns,
+                                last_sha256=sha256,
+                                missing=False,
+                            )
+                            tracked_map[rel_posix] = tracked
+                        else:
+                            tracked.size = stat.st_size
+                            tracked.mtime_ns = stat.st_mtime_ns
+                            tracked.last_sha256 = sha256
+                            tracked.missing = False
+                            tracked.save(
+                                update_fields=[
+                                    "size",
+                                    "mtime_ns",
+                                    "last_sha256",
+                                    "missing",
+                                    "last_seen_at",
+                                ]
+                            )
 
-                sha256 = compute_sha256(full_path)
-                modified_at = datetime.fromtimestamp(
-                    stat.st_mtime, tz=dt_timezone.utc
-                )
+                        latest = (
+                            SaveVersion.objects.filter(relative_path=rel_posix)
+                            .order_by("-detected_at", "-id")
+                            .first()
+                        )
 
-                with transaction.atomic():
-                    if tracked is None:
-                        tracked = TrackedFile.objects.create(
+                        # Só cria nova versão se o hash for inédito em relação à última versão desse caminho
+                        if latest is not None and latest.sha256 == sha256:
+                            changed_fields: list[str] = []
+                            if not latest.archived_path:
+                                latest.archived_path = store_snapshot(full_path, sha256)
+                                changed_fields.append("archived_path")
+                            if parsed.is_state_like and not latest.screenshot_path:
+                                shot_rel = _archive_state_screenshot(
+                                    full_path, parsed.is_state_like
+                                )
+                                if shot_rel:
+                                    latest.screenshot_path = shot_rel
+                                    changed_fields.append("screenshot_path")
+                            if changed_fields:
+                                latest.save(update_fields=changed_fields)
+                            continue
+
+                        archived_rel = store_snapshot(full_path, sha256)
+                        screenshot_rel = _archive_state_screenshot(
+                            full_path, parsed.is_state_like
+                        )
+                        game = _get_or_create_game(parsed)
+                        device = _get_or_create_device(parsed.device_hint)
+
+                        version = SaveVersion.objects.create(
+                            game=game,
+                            device=device,
                             relative_path=rel_posix,
+                            origin_path=parsed.origin_path,
+                            sha256=sha256,
                             size=stat.st_size,
-                            mtime_ns=stat.st_mtime_ns,
-                            last_sha256=sha256,
-                            missing=False,
+                            modified_at=modified_at,
+                            kind=parsed.kind,
+                            is_deleted_copy=parsed.is_deleted_copy,
+                            archived_path=archived_rel,
+                            screenshot_path=screenshot_rel,
                         )
-                        tracked_map[rel_posix] = tracked
-                    else:
-                        tracked.size = stat.st_size
-                        tracked.mtime_ns = stat.st_mtime_ns
-                        tracked.last_sha256 = sha256
-                        tracked.missing = False
-                        tracked.save(
-                            update_fields=[
-                                "size",
-                                "mtime_ns",
-                                "last_sha256",
-                                "missing",
-                                "last_seen_at",
-                            ]
+                        new_versions += 1
+                        conflicts_opened += _detect_conflicts_for_version(
+                            version, parsed
                         )
-
-                    latest = (
-                        SaveVersion.objects.filter(relative_path=rel_posix)
-                        .order_by("-detected_at", "-id")
-                        .first()
-                    )
-
-                    # Só cria nova versão se o hash for inédito em relação à última versão desse caminho
-                    if latest is not None and latest.sha256 == sha256:
-                        if not latest.archived_path:
-                            latest.archived_path = store_snapshot(full_path, sha256)
-                            latest.save(update_fields=["archived_path"])
-                        continue
-
-                    archived_rel = store_snapshot(full_path, sha256)
-                    game = _get_or_create_game(parsed)
-                    device = _get_or_create_device(parsed.device_hint)
-
-                    version = SaveVersion.objects.create(
-                        game=game,
-                        device=device,
-                        relative_path=rel_posix,
-                        origin_path=parsed.origin_path,
-                        sha256=sha256,
-                        size=stat.st_size,
-                        modified_at=modified_at,
-                        kind=parsed.kind,
-                        is_deleted_copy=parsed.is_deleted_copy,
-                        archived_path=archived_rel,
-                    )
-                    new_versions += 1
-                    conflicts_opened += _detect_conflicts_for_version(version, parsed)
 
         # Marca arquivos que sumiram do disco (mantendo todo o histórico de SaveVersion)
         missing_paths = [

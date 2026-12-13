@@ -88,6 +88,138 @@
   {% endif %}
 </section>
 
+<div class="conflict-grid" style="margin-top:1.15rem;">
+  <section class="card" style="margin-bottom:0;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem;">Regras de Exclusão (arquivos/pastas ignorados)</h2>
+        <div class="muted" style="font-size:0.8rem;">
+          Aceita extensões (<span class="mono">.bsv</span>), pastas (<span class="mono">retroarch/custom/</span>) ou globs (<span class="mono">*.bak</span>).
+        </div>
+      </div>
+      <form method="post" action="{% url 'saves:cleanup_ignored' %}" onsubmit="return confirm('Remover do banco todas as versões, conflitos e jogos órfãos que correspondem às regras ignoradas?');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm btn-danger">Limpar ignorados do banco</button>
+      </form>
+    </div>
+
+    <form method="post" action="{% url 'saves:ignore_rule_add' %}" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+      {% csrf_token %}
+      <input type="text" name="pattern" class="input mono" placeholder=".bsv ou retroarch/custom/ ou *.bak" style="flex:2;min-width:180px;" required>
+      <input type="text" name="notes" class="input" placeholder="Motivo (opcional)" style="flex:1;min-width:130px;">
+      <button type="submit" class="btn btn-primary btn-sm">Adicionar</button>
+    </form>
+
+    {% if env_ignore_patterns %}
+    <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
+      Via <span class="mono">.env (EXTRA_IGNORED_PATTERNS)</span>:
+      {% for pat in env_ignore_patterns %}
+        <span class="badge mono">{{ pat }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if ignore_rules %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Padrão</th>
+            <th>Status</th>
+            <th>Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rule in ignore_rules %}
+          <tr>
+            <td>
+              <div class="mono">{{ rule.pattern }}</div>
+              {% if rule.notes %}<div class="muted" style="font-size:0.76rem;">{{ rule.notes }}</div>{% endif %}
+            </td>
+            <td>
+              {% if rule.enabled %}
+                <span class="badge badge-ok">Ativa</span>
+              {% else %}
+                <span class="badge">Inativa</span>
+              {% endif %}
+            </td>
+            <td>
+              <div style="display:flex;gap:0.35rem;">
+                <form method="post" action="{% url 'saves:ignore_rule_toggle' rule.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm">{% if rule.enabled %}Pausar{% else %}Ativar{% endif %}</button>
+                </form>
+                <form method="post" action="{% url 'saves:ignore_rule_delete' rule.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-danger btn-sm">Excluir</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="muted" style="font-size:0.84rem;">Nenhuma regra extra cadastrada no painel.</div>
+    {% endif %}
+  </section>
+
+  <section class="card" style="margin-bottom:0;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem;">Mapeamento de Seriais (PS2 / PS1 / PSP / Switch)</h2>
+        <div class="muted" style="font-size:0.8rem;">
+          Traduz IDs de memory card (ex.: <span class="mono">SLUS-20624</span>) para o título real do jogo.
+        </div>
+      </div>
+      <form method="post" action="{% url 'saves:reprocess_serials' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm">Aplicar aos jogos existentes</button>
+      </form>
+    </div>
+
+    <form method="post" action="{% url 'saves:title_serial_add' %}" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+      {% csrf_token %}
+      <input type="text" name="serial" class="input mono" placeholder="SLUS-20624" style="width:150px;" required>
+      <input type="text" name="title" class="input" placeholder="Nome real do jogo" style="flex:2;min-width:160px;" required>
+      <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+    </form>
+
+    {% if title_serials %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Serial</th>
+            <th>Título</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ts in title_serials %}
+          <tr>
+            <td class="mono">{{ ts.serial }}</td>
+            <td>{{ ts.title }}</td>
+            <td>
+              <form method="post" action="{% url 'saves:title_serial_delete' ts.pk %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger btn-sm">Excluir</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="muted" style="font-size:0.84rem;">
+        A tabela embutida já reconhece títulos populares (ex.: <span class="mono">SLUS-20624</span>, <span class="mono">SLUS-20649</span>, Switch Title IDs). Cadastre aqui qualquer serial extra.
+      </div>
+    {% endif %}
+  </section>
+</div>
+
 {% if scan_is_running %}
 <script>
 (function () {

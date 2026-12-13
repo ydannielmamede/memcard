@@ -1,6 +1,17 @@
 from django.contrib import admin
 
-from .models import AlertState, Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
+from .models import (
+    AlertState,
+    Conflict,
+    Device,
+    Game,
+    GameAlias,
+    IgnoreRule,
+    SaveVersion,
+    ScanRun,
+    TitleSerial,
+    TrackedFile,
+)
 
 
 @admin.register(Device)
@@ -77,3 +88,24 @@ class TrackedFileAdmin(admin.ModelAdmin):
 class AlertStateAdmin(admin.ModelAdmin):
     list_display = ("key", "last_sent_at", "last_payload", "updated_at")
     search_fields = ("key", "last_payload")
+
+
+@admin.register(GameAlias)
+class GameAliasAdmin(admin.ModelAdmin):
+    list_display = ("canonical_key", "platform", "game", "created_at")
+    list_filter = ("platform",)
+    search_fields = ("canonical_key", "game__name")
+
+
+@admin.register(IgnoreRule)
+class IgnoreRuleAdmin(admin.ModelAdmin):
+    list_display = ("pattern", "enabled", "notes", "created_at")
+    list_filter = ("enabled",)
+    search_fields = ("pattern", "notes")
+
+
+@admin.register(TitleSerial)
+class TitleSerialAdmin(admin.ModelAdmin):
+    list_display = ("serial", "title", "platform", "created_at")
+    list_filter = ("platform",)
+    search_fields = ("serial", "title")

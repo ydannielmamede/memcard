@@ -74,6 +74,27 @@ def resolve_download_path(version: SaveVersion) -> Path | None:
     return None
 
 
+def resolve_state_screenshot_path(version: SaveVersion) -> Path | None:
+    """Retorna o caminho físico da miniatura `.state*.png` de um save state, se existir."""
+    if version.screenshot_path:
+        archived = safe_resolve_under(
+            Path(settings.SNAPSHOT_ARCHIVE_DIR), version.screenshot_path
+        )
+        if archived and archived.is_file():
+            return archived
+
+    if version.kind != SaveVersion.Kind.STATE and ".state" not in version.relative_path.lower():
+        return None
+
+    for base_rel in (version.relative_path, version.origin_path):
+        if not base_rel:
+            continue
+        sidecar = safe_resolve_under(Path(settings.SAVES_ROOT), f"{base_rel}.png")
+        if sidecar and sidecar.is_file():
+            return sidecar
+    return None
+
+
 def restore_version_to_active(version: SaveVersion) -> Path:
     """Copia os bytes da versão escolhida de volta para o caminho ativo em SAVES_ROOT.
 

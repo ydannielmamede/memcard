@@ -11,6 +11,8 @@ urlpatterns = [
     path("scan/", views.trigger_scan, name="trigger_scan"),
     path("scans/status/", views.scan_status, name="scan_status"),
     path("games/<int:game_id>/", views.game_detail, name="game_detail"),
+    path("games/<int:game_id>/rename/", views.game_rename, name="game_rename"),
+    path("games/<int:game_id>/merge/", views.game_merge, name="game_merge"),
     path("games/<int:game_id>/cover/", views.game_cover, name="game_cover"),
     path(
         "games/<int:game_id>/fetch-cover/",
@@ -18,9 +20,29 @@ urlpatterns = [
         name="game_fetch_cover",
     ),
     path(
+        "games/<int:game_id>/covers/search/",
+        views.game_cover_search,
+        name="game_cover_search",
+    ),
+    path(
+        "games/<int:game_id>/covers/select/",
+        views.game_cover_select,
+        name="game_cover_select",
+    ),
+    path(
+        "games/<int:game_id>/covers/upload/",
+        views.game_cover_upload,
+        name="game_cover_upload",
+    ),
+    path(
         "versions/<int:version_id>/download/",
         views.version_download,
         name="version_download",
+    ),
+    path(
+        "versions/<int:version_id>/screenshot/",
+        views.version_screenshot,
+        name="version_screenshot",
     ),
     path(
         "versions/<int:version_id>/restore/",
@@ -44,6 +66,33 @@ urlpatterns = [
         name="conflict_resolve",
     ),
     path("scans/", views.scan_history, name="scan_history"),
+    path("settings/ignore-rules/add/", views.ignore_rule_add, name="ignore_rule_add"),
+    path(
+        "settings/ignore-rules/<int:rule_id>/toggle/",
+        views.ignore_rule_toggle,
+        name="ignore_rule_toggle",
+    ),
+    path(
+        "settings/ignore-rules/<int:rule_id>/delete/",
+        views.ignore_rule_delete,
+        name="ignore_rule_delete",
+    ),
+    path(
+        "settings/cleanup-ignored/",
+        views.cleanup_ignored,
+        name="cleanup_ignored",
+    ),
+    path("settings/serials/add/", views.title_serial_add, name="title_serial_add"),
+    path(
+        "settings/serials/<int:serial_id>/delete/",
+        views.title_serial_delete,
+        name="title_serial_delete",
+    ),
+    path(
+        "settings/reprocess-serials/",
+        views.reprocess_serials,
+        name="reprocess_serials",
+    ),
     path("connect/", views.connect_hub, name="connect_hub"),
     path(
         "connect/reveal-password/",

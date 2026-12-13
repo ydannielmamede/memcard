@@ -142,6 +142,8 @@ SCAN_ASYNC_ENABLED = _env_bool("SCAN_ASYNC_ENABLED", default=True)
 SCAN_DEBOUNCE_SECONDS = float(os.environ.get("SCAN_DEBOUNCE_SECONDS", "5"))
 SCAN_WEBHOOK_TOKEN = os.environ.get("SCAN_WEBHOOK_TOKEN", "").strip()
 SCAN_LOCK_FILE = Path(os.environ.get("SCAN_LOCK_FILE", DATA_DIR / ".scan.lock"))
+EXTRA_IGNORED_PATTERNS = _env_list("EXTRA_IGNORED_PATTERNS", "")
+SERIAL_MAP_FILE = Path(os.environ.get("SERIAL_MAP_FILE", DATA_DIR / "serial_map.json"))
 
 # SteamGridDB covers (Phase 8d)
 STEAMGRIDDB_API_KEY = os.environ.get("STEAMGRIDDB_API_KEY", "").strip()

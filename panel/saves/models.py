@@ -80,6 +80,7 @@ class SaveVersion(models.Model):
     )
     is_deleted_copy = models.BooleanField(default=False, db_index=True)
     archived_path = models.CharField(max_length=500, blank=True)
+    screenshot_path = models.CharField(max_length=500, blank=True)
     pruned_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -212,3 +213,65 @@ class AlertState(models.Model):
 
     def __str__(self) -> str:
         return f"{self.key} ({self.last_sent_at or 'nunca'})"
+
+
+class GameAlias(models.Model):
+    """Mapeia canonical_key + plataforma antigos/alternativos para um Game após renomear ou mesclar."""
+
+    canonical_key = models.CharField(max_length=255, db_index=True)
+    platform = models.CharField(max_length=50, db_index=True)
+    game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name="aliases")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["platform", "canonical_key"]
+        verbose_name = "Alias de Jogo"
+        verbose_name_plural = "Aliases de Jogos"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["canonical_key", "platform"],
+                name="uniq_game_alias_canonical_platform",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.canonical_key} ({self.platform}) -> {self.game.name}"
+
+
+class IgnoreRule(models.Model):
+    """Regra configurável de exclusão de arquivos/pastas (extensão, prefixo de pasta ou glob)."""
+
+    pattern = models.CharField(max_length=200, unique=True)
+    notes = models.CharField(max_length=200, blank=True)
+    enabled = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pattern"]
+        verbose_name = "Regra de Exclusão"
+        verbose_name_plural = "Regras de Exclusão"
+
+    def __str__(self) -> str:
+        state = "ativa" if self.enabled else "inativa"
+        return f"{self.pattern} ({state})"
+
+
+class TitleSerial(models.Model):
+    """Mapeamento editável de serial/Title ID (PS2, PS1, PSP, Switch) para nome real do jogo."""
+
+    serial = models.CharField(max_length=64, unique=True, db_index=True)
+    title = models.CharField(max_length=200)
+    platform = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["serial"]
+        verbose_name = "Serial de Título"
+        verbose_name_plural = "Seriais de Títulos"
+
+    def save(self, *args, **kwargs):
+        self.serial = self.serial.strip().upper()
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.serial} -> {self.title}"

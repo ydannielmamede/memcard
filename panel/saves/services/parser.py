@@ -1,18 +1,42 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+import fnmatch
 from pathlib import PurePosixPath
 import re
 
+from django.conf import settings
+from django.db import OperationalError, ProgrammingError
+
 from saves.models import SaveVersion
+from saves.services.serials import resolve_serial_title
+
+_CACHED_IGNORE_PATTERNS: ContextVar[tuple[str, ...] | None] = ContextVar(
+    "_CACHED_IGNORE_PATTERNS", default=None
+)
+
+
+@contextmanager
+def use_cached_ignore_patterns(patterns: list[str] | tuple[str, ...]):
+    token = _CACHED_IGNORE_PATTERNS.set(tuple(patterns))
+    try:
+        yield
+    finally:
+        _CACHED_IGNORE_PATTERNS.reset(token)
 
 CORE_PLATFORM_MAP: dict[str, str] = {
     # Nintendo
     "snes9x": "SNES",
+    "snes9x2010": "SNES",
+    "snes9x2005": "SNES",
     "bsnes": "SNES",
+    "bsnes-hd": "SNES",
     "mesen-s": "SNES",
     "gpsp": "GBA",
     "mgba": "GBA",
+    "mgba-ext": "GBA",
     "vba-m": "GBA",
     "vba next": "GBA",
     "gambatte": "GB / GBC",
@@ -22,38 +46,89 @@ CORE_PLATFORM_MAP: dict[str, str] = {
     "parallel n64": "N64",
     "melonds": "NDS",
     "melonds ds": "NDS",
+    "melonds-ext": "NDS",
     "desmume": "NDS",
+    "desmume2015": "NDS",
     "drastic": "NDS",
     "drastic-legacy": "NDS",
     "nestopia": "NES",
     "fceumm": "NES",
     "mesen": "NES",
     "dolphin": "GameCube / Wii",
+    "dolphin-ext": "GameCube / Wii",
+    "cemu": "Wii U",
     "citra": "3DS",
     "azahar": "3DS",
+    "lime3ds": "3DS",
+    "mandarine": "3DS",
     "jksv": "Nintendo Switch",
+    "ryujinx": "Nintendo Switch",
+    "yuzu": "Nintendo Switch",
+    "eden": "Nintendo Switch",
+    "sudachi": "Nintendo Switch",
+    "citron": "Nintendo Switch",
+    "suyu": "Nintendo Switch",
+    "switch-retroarch": "Nintendo Switch",
+    "beetle vb": "Virtual Boy",
+    "pokemini": "Pokemon Mini",
     # Sega
     "genesis plus gx": "Mega Drive",
     "picodrive": "Mega Drive",
     "blastem": "Mega Drive",
+    "sms plus gx": "Master System",
+    "gearsystem": "Master System",
     "yabasanshiro": "Saturn",
     "yabasanshiro-ext": "Saturn",
     "beetle saturn": "Saturn",
+    "mednafen saturn": "Saturn",
     "kronos": "Saturn",
     "flycast": "Dreamcast",
+    "redream": "Dreamcast",
+    "reicast": "Dreamcast",
     # Sony
     "pcsx rearmed": "PS1",
     "beetle psx": "PS1",
     "beetle psx hw": "PS1",
+    "mednafen psx": "PS1",
+    "mednafen psx hw": "PS1",
     "swanstation": "PS1",
     "duckstation": "PS1",
+    "duckstation-ext": "PS1",
     "pcsx2": "PS2",
+    "pcsx2-ext": "PS2",
+    "pcsx2-qt": "PS2",
     "lrps2": "PS2",
+    "aethersx2": "PS2",
+    "nethersx2": "PS2",
+    "play!": "PS2",
+    "rpcs3": "PS3",
     "ppsspp": "PSP",
     "ppsspp-ext": "PSP",
+    "ppsspp-standalone": "PSP",
+    "vita3k": "PS Vita",
+    # Microsoft
+    "xemu": "Xbox",
+    "xenia": "Xbox 360",
     # Others
     "fbneo": "Arcade",
+    "finalburn neo": "Arcade",
     "mame": "Arcade",
+    "beetle pce": "PC Engine",
+    "beetle pce fast": "PC Engine",
+    "mednafen pce": "PC Engine",
+    "beetle ngp": "Neo Geo Pocket",
+    "beetle wswan": "WonderSwan",
+    "stella": "Atari 2600",
+    "prosystem": "Atari 7800",
+    "atari800": "Atari 800",
+    "hatari": "Atari ST",
+    "puae": "Amiga",
+    "p-uae": "Amiga",
+    "vice": "Commodore 64",
+    "dosbox": "DOS",
+    "dosbox-pure": "DOS",
+    "scummvm": "ScummVM",
+    "easyrpg": "RPG Maker",
     "openbor-ext": "OpenBOR",
     "pico-8": "PICO-8",
     "pico8": "PICO-8",
@@ -156,28 +231,75 @@ class ParsedSavePath:
 def infer_platform(core: str, fallback: str = "Outro") -> str:
     if not core:
         return fallback
-    mapped = CORE_PLATFORM_MAP.get(core.strip().lower())
-    if mapped:
-        return mapped
     lowered = core.strip().lower()
+    # Normaliza sufixos comuns de cores libretro (ex: snes9x_libretro.so -> snes9x)
+    for ext in (".so", ".dll", ".dylib"):
+        if lowered.endswith(ext):
+            lowered = lowered[: -len(ext)]
+    if lowered.endswith("_libretro"):
+        lowered = lowered[: -len("_libretro")]
+    lowered_spaced = lowered.replace("_", " ")
+
+    for candidate in (lowered, lowered_spaced):
+        mapped = CORE_PLATFORM_MAP.get(candidate)
+        if mapped:
+            return mapped
     for key, value in CORE_PLATFORM_MAP.items():
-        if key in lowered:
+        if key in lowered or key in lowered_spaced:
             return value
     return fallback
 
 
-def is_ignored_file(rel_posix: str) -> bool:
+def get_custom_ignore_patterns() -> list[str]:
+    """Retorna padrões extras de exclusão (.env EXTRA_IGNORED_PATTERNS + IgnoreRule ativas no banco)."""
+    cached = _CACHED_IGNORE_PATTERNS.get()
+    if cached is not None:
+        return list(cached)
+    patterns: list[str] = list(getattr(settings, "EXTRA_IGNORED_PATTERNS", []) or [])
+    try:
+        from saves.models import IgnoreRule
+
+        db_patterns = list(
+            IgnoreRule.objects.filter(enabled=True).values_list("pattern", flat=True)
+        )
+        patterns.extend(db_patterns)
+    except (OperationalError, ProgrammingError):
+        pass
+    return [p.strip() for p in patterns if p and p.strip()]
+
+
+def _matches_custom_pattern(norm_lower: str, name_lower: str, suffix_lower: str, pattern: str) -> bool:
+    pat = pattern.strip().replace("\\", "/").lstrip("/").lower()
+    if not pat:
+        return False
+    # Extensão simples (ex: ".bsv")
+    if pat.startswith(".") and "/" not in pat and "*" not in pat and "?" not in pat:
+        return suffix_lower == pat
+    # Prefixo de diretório (ex: "retroarch/custom/" ou "custom/")
+    if pat.endswith("/"):
+        return norm_lower.startswith(pat) or f"/{pat}" in f"/{norm_lower}"
+    # Glob ou correspondência exata no caminho relativo ou nome do arquivo
+    return fnmatch.fnmatch(norm_lower, pat) or fnmatch.fnmatch(name_lower, pat)
+
+
+def is_ignored_file(
+    rel_posix: str,
+    *,
+    extra_patterns: list[str] | tuple[str, ...] | None = None,
+) -> bool:
     norm = rel_posix.replace("\\", "/").lstrip("/")
     path = PurePosixPath(norm)
     parts_lower = tuple(part.lower() for part in path.parts)
     name_lower = path.name.lower()
+    suffix_lower = path.suffix.lower()
+    norm_lower = norm.lower()
     if not name_lower or name_lower.startswith("."):
         return True
     if name_lower in IGNORED_FILENAMES:
         return True
     if any(part.startswith(".") for part in path.parts):
         return True
-    if path.suffix.lower() in IGNORED_EXTENSIONS:
+    if suffix_lower in IGNORED_EXTENSIONS:
         return True
     # Non-save RetroArch directories (config, shaders, remaps, playlists, thumbnails, system, etc.)
     if len(parts_lower) >= 3 and parts_lower[0] == "retroarch":
@@ -198,10 +320,23 @@ def is_ignored_file(rel_posix: str) -> bool:
         match = pattern.match(name_lower)
         if match and f"{match.group('base')}{match.group('ext')}" in IGNORED_FILENAMES:
             return True
+
+    custom_patterns = (
+        list(extra_patterns)
+        if extra_patterns is not None
+        else get_custom_ignore_patterns()
+    )
+    for pat in custom_patterns:
+        if _matches_custom_pattern(norm_lower, name_lower, suffix_lower, pat):
+            return True
     return False
 
 
 def clean_game_name(raw_filename: str, *, strip_drastic_slot: bool = False) -> str:
+    _, serial_title = resolve_serial_title(raw_filename)
+    if serial_title:
+        return serial_title
+
     stem = raw_filename
     # Strip sync-conflict suffix first
     m_sync = SYNC_CONFLICT_RE.match(stem)
@@ -265,14 +400,18 @@ def _extract_sync_conflict_origin(rel_posix: str) -> tuple[bool, str]:
     return True, origin
 
 
-def parse_save_path(rel_posix: str) -> ParsedSavePath | None:
+def parse_save_path(
+    rel_posix: str,
+    *,
+    extra_ignore_patterns: list[str] | tuple[str, ...] | None = None,
+) -> ParsedSavePath | None:
     """Classifica um caminho relativo dentro de SAVES_ROOT.
 
     Suporta tanto o layout oficial do plano (`/srv/saves/{retroarch,jksv,pc,standalone}`)
     quanto backups locais do RetroArch/muOS (`file/`, `state/`, `drastic/`, `memcards/`, `pico8/`).
     """
     norm = rel_posix.replace("\\", "/").lstrip("/")
-    if not norm or is_ignored_file(norm):
+    if not norm or is_ignored_file(norm, extra_patterns=extra_ignore_patterns):
         return None
 
     parts = PurePosixPath(norm).parts

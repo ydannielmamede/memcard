@@ -15,8 +15,25 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import Conflict, Device, Game, SaveVersion, ScanRun
-from .services.archive import resolve_download_path, restore_version_to_active
+from .models import (
+    Conflict,
+    Device,
+    Game,
+    IgnoreRule,
+    SaveVersion,
+    ScanRun,
+    TitleSerial,
+)
+from .services.archive import (
+    resolve_download_path,
+    resolve_state_screenshot_path,
+    restore_version_to_active,
+)
+from .services.covers import (
+    apply_cover_from_url,
+    apply_uploaded_cover,
+    search_cover_candidates,
+)
 from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
 from .services.providers import (
     DEFAULT_EMULATOR_FOLDER,
@@ -39,7 +56,13 @@ from .services.providers import (
     render_switch_sync_systemd_service,
     render_switch_sync_systemd_timer,
 )
-from .services.scanner import scan_saves
+from .services.scanner import (
+    cleanup_ignored_records,
+    merge_games,
+    rename_game,
+    reprocess_serial_games,
+    scan_saves,
+)
 
 
 @require_GET
@@ -250,6 +273,10 @@ def game_detail(request, game_id: int):
     if kind_filter:
         versions_qs = versions_qs.filter(kind=kind_filter)
 
+    versions = list(versions_qs)
+    for ver in versions:
+        ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
+
     open_conflicts = game.conflicts.filter(resolved_at__isnull=True).prefetch_related(
         "versions"
     )
@@ -258,21 +285,135 @@ def game_detail(request, game_id: int):
         for row in game.versions.values("kind").annotate(total=Count("id"))
     }
     devices = Device.objects.all()
+    same_platform_games = list(
+        Game.objects.filter(platform=game.platform)
+        .exclude(pk=game.pk)
+        .order_by("name")
+    )
+    other_platform_games = list(
+        Game.objects.exclude(platform=game.platform)
+        .exclude(pk=game.pk)
+        .order_by("platform", "name")
+    )
 
     return render(
         request,
         "saves/game_detail.html",
         {
             "game": game,
-            "versions": versions_qs,
+            "versions": versions,
             "kind_filter": kind_filter,
             "kind_counts": kind_counts,
             "kind_choices": SaveVersion.Kind.choices,
             "open_conflicts": open_conflicts,
             "devices": devices,
             "total_versions": game.versions.count(),
+            "aliases": game.aliases.all(),
+            "merge_candidates": same_platform_games + other_platform_games,
         },
     )
+
+
+@login_required
+@require_POST
+def game_rename(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    new_name = request.POST.get("name", "").strip()
+    try:
+        rename_game(game, new_name)
+        messages.success(
+            request,
+            f"Jogo renomeado para '{game.name}'. O nome antigo foi salvo como alias para futuras varreduras.",
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_POST
+def game_merge(request, game_id: int):
+    source = get_object_or_404(Game, pk=game_id)
+    target_id = request.POST.get("target_game_id", "").strip()
+    if not target_id.isdigit():
+        messages.error(request, "Selecione um jogo de destino válido para mesclar.")
+        return redirect("saves:game_detail", game_id=source.pk)
+
+    target = get_object_or_404(Game, pk=int(target_id))
+    source_name = source.name
+    try:
+        result = merge_games(source, target)
+        messages.success(
+            request,
+            f"'{source_name}' foi mesclado em '{target.name}' "
+            f"({result['versions_moved']} versão(ões) e {result['conflicts_moved']} conflito(s) movidos).",
+        )
+        return redirect("saves:game_detail", game_id=target.pk)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("saves:game_detail", game_id=source.pk)
+
+
+@login_required
+@require_GET
+def game_cover_search(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    if not settings.STEAMGRIDDB_API_KEY:
+        return JsonResponse(
+            {
+                "error": "Configure STEAMGRIDDB_API_KEY no ambiente para buscar capas.",
+                "candidates": [],
+            },
+            status=400,
+        )
+    query = request.GET.get("q", "").strip() or game.name
+    candidates = search_cover_candidates(query, platform=game.platform)
+    return JsonResponse({"query": query, "candidates": candidates})
+
+
+@login_required
+@require_POST
+def game_cover_select(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    image_url = request.POST.get("image_url", "").strip()
+    sgdb_game_id = request.POST.get("sgdb_game_id", "").strip()
+    try:
+        ok = apply_cover_from_url(game, image_url, sgdb_game_id=sgdb_game_id)
+        if ok:
+            messages.success(request, f"Capa atualizada para {game.name}.")
+        else:
+            messages.warning(request, "Não foi possível baixar a capa selecionada.")
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_POST
+def game_cover_upload(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    uploaded = request.FILES.get("cover")
+    try:
+        apply_uploaded_cover(game, uploaded)
+        messages.success(request, f"Capa personalizada enviada para {game.name}.")
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_GET
+def version_screenshot(request, version_id: int):
+    version = get_object_or_404(SaveVersion, pk=version_id)
+    shot_path = resolve_state_screenshot_path(version)
+    if not shot_path:
+        raise Http404("Miniatura de save state não encontrada.")
+    response = FileResponse(
+        shot_path.open("rb"),
+        content_type="image/png",
+    )
+    response["Cache-Control"] = "private, max-age=3600"
+    return response
 
 
 @login_required
@@ -426,9 +567,13 @@ def conflict_detail(request, conflict_id: int):
     conflict = get_object_or_404(
         Conflict.objects.select_related("game", "chosen"), pk=conflict_id
     )
-    candidates = conflict.versions.select_related("device").order_by(
-        "-modified_at", "-detected_at"
+    candidates = list(
+        conflict.versions.select_related("device").order_by(
+            "-modified_at", "-detected_at"
+        )
     )
+    for ver in candidates:
+        ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
     return render(
         request,
         "saves/conflict_detail.html",
@@ -509,8 +654,106 @@ def scan_history(request):
             "conflict_window": settings.CONFLICT_WINDOW_MINUTES,
             "scan_is_running": is_scan_active(),
             "has_webhook_token": bool(settings.SCAN_WEBHOOK_TOKEN),
+            "ignore_rules": IgnoreRule.objects.all(),
+            "env_ignore_patterns": settings.EXTRA_IGNORED_PATTERNS,
+            "title_serials": TitleSerial.objects.all(),
         },
     )
+
+
+@login_required
+@require_POST
+def ignore_rule_add(request):
+    pattern = request.POST.get("pattern", "").strip()
+    notes = request.POST.get("notes", "").strip()[:200]
+    if not pattern:
+        messages.error(request, "Informe um padrão (ex.: .bsv, retroarch/custom/ ou *.bak).")
+        return redirect("saves:scan_history")
+    rule, created = IgnoreRule.objects.get_or_create(
+        pattern=pattern[:200],
+        defaults={"notes": notes, "enabled": True},
+    )
+    if created:
+        messages.success(request, f"Regra de exclusão '{rule.pattern}' adicionada.")
+    else:
+        if not rule.enabled:
+            rule.enabled = True
+            rule.save(update_fields=["enabled"])
+        messages.info(request, f"A regra '{rule.pattern}' já existia e está ativa.")
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def ignore_rule_toggle(request, rule_id: int):
+    rule = get_object_or_404(IgnoreRule, pk=rule_id)
+    rule.enabled = not rule.enabled
+    rule.save(update_fields=["enabled"])
+    state = "ativada" if rule.enabled else "desativada"
+    messages.success(request, f"Regra '{rule.pattern}' {state}.")
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def ignore_rule_delete(request, rule_id: int):
+    rule = get_object_or_404(IgnoreRule, pk=rule_id)
+    pat = rule.pattern
+    rule.delete()
+    messages.success(request, f"Regra '{pat}' removida.")
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def cleanup_ignored(request):
+    summary = cleanup_ignored_records()
+    messages.success(
+        request,
+        f"Limpeza concluída: {summary['games_deleted']} jogo(s), "
+        f"{summary['versions_deleted']} versão(ões), "
+        f"{summary['conflicts_deleted']} conflito(s) e "
+        f"{summary['tracked_deleted']} rastreado(s) removidos.",
+    )
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def title_serial_add(request):
+    serial = request.POST.get("serial", "").strip().upper()
+    title = request.POST.get("title", "").strip()[:200]
+    platform = request.POST.get("platform", "").strip()[:50]
+    if not serial or not title:
+        messages.error(request, "Informe o serial (ex.: SLUS-20624) e o título do jogo.")
+        return redirect("saves:scan_history")
+    obj, _ = TitleSerial.objects.update_or_create(
+        serial=serial[:64],
+        defaults={"title": title, "platform": platform},
+    )
+    messages.success(request, f"Serial '{obj.serial}' mapeado para '{obj.title}'.")
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def title_serial_delete(request, serial_id: int):
+    obj = get_object_or_404(TitleSerial, pk=serial_id)
+    code = obj.serial
+    obj.delete()
+    messages.success(request, f"Mapeamento do serial '{code}' removido.")
+    return redirect("saves:scan_history")
+
+
+@login_required
+@require_POST
+def reprocess_serials(request):
+    res = reprocess_serial_games()
+    messages.success(
+        request,
+        f"Seriais aplicados aos jogos existentes: {res['renamed']} renomeado(s), {res['merged']} mesclado(s).",
+    )
+    return redirect("saves:scan_history")
 
 
 @login_required

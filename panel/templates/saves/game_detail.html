@@ -31,18 +31,96 @@
         <span class="badge">{{ total_versions }} versão(ões)</span>
       </div>
 
-      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
         {% if has_steamgriddb_key %}
         <form method="post" action="{% url 'saves:game_fetch_cover' game.pk %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-sm">
-            {% if game.cover %}Atualizar capa{% else %}Buscar capa (SteamGridDB){% endif %}
+            {% if game.cover %}Atualizar capa automática{% else %}Buscar capa (SteamGridDB){% endif %}
           </button>
         </form>
+        <button type="button" class="btn btn-sm" id="btn-open-cover-picker">
+          Escolher capa (SteamGridDB)
+        </button>
         {% endif %}
+        <button type="button" class="btn btn-sm" id="btn-toggle-manage">
+          Renomear / Mesclar / Capa manual
+        </button>
       </div>
+
+      {% if aliases %}
+      <div class="muted" style="font-size:0.78rem;margin-top:0.6rem;">
+        Aliases vinculados:
+        {% for alias in aliases %}
+          <span class="mono">{{ alias.canonical_key }}</span>{% if not forloop.last %}, {% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
     </div>
   </div>
+
+  <!-- Painel expansível: Renomear, Mesclar e Upload manual de capa -->
+  <div id="manage-game-panel" class="manage-panel" hidden>
+    <div class="manage-grid">
+      <form method="post" action="{% url 'saves:game_rename' game.pk %}" class="manage-box">
+        {% csrf_token %}
+        <strong>Renomear jogo</strong>
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
+          O nome antigo fica salvo como alias para não duplicar nas próximas varreduras.
+        </div>
+        <div class="input-row">
+          <input type="text" name="name" class="input" value="{{ game.name }}" maxlength="200" required>
+          <button type="submit" class="btn btn-primary btn-sm">Salvar nome</button>
+        </div>
+      </form>
+
+      {% if merge_candidates %}
+      <form method="post" action="{% url 'saves:game_merge' game.pk %}" class="manage-box" onsubmit="return confirm('Mesclar todas as versões e conflitos deste jogo no jogo escolhido?');">
+        {% csrf_token %}
+        <strong>Mesclar em outro jogo</strong>
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
+          Move todas as versões deste jogo para o destino e cria alias automático.
+        </div>
+        <div class="input-row">
+          <select name="target_game_id" class="select" required>
+            <option value="">Escolha o jogo de destino...</option>
+            {% for cand in merge_candidates %}
+              <option value="{{ cand.pk }}">{{ cand.name }} ({{ cand.platform }})</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-danger btn-sm">Mesclar</button>
+        </div>
+      </form>
+      {% endif %}
+
+      <form method="post" action="{% url 'saves:game_cover_upload' game.pk %}" enctype="multipart/form-data" class="manage-box">
+        {% csrf_token %}
+        <strong>Enviar capa personalizada</strong>
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
+          PNG, JPG ou WEBP (até 8 MB).
+        </div>
+        <div class="input-row">
+          <input type="file" name="cover" accept="image/png,image/jpeg,image/webp" class="input" required>
+          <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Painel expansível: Escolher entre múltiplos resultados do SteamGridDB -->
+  {% if has_steamgriddb_key %}
+  <div id="cover-picker-panel" class="manage-panel" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+      <strong>Escolher capa no SteamGridDB</strong>
+      <div class="input-row" style="max-width:440px;width:100%;">
+        <input type="search" id="cover-search-query" class="input" value="{{ game.name }}" placeholder="Termo de busca...">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-run-cover-search">Buscar</button>
+      </div>
+    </div>
+    <div id="cover-picker-status" class="muted" style="font-size:0.84rem;margin-bottom:0.65rem;"></div>
+    <div id="cover-picker-grid" class="cover-picker-grid"></div>
+  </div>
+  {% endif %}
 </section>
 
 {% if open_conflicts %}
@@ -107,8 +185,22 @@
             <div class="muted" style="font-size:0.78rem;">Detectado {{ ver.detected_at|date:"d/m H:i" }}</div>
           </td>
           <td>
-            <div class="mono">{{ ver.filename }}</div>
-            <div class="muted mono" style="font-size:0.75rem;">{{ ver.relative_path }}</div>
+            <div style="display:flex;align-items:center;gap:0.65rem;">
+              {% if ver.has_screenshot %}
+                <a href="{% url 'saves:version_screenshot' ver.pk %}" target="_blank" rel="noopener" title="Abrir screenshot do save state">
+                  <img
+                    src="{% url 'saves:version_screenshot' ver.pk %}"
+                    alt="Screenshot de {{ ver.filename }}"
+                    class="state-thumb"
+                    loading="lazy"
+                  >
+                </a>
+              {% endif %}
+              <div>
+                <div class="mono">{{ ver.filename }}</div>
+                <div class="muted mono" style="font-size:0.75rem;">{{ ver.relative_path }}</div>
+              </div>
+            </div>
           </td>
           <td>
             {% if ver.is_deleted_copy %}
@@ -156,4 +248,119 @@
     <p class="muted">Nenhuma versão encontrada para este filtro.</p>
   {% endif %}
 </section>
+
+<script>
+(function () {
+  const manageBtn = document.getElementById("btn-toggle-manage");
+  const managePanel = document.getElementById("manage-game-panel");
+  if (manageBtn && managePanel) {
+    manageBtn.addEventListener("click", function () {
+      managePanel.hidden = !managePanel.hidden;
+    });
+  }
+
+  const pickerBtn = document.getElementById("btn-open-cover-picker");
+  const pickerPanel = document.getElementById("cover-picker-panel");
+  const searchBtn = document.getElementById("btn-run-cover-search");
+  const searchInput = document.getElementById("cover-search-query");
+  const statusEl = document.getElementById("cover-picker-status");
+  const gridEl = document.getElementById("cover-picker-grid");
+  const searchUrl = "{% url 'saves:game_cover_search' game.pk %}";
+  const selectUrl = "{% url 'saves:game_cover_select' game.pk %}";
+  const csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
+  const csrfToken = csrfInput ? csrfInput.value : "";
+
+  function loadCovers() {
+    if (!statusEl || !gridEl) return;
+    const q = (searchInput ? searchInput.value : "").trim();
+    statusEl.textContent = "Buscando capas no SteamGridDB...";
+    gridEl.innerHTML = "";
+    fetch(searchUrl + "?q=" + encodeURIComponent(q), {
+      credentials: "same-origin",
+      headers: { "Accept": "application/json" }
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) {
+          statusEl.textContent = data.error;
+          return;
+        }
+        const items = data.candidates || [];
+        if (!items.length) {
+          statusEl.textContent = "Nenhuma capa encontrada para esse termo. Tente simplificar o nome.";
+          return;
+        }
+        statusEl.textContent = items.length + " opção(ões) encontrada(s). Clique para aplicar:";
+        items.forEach(function (item) {
+          const card = document.createElement("form");
+          card.method = "post";
+          card.action = selectUrl;
+          card.className = "cover-pick-card";
+
+          const csrf = document.createElement("input");
+          csrf.type = "hidden";
+          csrf.name = "csrfmiddlewaretoken";
+          csrf.value = csrfToken;
+          card.appendChild(csrf);
+
+          const urlField = document.createElement("input");
+          urlField.type = "hidden";
+          urlField.name = "image_url";
+          urlField.value = item.url;
+          card.appendChild(urlField);
+
+          const idField = document.createElement("input");
+          idField.type = "hidden";
+          idField.name = "sgdb_game_id";
+          idField.value = item.sgdb_game_id || "";
+          card.appendChild(idField);
+
+          const img = document.createElement("img");
+          img.src = item.thumb || item.url;
+          img.alt = item.sgdb_game_name || "Capa";
+          img.loading = "lazy";
+          card.appendChild(img);
+
+          const caption = document.createElement("div");
+          caption.className = "cover-pick-caption";
+          caption.textContent = item.sgdb_game_name + (item.release_year ? " (" + item.release_year + ")" : "");
+          card.appendChild(caption);
+
+          const btn = document.createElement("button");
+          btn.type = "submit";
+          btn.className = "btn btn-primary btn-sm";
+          btn.style.width = "100%";
+          btn.textContent = "Usar capa";
+          card.appendChild(btn);
+
+          gridEl.appendChild(card);
+        });
+      })
+      .catch(function () {
+        statusEl.textContent = "Erro ao consultar o SteamGridDB.";
+      });
+  }
+
+  if (pickerBtn && pickerPanel) {
+    pickerBtn.addEventListener("click", function () {
+      const opening = pickerPanel.hidden;
+      pickerPanel.hidden = !pickerPanel.hidden;
+      if (opening && gridEl && !gridEl.children.length) {
+        loadCovers();
+      }
+    });
+  }
+  if (searchBtn) {
+    searchBtn.addEventListener("click", loadCovers);
+  }
+  if (searchInput) {
+    searchInput.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        loadCovers();
+      }
+    });
+  }
+})();
+</script>
 {% endblock %}
