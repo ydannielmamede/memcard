@@ -25,9 +25,15 @@ from .models import (
     TitleSerial,
 )
 from .services.archive import (
+    build_conflict_zip_bundle,
+    build_saves_zip_bundle,
+    cleanup_sync_conflict_files,
+    compute_sha256,
     resolve_download_path,
     resolve_state_screenshot_path,
     restore_version_to_active,
+    safe_resolve_under,
+    upload_save_to_active,
 )
 from .services.covers import (
     apply_cover_from_url,
@@ -296,6 +302,14 @@ def game_detail(request, game_id: int):
         .order_by("platform", "name")
     )
 
+    active_save_paths = sorted(
+        {
+            v.canonical_target_path
+            for v in game.versions.only("relative_path", "origin_path")
+            if v.canonical_target_path
+        }
+    )
+
     return render(
         request,
         "saves/game_detail.html",
@@ -310,7 +324,119 @@ def game_detail(request, game_id: int):
             "total_versions": game.versions.count(),
             "aliases": game.aliases.all(),
             "merge_candidates": same_platform_games + other_platform_games,
+            "active_save_paths": active_save_paths,
         },
+    )
+
+
+@login_required
+@require_POST
+def game_upload_save(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    if not settings.ALLOW_RESTORE:
+        messages.warning(
+            request,
+            "Upload direto de save está desativado (ALLOW_RESTORE=False).",
+        )
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    target_rel = request.POST.get("target_path", "").strip()
+    uploaded = request.FILES.get("save_file")
+    try:
+        upload_save_to_active(game, target_rel, uploaded)
+        scan_saves(wait_for_lock=True)
+        messages.success(
+            request,
+            f"Save enviado para {target_rel}. A versão anterior foi preservada no histórico.",
+        )
+        if target_rel.startswith("retroarch/"):
+            messages.warning(
+                request,
+                "Atenção (RetroArch Cloud Sync): o RetroArch usa manifest.server para baixar saves. "
+                "Se o aparelho não puxar este arquivo automaticamente, sincronize a partir do aparelho principal.",
+            )
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, str(exc))
+    except Exception as exc:
+        messages.error(request, f"Erro ao gravar save enviado: {exc}")
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+def _latest_versions_per_path(qs) -> list[SaveVersion]:
+    seen_paths: set[str] = set()
+    selected: list[SaveVersion] = []
+    for ver in qs.select_related("game", "device").order_by(
+        "-modified_at", "-detected_at", "-id"
+    ):
+        if ver.relative_path in seen_paths:
+            continue
+        seen_paths.add(ver.relative_path)
+        selected.append(ver)
+    return selected
+
+
+@login_required
+@require_GET
+def game_download_zip(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    include_all = request.GET.get("all") == "1"
+    base_qs = game.versions.filter(pruned_at__isnull=True)
+    if include_all:
+        versions = list(
+            base_qs.select_related("game", "device").order_by(
+                "-modified_at", "-detected_at", "-id"
+            )
+        )
+    else:
+        versions = _latest_versions_per_path(base_qs.filter(is_deleted_copy=False))
+        if not versions:
+            versions = _latest_versions_per_path(base_qs)
+
+    if not versions:
+        raise Http404("Nenhum save disponível para exportar.")
+
+    spooled, count = build_saves_zip_bundle(
+        versions, bundle_title=f"game:{game.canonical_key}"
+    )
+    if count == 0:
+        spooled.close()
+        raise Http404("Nenhum arquivo físico disponível para download.")
+
+    suffix = "historico" if include_all else "saves"
+    return FileResponse(
+        spooled,
+        as_attachment=True,
+        filename=f"{game.canonical_key}-{suffix}.zip",
+        content_type="application/zip",
+    )
+
+
+@login_required
+@require_GET
+def export_saves_zip(request):
+    platform_filter = request.GET.get("platform", "").strip()
+    qs = SaveVersion.objects.filter(pruned_at__isnull=True, is_deleted_copy=False)
+    if platform_filter:
+        qs = qs.filter(game__platform=platform_filter)
+
+    versions = _latest_versions_per_path(qs)
+    if not versions:
+        raise Http404("Nenhum save disponível para exportar com este filtro.")
+
+    title = f"platform:{platform_filter}" if platform_filter else "all-saves"
+    spooled, count = build_saves_zip_bundle(versions, bundle_title=title)
+    if count == 0:
+        spooled.close()
+        raise Http404("Nenhum arquivo físico disponível para exportar.")
+
+    from django.utils.text import slugify
+
+    slug = slugify(platform_filter) if platform_filter else "completo"
+    return FileResponse(
+        spooled,
+        as_attachment=True,
+        filename=f"memcard-saves-{slug or 'completo'}.zip",
+        content_type="application/zip",
     )
 
 
@@ -561,6 +687,40 @@ def conflict_list(request):
     )
 
 
+def _format_size_delta(delta_bytes: int) -> str:
+    if delta_bytes == 0:
+        return "Mesmo tamanho"
+    sign = "+" if delta_bytes > 0 else "-"
+    val = float(abs(delta_bytes))
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024 or unit == "GB":
+            if unit == "B":
+                return f"{sign}{int(val)} B"
+            return f"{sign}{val:.1f} {unit}"
+        val /= 1024
+    return f"{sign}{abs(delta_bytes)} B"
+
+
+def _format_time_delta(delta_seconds: float) -> str:
+    total = int(round(abs(delta_seconds)))
+    if total < 2:
+        return "Mesmo horário"
+    sign = "+" if delta_seconds > 0 else "-"
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}min")
+    if not parts:
+        parts.append(f"{seconds}s")
+    return f"{sign}{' '.join(parts[:2])}"
+
+
 @login_required
 @require_GET
 def conflict_detail(request, conflict_id: int):
@@ -572,15 +732,72 @@ def conflict_detail(request, conflict_id: int):
             "-modified_at", "-detected_at"
         )
     )
+
+    live_disk_sha = ""
+    live_disk_path = safe_resolve_under(Path(settings.SAVES_ROOT), conflict.relative_path)
+    if live_disk_path and live_disk_path.is_file():
+        try:
+            live_disk_sha = compute_sha256(live_disk_path)
+        except OSError:
+            live_disk_sha = ""
+
+    baseline = next(
+        (v for v in candidates if live_disk_sha and v.sha256 == live_disk_sha),
+        candidates[0] if candidates else None,
+    )
+    has_sync_conflict_files = False
+
     for ver in candidates:
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
+        ver.is_active_on_disk = bool(live_disk_sha and ver.sha256 == live_disk_sha)
+        if ".sync-conflict-" in ver.relative_path.lower():
+            sc_live = safe_resolve_under(Path(settings.SAVES_ROOT), ver.relative_path)
+            if sc_live and sc_live.is_file():
+                has_sync_conflict_files = True
+        if baseline and ver.pk == baseline.pk:
+            ver.size_delta_label = "Referência"
+            ver.time_delta_label = "Referência"
+        elif baseline:
+            ver.size_delta_label = _format_size_delta(ver.size - baseline.size)
+            ver.time_delta_label = _format_time_delta(
+                (ver.modified_at - baseline.modified_at).total_seconds()
+            )
+        else:
+            ver.size_delta_label = ""
+            ver.time_delta_label = ""
+
     return render(
         request,
         "saves/conflict_detail.html",
         {
             "conflict": conflict,
             "candidates": candidates,
+            "has_sync_conflict_files": has_sync_conflict_files,
+            "live_disk_sha": live_disk_sha,
         },
+    )
+
+
+@login_required
+@require_GET
+def conflict_download_bundle(request, conflict_id: int):
+    conflict = get_object_or_404(
+        Conflict.objects.select_related("game"), pk=conflict_id
+    )
+    candidates = list(
+        conflict.versions.select_related("device").order_by(
+            "-modified_at", "-detected_at"
+        )
+    )
+    spooled, count = build_conflict_zip_bundle(conflict, candidates)
+    if count == 0:
+        spooled.close()
+        raise Http404("Nenhum arquivo de versão disponível para download.")
+    return FileResponse(
+        spooled,
+        as_attachment=True,
+        filename=f"conflito-{conflict.pk}-{conflict.game.canonical_key}.zip",
+        content_type="application/zip",
     )
 
 
@@ -593,6 +810,7 @@ def conflict_resolve(request, conflict_id: int):
     chosen_id = request.POST.get("chosen_version_id")
     action = request.POST.get("action", "mark")
     note = request.POST.get("note", "").strip()[:300]
+    cleanup_sync = request.POST.get("cleanup_sync_conflicts") == "1"
 
     chosen = get_object_or_404(conflict.versions, pk=chosen_id)
 
@@ -615,15 +833,30 @@ def conflict_resolve(request, conflict_id: int):
     conflict.resolution_note = note
     conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
 
+    cleaned_count = 0
+    if cleanup_sync and settings.ALLOW_RESTORE:
+        try:
+            cleaned_count = cleanup_sync_conflict_files(conflict)
+        except Exception as exc:
+            messages.warning(
+                request, f"Conflito resolvido, mas erro ao limpar .sync-conflict-*: {exc}"
+            )
+
     if action == "restore":
         # Re-scan registers the restored active file after conflict is marked resolved
-        scan_saves()
+        scan_saves(wait_for_lock=True)
+
+    cleanup_note = (
+        f" {cleaned_count} arquivo(s) .sync-conflict-* removido(s) da pasta ativa (snapshots preservados)."
+        if cleaned_count
+        else ""
+    )
 
     if action == "restore":
         messages.success(
             request,
             f"Conflito resolvido: versão {chosen.short_hash} aplicada ao caminho ativo "
-            "e todas as outras versões foram mantidas no histórico.",
+            f"e todas as outras versões foram mantidas no histórico.{cleanup_note}",
         )
         if chosen.canonical_target_path.startswith("retroarch/"):
             messages.warning(
@@ -636,7 +869,7 @@ def conflict_resolve(request, conflict_id: int):
         messages.success(
             request,
             f"Conflito marcado como resolvido com a versão {chosen.short_hash}. "
-            "Lembre-se de mover o save local divergente no outro aparelho antes do próximo sync.",
+            f"Lembre-se de mover o save local divergente no outro aparelho antes do próximo sync.{cleanup_note}",
         )
     return redirect("saves:conflict_list")
 

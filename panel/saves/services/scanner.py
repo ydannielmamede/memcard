@@ -30,6 +30,7 @@ from saves.services.parser import (
     use_cached_ignore_patterns,
 )
 from saves.services.serials import resolve_serial_title
+from saves.services.webdav_audit import load_webdav_device_hints
 
 logger = logging.getLogger(__name__)
 
@@ -504,6 +505,7 @@ def _scan_saves_locked(
         return run
 
     extra_ignore_patterns = get_custom_ignore_patterns()
+    webdav_device_hints = load_webdav_device_hints()
     tracked_map: dict[str, TrackedFile] = {
         tf.relative_path: tf for tf in TrackedFile.objects.all()
     }
@@ -624,7 +626,10 @@ def _scan_saves_locked(
                             full_path, parsed.is_state_like
                         )
                         game = _get_or_create_game(parsed)
-                        device = _get_or_create_device(parsed.device_hint)
+                        device_hint = parsed.device_hint or webdav_device_hints.get(
+                            rel_posix, ""
+                        )
+                        device = _get_or_create_device(device_hint)
 
                         version = SaveVersion.objects.create(
                             game=game,

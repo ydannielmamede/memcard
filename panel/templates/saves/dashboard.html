@@ -71,6 +71,16 @@
   {% if query or platform_filter or only_conflicts %}
     <a class="btn btn-sm" href="{% url 'saves:dashboard' %}">Limpar</a>
   {% endif %}
+  {% if stats.total_versions %}
+    <a
+      class="btn btn-sm"
+      style="margin-left:auto;"
+      href="{% url 'saves:export_saves_zip' %}{% if platform_filter %}?platform={{ platform_filter|urlencode }}{% endif %}"
+      title="Baixar o save mais recente de cada jogo em um único .zip"
+    >
+      {% if platform_filter %}Baixar ZIP ({{ platform_filter }}){% else %}Backup ZIP (todos){% endif %}
+    </a>
+  {% endif %}
 </form>
 
 {% if games %}

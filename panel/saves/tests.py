@@ -1618,3 +1618,190 @@ class OrganizationCoversAndSerialsTests(TestCase):
 
         detail = self.client.get(reverse("saves:game_detail", args=[sv.game_id]))
         self.assertContains(detail, reverse("saves:version_screenshot", args=[sv.pk]))
+
+
+class ConflictsRestoreAndBatchZipTests(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-s3-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-s3-arch-"))
+        self.tmp_lock = Path(tempfile.mkdtemp(prefix="memcard-s3-lock-")) / ".scan.lock"
+        self.tmp_log = Path(tempfile.mkdtemp(prefix="memcard-s3-log-")) / "webdav.log"
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_archive, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_lock.parent, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_log.parent, ignore_errors=True))
+
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            SCAN_LOCK_FILE=self.tmp_lock,
+            ALLOW_RESTORE=True,
+            CONFLICT_WINDOW_MINUTES=30,
+            SCAN_ASYNC_ENABLED=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="player3", password="secret-password")
+        self.client = Client()
+        self.client.force_login(self.user)
+
+    def test_webdav_access_log_detects_devices_and_triggers_two_hashes_conflict(self):
+        rel = "retroarch/saves/Snes9x/Chrono Trigger (USA).srm"
+        target = self.tmp_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        # First write from user 'pc' (Combined Log Format)
+        self.tmp_log.write_text(
+            '192.168.0.12 - pc [13/Dec/2026:12:00:00 -0300] '
+            '"PUT /retroarch/saves/Snes9x/Chrono%20Trigger%20(USA).srm HTTP/1.1" 201 0 "-" "RetroArch"\n',
+            encoding="utf-8",
+        )
+        target.write_bytes(b"PC-SAVE-V1")
+        os.utime(target, (1700000000, 1700000000))
+
+        with override_settings(
+            WEBDAV_ACCESS_LOG=str(self.tmp_log),
+            WEBDAV_USER="memcard",
+            WEBDAV_IP_DEVICE_MAP="192.168.0.25=rg35xx",
+        ):
+            scan_saves()
+            v1 = SaveVersion.objects.get()
+            self.assertEqual(v1.device.name, "pc")
+
+            # Second write 2 minutes later from IP mapped to 'rg35xx' (JSON log line)
+            with self.tmp_log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    '{"method":"PUT","uri":"/retroarch/saves/Snes9x/Chrono%20Trigger%20(USA).srm",'
+                    '"remote_user":"memcard","remote_ip":"192.168.0.25","status":204}\n'
+                )
+            target.write_bytes(b"RG35XX-SAVE-V2-LONGER")
+            os.utime(target, (1700000120, 1700000120))
+            run2 = scan_saves()
+
+        self.assertEqual(run2.conflicts_opened, 1)
+        conflict = Conflict.objects.get()
+        self.assertEqual(conflict.reason, Conflict.Reason.TWO_HASHES)
+        devices = set(conflict.versions.values_list("device__name", flat=True))
+        self.assertEqual(devices, {"pc", "rg35xx"})
+
+    def test_restore_deleted_copy_directly_from_game_detail(self):
+        active_rel = "retroarch/saves/Snes9x/Super Mario World (USA).srm"
+        deleted_rel = "retroarch/deleted/saves/Snes9x/Super Mario World (USA).srm"
+        (self.tmp_root / active_rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / deleted_rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / active_rel).write_bytes(b"ACTIVE-BYTES")
+        (self.tmp_root / deleted_rel).write_bytes(b"DELETED-GOOD-BYTES")
+        scan_saves()
+
+        game = Game.objects.get()
+        del_ver = SaveVersion.objects.get(is_deleted_copy=True)
+
+        detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
+        self.assertContains(detail, reverse("saves:version_restore", args=[del_ver.pk]))
+
+        resp = self.client.post(reverse("saves:version_restore", args=[del_ver.pk]))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual((self.tmp_root / active_rel).read_bytes(), b"DELETED-GOOD-BYTES")
+
+    def test_conflict_detail_deltas_bundle_zip_and_sync_conflict_cleanup(self):
+        import io
+        import zipfile
+
+        active_rel = "file/gpSP/Metroid Fusion (USA).srm"
+        sc_rel = "file/gpSP/Metroid Fusion (USA).sync-conflict-20261213-120000-ABCDEFG.srm"
+        active_path = self.tmp_root / active_rel
+        sc_path = self.tmp_root / sc_rel
+        active_path.parent.mkdir(parents=True, exist_ok=True)
+        active_path.write_bytes(b"A" * 100)
+        os.utime(active_path, (1700000600, 1700000600))
+        sc_path.write_bytes(b"B" * 356)
+        os.utime(sc_path, (1700000000, 1700000000))
+        scan_saves()
+
+        conflict = Conflict.objects.get()
+        page = self.client.get(reverse("saves:conflict_detail", args=[conflict.pk]))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Ativo no disco agora")
+        self.assertContains(page, "+256 B")
+        self.assertContains(page, "-10min")
+        self.assertContains(page, 'name="cleanup_sync_conflicts"')
+
+        # Download all candidates bundle
+        bundle_resp = self.client.get(
+            reverse("saves:conflict_download_bundle", args=[conflict.pk])
+        )
+        self.assertEqual(bundle_resp.status_code, 200)
+        zbytes = b"".join(bundle_resp.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+            names = zf.namelist()
+            self.assertIn("LEIAME.txt", names)
+            self.assertEqual(len(names), 3)  # 2 candidates + LEIAME.txt
+
+        # Resolve choosing sync-conflict version AND cleaning .sync-conflict-* file
+        sc_ver = SaveVersion.objects.get(relative_path=sc_rel)
+        res = self.client.post(
+            reverse("saves:conflict_resolve", args=[conflict.pk]),
+            {
+                "chosen_version_id": sc_ver.pk,
+                "action": "restore",
+                "cleanup_sync_conflicts": "1",
+            },
+        )
+        self.assertEqual(res.status_code, 302)
+        self.assertFalse(sc_path.exists())
+        self.assertEqual(active_path.read_bytes(), b"B" * 356)
+        # Historical snapshot of the cleaned .sync-conflict-* remains downloadable
+        dl = self.client.get(reverse("saves:version_download", args=[sc_ver.pk]))
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(b"".join(dl.streaming_content), b"B" * 356)
+
+    def test_manual_save_upload_and_batch_zip_exports(self):
+        import io
+        import json
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        snes_rel = "retroarch/saves/Snes9x/Star Fox (USA).srm"
+        gba_rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
+        for rel, content in ((snes_rel, b"STARFOX-OLD"), (gba_rel, b"GOLDENSUN-V1")):
+            p = self.tmp_root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(content)
+        scan_saves()
+
+        star_fox = Game.objects.get(name="Star Fox")
+        upload = SimpleUploadedFile("Star Fox.srm", b"STARFOX-UPLOADED-NEW")
+        up_resp = self.client.post(
+            reverse("saves:game_upload_save", args=[star_fox.pk]),
+            {"target_path": snes_rel, "save_file": upload},
+        )
+        self.assertEqual(up_resp.status_code, 302)
+        self.assertEqual((self.tmp_root / snes_rel).read_bytes(), b"STARFOX-UPLOADED-NEW")
+        self.assertEqual(star_fox.versions.count(), 2)
+
+        # Per-game ZIP export (latest save)
+        g_zip = self.client.get(reverse("saves:game_download_zip", args=[star_fox.pk]))
+        self.assertEqual(g_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(b"".join(g_zip.streaming_content)), "r") as zf:
+            self.assertEqual(zf.read(snes_rel), b"STARFOX-UPLOADED-NEW")
+            manifest = json.loads(zf.read("memcard-manifest.json").decode("utf-8"))
+            self.assertEqual(manifest["files_count"], 1)
+
+        # Platform ZIP export (SNES only)
+        p_zip = self.client.get(reverse("saves:export_saves_zip"), {"platform": "SNES"})
+        self.assertEqual(p_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(b"".join(p_zip.streaming_content)), "r") as zf:
+            self.assertIn(snes_rel, zf.namelist())
+            self.assertNotIn(gba_rel, zf.namelist())
+
+        # Full backup ZIP export (all platforms)
+        all_zip = self.client.get(reverse("saves:export_saves_zip"))
+        self.assertEqual(all_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(b"".join(all_zip.streaming_content)), "r") as zf:
+            self.assertIn(snes_rel, zf.namelist())
+            self.assertIn(gba_rel, zf.namelist())

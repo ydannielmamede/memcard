@@ -46,6 +46,11 @@
         <button type="button" class="btn btn-sm" id="btn-toggle-manage">
           Renomear / Mesclar / Capa manual
         </button>
+        {% if total_versions %}
+        <a class="btn btn-sm" href="{% url 'saves:game_download_zip' game.pk %}">
+          Baixar saves (.zip)
+        </a>
+        {% endif %}
       </div>
 
       {% if aliases %}
@@ -104,6 +109,25 @@
           <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
         </div>
       </form>
+
+      {% if allow_restore and active_save_paths %}
+      <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" onsubmit="return confirm('Substituir o save ativo selecionado? A versão atual será arquivada no histórico antes.');">
+        {% csrf_token %}
+        <strong>Enviar save manual</strong>
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
+          Arquiva o save atual automaticamente antes de gravar o novo arquivo.
+        </div>
+        <select name="target_path" class="select" style="width:100%;margin-bottom:0.45rem;" required>
+          {% for path in active_save_paths %}
+            <option value="{{ path }}">{{ path }}</option>
+          {% endfor %}
+        </select>
+        <div class="input-row">
+          <input type="file" name="save_file" class="input" required>
+          <button type="submit" class="btn btn-ok btn-sm">Enviar save</button>
+        </div>
+      </form>
+      {% endif %}
     </div>
   </div>
 
@@ -230,8 +254,8 @@
                 <span class="badge">Podado</span>
               {% else %}
                 <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
-                {% if allow_restore and not ver.is_deleted_copy %}
-                <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para o caminho ativo?');">
+                {% if allow_restore %}
+                <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para {{ ver.canonical_target_path|escapejs }}?');">
                   {% csrf_token %}
                   <button type="submit" class="btn btn-ok btn-sm">Restaurar</button>
                 </form>

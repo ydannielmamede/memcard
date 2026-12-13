@@ -166,3 +166,6 @@ WEBDAV_BIND_IP = os.environ.get("WEBDAV_BIND_IP", "").strip()
 WEBDAV_PORT = os.environ.get("WEBDAV_PORT", "8080").strip() or "8080"
 WEBDAV_TAILSCALE_IP = os.environ.get("WEBDAV_TAILSCALE_IP", "").strip()
 WEBDAV_PUBLIC_URL = os.environ.get("WEBDAV_PUBLIC_URL", "").strip().rstrip("/")
+WEBDAV_ACCESS_LOG = os.environ.get("WEBDAV_ACCESS_LOG", "").strip()
+WEBDAV_USER_DEVICE_MAP = os.environ.get("WEBDAV_USER_DEVICE_MAP", "").strip()
+WEBDAV_IP_DEVICE_MAP = os.environ.get("WEBDAV_IP_DEVICE_MAP", "").strip()

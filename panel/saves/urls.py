@@ -8,11 +8,22 @@ urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
     path("api/scan/", views.api_trigger_scan, name="api_trigger_scan"),
     path("", views.dashboard, name="dashboard"),
+    path("export/zip/", views.export_saves_zip, name="export_saves_zip"),
     path("scan/", views.trigger_scan, name="trigger_scan"),
     path("scans/status/", views.scan_status, name="scan_status"),
     path("games/<int:game_id>/", views.game_detail, name="game_detail"),
     path("games/<int:game_id>/rename/", views.game_rename, name="game_rename"),
     path("games/<int:game_id>/merge/", views.game_merge, name="game_merge"),
+    path(
+        "games/<int:game_id>/upload-save/",
+        views.game_upload_save,
+        name="game_upload_save",
+    ),
+    path(
+        "games/<int:game_id>/download-zip/",
+        views.game_download_zip,
+        name="game_download_zip",
+    ),
     path("games/<int:game_id>/cover/", views.game_cover, name="game_cover"),
     path(
         "games/<int:game_id>/fetch-cover/",
@@ -59,6 +70,11 @@ urlpatterns = [
         "conflicts/<int:conflict_id>/",
         views.conflict_detail,
         name="conflict_detail",
+    ),
+    path(
+        "conflicts/<int:conflict_id>/download-all/",
+        views.conflict_download_bundle,
+        name="conflict_download_bundle",
     ),
     path(
         "conflicts/<int:conflict_id>/resolve/",

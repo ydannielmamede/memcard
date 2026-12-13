@@ -26,9 +26,14 @@
       </h1>
       <div class="mono muted">{{ conflict.relative_path }}</div>
     </div>
-    <div style="text-align:right;">
-      <div class="muted" style="font-size:0.82rem;">Motivo</div>
-      <div><strong>{{ conflict.get_reason_display }}</strong></div>
+    <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:0.45rem;">
+      <div>
+        <div class="muted" style="font-size:0.82rem;">Motivo</div>
+        <div><strong>{{ conflict.get_reason_display }}</strong></div>
+      </div>
+      <a class="btn btn-sm" href="{% url 'saves:conflict_download_bundle' conflict.pk %}">
+        Baixar todas (.zip)
+      </a>
     </div>
   </div>
 </section>
@@ -54,15 +59,20 @@
 <section class="conflict-grid">
   {% for ver in candidates %}
   <article class="candidate-card {% if conflict.chosen_id == ver.pk %}chosen{% endif %}">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
       <strong class="mono">{{ ver.short_hash }}</strong>
-      {% if conflict.chosen_id == ver.pk %}
-        <span class="badge badge-ok">Versão escolhida</span>
-      {% elif ver.is_deleted_copy %}
-        <span class="badge badge-warn">Cópia preservada</span>
-      {% else %}
-        <span class="badge badge-accent">Caminho ativo</span>
-      {% endif %}
+      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+        {% if ver.is_active_on_disk %}
+          <span class="badge badge-ok">Ativo no disco agora</span>
+        {% endif %}
+        {% if conflict.chosen_id == ver.pk %}
+          <span class="badge badge-ok">Versão escolhida</span>
+        {% elif ver.is_deleted_copy %}
+          <span class="badge badge-warn">Cópia preservada</span>
+        {% else %}
+          <span class="badge badge-accent">Caminho ativo</span>
+        {% endif %}
+      </div>
     </div>
 
     {% if ver.has_screenshot %}
@@ -78,11 +88,21 @@
 
     <dl class="kv-list">
       <dt>Modificado</dt>
-      <dd>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</dd>
+      <dd>
+        {{ ver.modified_at|date:"d/m/Y H:i:s" }}
+        {% if ver.time_delta_label %}
+          <span class="badge" style="margin-left:0.35rem;">{{ ver.time_delta_label }}</span>
+        {% endif %}
+      </dd>
       <dt>Detectado</dt>
       <dd>{{ ver.detected_at|date:"d/m/Y H:i:s" }}</dd>
       <dt>Tamanho</dt>
-      <dd>{{ ver.size|human_bytes }} ({{ ver.size }} B)</dd>
+      <dd>
+        {{ ver.size|human_bytes }} ({{ ver.size }} B)
+        {% if ver.size_delta_label %}
+          <span class="badge" style="margin-left:0.35rem;">{{ ver.size_delta_label }}</span>
+        {% endif %}
+      </dd>
       <dt>Dispositivo</dt>
       <dd>{{ ver.device.name|default:"Não identificado (WebDAV)" }}</dd>
       <dt>Origem</dt>
@@ -102,6 +122,12 @@
           {% csrf_token %}
           <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
           <input type="hidden" name="action" value="restore">
+          {% if has_sync_conflict_files %}
+          <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;cursor:pointer;">
+            <input type="checkbox" name="cleanup_sync_conflicts" value="1" checked>
+            Limpar arquivo(s) .sync-conflict-* após resolver
+          </label>
+          {% endif %}
           <button type="submit" class="btn btn-ok" style="width:100%;" onclick="return confirm('Copiar a versão {{ ver.short_hash }} para o caminho ativo e resolver o conflito?');">
             Usar esta versão
           </button>
@@ -112,6 +138,12 @@
           {% csrf_token %}
           <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
           <input type="hidden" name="action" value="mark">
+          {% if allow_restore and has_sync_conflict_files %}
+          <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;cursor:pointer;">
+            <input type="checkbox" name="cleanup_sync_conflicts" value="1">
+            Limpar arquivo(s) .sync-conflict-* da pasta ativa
+          </label>
+          {% endif %}
           <button type="submit" class="btn btn-primary" style="width:100%;">
             {% if allow_restore %}Apenas marcar como escolhida{% else %}Escolher esta e marcar resolvido{% endif %}
           </button>
