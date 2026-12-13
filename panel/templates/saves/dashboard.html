@@ -141,6 +141,7 @@
       method="post"
       action="{% url 'saves:game_set_jksv_profile' game.pk %}"
       class="game-card-profile js-jksv-profile-form"
+      data-saved="{{ game.jksv_sync.selected }}"
     >
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -164,6 +165,7 @@
           </option>
         {% endfor %}
       </select>
+      <button type="submit" class="btn btn-sm js-card-jksv-confirm" disabled>Confirmar</button>
       <span class="game-card-profile-status" aria-live="polite"></span>
     </form>
     {% endif %}
@@ -174,13 +176,31 @@
 (function () {
   document.querySelectorAll(".js-jksv-profile-form").forEach(function (form) {
     const sel = form.querySelector(".js-card-jksv-profile");
+    const btn = form.querySelector(".js-card-jksv-confirm");
     const statusEl = form.querySelector(".game-card-profile-status");
-    if (!sel) return;
-    sel.addEventListener("change", function () {
+    if (!sel || !btn) return;
+
+    function syncButtonState() {
+      const saved = (form.getAttribute("data-saved") || "").trim().toLowerCase();
+      const current = (sel.value || "").trim().toLowerCase();
+      const changed = current !== saved;
+      btn.disabled = !changed;
+      btn.classList.toggle("btn-primary", changed);
+      if (changed && statusEl && statusEl.textContent === "✓ Salvo") {
+        statusEl.textContent = "";
+      }
+    }
+
+    sel.addEventListener("change", syncButtonState);
+    syncButtonState();
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
       const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
       const body = new URLSearchParams();
       body.set("profile", sel.value);
       sel.disabled = true;
+      btn.disabled = true;
       if (statusEl) {
         statusEl.textContent = "...";
         statusEl.style.color = "var(--text-muted)";
@@ -198,6 +218,9 @@
       })
         .then(function (r) { return r.json(); })
         .then(function (data) {
+          if (data.ok) {
+            form.setAttribute("data-saved", sel.value);
+          }
           if (statusEl) {
             statusEl.textContent = data.ok ? "✓ Salvo" : "Erro";
             statusEl.style.color = data.ok ? "var(--ok)" : "var(--danger)";
@@ -217,6 +240,7 @@
         })
         .finally(function () {
           sel.disabled = false;
+          syncButtonState();
         });
     });
   });

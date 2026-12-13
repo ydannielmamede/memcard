@@ -1025,6 +1025,7 @@ class WebViewsTests(TestCase):
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, f'id="card-prof-{wonder.pk}"')
         self.assertContains(dash, f'id="card-prof-{odyssey.pk}"')
+        self.assertContains(dash, "js-card-jksv-confirm")
         self.assertNotContains(dash, f'id="card-prof-{gba.pk}"')
         self.assertContains(dash, "MarioWonde")
         self.assertContains(dash, "Visitante")
