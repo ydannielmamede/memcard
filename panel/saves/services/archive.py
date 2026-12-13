@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 
 from django.conf import settings
 
@@ -95,6 +96,7 @@ def restore_version_to_active(version: SaveVersion) -> Path:
         raise ValueError(f"Caminho de destino inválido: {target_rel}")
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    prev_mtime = target.stat().st_mtime if target.exists() else None
     fd, tmp_name = tempfile.mkstemp(prefix=".restore-", dir=target.parent)
     tmp_path = Path(tmp_name)
     try:
@@ -104,5 +106,11 @@ def restore_version_to_active(version: SaveVersion) -> Path:
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
+
+    if prev_mtime is not None:
+        current_mtime = target.stat().st_mtime
+        if current_mtime <= prev_mtime:
+            bumped = max(time.time(), prev_mtime + 1.0)
+            os.utime(target, (bumped, bumped))
 
     return target

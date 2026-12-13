@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from saves.models import Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
 from saves.services.archive import resolve_download_path
@@ -137,20 +138,110 @@ class ScannerConflictAndRetentionTests(TestCase):
         self.assertEqual(resolve_download_path(v1).read_bytes(), b"SAVE-V1-BYTES")
         self.assertEqual(resolve_download_path(v2).read_bytes(), b"SAVE-V2-NEWER")
 
-    def test_conflict_detected_on_two_hashes_within_window(self):
+    def test_normal_consecutive_syncs_do_not_open_conflict(self):
         rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
-        self._write_save(rel, b"DEVICE-A-PROGRESS", mtime=1700000000)
+        self._write_save(rel, b"SESSION-1-PROGRESS", mtime=1700000000)
+        run1 = scan_saves()
+        self.assertEqual(run1.conflicts_opened, 0)
+
+        # Normal newer save 5 minutes later on same/unknown device -> history only, no conflict
+        self._write_save(rel, b"SESSION-2-PROGRESS", mtime=1700000300)
+        run2 = scan_saves()
+
+        self.assertEqual(run2.new_versions, 1)
+        self.assertEqual(run2.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+        self.assertEqual(SaveVersion.objects.filter(relative_path=rel).count(), 2)
+
+    def test_older_mtime_overwrite_opens_conflict_and_full_rescan_does_not_duplicate(self):
+        rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
+        self._write_save(rel, b"PROGRESS-NEWER", mtime=1700000300)
         scan_saves()
 
-        # Different hash 5 minutes later -> conflict!
-        self._write_save(rel, b"DEVICE-B-PROGRESS", mtime=1700000300)
+        # Overwritten by an older save with a different hash -> conflict!
+        self._write_save(rel, b"PROGRESS-OLDER", mtime=1700000000)
         run2 = scan_saves()
 
         self.assertEqual(run2.conflicts_opened, 1)
         conflict = Conflict.objects.get()
-        self.assertEqual(conflict.reason, Conflict.Reason.TWO_HASHES)
+        self.assertEqual(conflict.reason, Conflict.Reason.OLDER_OVERWRITE)
         self.assertTrue(conflict.is_open)
         self.assertEqual(conflict.versions.count(), 2)
+
+        # Full rescan must recognize the currently active older hash and not duplicate it
+        run3 = scan_saves(full=True)
+        self.assertEqual(run3.new_versions, 0)
+        self.assertEqual(SaveVersion.objects.filter(relative_path=rel).count(), 2)
+
+    def test_distinct_known_devices_within_window_open_two_hashes_conflict(self):
+        rel = "standalone/PPSSPP-Ext/Crisis Core (USA).sav"
+        self._write_save(rel, b"PC-PROGRESS", mtime=1700000000)
+        scan_saves()
+        pc, _ = Device.objects.get_or_create(name="pc")
+        SaveVersion.objects.filter(relative_path=rel).update(device=pc)
+
+        # Same known device saving again within 5 min -> no conflict
+        orig_parse = parse_save_path
+
+        def parse_as(device_name: str):
+            def _wrapped(path_str: str):
+                parsed = orig_parse(path_str)
+                if parsed is None:
+                    return None
+                from dataclasses import replace
+
+                return replace(parsed, device_hint=device_name)
+
+            return _wrapped
+
+        self._write_save(rel, b"PC-PROGRESS-2", mtime=1700000120)
+        with patch("saves.services.scanner.parse_save_path", side_effect=parse_as("pc")):
+            run_same = scan_saves()
+        self.assertEqual(run_same.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+
+        # Different known device saving within 5 min -> TWO_HASHES conflict
+        self._write_save(rel, b"SWITCH-PROGRESS", mtime=1700000240)
+        with patch("saves.services.scanner.parse_save_path", side_effect=parse_as("switch")):
+            run_diff = scan_saves()
+        self.assertEqual(run_diff.conflicts_opened, 1)
+        conflict = Conflict.objects.get()
+        self.assertEqual(conflict.reason, Conflict.Reason.TWO_HASHES)
+        self.assertEqual(conflict.versions.count(), 2)
+
+    def test_rtc_files_never_trigger_conflicts(self):
+        rtc_rel = "retroarch/saves/Gambatte/Pokemon - Silver Version (USA).rtc"
+        del_rel = "retroarch/deleted/saves/Gambatte/Pokemon - Silver Version (USA).rtc"
+        self._write_save(rtc_rel, b"RTC-NEW!", mtime=1700000300)
+        scan_saves()
+        self._write_save(rtc_rel, b"RTC-OLD!", mtime=1700000000)
+        self._write_save(del_rel, b"RTC-DEL!", mtime=1700000200)
+        run = scan_saves()
+        self.assertEqual(run.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+        self.assertEqual(SaveVersion.objects.filter(relative_path=rtc_rel).count(), 2)
+
+    def test_resolved_sync_conflict_does_not_reopen_on_subsequent_syncs(self):
+        active_rel = "file/gpSP/Metroid Fusion (USA, Australia).srm"
+        conflict_rel = (
+            "file/gpSP/Metroid Fusion (USA, Australia).sync-conflict-20240730-000540-RWYEDED.srm"
+        )
+        self._write_save(active_rel, b"ACTIVE-V1", mtime=1700000000)
+        self._write_save(conflict_rel, b"CONFLICT-OLD", mtime=1700000000)
+        run1 = scan_saves()
+        self.assertEqual(run1.conflicts_opened, 1)
+
+        # User resolves the conflict in read-only mode (leaving .sync-conflict-* on disk)
+        conflict = Conflict.objects.get()
+        conflict.resolved_at = timezone.now()
+        conflict.save(update_fields=["resolved_at"])
+
+        # Subsequent normal save must NOT re-open a conflict for the already-resolved copy
+        self._write_save(active_rel, b"ACTIVE-V2", mtime=1700000600)
+        run2 = scan_saves()
+        self.assertEqual(run2.new_versions, 1)
+        self.assertEqual(run2.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.filter(resolved_at__isnull=True).count(), 0)
 
     def test_conflict_detected_on_deleted_copy(self):
         active_rel = "retroarch/saves/Snes9x/Super Mario World (USA).srm"
@@ -273,11 +364,11 @@ class ScannerConflictAndRetentionTests(TestCase):
             self._write_save(state_rel, f"STATE-{i}".encode(), mtime=1700000000 + i * 3600)
             scan_saves()
 
-        # Also create an open conflict on an .srm file
+        # Also create an open conflict on an .srm file (older save overwriting newer save)
         srm_rel = "retroarch/saves/Snes9x/Star Fox (USA).srm"
-        self._write_save(srm_rel, b"SRM-A", mtime=1700000000)
+        self._write_save(srm_rel, b"SRM-A", mtime=1700000300)
         scan_saves()
-        self._write_save(srm_rel, b"SRM-B", mtime=1700000060)
+        self._write_save(srm_rel, b"SRM-B", mtime=1700000000)
         scan_saves()
         self.assertEqual(Conflict.objects.filter(resolved_at__isnull=True).count(), 1)
 
@@ -360,11 +451,12 @@ class WebViewsTests(TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
 
         target.write_bytes(b"PROGRESS-FROM-PC")
-        os.utime(target, (1700000000, 1700000000))
+        os.utime(target, (1700000120, 1700000120))
         scan_saves()
 
+        # Handheld overwrites with an older diverging save -> opens conflict
         target.write_bytes(b"PROGRESS-FROM-HANDHELD")
-        os.utime(target, (1700000120, 1700000120))
+        os.utime(target, (1700000000, 1700000000))
         scan_saves()
 
         self.client.force_login(self.user)
@@ -378,7 +470,7 @@ class WebViewsTests(TestCase):
         detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
         self.assertEqual(detail.status_code, 200)
 
-        v_pc = SaveVersion.objects.order_by("modified_at").first()
+        v_pc = SaveVersion.objects.order_by("-modified_at").first()
         dl = self.client.get(reverse("saves:version_download", args=[v_pc.pk]))
         self.assertEqual(dl.status_code, 200)
         self.assertEqual(b"".join(dl.streaming_content), b"PROGRESS-FROM-PC")
@@ -394,6 +486,7 @@ class WebViewsTests(TestCase):
         conflict.refresh_from_db()
         self.assertFalse(conflict.is_open)
         self.assertEqual(conflict.chosen_id, v_pc.pk)
+        self.assertEqual(Conflict.objects.filter(resolved_at__isnull=True).count(), 0)
         # Active file restored to PC bytes, while both historical versions remain intact
         self.assertEqual(target.read_bytes(), b"PROGRESS-FROM-PC")
         self.assertGreaterEqual(SaveVersion.objects.filter(game=game).count(), 2)

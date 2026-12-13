@@ -128,7 +128,14 @@ class TrackedFile(models.Model):
 
 class Conflict(models.Model):
     class Reason(models.TextChoices):
-        TWO_HASHES = "dois_hashes", "Dois hashes diferentes em intervalo curto"
+        TWO_HASHES = (
+            "dois_hashes",
+            "Dois dispositivos enviaram versões diferentes em intervalo curto",
+        )
+        OLDER_OVERWRITE = (
+            "sobrescrita_antiga",
+            "Versão mais antiga sobrescreveu save recente",
+        )
         DELETED_COPY = "copia_em_deleted", "Cópia preservada em deleted/"
         SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
 

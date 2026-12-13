@@ -168,7 +168,7 @@ Depois que o servidor estiver rodando, você pode ativar o que quiser editando o
 
 O painel nunca sobrescreve um save sozinho:
 
-1. Se chegarem duas versões diferentes de um save de bateria (`.srm`/`.sav`/`.dsv`) dentro de `CONFLICT_WINDOW_MINUTES` (padrão: 30 min), ou aparecer uma cópia em `deleted/` / `.sync-conflict-*`, um conflito é aberto no painel.
+1. Um conflito só é aberto em sinais reais de divergência de saves de bateria (`.srm`/`.sav`/`.dsv`): cópia preservada em `deleted/`, arquivo `.sync-conflict-*`, sobrescrita por uma versão com data mais antiga que a ativa, ou dois dispositivos distintos enviando hashes diferentes dentro de `CONFLICT_WINDOW_MINUTES` (padrão: 30 min). Syncs normais em sequência no mesmo aparelho (e arquivos auxiliares como `.rtc`) apenas criam novas versões no histórico.
 2. Abra o conflito, baixe as versões candidatas e teste no emulador.
 3. No modo padrão (somente leitura), coloque o arquivo escolhido na pasta de saves e clique em **Escolher esta e marcar resolvido**. Com `ALLOW_RESTORE=True`, clique em **Usar esta versão** (todas as outras versões continuam no histórico).
 4. No aparelho que ficou desatualizado, mova o save local antigo para fora da pasta antes do próximo sync.

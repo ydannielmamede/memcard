@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone as dt_timezone
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 from django.db import transaction
@@ -14,6 +14,11 @@ from saves.services.archive import compute_sha256, store_snapshot
 from saves.services.parser import ParsedSavePath, parse_save_path
 
 logger = logging.getLogger(__name__)
+
+NON_CONFLICT_EXTENSIONS: set[str] = {
+    ".rtc",
+}
+MTIME_REGRESSION_TOLERANCE = timedelta(seconds=1)
 
 
 def _get_or_create_device(device_hint: str) -> Device | None:
@@ -51,7 +56,7 @@ def _get_or_create_game(parsed: ParsedSavePath) -> Game:
 
 def _is_conflict_eligible(parsed: ParsedSavePath) -> bool:
     """Política por tipo de arquivo (Fase 8f):
-    - Save states, JKSV e PC (Ludusavi) ficam fora dos alertas de conflito.
+    - Save states, JKSV, PC (Ludusavi) e arquivos auxiliares (.rtc) ficam fora dos alertas.
     - Saves de bateria, memory cards e standalone entram nos alertas.
     """
     if parsed.is_state_like:
@@ -61,6 +66,9 @@ def _is_conflict_eligible(parsed: ParsedSavePath) -> bool:
         SaveVersion.Kind.JKSV,
         SaveVersion.Kind.PC,
     }:
+        return False
+    target_path = parsed.origin_path or parsed.relative_path
+    if PurePosixPath(target_path).suffix.lower() in NON_CONFLICT_EXTENSIONS:
         return False
     return True
 
@@ -103,7 +111,7 @@ def _detect_conflicts_for_version(
             SaveVersion.objects.filter(
                 relative_path=version.origin_path, is_deleted_copy=False
             )
-            .order_by("-modified_at", "-detected_at")
+            .order_by("-detected_at", "-id")
             .first()
         )
         if active and active.sha256 != version.sha256:
@@ -123,7 +131,7 @@ def _detect_conflicts_for_version(
             SaveVersion.objects.filter(
                 relative_path=version.origin_path, is_deleted_copy=False
             )
-            .order_by("-modified_at", "-detected_at")
+            .order_by("-detected_at", "-id")
             .first()
         )
         if active and active.sha256 != version.sha256:
@@ -140,37 +148,52 @@ def _detect_conflicts_for_version(
                     opened += 1
         return opened
 
-    # Caso 3: Save ativo recebeu nova versão com hash diferente em intervalo curto
-    recent_other = (
+    # Caso 3: Save ativo sobrescrito por versão divergente suspeita
+    # - Sobrescrita por arquivo com mtime mais antigo que a versão ativa anterior
+    # - Ou dois dispositivos distintos conhecidos enviando hashes diferentes dentro da janela
+    # Syncs normais em sequência no mesmo aparelho (ou WebDAV sem device) não abrem conflito.
+    previous_active = (
         SaveVersion.objects.filter(
             relative_path=version.relative_path,
             is_deleted_copy=False,
         )
         .exclude(pk=version.pk)
-        .exclude(sha256=version.sha256)
-        .order_by("-modified_at", "-detected_at")
+        .order_by("-detected_at", "-id")
         .first()
     )
-    if recent_other:
-        mod_gap = abs(version.modified_at - recent_other.modified_at)
-        det_gap = abs(version.detected_at - recent_other.detected_at)
-        if mod_gap <= window or det_gap <= window:
+    if previous_active and previous_active.sha256 != version.sha256:
+        if previous_active.modified_at - version.modified_at > MTIME_REGRESSION_TOLERANCE:
+            _, created = _open_or_update_conflict(
+                game=version.game,
+                target_path=version.relative_path,
+                reason=Conflict.Reason.OLDER_OVERWRITE,
+                candidate_versions=[previous_active, version],
+            )
+            if created:
+                opened += 1
+        elif (
+            version.device_id is not None
+            and previous_active.device_id is not None
+            and version.device_id != previous_active.device_id
+            and abs(version.modified_at - previous_active.modified_at) <= window
+        ):
             _, created = _open_or_update_conflict(
                 game=version.game,
                 target_path=version.relative_path,
                 reason=Conflict.Reason.TWO_HASHES,
-                candidate_versions=[recent_other, version],
+                candidate_versions=[previous_active, version],
             )
             if created:
                 opened += 1
 
-    # Caso 4: Já existia um .sync-conflict- ou deleted/ esperando o arquivo ativo chegar
+    # Caso 4: Já existia um .sync-conflict- ou deleted/ ainda não resolvido esperando o arquivo ativo chegar
     pending_copies = (
         SaveVersion.objects.filter(
             origin_path=version.relative_path,
             is_deleted_copy=True,
         )
         .exclude(sha256=version.sha256)
+        .exclude(conflicts__resolved_at__isnull=False)
         .order_by("-modified_at")[:5]
     )
     for copy_ver in pending_copies:
@@ -292,7 +315,7 @@ def scan_saves(
 
                     latest = (
                         SaveVersion.objects.filter(relative_path=rel_posix)
-                        .order_by("-modified_at", "-detected_at")
+                        .order_by("-detected_at", "-id")
                         .first()
                     )
 

@@ -334,8 +334,6 @@ def conflict_resolve(request, conflict_id: int):
             return redirect("saves:conflict_detail", conflict_id=conflict.pk)
         try:
             restore_version_to_active(chosen)
-            # Re-scan registers the restored active file if hash changed
-            scan_saves()
         except Exception as exc:
             messages.error(request, f"Erro ao copiar versão escolhida: {exc}")
             return redirect("saves:conflict_detail", conflict_id=conflict.pk)
@@ -344,6 +342,10 @@ def conflict_resolve(request, conflict_id: int):
     conflict.resolved_at = timezone.now()
     conflict.resolution_note = note
     conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
+
+    if action == "restore":
+        # Re-scan registers the restored active file after conflict is marked resolved
+        scan_saves()
 
     if action == "restore":
         messages.success(
