@@ -98,45 +98,130 @@
 {% if games %}
 <section class="games-grid">
   {% for game in games %}
-  <a class="game-card" href="{% url 'saves:game_detail' game.pk %}">
-    <div class="game-cover">
-      {% if game.cover %}
-        <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy">
-      {% else %}
-        <div class="cover-placeholder">
-          <div class="cover-placeholder-platform">{{ game.platform }}</div>
-          <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
-        </div>
-      {% endif %}
-      {% if game.open_conflicts %}
-        <span class="badge badge-danger game-card-conflict">
-          {{ game.open_conflicts }} conflito{% if game.open_conflicts > 1 %}s{% endif %}
-        </span>
-      {% endif %}
-    </div>
-    <div class="game-body">
-      <div class="game-title">{{ game.name }}</div>
-      <div class="game-meta">
-        <span class="badge badge-accent">{{ game.platform }}</span>
-        {% if game.core %}
-          <span class="badge">{{ game.core }}</span>
+  <article class="game-card">
+    <a class="game-card-link" href="{% url 'saves:game_detail' game.pk %}">
+      <div class="game-cover">
+        {% if game.cover %}
+          <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy">
+        {% else %}
+          <div class="cover-placeholder">
+            <div class="cover-placeholder-platform">{{ game.platform }}</div>
+            <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
+          </div>
         {% endif %}
-        <span class="badge">{{ game.version_count }} ver.</span>
+        {% if game.open_conflicts %}
+          <span class="badge badge-danger game-card-conflict">
+            {{ game.open_conflicts }} conflito{% if game.open_conflicts > 1 %}s{% endif %}
+          </span>
+        {% endif %}
       </div>
-      <div class="game-footer">
-        <span>
-          {% if game.last_modified %}
-            {{ game.last_modified|date:"d/m/Y H:i" }}
-          {% else %}
-            —
+      <div class="game-body">
+        <div class="game-title">{{ game.name }}</div>
+        <div class="game-meta">
+          <span class="badge badge-accent">{{ game.platform }}</span>
+          {% if game.core %}
+            <span class="badge">{{ game.core }}</span>
           {% endif %}
-        </span>
-        <span>{{ game.last_device_name|default:"WebDAV" }}</span>
+          <span class="badge">{{ game.version_count }} ver.</span>
+        </div>
+        <div class="game-footer">
+          <span>
+            {% if game.last_modified %}
+              {{ game.last_modified|date:"d/m/Y H:i" }}
+            {% else %}
+              —
+            {% endif %}
+          </span>
+          <span>{{ game.last_device_name|default:"WebDAV" }}</span>
+        </div>
       </div>
-    </div>
-  </a>
+    </a>
+    {% if game.jksv_sync %}
+    <form
+      method="post"
+      action="{% url 'saves:game_set_jksv_profile' game.pk %}"
+      class="game-card-profile js-jksv-profile-form"
+    >
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <label for="card-prof-{{ game.pk }}" title="Perfil do Switch (JKSV) sincronizado no PC para este jogo">Perfil PC:</label>
+      <select
+        id="card-prof-{{ game.pk }}"
+        name="profile"
+        class="select js-card-jksv-profile"
+        aria-label="Perfil Switch/JKSV no PC para {{ game.name }}"
+      >
+        <option value="" {% if not game.jksv_sync.selected %}selected{% endif %}>
+          {% if game.jksv_sync.global_profile %}
+            Global ({{ game.jksv_sync.global_profile }})
+          {% else %}
+            Todos (mais recente)
+          {% endif %}
+        </option>
+        {% for prof in game.jksv_sync.profiles %}
+          <option value="{{ prof }}" {% if game.jksv_sync.selected|lower == prof|lower %}selected{% endif %}>
+            {{ prof }}
+          </option>
+        {% endfor %}
+      </select>
+      <span class="game-card-profile-status" aria-live="polite"></span>
+    </form>
+    {% endif %}
+  </article>
   {% endfor %}
 </section>
+<script>
+(function () {
+  document.querySelectorAll(".js-jksv-profile-form").forEach(function (form) {
+    const sel = form.querySelector(".js-card-jksv-profile");
+    const statusEl = form.querySelector(".game-card-profile-status");
+    if (!sel) return;
+    sel.addEventListener("change", function () {
+      const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
+      const body = new URLSearchParams();
+      body.set("profile", sel.value);
+      sel.disabled = true;
+      if (statusEl) {
+        statusEl.textContent = "...";
+        statusEl.style.color = "var(--text-muted)";
+      }
+      fetch(form.action, {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": csrf ? csrf.value : "",
+          "Accept": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        credentials: "same-origin",
+        body: body.toString(),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (statusEl) {
+            statusEl.textContent = data.ok ? "✓ Salvo" : "Erro";
+            statusEl.style.color = data.ok ? "var(--ok)" : "var(--danger)";
+            statusEl.title = data.detail || "";
+            if (data.ok) {
+              setTimeout(function () {
+                if (statusEl.textContent === "✓ Salvo") statusEl.textContent = "";
+              }, 3500);
+            }
+          }
+        })
+        .catch(function () {
+          if (statusEl) {
+            statusEl.textContent = "Erro";
+            statusEl.style.color = "var(--danger)";
+          }
+        })
+        .finally(function () {
+          sel.disabled = false;
+        });
+    });
+  });
+})();
+</script>
 {% if page_obj.paginator.num_pages > 1 %}
 <nav class="pagination" aria-label="Paginação de jogos">
   {% if page_obj.has_previous %}

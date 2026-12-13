@@ -382,6 +382,50 @@ a:hover {
   right: 0.6rem;
 }
 
+.game-card-link {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+
+.game-card-link:hover {
+  color: inherit;
+}
+
+.game-card-profile {
+  padding: 0.55rem 0.95rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.game-card-profile .select {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+.game-card-profile-status {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.jksv-profile-box {
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
 .game-body {
   padding: 0.95rem;
   display: flex;

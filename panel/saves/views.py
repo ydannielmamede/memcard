@@ -54,9 +54,11 @@ from .services.providers import (
     PASSWORD_PLACEHOLDER,
     PROVIDER_FOLDERS,
     build_webdav_presets,
+    get_game_jksv_profile_info,
     get_provider_folder_status,
     list_jksv_game_folders,
     list_jksv_profiles,
+    load_saved_switch_sync_payload,
     normalize_origin,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
@@ -72,7 +74,9 @@ from .services.providers import (
     render_switch_sync_systemd_install_cmd,
     render_switch_sync_systemd_service,
     render_switch_sync_systemd_timer,
+    resolve_game_jksv_folder,
     save_switch_sync_payload,
+    set_game_jksv_profile,
 )
 from .services.retention import prune_old_versions
 from .services.runtime_settings import (
@@ -150,6 +154,10 @@ def dashboard(request):
 
     paginator = Paginator(games, 24)
     page_obj = paginator.get_page(request.GET.get("page"))
+
+    switch_payload = load_saved_switch_sync_payload()
+    for g in page_obj.object_list:
+        g.jksv_sync = get_game_jksv_profile_info(g, switch_payload)
 
     query_params = request.GET.copy()
     query_params.pop("page", None)
@@ -370,8 +378,76 @@ def game_detail(request, game_id: int):
             "aliases": game.aliases.all(),
             "merge_candidates": same_platform_games + other_platform_games,
             "active_save_paths": active_save_paths,
+            "jksv_sync": get_game_jksv_profile_info(game),
         },
     )
+
+
+@login_required
+@require_POST
+def game_set_jksv_profile(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    jksv_folder = resolve_game_jksv_folder(game)
+    wants_json = (
+        "application/json" in (request.META.get("HTTP_ACCEPT") or "")
+        or request.META.get("HTTP_X_REQUESTED_WITH") == "XMLHttpRequest"
+    )
+    if not jksv_folder:
+        msg = "Este jogo não possui pasta de backups JKSV (Nintendo Switch)."
+        if wants_json:
+            return JsonResponse({"ok": False, "detail": msg}, status=400)
+        messages.warning(request, msg)
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    profile = request.POST.get("profile", "").strip()
+    if len(profile) > 80:
+        msg = "Nome do perfil excede 80 caracteres."
+        if wants_json:
+            return JsonResponse({"ok": False, "detail": msg}, status=400)
+        messages.error(request, msg)
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    presets = build_webdav_presets(request_host=request.get_host())
+    origin = presets[0]["url"] if presets else None
+    username = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    password = settings.WEBDAV_PASS or None
+
+    published, method = set_game_jksv_profile(
+        jksv_folder,
+        profile,
+        origin=origin,
+        username=username,
+        password=password,
+    )
+    label = f"'{profile}'" if profile else "padrão (mais recente)"
+    if published:
+        detail = (
+            f"Perfil de {game.name} definido para {label} e publicado em /jksv/ "
+            "(o PC atualizará automaticamente no próximo sync)."
+        )
+    else:
+        detail = f"Perfil de {game.name} definido para {label} no painel."
+
+    if wants_json:
+        resp = JsonResponse(
+            {
+                "ok": True,
+                "game_id": game.pk,
+                "jksv_folder": jksv_folder,
+                "profile": profile,
+                "published": published,
+                "method": method,
+                "detail": detail,
+            }
+        )
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+    messages.success(request, detail)
+    next_url = request.POST.get("next") or ""
+    if next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("saves:game_detail", game_id=game.pk)
 
 
 @login_required

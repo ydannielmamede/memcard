@@ -329,6 +329,16 @@ class SyncConfig:
     auto_wrap_desktop: bool = False
     save_debounce_seconds: float = 0.0
     jksv_profile: str = ""
+    game_profiles: dict[str, str] = field(default_factory=dict)
+
+    def profile_for_folder(self, jksv_folder: str) -> str:
+        """Retorna o perfil JKSV configurado para uma pasta específica (ou o perfil global)."""
+        target = (jksv_folder or "").strip().lower()
+        if target and self.game_profiles:
+            for folder_key, prof in self.game_profiles.items():
+                if folder_key.strip().lower() == target and prof.strip():
+                    return prof.strip()
+        return self.jksv_profile.strip()
 
     @classmethod
     def from_dict(cls, raw: dict) -> "SyncConfig":
@@ -360,6 +370,14 @@ class SyncConfig:
         remote_config_sync = bool(raw.get("remote_config_sync", True))
         auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", False))
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
+        raw_game_profiles = raw.get("game_profiles") or {}
+        game_profiles: dict[str, str] = {}
+        if isinstance(raw_game_profiles, dict):
+            for k, v in raw_game_profiles.items():
+                fk = str(k or "").strip().strip("/")
+                fv = str(v or "").strip()
+                if fk and fv:
+                    game_profiles[fk] = fv
         try:
             save_debounce = max(0.0, float(raw.get("save_debounce_seconds", 0.0)))
         except (TypeError, ValueError):
@@ -441,6 +459,7 @@ class SyncConfig:
             auto_wrap_desktop=auto_wrap_desktop,
             save_debounce_seconds=save_debounce,
             jksv_profile=jksv_profile,
+            game_profiles=game_profiles,
         )
 
     @classmethod
@@ -918,7 +937,7 @@ def sync_game(
     effective_profile = (
         profile_override.strip()
         if profile_override is not None
-        else (game.jksv_profile or config.jksv_profile or "").strip()
+        else (game.jksv_profile or config.profile_for_folder(game.jksv_folder) or "").strip()
     )
 
     games_state = state.setdefault("games", {})
@@ -1624,10 +1643,11 @@ def discover_recomp_games(
     used_dirs: set[Path] = {g.local_dir.resolve() for g in discovered if g.local_dir.exists()}
 
     for folder in need_scan:
+        folder_profile = config.profile_for_folder(folder)
         inspect_folder, zips = _resolve_remote_folder_and_zips(
-            backend, folder, config.jksv_profile, config.pc_prefix
+            backend, folder, folder_profile, config.pc_prefix
         )
-        if not zips and not config.jksv_profile and hasattr(backend, "list_subfolders"):
+        if not zips and not folder_profile and hasattr(backend, "list_subfolders"):
             try:
                 for sub in backend.list_subfolders(folder):
                     sub_path = f"{folder}/{sub}"

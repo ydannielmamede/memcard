@@ -53,6 +53,49 @@
         {% endif %}
       </div>
 
+      {% if jksv_sync %}
+      <div class="jksv-profile-box" id="game-jksv-profile-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+          <strong style="font-size:0.86rem;">Perfil Switch ↔ PC para este jogo</strong>
+          <span class="muted" style="font-size:0.76rem;">Pasta JKSV: <span class="mono">{{ jksv_sync.jksv_folder }}</span></span>
+        </div>
+        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" style="display:inline;">
+            {% csrf_token %}
+            <input type="hidden" name="profile" value="">
+            <button type="submit" class="btn btn-sm {% if not jksv_sync.selected %}btn-primary{% endif %}">
+              {% if jksv_sync.global_profile %}Usar padrão ({{ jksv_sync.global_profile }}){% else %}Todos (mais recente){% endif %}
+            </button>
+          </form>
+          {% for prof in jksv_sync.profiles %}
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" style="display:inline;">
+            {% csrf_token %}
+            <input type="hidden" name="profile" value="{{ prof }}">
+            <button type="submit" class="btn btn-sm {% if jksv_sync.selected|lower == prof|lower %}btn-primary{% endif %}">
+              {{ prof }}
+            </button>
+          </form>
+          {% endfor %}
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="inline-form" style="margin-left:auto;">
+            {% csrf_token %}
+            <input
+              type="text"
+              name="profile"
+              class="input"
+              style="max-width:170px;padding:0.25rem 0.5rem;font-size:0.8rem;"
+              value="{{ jksv_sync.selected }}"
+              placeholder="Outro perfil..."
+              maxlength="80"
+            >
+            <button type="submit" class="btn btn-sm">Aplicar</button>
+          </form>
+        </div>
+        <div class="muted" style="font-size:0.76rem;">
+          Ao trocar o perfil aqui, o painel publica a mudança em <span class="mono">/jksv/</span> e o <span class="mono">memcard-switch-sync</span> no PC faz backup do save anterior e carrega o perfil escolhido automaticamente.
+        </div>
+      </div>
+      {% endif %}
+
       {% if aliases %}
       <div class="muted" style="font-size:0.78rem;margin-top:0.6rem;">
         Aliases vinculados:

@@ -970,6 +970,128 @@ class WebViewsTests(TestCase):
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
         self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
 
+    def test_catalog_and_game_detail_per_game_jksv_profile_selector(self):
+        import json
+
+        self.client.force_login(self.user)
+
+        # Create 2 JKSV games with different profile sets + 1 non-JKSV game
+        wonder_dir = self.tmp_root / "jksv" / "Super Mario Bros. Wonder"
+        odyssey_dir = self.tmp_root / "jksv" / "SUPER MARIO ODYSSEY"
+        wonder_dir.mkdir(parents=True, exist_ok=True)
+        odyssey_dir.mkdir(parents=True, exist_ok=True)
+        (wonder_dir / "Daniel - 2026-12-13.zip").write_bytes(b"zip-w1")
+        (wonder_dir / "MarioWonde - 2026-12-13.zip").write_bytes(b"zip-w2")
+        (odyssey_dir / "Odyssey - 2026-12-13.zip").write_bytes(b"zip-o1")
+        (odyssey_dir / "Visitante - 2026-12-13.zip").write_bytes(b"zip-o2")
+
+        wonder = Game.objects.create(
+            name="Super Mario Bros. Wonder",
+            canonical_key="super mario bros wonder",
+            platform="Nintendo Switch",
+            core="JKSV",
+        )
+        odyssey = Game.objects.create(
+            name="Super Mario Odyssey",
+            canonical_key="super mario odyssey",
+            platform="Nintendo Switch",
+            core="JKSV",
+        )
+        gba = Game.objects.create(
+            name="Pokemon Emerald",
+            canonical_key="pokemon emerald",
+            platform="GBA",
+            core="mGBA",
+        )
+        SaveVersion.objects.create(
+            game=wonder,
+            relative_path="jksv/Super Mario Bros. Wonder/Daniel - 2026-12-13.zip",
+            kind=SaveVersion.Kind.JKSV,
+            size=6,
+            modified_at=timezone.now(),
+            sha256="a" * 64,
+        )
+        SaveVersion.objects.create(
+            game=odyssey,
+            relative_path="jksv/SUPER MARIO ODYSSEY/Odyssey - 2026-12-13.zip",
+            kind=SaveVersion.Kind.JKSV,
+            size=6,
+            modified_at=timezone.now(),
+            sha256="b" * 64,
+        )
+
+        # Dashboard displays JKSV profile dropdown for Switch games only
+        dash = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, f'id="card-prof-{wonder.pk}"')
+        self.assertContains(dash, f'id="card-prof-{odyssey.pk}"')
+        self.assertNotContains(dash, f'id="card-prof-{gba.pk}"')
+        self.assertContains(dash, "MarioWonde")
+        self.assertContains(dash, "Visitante")
+
+        # Set different profile per game via AJAX POST
+        r1 = self.client.post(
+            reverse("saves:game_set_jksv_profile", args=[wonder.pk]),
+            {"profile": "Daniel"},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.json()["ok"])
+        self.assertTrue(r1.json()["published"])
+
+        r2 = self.client.post(
+            reverse("saves:game_set_jksv_profile", args=[odyssey.pk]),
+            {"profile": "Odyssey"},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.json()["ok"])
+
+        # Non-JKSV game rejects cleanly
+        r_gba = self.client.post(
+            reverse("saves:game_set_jksv_profile", args=[gba.pk]),
+            {"profile": "Daniel"},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(r_gba.status_code, 400)
+
+        # Published remote config contains separate per-game profiles
+        cfg_file = self.tmp_root / "jksv" / ".memcard-switch-sync.json"
+        self.assertTrue(cfg_file.is_file())
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            cfg_data["game_profiles"],
+            {
+                "Super Mario Bros. Wonder": "Daniel",
+                "SUPER MARIO ODYSSEY": "Odyssey",
+            },
+        )
+
+        # Game detail displays the profile selector box with Daniel active
+        detail = self.client.get(reverse("saves:game_detail", args=[wonder.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, 'id="game-jksv-profile-box"')
+        self.assertContains(detail, "Daniel")
+        self.assertContains(detail, "MarioWonde")
+
+        # Verify switch-pc-sync SyncConfig resolves per-game profiles independently
+        import importlib.util
+        import sys
+
+        repo_root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "switch_pc_sync_cfg_check", repo_root / "scripts" / "switch-pc-sync.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        parsed_cfg = mod.SyncConfig.from_file(cfg_file)
+        self.assertEqual(parsed_cfg.profile_for_folder("Super Mario Bros. Wonder"), "Daniel")
+        self.assertEqual(parsed_cfg.profile_for_folder("super mario odyssey"), "Odyssey")
+        self.assertEqual(parsed_cfg.profile_for_folder("Other Game"), "")
+
 
 class ClientScriptsTests(TestCase):
     def _load_script(self, script_name: str):

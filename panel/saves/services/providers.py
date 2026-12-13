@@ -223,11 +223,11 @@ def list_jksv_profiles() -> list[str]:
         except OSError:
             pass
     try:
-        from saves.models import TrackedFile
+        from saves.models import SaveVersion
 
-        for rel in TrackedFile.objects.filter(game__core="JKSV").values_list(
-            "relative_path", flat=True
-        ):
+        for rel in SaveVersion.objects.filter(
+            relative_path__istartswith="jksv/"
+        ).values_list("relative_path", flat=True).distinct():
             parts = [p for p in str(rel).split("/") if p]
             if len(parts) >= 3:
                 if len(parts) >= 4 and parts[2].lower() not in {"deleted", "pc"}:
@@ -238,6 +238,149 @@ def list_jksv_profiles() -> list[str]:
     except Exception:
         pass
     return sorted(found.values(), key=str.lower)
+
+
+def resolve_game_jksv_folder(game) -> str:
+    """Resolve o nome exato da pasta em `/jksv/` correspondente a um `Game` do catálogo."""
+    try:
+        from saves.models import SaveVersion
+
+        for rel in SaveVersion.objects.filter(
+            game=game, relative_path__istartswith="jksv/"
+        ).values_list("relative_path", flat=True)[:10]:
+            parts = [p for p in str(rel).split("/") if p]
+            if len(parts) >= 2:
+                return parts[1]
+    except Exception:
+        pass
+
+    if (getattr(game, "core", "") or "").strip().upper() == "JKSV":
+        jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+        if jksv_dir.is_dir():
+            target_low = (game.name or "").strip().lower()
+            try:
+                for entry in jksv_dir.iterdir():
+                    if entry.is_dir() and entry.name.lower() == target_low:
+                        return entry.name
+            except OSError:
+                pass
+        return (game.name or "").strip()
+    return ""
+
+
+def list_jksv_profiles_for_folder(jksv_folder: str, *, game=None) -> list[str]:
+    """Lista os perfis encontrados especificamente em `/jksv/<jksv_folder>/` (e nos arquivos do `game`)."""
+    found: dict[str, str] = {}
+    folder = (jksv_folder or "").strip().strip("/")
+    if folder:
+        game_dir = Path(settings.SAVES_ROOT) / "jksv" / folder
+        if game_dir.is_dir():
+            try:
+                for entry in game_dir.iterdir():
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_dir() and entry.name.lower() not in {"deleted", "pc"}:
+                        found.setdefault(entry.name.lower(), entry.name)
+                    elif entry.is_file() and entry.name.lower().endswith(".zip"):
+                        prof = _extract_profile_from_jksv_filename(entry.name)
+                        if prof:
+                            found.setdefault(prof.lower(), prof)
+            except OSError:
+                pass
+
+    if game is not None:
+        try:
+            from saves.models import SaveVersion
+
+            rels = list(
+                SaveVersion.objects.filter(
+                    game=game, relative_path__istartswith="jksv/"
+                ).values_list("relative_path", flat=True).distinct()[:100]
+            )
+            for rel in rels:
+                parts = [p for p in str(rel).split("/") if p]
+                if len(parts) >= 3:
+                    if len(parts) >= 4 and parts[2].lower() not in {"deleted", "pc"}:
+                        found.setdefault(parts[2].lower(), parts[2])
+                    prof = _extract_profile_from_jksv_filename(parts[-1])
+                    if prof:
+                        found.setdefault(prof.lower(), prof)
+        except Exception:
+            pass
+
+    return sorted(found.values(), key=str.lower)
+
+
+def get_game_jksv_profile_info(game, payload: dict | None = None) -> dict | None:
+    """Retorna metadados de seleção de perfil Switch/JKSV para exibir no catálogo e na página do jogo."""
+    jksv_folder = resolve_game_jksv_folder(game)
+    if not jksv_folder:
+        return None
+    cfg = payload if payload is not None else load_saved_switch_sync_payload()
+    game_profiles = cfg.get("game_profiles") or {}
+    selected = ""
+    if isinstance(game_profiles, dict):
+        for k, v in game_profiles.items():
+            if str(k).strip().lower() == jksv_folder.lower():
+                selected = str(v or "").strip()
+                break
+    if not selected:
+        for item in cfg.get("games") or []:
+            if isinstance(item, dict) and str(item.get("jksv_folder") or "").strip().lower() == jksv_folder.lower():
+                selected = str(item.get("jksv_profile") or "").strip()
+                break
+
+    global_profile = str(cfg.get("jksv_profile") or "").strip()
+    profiles = list_jksv_profiles_for_folder(jksv_folder, game=game)
+    if selected and all(p.lower() != selected.lower() for p in profiles):
+        profiles.append(selected)
+        profiles.sort(key=str.lower)
+
+    return {
+        "jksv_folder": jksv_folder,
+        "profiles": profiles,
+        "selected": selected,
+        "global_profile": global_profile,
+        "effective": selected or global_profile,
+    }
+
+
+def set_game_jksv_profile(
+    jksv_folder: str,
+    profile: str,
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[bool, str]:
+    """Define (ou limpa) o perfil JKSV de um jogo específico e publica `.memcard-switch-sync.json`."""
+    folder = (jksv_folder or "").strip().strip("/")
+    prof = (profile or "").strip()
+    if not folder:
+        raise ValueError("Pasta JKSV inválida.")
+
+    payload = load_saved_switch_sync_payload()
+    game_profiles = dict(payload.get("game_profiles") or {})
+    # Remove chave anterior equivalente (case-insensitive)
+    for existing_key in [k for k in game_profiles if str(k).strip().lower() == folder.lower()]:
+        game_profiles.pop(existing_key, None)
+    if prof:
+        game_profiles[folder] = prof
+    payload["game_profiles"] = game_profiles
+
+    # Sincroniza também se houver entrada manual explícita deste jogo em `games`
+    for item in payload.get("games") or []:
+        if isinstance(item, dict) and str(item.get("jksv_folder") or "").strip().lower() == folder.lower():
+            item["jksv_profile"] = prof
+
+    _, published, method = save_switch_sync_payload(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        origin=origin,
+        username=username,
+        password=password,
+        return_meta=True,
+    )
+    return published, method
 
 
 def load_switch_pc_sync_script() -> str:
@@ -279,6 +422,7 @@ def default_switch_sync_payload() -> dict:
         "state_dir": "~/.local/state/memcard/switch-sync",
         "pc_prefix": "PC - ",
         "jksv_profile": "",
+        "game_profiles": {},
         "auto_discover_recomps": True,
         "recomp_scan_roots": [
             "~/.local/share",
@@ -320,6 +464,8 @@ def load_saved_switch_sync_payload() -> dict:
                     base["games"] = []
                 if not isinstance(base.get("emulator_save_roots"), list):
                     base["emulator_save_roots"] = []
+                if not isinstance(base.get("game_profiles"), dict):
+                    base["game_profiles"] = {}
                 if not isinstance(base.get("recomp_scan_roots"), list):
                     base["recomp_scan_roots"] = default_switch_sync_payload()["recomp_scan_roots"]
                 return base
