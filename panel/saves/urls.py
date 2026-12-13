@@ -133,6 +133,11 @@ urlpatterns = [
     path("storage/prune/", views.storage_prune, name="storage_prune"),
     path("connect/", views.connect_hub, name="connect_hub"),
     path(
+        "connect/agent/switch-pc-sync.py",
+        views.connect_switch_sync_agent,
+        name="connect_switch_sync_agent",
+    ),
+    path(
         "connect/reveal-password/",
         views.connect_reveal_password,
         name="connect_reveal_password",

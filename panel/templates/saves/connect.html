@@ -452,27 +452,27 @@
     </div>
   </div>
 
-  <!-- Prévia ao vivo do instalador PC -->
+  <!-- Comando completo copiável para colar direto no terminal (PC) -->
   <div class="code-block" style="margin-bottom:0.85rem;">
     <div class="code-block-header">
       <div class="code-block-title">
-        <span class="mono">Prévia: instalar-switch-sync.sh</span>
-        <span class="badge badge-ok">Atualiza ao vivo</span>
+        <span class="mono">Comando completo para colar no terminal (PC)</span>
+        <span class="badge badge-ok">Pronto para executar · Atualiza ao vivo</span>
       </div>
       <div class="inline-form">
-        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-pc-preview">Copiar prévia</button>
+        <button type="button" class="btn btn-primary btn-sm copy-btn" data-copy-target="code-switch-pc-preview">Copiar comando</button>
       </div>
     </div>
     <textarea
       id="code-switch-pc-preview"
       class="code-editor"
-      rows="15"
+      rows="16"
       readonly
       spellcheck="false"
-      aria-label="Prévia ao vivo do script instalador PC"
+      aria-label="Script instalador completo pronto para colar no terminal do PC"
     ></textarea>
     <div class="editor-hint">
-      <span>Reflete em tempo real todas as opções acima (o arquivo <span class="mono">.sh</span> baixado embute o código completo do agente <span class="mono">memcard-switch-sync</span>).</span>
+      <span>Copie e cole direto no terminal do PC: instala <span class="mono">rclone</span>/<span class="mono">memcard-switch-sync</span>, grava config + serviços <span class="mono">systemd</span> e já sincroniza.</span>
     </div>
   </div>
 
@@ -736,27 +736,27 @@
         <li>Clique em <strong>Usar senha do .env</strong> acima, baixe <span class="mono">instalar-switch-sync-android.sh</span> no celular e rode no Termux: <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span> — ele instala Python/rclone, configura tudo, cria os atalhos e já faz a 1ª sincronização!</li>
       </ol>
 
-      <!-- Prévia ao vivo do instalador Android -->
+      <!-- Comando completo copiável para colar direto no Termux (Android) -->
       <div class="code-block" style="margin-bottom:0;">
         <div class="code-block-header">
           <div class="code-block-title">
-            <span class="mono">Prévia: instalar-switch-sync-android.sh</span>
-            <span class="badge badge-ok">Atualiza ao vivo</span>
+            <span class="mono">Comando completo para colar no Termux (Android)</span>
+            <span class="badge badge-ok">Pronto para executar · Atualiza ao vivo</span>
           </div>
           <div class="inline-form">
-            <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-android-preview">Copiar prévia</button>
+            <button type="button" class="btn btn-primary btn-sm copy-btn" data-copy-target="code-switch-android-preview">Copiar comando</button>
           </div>
         </div>
         <textarea
           id="code-switch-android-preview"
           class="code-editor"
-          rows="15"
+          rows="16"
           readonly
           spellcheck="false"
-          aria-label="Prévia ao vivo do script instalador Android"
+          aria-label="Script instalador completo pronto para colar no Termux do Android"
         ></textarea>
         <div class="editor-hint">
-          <span>Atualiza ao vivo conforme o emulador, pasta e credenciais escolhidos acima (o <span class="mono">.sh</span> baixado já embute o agente completo).</span>
+          <span>Copie e cole direto no Termux: instala <span class="mono">python</span>/<span class="mono">rclone</span>, baixa o agente, configura tudo, cria os widgets de 1 toque e já sincroniza.</span>
         </div>
       </div>
     </div>
@@ -1109,6 +1109,7 @@
   const REVEAL_URL = "{% url 'saves:connect_reveal_password' %}";
   const TEST_WEBDAV_URL = "{% url 'saves:connect_test_webdav' %}";
   const SAVE_SWITCH_SYNC_URL = "{% url 'saves:connect_save_switch_sync' %}";
+  const SWITCH_AGENT_URL = window.location.origin + "{% url 'saves:connect_switch_sync_agent' %}";
 
   const originInput = document.getElementById("cfg-origin");
   const userInput = document.getElementById("cfg-username");
@@ -1382,32 +1383,95 @@
     if (pcPrev) {
       const swTa = document.getElementById("code-switch-sync-json");
       const cfgText = swTa ? swTa.value.trim() : "{}";
+      const cfgDelim = heredocDelimiter(cfgText, "MEMCARD_CFG_EOF");
       pcPrev.value = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         "",
-        "# [1/5] Instala ~/.local/bin/memcard-switch-sync (embutido no .sh) e adiciona ao PATH",
-        "mkdir -p ~/.local/bin ~/.config/memcard ~/.config/systemd/user",
-        "chmod +x ~/.local/bin/memcard-switch-sync",
+        "echo '[0/5] Verificando dependências (python3, rclone, curl)...'",
+        "if ! command -v python3 >/dev/null 2>&1 || ! command -v rclone >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then",
+        "  if command -v pacman >/dev/null 2>&1; then",
+        "    sudo pacman -S --needed --noconfirm python rclone curl",
+        "  elif command -v apt-get >/dev/null 2>&1; then",
+        "    sudo apt-get update && sudo apt-get install -y python3 rclone curl",
+        "  elif command -v dnf >/dev/null 2>&1; then",
+        "    sudo dnf install -y python3 rclone curl",
+        "  else",
+        "    echo 'Erro: instale python3, rclone e curl manualmente.' >&2; exit 1",
+        "  fi",
+        "fi",
         "",
-        "# [2/5] Configura e testa remote WebDAV memcard-jksv no rclone",
+        "echo '[1/5] Baixando agente memcard-switch-sync...'",
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/.config/systemd/user",
+        "curl -fsSL " + shellSingleQuote(SWITCH_AGENT_URL) + " -o ~/.local/bin/memcard-switch-sync",
+        "chmod +x ~/.local/bin/memcard-switch-sync",
+        'for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do',
+        '  if [ -f "$rc" ] && ! grep -q ".local/bin" "$rc"; then',
+        '    echo \'export PATH="$HOME/.local/bin:$PATH"\' >> "$rc"',
+        "  fi",
+        "done",
+        "",
+        "echo '[2/5] Configurando e testando rclone (memcard-jksv)...'",
         "WEBDAV_PASS=" + shellSingleQuote(password),
-        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS"',
+        'if [ "$WEBDAV_PASS" = ' + shellSingleQuote(PLACEHOLDER_PASS) + ' ] || [ -z "$WEBDAV_PASS" ]; then',
+        '  read -rsp \'Digite a senha real do WebDAV (WEBDAV_PASS): \' WEBDAV_PASS; echo ""',
+        "fi",
+        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS" >/dev/null',
         "rclone lsd memcard-jksv: >/dev/null",
         "",
-        "# [3/5] Grava ~/.config/memcard/switch-sync.json",
-        "cat <<'MEMCARD_CFG_EOF' > ~/.config/memcard/switch-sync.json",
+        "echo '[3/5] Gravando ~/.config/memcard/switch-sync.json...'",
+        "cat <<'" + cfgDelim + "' > ~/.config/memcard/switch-sync.json",
         cfgText,
-        "MEMCARD_CFG_EOF",
+        cfgDelim,
         "",
-        "# [4/5] Ativa timer (5 min) + monitor instantâneo (2s) no systemd",
+        "echo '[4/5] Criando e ativando timer (5 min) + monitor instantâneo (2s)...'",
+        "cat <<'MEMCARD_SVC_EOF' > ~/.config/systemd/user/switch-sync.service",
+        "[Unit]",
+        "Description=Sincronização bidirecional Switch (JKSV) <-> PC (MemCard)",
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "ExecStart=%h/.local/bin/memcard-switch-sync",
+        "MEMCARD_SVC_EOF",
+        "",
+        "cat <<'MEMCARD_TMR_EOF' > ~/.config/systemd/user/switch-sync.timer",
+        "[Unit]",
+        "Description=Timer de sincronização Switch (JKSV) <-> PC (MemCard)",
+        "",
+        "[Timer]",
+        "OnCalendar=*:0/5",
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target",
+        "MEMCARD_TMR_EOF",
+        "",
+        "cat <<'MEMCARD_WATCH_EOF' > ~/.config/systemd/user/switch-sync-watch.service",
+        "[Unit]",
+        "Description=Monitor instantâneo de trocas de perfil Switch <-> PC (MemCard)",
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 2",
+        "Restart=on-failure",
+        "RestartSec=5",
+        "",
+        "[Install]",
+        "WantedBy=default.target",
+        "MEMCARD_WATCH_EOF",
+        "",
         "systemctl --user daemon-reload",
         "systemctl --user enable --now switch-sync.timer switch-sync-watch.service",
         "systemctl --user restart switch-sync-watch.service",
         "",
-        "# [5/5] Descobre jogos e executa a 1ª sincronização automaticamente",
+        "echo '[5/5] Descobrindo jogos e executando 1ª sincronização...'",
         "~/.local/bin/memcard-switch-sync --scan || true",
         "~/.local/bin/memcard-switch-sync || true",
+        "echo 'Tudo pronto e sincronizado!'",
       ].join("\n");
     }
 
@@ -1453,34 +1517,61 @@
         ],
         games: [],
       };
+      const andCfgText = JSON.stringify(andCfg, null, 2);
+      const andCfgDelim = heredocDelimiter(andCfgText, "MEMCARD_CFG_EOF");
       andPrev.value = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         "",
-        "# [0/5] Instala python e rclone no Termux + solicita permissão de armazenamento",
-        "pkg update -y && pkg install -y python rclone",
-        "termux-setup-storage",
+        "echo '[0/5] Instalando python, rclone e curl no Termux...'",
+        "if command -v pkg >/dev/null 2>&1; then",
+        "  if ! command -v python3 >/dev/null 2>&1 || ! command -v rclone >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then",
+        "    pkg update -y && pkg install -y python rclone curl",
+        "  fi",
+        "fi",
+        'if [ ! -d "$HOME/storage/shared" ] && command -v termux-setup-storage >/dev/null 2>&1; then',
+        "  termux-setup-storage || true; sleep 2",
+        "fi",
         "",
-        "# [1/5] Instala ~/.local/bin/memcard-switch-sync (embutido no .sh) e adiciona ao PATH",
+        "echo '[1/5] Baixando agente memcard-switch-sync...'",
         "mkdir -p ~/.local/bin ~/.config/memcard ~/.shortcuts",
+        "curl -fsSL " + shellSingleQuote(SWITCH_AGENT_URL) + " -o ~/.local/bin/memcard-switch-sync",
+        "chmod +x ~/.local/bin/memcard-switch-sync",
+        'if [ ! -f "$HOME/.bashrc" ] || ! grep -q ".local/bin" "$HOME/.bashrc"; then',
+        '  echo \'export PATH="$HOME/.local/bin:$PATH"\' >> "$HOME/.bashrc"',
+        "fi",
         "",
-        "# [2/5] Configura e testa remote WebDAV memcard-jksv no rclone",
+        "echo '[2/5] Configurando e testando rclone (memcard-jksv)...'",
         "WEBDAV_PASS=" + shellSingleQuote(password),
-        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS"',
+        'if [ "$WEBDAV_PASS" = ' + shellSingleQuote(PLACEHOLDER_PASS) + ' ] || [ -z "$WEBDAV_PASS" ]; then',
+        '  read -rsp \'Digite a senha real do WebDAV (WEBDAV_PASS): \' WEBDAV_PASS; echo ""',
+        "fi",
+        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS" >/dev/null',
         "rclone lsd memcard-jksv: >/dev/null",
         "",
-        "# [3/5] Grava ~/.config/memcard/switch-sync.json (Android)",
-        "cat <<'MEMCARD_CFG_EOF' > ~/.config/memcard/switch-sync.json",
-        JSON.stringify(andCfg, null, 2),
-        "MEMCARD_CFG_EOF",
+        "echo '[3/5] Gravando ~/.config/memcard/switch-sync.json (Android)...'",
+        "cat <<'" + andCfgDelim + "' > ~/.config/memcard/switch-sync.json",
+        andCfgText,
+        andCfgDelim,
         "",
-        "# [4/5] Cria atalhos 1-toque para Termux:Widget (~/.shortcuts/)",
-        "#   - Sync Switch (MemCard).sh",
-        "#   - Monitor Switch Live (MemCard).sh",
+        "echo '[4/5] Criando atalhos 1-toque para Termux:Widget (~/.shortcuts/)...'",
+        'cat <<\'WIDGET_EOF\' > "$HOME/.shortcuts/Sync Switch (MemCard).sh"',
+        "#!/data/data/com.termux/files/usr/bin/bash",
+        "~/.local/bin/memcard-switch-sync",
+        "echo ''",
+        "read -rp 'Concluído! Pressione Enter para fechar...' _",
+        "WIDGET_EOF",
+        'chmod +x "$HOME/.shortcuts/Sync Switch (MemCard).sh"',
+        'cat <<\'WATCH_WIDGET_EOF\' > "$HOME/.shortcuts/Monitor Switch Live (MemCard).sh"',
+        "#!/data/data/com.termux/files/usr/bin/bash",
+        "~/.local/bin/memcard-switch-sync --watch --watch-interval 2",
+        "WATCH_WIDGET_EOF",
+        'chmod +x "$HOME/.shortcuts/Monitor Switch Live (MemCard).sh"',
         "",
-        "# [5/5] Descobre jogos pelo Title ID e executa a 1ª sincronização automaticamente",
+        "echo '[5/5] Descobrindo jogos pelo Title ID e executando 1ª sincronização...'",
         "~/.local/bin/memcard-switch-sync --scan || true",
         "~/.local/bin/memcard-switch-sync || true",
+        "echo 'Tudo pronto e sincronizado no Android!'",
       ].join("\n");
     }
   }

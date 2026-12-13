@@ -61,6 +61,7 @@ from .services.providers import (
     list_jksv_game_folders,
     list_jksv_profiles,
     load_saved_switch_sync_payload,
+    load_switch_pc_sync_script,
     normalize_origin,
     read_pc_sync_status,
     render_curl_test_cmd,
@@ -1253,6 +1254,9 @@ def connect_hub(request):
         "saves_root": str(settings.SAVES_ROOT),
         "jksv_folders": jksv_folders,
         "jksv_profiles": jksv_profiles,
+        "switch_agent_url": request.build_absolute_uri(
+            reverse("saves:connect_switch_sync_agent")
+        ),
         "snippets": {
             "retroarch": render_retroarch_cfg(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
@@ -1285,6 +1289,16 @@ def connect_hub(request):
         },
     }
     return render(request, "saves/connect.html", context)
+
+
+@require_GET
+def connect_switch_sync_agent(request):
+    """Serve o script cliente público `switch-pc-sync.py` para instalação direta via `curl` no PC/Termux."""
+    script_src = load_switch_pc_sync_script()
+    resp = HttpResponse(script_src, content_type="text/x-python; charset=utf-8")
+    resp["Content-Disposition"] = 'inline; filename="switch-pc-sync.py"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @login_required
