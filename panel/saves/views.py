@@ -73,6 +73,7 @@ from .services.providers import (
     render_retroarch_cfg,
     render_standalone_rclone_cmd,
     render_switch_sync_all_in_one_installer,
+    render_switch_sync_android_installer,
     render_switch_sync_json,
     render_switch_sync_systemd_install_cmd,
     render_switch_sync_systemd_service,
@@ -1309,6 +1310,7 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "switch-sync-timer": ("switch-sync.timer", "text/plain; charset=utf-8"),
     "switch-sync-install": ("install-switch-sync-timer.sh", "text/x-shellscript; charset=utf-8"),
     "switch-sync-all-in-one": ("instalar-switch-sync.sh", "text/x-shellscript; charset=utf-8"),
+    "switch-sync-android": ("instalar-switch-sync-android.sh", "text/x-shellscript; charset=utf-8"),
     "retroarch": ("retroarch.cfg.snippet", "text/plain; charset=utf-8"),
     "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
@@ -1392,6 +1394,21 @@ def connect_download(request, artifact: str):
                 username,
                 password,
                 config_json=cfg_override or None,
+            )
+        elif artifact == "switch-sync-android":
+            emu_name = request.POST.get("android_emu_name", "").strip() or "Eden Android"
+            emu_dir = (
+                request.POST.get("android_emu_dir", "").strip()
+                or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
+            )
+            create_missing = request.POST.get("android_create_missing", "1") == "1"
+            content = render_switch_sync_android_installer(
+                origin,
+                username,
+                password,
+                emu_name=emu_name,
+                emu_root_dir=emu_dir,
+                create_missing=create_missing,
             )
         elif artifact == "retroarch":
             content = render_retroarch_cfg(origin, username, password)

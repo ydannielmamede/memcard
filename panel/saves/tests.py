@@ -971,6 +971,38 @@ class WebViewsTests(TestCase):
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
         self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
 
+        # Android (Termux) installer download + parser device_hint="android"
+        self.assertContains(page3, 'id="switch-android-section"')
+        dl_android = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-android"]),
+            {
+                "origin": "http://10.0.0.5:8080",
+                "username": "memcard",
+                "password": "secret",
+                "android_emu_name": "Sudachi Android",
+                "android_emu_dir": "/storage/emulated/0/Sudachi/nand/user/save/0000000000000000",
+                "android_create_missing": "1",
+            },
+        )
+        self.assertEqual(dl_android.status_code, 200)
+        self.assertIn('filename="instalar-switch-sync-android.sh"', dl_android["Content-Disposition"])
+        and_body = dl_android.content.decode("utf-8")
+        self.assertIn('"pc_prefix": "Android - "', and_body)
+        self.assertIn('"preserve_local_paths": true', and_body)
+        self.assertIn("/storage/emulated/0/Sudachi/nand/user/save/0000000000000000", and_body)
+        self.assertIn("Sync Switch (MemCard).sh", and_body)
+
+        from saves.services.parser import parse_save_path
+        from saves.services.providers import extract_jksv_profile_from_relpath
+
+        parsed_and = parse_save_path("jksv/Super Mario Bros. Wonder/Android - Daniel.zip")
+        self.assertIsNotNone(parsed_and)
+        self.assertEqual(parsed_and.device_hint, "android")
+        self.assertEqual(
+            extract_jksv_profile_from_relpath("jksv/Super Mario Bros. Wonder/Android - Daniel.zip"),
+            "Daniel",
+        )
+
     def test_catalog_and_game_detail_per_game_jksv_profile_selector(self):
         import json
 
@@ -1860,6 +1892,65 @@ class ClientScriptsTests(TestCase):
         self.assertEqual(res4.remote_zip, "MarioWonde - 2026-12-14_10-00-00.zip")
         self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-MARIOWONDE-V2")
         self.assertEqual(len(list((state_dir / "backups" / game.slug).iterdir())), 2)
+
+        # 5. Cross-device 3-way profile matching (PC <-> Android <-> Switch) & preserve_local_paths
+        self.assertTrue(mod._zip_matches_profile("Android - Daniel.zip", "daniel", "PC - "))
+        self.assertTrue(mod._zip_matches_profile("PC - Daniel.zip", "daniel", "Android - "))
+        import json
+
+        and_cfg_path = tmp / "android-sync.json"
+        and_cfg_path.write_text(
+            json.dumps(
+                {
+                    "remote": "memcard-jksv:",
+                    "state_dir": str(state_dir),
+                    "pc_prefix": "Android - ",
+                    "preserve_local_paths": True,
+                    "auto_discover_recomps": False,
+                    "emulator_save_roots": [
+                        {
+                            "name": "Eden Android",
+                            "root_dir": "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+                            "enabled": True,
+                        }
+                    ],
+                    "games": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (remote_root / mod.REMOTE_CONFIG_FILENAME).write_text(
+            json.dumps(
+                {
+                    "pc_prefix": "PC - ",
+                    "auto_discover_recomps": True,
+                    "game_profiles": {"Super Mario Bros. Wonder": "Daniel"},
+                    "emulator_save_roots": [
+                        {"name": "Linux Eden", "root_dir": "~/.local/share/eden", "enabled": True}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        class AndCfgBackend:
+            def download_root_file(self_b, filename: str, dest: Path) -> bool:
+                src = remote_root / filename
+                if not src.is_file():
+                    return False
+                shutil.copy2(src, dest)
+                return True
+
+        and_cfg0 = mod.SyncConfig.from_file(and_cfg_path)
+        and_cfg1 = mod.refresh_config_from_remote(and_cfg0, and_cfg_path, AndCfgBackend())
+        # Adopts server profile map while preserving Android paths & prefix!
+        self.assertEqual(and_cfg1.profile_for_folder("Super Mario Bros. Wonder"), "Daniel")
+        self.assertEqual(and_cfg1.pc_prefix, "Android - ")
+        self.assertFalse(and_cfg1.auto_discover_recomps)
+        self.assertEqual(
+            str(and_cfg1.emulator_save_roots[0].root_dir),
+            "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+        )
 
     def test_n64_recomp_srm_converter_roundtrip_and_base_preservation(self):
         import shutil

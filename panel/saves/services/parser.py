@@ -516,11 +516,12 @@ def parse_save_path(
         raw_game = parts[1] if len(parts) >= 3 else filename
         game_name = clean_game_name(raw_game)
         fname_lower = filename.lower()
-        device_hint = (
-            "pc"
-            if fname_lower.startswith(("pc - ", "pc-", "pc_"))
-            else "switch"
-        )
+        if fname_lower.startswith(("pc - ", "pc-", "pc_")):
+            device_hint = "pc"
+        elif fname_lower.startswith(("android - ", "android-", "android_")):
+            device_hint = "android"
+        else:
+            device_hint = "switch"
         return ParsedSavePath(
             relative_path=norm,
             game_name=game_name,

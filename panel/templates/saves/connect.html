@@ -229,7 +229,7 @@
     <div>
       <h2>Nintendo Switch — JKSV</h2>
       <div class="muted" style="font-size:0.88rem;">
-        Backups nomeados em <code>.zip</code> por jogo e data diretamente pelo WebDAV nativo do JKSV.
+        Escolha abaixo o aparelho que você quer configurar — Switch, PC ou Celular Android.
       </div>
     </div>
     <div>
@@ -241,6 +241,20 @@
     </div>
   </div>
 
+  <div class="tabs" id="jksv-subtabs" role="tablist" aria-label="Etapas Switch JKSV" style="margin-bottom:1.1rem;">
+    <button type="button" class="tab active" data-jksv-subtab="switch" role="tab" aria-selected="true">
+      1. No Switch (JKSV)
+    </button>
+    <button type="button" class="tab" data-jksv-subtab="pc" role="tab" aria-selected="false">
+      2. No PC (Linux)
+    </button>
+    <button type="button" class="tab" data-jksv-subtab="android" role="tab" aria-selected="false">
+      3. No Celular (Android)
+    </button>
+  </div>
+
+  <!-- SUB-ABA 1: SWITCH -->
+  <div data-jksv-panel="switch">
   <div class="endpoint-box">
     <div>
       <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.04em;">
@@ -303,14 +317,15 @@
     <li>Abra o <strong>JKSV</strong>, selecione seu perfil e um jogo de teste, crie um backup (<strong>New</strong>) e aperte <strong>ZR</strong> sobre ele para enviar ao servidor.</li>
     <li>Depois que testar o envio e a restauração, habilite <strong>Auto Upload</strong> nas opções do JKSV para enviar backups automaticamente ao WebDAV.</li>
   </ol>
+  </div><!-- /data-jksv-panel="switch" -->
 
-  <hr style="border:none;border-top:1px solid var(--border);margin:1.35rem 0;">
-
+  <!-- SUB-ABA 2: PC (LINUX) -->
+  <div data-jksv-panel="pc" hidden>
   <div class="provider-header" style="margin-bottom:0.85rem;">
     <div>
-      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Zero cadastro manual)</h3>
-      <div class="muted" style="font-size:0.86rem;">
-        O agente no PC descobre <strong>emuladores pelo Title ID</strong> e <strong>recomps nativos pela assinatura dos arquivos de save</strong> automaticamente. Instale 1 vez — depois basta salvar alterações aqui no painel.
+      <h3 style="margin:0 0 0.2rem;font-size:1.05rem;">Sincronização automática Switch ↔ PC</h3>
+      <div class="muted" style="font-size:0.84rem;">
+        Instale 1 vez no PC — ele descobre emuladores e recomps sozinho. No dia a dia, escolha o perfil de cada jogo direto na tela inicial de <strong>Jogos</strong>.
       </div>
     </div>
   </div>
@@ -348,27 +363,6 @@
         <span>Envolver atalhos <span class="mono">.desktop</span> automaticamente (estilo Steam Cloud: puxa ao abrir, envia ao fechar)</span>
       </label>
       <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
-        <label for="input-jksv-profile" class="muted" style="font-size:0.8rem;">Perfil do Switch (JKSV) neste PC:</label>
-        <input
-          type="text"
-          id="input-jksv-profile"
-          list="jksv-profiles-datalist"
-          class="input"
-          style="max-width:220px;"
-          placeholder="Todos (mais recente)"
-          autocomplete="off"
-        >
-        <div id="jksv-profile-chips" style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="">Todos</button>
-          {% for prof in jksv_profiles %}
-          <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="{{ prof }}">{{ prof }}</button>
-          {% endfor %}
-        </div>
-      </div>
-      <div class="muted" style="font-size:0.76rem;">
-        Se houver vários perfis na pasta do jogo (ex.: <span class="mono">Daniel</span>, <span class="mono">MarioWonde</span>), escolha qual perfil este PC deve usar. Ao trocar de perfil e clicar em <strong>Salvar lista no painel</strong>, o PC faz backup do save anterior e carrega o novo perfil automaticamente.
-      </div>
-      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
         <label for="sel-initial-conflict-policy" class="muted" style="font-size:0.8rem;">1º sync se Switch e PC já tiverem save:</label>
         <select id="sel-initial-conflict-policy" class="select" style="max-width:340px;">
           <option value="newest">Preferir o mais recente (faz backup local antes)</option>
@@ -377,6 +371,29 @@
           <option value="ask">Perguntar / abrir conflito manual</option>
         </select>
       </div>
+      <details style="margin-top:0.2rem;">
+        <summary class="muted" style="cursor:pointer;font-size:0.78rem;">
+          Perfil padrão global (opcional — recomendamos escolher por jogo na tela <strong>Jogos</strong>)
+        </summary>
+        <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.45rem;">
+          <label for="input-jksv-profile" class="muted" style="font-size:0.8rem;">Perfil global:</label>
+          <input
+            type="text"
+            id="input-jksv-profile"
+            list="jksv-profiles-datalist"
+            class="input"
+            style="max-width:200px;"
+            placeholder="Todos (mais recente)"
+            autocomplete="off"
+          >
+          <div id="jksv-profile-chips" style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="">Todos</button>
+            {% for prof in jksv_profiles %}
+            <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="{{ prof }}">{{ prof }}</button>
+            {% endfor %}
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 
@@ -622,6 +639,81 @@
     >{{ snippets.switch_sync_install }}</textarea>
   </div>
   </details>
+  </div><!-- /data-jksv-panel="pc" -->
+
+  <!-- SUB-ABA 3: CELULAR ANDROID (TERMUX) -->
+  <div data-jksv-panel="android" hidden>
+    <div class="webdav-pass-banner" style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;padding:0.55rem 0.75rem;margin-bottom:0.85rem;border-radius:8px;border:1px solid rgba(255,193,7,0.45);background:rgba(255,193,7,0.08);font-size:0.82rem;">
+      <span class="webdav-pass-banner-text">
+        <strong>Obrigatório antes de baixar:</strong> clique em <strong>Usar senha do .env</strong> (ou digite a senha do WebDAV no topo) para não dar erro <span class="mono">401 Unauthorized</span>.
+      </span>
+      {% if has_webdav_pass %}
+      <button type="button" class="btn btn-sm js-trigger-reveal-env">Usar senha do .env</button>
+      {% endif %}
+    </div>
+
+    <div class="manage-box" id="switch-android-section" style="margin-bottom:0;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+        <div>
+          <strong>Sincronização automática Switch ↔ Celular Android (Termux)</strong>
+          <div class="muted" style="font-size:0.82rem;">
+            Respeita o <strong>perfil escolhido por jogo na tela Jogos</strong> e envia como <span class="mono">Android - &lt;Perfil&gt;.zip</span> (sync 3 vias: Switch ↔ PC ↔ Android).
+          </div>
+        </div>
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-name="Eden Android" data-emu-dir="/storage/emulated/0/Eden/nand/user/save/0000000000000000">Eden</button>
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-name="Sudachi Android" data-emu-dir="/storage/emulated/0/Sudachi/nand/user/save/0000000000000000">Sudachi / Citron</button>
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-name="Yuzu Android" data-emu-dir="/storage/emulated/0/Yuzu/nand/user/save/0000000000000000">Yuzu</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.6rem;">
+        <input
+          type="text"
+          id="input-android-emu-name"
+          class="input"
+          style="max-width:170px;"
+          value="Eden Android"
+          placeholder="Nome do emulador"
+        >
+        <input
+          type="text"
+          id="input-android-emu-dir"
+          class="input mono"
+          style="flex:1 1 260px;"
+          value="/storage/emulated/0/Eden/nand/user/save/0000000000000000"
+          placeholder="/storage/emulated/0/Eden/nand/user/save/0000000000000000"
+        >
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.8rem;">
+        <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.82rem;color:var(--text-muted);cursor:pointer;">
+          <input type="checkbox" id="chk-android-create-missing" checked>
+          <span>Criar pasta automaticamente para jogos novos vindos do Switch/PC</span>
+        </label>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-android' %}" class="download-config-form" id="form-switch-android">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="android_emu_name" id="hid-android-emu-name" value="Eden Android">
+          <input type="hidden" name="android_emu_dir" id="hid-android-emu-dir" value="/storage/emulated/0/Eden/nand/user/save/0000000000000000">
+          <input type="hidden" name="android_create_missing" id="hid-android-create-missing" value="1">
+          <button type="submit" class="btn btn-primary">
+            Baixar instalador Android (.sh)
+          </button>
+        </form>
+      </div>
+
+      <ol class="steps-list" style="margin-bottom:0;font-size:0.84rem;">
+        <li>Instale o <strong>Termux</strong> (via F-Droid/GitHub) — e opcionalmente o <strong>Termux:Widget</strong> para criar um botão de 1 toque na tela inicial.</li>
+        <li>No emulador do Android (ex.: <strong>Eden</strong>), configure a pasta de dados fora de <span class="mono">Android/data</span> (ex.: <span class="mono">/storage/emulated/0/Eden</span>) para o Termux acessar sem root.</li>
+        <li>Clique em <strong>Usar senha do .env</strong> acima, baixe <span class="mono">instalar-switch-sync-android.sh</span> no celular e rode no Termux: <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span></li>
+        <li>Para sincronizar: toque no widget <strong>Sync Switch (MemCard)</strong> na tela inicial (1 toque) ou rode <span class="mono">~/.local/bin/memcard-switch-sync --watch</span> no Termux.</li>
+      </ol>
+    </div>
+  </div><!-- /data-jksv-panel="android" -->
 </section>
 
 <!-- 3. PC (LUDUSAVI + RCLONE) -->
@@ -2045,6 +2137,48 @@
     renderEmuRoots();
     renderGames();
     syncDownloadForms();
+
+    // Android (Termux) preset & form sync
+    const andName = document.getElementById("input-android-emu-name");
+    const andDir = document.getElementById("input-android-emu-dir");
+    const andCreate = document.getElementById("chk-android-create-missing");
+    const hidAndName = document.getElementById("hid-android-emu-name");
+    const hidAndDir = document.getElementById("hid-android-emu-dir");
+    const hidAndCreate = document.getElementById("hid-android-create-missing");
+
+    function syncAndroidHidden() {
+      if (hidAndName && andName) hidAndName.value = andName.value.trim() || "Eden Android";
+      if (hidAndDir && andDir) hidAndDir.value = andDir.value.trim();
+      if (hidAndCreate && andCreate) hidAndCreate.value = andCreate.checked ? "1" : "0";
+    }
+    if (andName) andName.addEventListener("input", syncAndroidHidden);
+    if (andDir) andDir.addEventListener("input", syncAndroidHidden);
+    if (andCreate) andCreate.addEventListener("change", syncAndroidHidden);
+    document.querySelectorAll(".js-android-emu-preset").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (andName) andName.value = btn.getAttribute("data-emu-name") || "";
+        if (andDir) andDir.value = btn.getAttribute("data-emu-dir") || "";
+        syncAndroidHidden();
+      });
+    });
+    syncAndroidHidden();
+
+    // Sub-tabs inside Switch (JKSV): 1. Switch | 2. PC | 3. Android
+    const jksvSubtabs = document.querySelectorAll("#jksv-subtabs [data-jksv-subtab]");
+    const jksvSubpanels = document.querySelectorAll("[data-jksv-panel]");
+    jksvSubtabs.forEach(function (tabBtn) {
+      tabBtn.addEventListener("click", function () {
+        const target = tabBtn.getAttribute("data-jksv-subtab");
+        jksvSubtabs.forEach(function (b) {
+          const active = b === tabBtn;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        jksvSubpanels.forEach(function (panel) {
+          panel.hidden = panel.getAttribute("data-jksv-panel") !== target;
+        });
+      });
+    });
   })();
 
   // Active WebDAV diagnostic button

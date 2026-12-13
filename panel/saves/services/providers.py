@@ -182,26 +182,27 @@ def _extract_profile_from_jksv_filename(filename: str) -> str:
     stem = name[:-4].strip()
     if not stem:
         return ""
-    # Remove prefixo "PC - " se for um backup enviado pelo PC (`PC - Daniel.zip` ou `PC - Daniel - 2026...`)
-    if stem.lower().startswith("pc - "):
-        rest = stem[5:].strip()
-        if not rest or rest.lower() == "latest" or rest[:4].isdigit():
-            return ""
-        if " - " in rest:
-            cand = rest.split(" - ", 1)[0].strip()
-            if cand and cand.lower() != "latest" and not cand[:4].isdigit():
-                return cand
-            return ""
-        return rest
+    # Remove prefixo de dispositivo ("PC - " ou "Android - ")
+    for dev_pfx in ("pc - ", "android - "):
+        if stem.lower().startswith(dev_pfx):
+            rest = stem[len(dev_pfx):].strip()
+            if not rest or rest.lower() == "latest" or rest[:4].isdigit():
+                return ""
+            if " - " in rest:
+                cand = rest.split(" - ", 1)[0].strip()
+                if cand and cand.lower() != "latest" and not cand[:4].isdigit():
+                    return cand
+                return ""
+            return rest
     if " - " in stem:
         cand = stem.split(" - ", 1)[0].strip()
-        if cand and cand.lower() not in {"pc", "latest"} and not cand[:4].isdigit():
+        if cand and cand.lower() not in {"pc", "android", "latest"} and not cand[:4].isdigit():
             return cand
         return ""
     # Ex.: Daniel_2026-12-13.zip ou Daniel.zip
     parts = stem.split("_", 1)
     cand = parts[0].strip()
-    if cand and cand.lower() not in {"pc", "latest"} and not cand[:4].isdigit():
+    if cand and cand.lower() not in {"pc", "android", "latest"} and not cand[:4].isdigit():
         return cand
     return ""
 
@@ -776,6 +777,120 @@ def render_switch_sync_all_in_one_installer(
         "echo 'são baixadas sem precisar rodar este instalador novamente.'\n"
         "echo 'Para rodar a 1ª sincronização agora:'\n"
         "echo '  ~/.local/bin/memcard-switch-sync'\n"
+    )
+
+
+def render_switch_sync_android_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    emu_name: str = "Eden Android",
+    emu_root_dir: str = "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+    create_missing: bool = True,
+) -> str:
+    """Gera instalador auto-contido para Termux (Android) sincronizar Switch <-> Android <-> PC via /jksv/."""
+    base = normalize_origin(origin)
+    script_src = load_switch_pc_sync_script().rstrip("\n")
+    saved_panel = load_saved_switch_sync_payload()
+
+    clean_emu_name = (emu_name or "Eden Android").strip() or "Eden Android"
+    clean_emu_dir = (
+        emu_root_dir or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
+    ).strip()
+
+    android_cfg = {
+        "remote": "memcard-jksv:",
+        "state_dir": "~/.local/state/memcard/switch-sync",
+        "pc_prefix": "Android - ",
+        "pc_zip_mode": "fixed",
+        "cleanup_old_pc_zips": True,
+        "preserve_local_paths": True,
+        "remote_config_sync": True,
+        "auto_discover_recomps": False,
+        "initial_conflict_policy": saved_panel.get("initial_conflict_policy") or "newest",
+        "jksv_profile": saved_panel.get("jksv_profile") or "",
+        "game_profiles": saved_panel.get("game_profiles") or {},
+        "emulator_save_roots": [
+            {
+                "name": clean_emu_name,
+                "root_dir": clean_emu_dir,
+                "process_names": [],
+                "create_missing": bool(create_missing),
+                "enabled": True,
+            }
+        ],
+        "games": [],
+    }
+    cfg_src = json.dumps(android_cfg, indent=2, ensure_ascii=False)
+    py_delim = _heredoc_delimiter(script_src, "MEMCARD_PY_EOF")
+    cfg_delim = _heredoc_delimiter(cfg_src, "MEMCARD_CFG_EOF")
+
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n\n"
+        "echo '=== MemCard — Instalador Automático Switch (JKSV) <-> Android (Termux) ==='\n\n"
+        "if command -v pkg >/dev/null 2>&1; then\n"
+        "  if ! command -v python3 >/dev/null 2>&1 || ! command -v rclone >/dev/null 2>&1; then\n"
+        "    echo '[0/5] Instalando python e rclone no Termux ...'\n"
+        "    pkg update -y && pkg install -y python rclone\n"
+        "  fi\n"
+        "fi\n\n"
+        "if ! command -v python3 >/dev/null 2>&1 || ! command -v rclone >/dev/null 2>&1; then\n"
+        "  echo 'Erro: python3 e rclone são obrigatórios. No Termux rode: pkg install python rclone' >&2\n"
+        "  exit 1\n"
+        "fi\n\n"
+        "if [ ! -d \"$HOME/storage/shared\" ] && command -v termux-setup-storage >/dev/null 2>&1; then\n"
+        "  echo 'Solicitando permissão de armazenamento no Android (aceite no pop-up)...'\n"
+        "  termux-setup-storage || true\n"
+        "  sleep 2\n"
+        "fi\n\n"
+        "echo '[1/5] Instalando agente em ~/.local/bin/memcard-switch-sync ...'\n"
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/.shortcuts\n"
+        f"cat <<'{py_delim}' > ~/.local/bin/memcard-switch-sync\n"
+        f"{script_src}\n"
+        f"{py_delim}\n"
+        "chmod +x ~/.local/bin/memcard-switch-sync\n\n"
+        "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        f"WEBDAV_PASS={_shell_single_quote(password)}\n"
+        f"if [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ] || [ -z \"$WEBDAV_PASS\" ]; then\n"
+        "  echo ''\n"
+        "  echo 'Atenção: o instalador foi baixado sem clicar em \"Usar senha do .env\" no painel.'\n"
+        "  if [ -t 0 ]; then\n"
+        "    read -rsp 'Digite a senha real do WebDAV (WEBDAV_PASS) para configurar o rclone: ' WEBDAV_PASS\n"
+        "    echo ''\n"
+        "  fi\n"
+        f"  if [ -z \"$WEBDAV_PASS\" ] || [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ]; then\n"
+        "    echo 'Erro: senha WebDAV ausente. Volte ao painel, clique em \"Usar senha do .env\" e baixe novamente.' >&2\n"
+        "    exit 1\n"
+        "  fi\n"
+        "fi\n"
+        f"rclone config create memcard-jksv webdav "
+        f"url={_shell_single_quote(base + '/jksv/')} "
+        f"vendor=other "
+        f"user={_shell_single_quote(username)} "
+        "pass=\"$WEBDAV_PASS\" >/dev/null\n\n"
+        "echo '[3/5] Gravando configuração Android em ~/.config/memcard/switch-sync.json ...'\n"
+        f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
+        f"{cfg_src}\n"
+        f"{cfg_delim}\n\n"
+        "echo '[4/5] Criando atalho de 1 toque para Termux:Widget (~/.shortcuts/) ...'\n"
+        "cat <<'WIDGET_EOF' > \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n"
+        "#!/data/data/com.termux/files/usr/bin/bash\n"
+        "~/.local/bin/memcard-switch-sync\n"
+        "echo ''\n"
+        "read -rp 'Concluído! Pressione Enter para fechar...' _\n"
+        "WIDGET_EOF\n"
+        "chmod +x \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n\n"
+        "echo '[5/5] Descobrindo jogos do emulador pelo Title ID e simulando (--dry-run) ...'\n"
+        "~/.local/bin/memcard-switch-sync --scan || true\n"
+        "~/.local/bin/memcard-switch-sync --dry-run || true\n\n"
+        "echo ''\n"
+        "echo 'Pronto! No Android:'\n"
+        "echo '  - Sincronizar agora:    ~/.local/bin/memcard-switch-sync'\n"
+        "echo '  - Modo automático live: ~/.local/bin/memcard-switch-sync --watch'\n"
+        "echo '  - 1 toque na tela inicial: adicione o widget Termux:Widget -> Sync Switch (MemCard)'\n"
+        "echo 'Os perfis escolhidos no catálogo do painel sincronizam automaticamente!'\n"
     )
 
 

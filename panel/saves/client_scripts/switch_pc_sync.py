@@ -42,6 +42,7 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "memcard" / "switch-sync.json"
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "memcard" / "switch-sync"
 DEFAULT_REMOTE = "memcard-jksv:"
 DEFAULT_PC_PREFIX = "PC - "
+KNOWN_DEVICE_PREFIXES = ("pc - ", "android - ")
 REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
 REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
 DEFAULT_RECOMP_SCAN_ROOTS = (
@@ -336,6 +337,7 @@ class SyncConfig:
     config_updated_at: str = ""
     pc_zip_mode: str = "fixed"
     cleanup_old_pc_zips: bool = True
+    preserve_local_paths: bool = False
 
     def profile_for_folder(self, jksv_folder: str) -> str:
         """Retorna o perfil JKSV configurado para uma pasta específica (ou o perfil global)."""
@@ -388,6 +390,7 @@ class SyncConfig:
         if pc_zip_mode not in {"fixed", "timestamped"}:
             pc_zip_mode = "fixed"
         cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", True))
+        preserve_local_paths = bool(raw.get("preserve_local_paths", False))
         raw_game_profiles = raw.get("game_profiles") or {}
         game_profiles: dict[str, str] = {}
         if isinstance(raw_game_profiles, dict):
@@ -482,6 +485,7 @@ class SyncConfig:
             config_updated_at=config_updated_at,
             pc_zip_mode=pc_zip_mode,
             cleanup_old_pc_zips=cleanup_old_pc_zips,
+            preserve_local_paths=preserve_local_paths,
         )
 
     @classmethod
@@ -915,11 +919,15 @@ def _zip_matches_profile(zip_name: str, profile: str, pc_prefix: str = DEFAULT_P
 
     if _starts_with_token(stem, prof):
         return True
+    prefixes = list(KNOWN_DEVICE_PREFIXES)
     pfx = (pc_prefix or "").lower()
-    if pfx and stem.startswith(pfx):
-        after_pfx = stem[len(pfx):].lstrip()
-        if _starts_with_token(after_pfx, prof):
-            return True
+    if pfx and pfx not in prefixes:
+        prefixes.append(pfx)
+    for dev_pfx in prefixes:
+        if stem.startswith(dev_pfx):
+            after_pfx = stem[len(dev_pfx):].lstrip()
+            if _starts_with_token(after_pfx, prof):
+                return True
     return False
 
 
@@ -1942,14 +1950,29 @@ def refresh_config_from_remote(
             logger.warning("[config] Configuração remota inválida ignorada: %s", exc)
             return config
 
-        merged = dict(remote_raw)
-        # Preserva remote/state_dir específicos desta máquina se já configurados localmente
-        if local_raw.get("remote"):
-            merged["remote"] = local_raw["remote"]
-        if local_raw.get("state_dir"):
-            merged["state_dir"] = local_raw["state_dir"]
-        if "remote_config_sync" in local_raw:
-            merged["remote_config_sync"] = local_raw["remote_config_sync"]
+        if config.preserve_local_paths or bool(local_raw.get("preserve_local_paths", False)):
+            # Modo multi-dispositivo (ex.: Android/Termux): mantém pastas e prefixo locais,
+            # mas sincroniza perfis por jogo e políticas definidas no painel!
+            merged = dict(local_raw)
+            for shared_key in (
+                "jksv_profile",
+                "game_profiles",
+                "pc_zip_mode",
+                "cleanup_old_pc_zips",
+                "initial_conflict_policy",
+                "updated_at",
+            ):
+                if shared_key in remote_raw:
+                    merged[shared_key] = remote_raw[shared_key]
+        else:
+            merged = dict(remote_raw)
+            # Preserva remote/state_dir específicos desta máquina se já configurados localmente
+            if local_raw.get("remote"):
+                merged["remote"] = local_raw["remote"]
+            if local_raw.get("state_dir"):
+                merged["state_dir"] = local_raw["state_dir"]
+            if "remote_config_sync" in local_raw:
+                merged["remote_config_sync"] = local_raw["remote_config_sync"]
 
         try:
             updated_cfg = SyncConfig.from_dict(merged)
