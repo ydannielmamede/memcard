@@ -87,6 +87,8 @@ IGNORED_FILENAMES: set[str] = {
     "_pcsx2_superblock",
     "_pcsx2_index",
     "manifest.json",
+    "manifest.server",
+    "manifest.local",
     "systeminfo.state.auto",
 }
 
@@ -143,9 +145,15 @@ def is_ignored_file(rel_posix: str) -> bool:
         return True
     if path.suffix.lower() in IGNORED_EXTENSIONS:
         return True
-    # RetroArch cloud sync internal metadata files
-    if name_lower.startswith(".retroarch") or name_lower == "retroarch-cloud-sync.json":
+    # RetroArch cloud sync internal metadata files (including backups / conflict / deleted copies)
+    if name_lower.startswith((".retroarch", "manifest.server.", "manifest.local.")) or (
+        name_lower == "retroarch-cloud-sync.json"
+    ):
         return True
+    for pattern in (SYNC_CONFLICT_RE, DELETED_TS_RE):
+        match = pattern.match(name_lower)
+        if match and f"{match.group('base')}{match.group('ext')}" in IGNORED_FILENAMES:
+            return True
     return False
 
 
