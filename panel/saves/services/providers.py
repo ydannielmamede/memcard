@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from django.conf import settings
 
-from saves.models import SaveVersion
+from saves.models import Game, SaveVersion
 from saves.services.runtime_settings import get_setting
 
 PASSWORD_PLACEHOLDER = "SUA_SENHA_WEBDAV"
@@ -153,6 +153,38 @@ def render_retroarch_cfg(origin: str, username: str, password: str) -> str:
     )
 
 
+def list_jksv_game_folders() -> list[str]:
+    """Lista todas as pastas de jogos já existentes em SAVES_ROOT/jksv/ e no banco (core=JKSV)."""
+    found: set[str] = set()
+    jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+    if jksv_dir.is_dir():
+        try:
+            for entry in jksv_dir.iterdir():
+                if entry.is_dir() and not entry.name.startswith("."):
+                    found.add(entry.name)
+        except OSError:
+            pass
+    try:
+        for name in Game.objects.filter(core="JKSV").values_list("name", flat=True):
+            if name:
+                found.add(name)
+    except Exception:
+        pass
+    return sorted(found, key=str.lower)
+
+
+def load_switch_pc_sync_script() -> str:
+    """Carrega o código-fonte de `switch-pc-sync.py` para embutir no instalador 1-clique."""
+    candidates = (
+        Path(settings.BASE_DIR) / "saves" / "client_scripts" / "switch_pc_sync.py",
+        Path(settings.BASE_DIR).parent / "scripts" / "switch-pc-sync.py",
+    )
+    for path in candidates:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise FileNotFoundError("Script cliente switch-pc-sync.py não encontrado.")
+
+
 def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
     base = normalize_origin(origin)
     return (
@@ -163,19 +195,40 @@ def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
         f"user={_shell_single_quote(username)} "
         f"pass={_shell_single_quote(password)}\n\n"
         "# 2. Sincronizar manualmente Switch <-> PC (teste com --dry-run primeiro)\n"
-        "python3 ~/memcard/scripts/switch-pc-sync.py --dry-run\n"
-        "python3 ~/memcard/scripts/switch-pc-sync.py\n\n"
+        "~/.local/bin/memcard-switch-sync --dry-run\n"
+        "~/.local/bin/memcard-switch-sync\n\n"
         "# 3. Opcional: usar como wrapper estilo Steam Cloud no atalho do jogo\n"
-        "python3 ~/memcard/scripts/switch-pc-sync.py --game 'Super Mario Odyssey' --wrap -- /caminho/do/OdysseyRecomp\n"
+        "~/.local/bin/memcard-switch-sync --game 'Super Mario Odyssey' --wrap -- /caminho/do/OdysseyRecomp\n"
     )
 
 
-def render_switch_sync_json() -> str:
-    payload = {
-        "remote": "memcard-jksv:",
-        "state_dir": "~/.local/state/memcard/switch-sync",
-        "pc_prefix": "PC - ",
-        "games": [
+def render_switch_sync_json(discovered_folders: list[str] | None = None) -> str:
+    folders = discovered_folders if discovered_folders is not None else list_jksv_game_folders()
+    games: list[dict] = []
+    if folders:
+        for folder in folders:
+            is_odyssey = "odyssey" in folder.lower()
+            games.append(
+                {
+                    "name": folder,
+                    "jksv_folder": folder,
+                    "local_dir": (
+                        "~/Games/SuperOdysseyRecomp/save"
+                        if is_odyssey
+                        else f"~/Games/{folder}/save"
+                    ),
+                    "process_names": (
+                        ["OdysseyRecomp", "SuperOdyssey", "eden", "Ryujinx"]
+                        if is_odyssey
+                        else ["eden", "Ryujinx", "yuzu", "sudachi"]
+                    ),
+                    "required_files": ["Common.bin"] if is_odyssey else [],
+                    "slot_map": {},
+                    "enabled": True,
+                }
+            )
+    else:
+        games.append(
             {
                 "name": "Super Mario Odyssey",
                 "jksv_folder": "Super Mario Odyssey",
@@ -185,7 +238,14 @@ def render_switch_sync_json() -> str:
                 "slot_map": {},
                 "enabled": True,
             }
-        ],
+        )
+
+    payload = {
+        "remote": "memcard-jksv:",
+        "state_dir": "~/.local/state/memcard/switch-sync",
+        "pc_prefix": "PC - ",
+        "emulator_save_roots": [],
+        "games": games,
     }
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
@@ -198,7 +258,7 @@ def render_switch_sync_systemd_service() -> str:
         "Wants=network-online.target\n\n"
         "[Service]\n"
         "Type=oneshot\n"
-        "ExecStart=/usr/bin/env python3 %h/memcard/scripts/switch-pc-sync.py\n"
+        "ExecStart=%h/.local/bin/memcard-switch-sync\n"
     )
 
 
@@ -240,6 +300,89 @@ def render_switch_sync_systemd_install_cmd(
         f"{tmr_delim}\n\n"
         "systemctl --user daemon-reload\n"
         "systemctl --user enable --now switch-sync.timer\n"
+    )
+
+
+def render_switch_sync_all_in_one_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    config_json: str | None = None,
+    service_content: str | None = None,
+    timer_content: str | None = None,
+) -> str:
+    """Gera um único script .sh auto-contido que instala e ativa todo o sync Switch <-> PC sem precisar clonar o repositório."""
+    base = normalize_origin(origin)
+    script_src = load_switch_pc_sync_script().rstrip("\n")
+    cfg_src = (
+        config_json.strip()
+        if config_json and config_json.strip()
+        else render_switch_sync_json().strip()
+    )
+    svc_src = (
+        service_content
+        if service_content is not None
+        else render_switch_sync_systemd_service()
+    ).rstrip("\n")
+    tmr_src = (
+        timer_content
+        if timer_content is not None
+        else render_switch_sync_systemd_timer()
+    ).rstrip("\n")
+
+    py_delim = _heredoc_delimiter(script_src, "MEMCARD_PY_EOF")
+    cfg_delim = _heredoc_delimiter(cfg_src, "MEMCARD_CFG_EOF")
+    svc_delim = _heredoc_delimiter(svc_src, "MEMCARD_SVC_EOF")
+    tmr_delim = _heredoc_delimiter(tmr_src, "MEMCARD_TMR_EOF")
+
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n\n"
+        "echo '=== MemCard — Instalador Automático Switch (JKSV) <-> PC ==='\n\n"
+        "if ! command -v python3 >/dev/null 2>&1; then\n"
+        "  echo 'Erro: python3 não encontrado. Instale o Python 3 e tente novamente.' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        "if ! command -v rclone >/dev/null 2>&1; then\n"
+        "  echo 'Erro: rclone não encontrado. Instale com: sudo pacman -S rclone (Arch) ou sudo apt install rclone (Debian/Ubuntu).' >&2\n"
+        "  exit 1\n"
+        "fi\n\n"
+        "echo '[1/5] Instalando agente em ~/.local/bin/memcard-switch-sync ...'\n"
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/.config/systemd/user\n"
+        f"cat <<'{py_delim}' > ~/.local/bin/memcard-switch-sync\n"
+        f"{script_src}\n"
+        f"{py_delim}\n"
+        "chmod +x ~/.local/bin/memcard-switch-sync\n\n"
+        "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        f"rclone config create memcard-jksv webdav "
+        f"url={_shell_single_quote(base + '/jksv/')} "
+        f"vendor=other "
+        f"user={_shell_single_quote(username)} "
+        f"pass={_shell_single_quote(password)} >/dev/null\n\n"
+        "echo '[3/5] Gravando mapeamento de jogos em ~/.config/memcard/switch-sync.json ...'\n"
+        f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
+        f"{cfg_src}\n"
+        f"{cfg_delim}\n\n"
+        "echo '[4/5] Instalando e ativando timer automático (a cada 15 min) ...'\n"
+        f"cat <<'{svc_delim}' > ~/.config/systemd/user/switch-sync.service\n"
+        f"{svc_src}\n"
+        f"{svc_delim}\n\n"
+        f"cat <<'{tmr_delim}' > ~/.config/systemd/user/switch-sync.timer\n"
+        f"{tmr_src}\n"
+        f"{tmr_delim}\n\n"
+        "if command -v systemctl >/dev/null 2>&1; then\n"
+        "  systemctl --user daemon-reload\n"
+        "  systemctl --user enable --now switch-sync.timer\n"
+        "  echo 'Timer switch-sync.timer ativado com sucesso!'\n"
+        "else\n"
+        "  echo 'Aviso: systemctl não encontrado; agende ~/.local/bin/memcard-switch-sync pelo cron.'\n"
+        "fi\n\n"
+        "echo '[5/5] Executando simulação inicial (--dry-run) ...'\n"
+        "~/.local/bin/memcard-switch-sync --dry-run || true\n\n"
+        "echo ''\n"
+        "echo 'Pronto! Se a simulação acima estiver certa, rode a 1ª sincronização agora:'\n"
+        "echo '  ~/.local/bin/memcard-switch-sync'\n"
     )
 
 

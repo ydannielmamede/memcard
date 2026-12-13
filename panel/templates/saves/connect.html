@@ -300,12 +300,86 @@
 
   <div class="provider-header" style="margin-bottom:0.85rem;">
     <div>
-      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Recomps, Eden, Ryujinx)</h3>
+      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Todos os jogos — sem editar JSON)</h3>
       <div class="muted" style="font-size:0.86rem;">
-        Usa <span class="mono">scripts/switch-pc-sync.py</span> + <span class="mono">rclone</span> para trocar saves entre os <span class="mono">.zip</span> de <span class="mono">/jksv/</span> e pastas de saves no PC (preservando <span class="mono">.nx_save_meta.bin</span>, checando processo aberto e bloqueando sobrescrita em conflito).
+        Configure abaixo seus emuladores (auto-descoberta de <strong>todos</strong> os jogos pelo Title ID do <span class="mono">.nx_save_meta.bin</span>) e/ou recomps específicos, e baixe <strong>1 único instalador</strong> para rodar no PC.
       </div>
     </div>
   </div>
+
+  <datalist id="jksv-folders-datalist">
+    {% for folder in jksv_folders %}
+      <option value="{{ folder }}">
+    {% endfor %}
+  </datalist>
+
+  <!-- 1. Pastas automáticas de Emuladores -->
+  <div class="manage-box" style="margin-bottom:0.9rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <div>
+        <strong>1. Pastas automáticas de Emuladores (todos os jogos de uma vez)</strong>
+        <div class="muted" style="font-size:0.8rem;">
+          Adicione a pasta raiz do emulador 1 vez — qualquer jogo que você fizer backup no JKSV passa a sincronizar automaticamente pelo Title ID.
+        </div>
+      </div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm" id="btn-add-emu-eden">+ Eden</button>
+        <button type="button" class="btn btn-sm" id="btn-add-emu-sudachi">+ Yuzu / Sudachi</button>
+        <button type="button" class="btn btn-sm" id="btn-add-emu-custom">+ Outro emulador</button>
+      </div>
+    </div>
+    <div id="switch-emu-roots-list" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
+  </div>
+
+  <!-- 2. Jogos específicos / Recomps -->
+  <div class="manage-box" style="margin-bottom:0.95rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <div>
+        <strong>2. Jogos específicos e Recomps (ex.: Super Mario Odyssey Recomp)</strong>
+        <div class="muted" style="font-size:0.8rem;">
+          Adicione quantos jogos quiser — todos são sincronizados juntos pelo mesmo timer automático.
+        </div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-add-switch-game">+ Adicionar jogo</button>
+    </div>
+
+    {% if jksv_folders %}
+    <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;margin-bottom:0.7rem;font-size:0.8rem;">
+      <span class="muted">Detectados em <span class="mono">/jksv/</span>:</span>
+      {% for folder in jksv_folders %}
+        <button type="button" class="btn btn-sm btn-quick-add-jksv" data-jksv-folder="{{ folder }}">+ {{ folder }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div id="switch-games-builder" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
+  </div>
+
+  <!-- 3. Instalador tudo-em-um (1 clique) -->
+  <div class="endpoint-box" style="margin-bottom:1rem;border-color:rgba(91,140,255,0.45);">
+    <div>
+      <strong style="display:block;margin-bottom:0.2rem;">3. Instalar tudo no PC em 1 passo</strong>
+      <div class="muted" style="font-size:0.83rem;">
+        O instalador inclui o agente <span class="mono">memcard-switch-sync</span> (não precisa clonar o git), configura o <span class="mono">rclone</span>, grava todos os jogos acima e ativa o timer automático (15 min). Depois de baixar, rode no terminal: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+      </div>
+    </div>
+    <form method="post" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}" class="download-config-form" id="form-switch-all-in-one">
+      {% csrf_token %}
+      <input type="hidden" name="origin" value="{{ default_origin }}">
+      <input type="hidden" name="username" value="{{ webdav_user }}">
+      <input type="hidden" name="password" value="">
+      <input type="hidden" name="use_env_password" value="0">
+      <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
+      <button type="submit" class="btn btn-primary">
+        Baixar instalador automático (.sh)
+      </button>
+    </form>
+  </div>
+
+  <details style="margin-top:0.5rem;">
+    <summary class="muted" style="cursor:pointer;font-size:0.86rem;margin-bottom:0.75rem;">
+      Avançado: ver/editar JSON (<span class="mono">switch-sync.json</span>), comandos rclone e arquivos systemd individuais
+    </summary>
 
   <div class="code-block" data-editor-block="jksv_pc_rclone">
     <div class="code-block-header">
@@ -457,6 +531,7 @@
       aria-label="Comando único para criar switch-sync.service, switch-sync.timer e ativar o timer"
     >{{ snippets.switch_sync_install }}</textarea>
   </div>
+  </details>
 </section>
 
 <!-- 3. PC (LUDUSAVI + RCLONE) -->
@@ -1056,6 +1131,7 @@
       const e = form.querySelector("input[name='emulator']");
       const envFlag = form.querySelector("input[name='use_env_password']");
       const customField = form.querySelector("input[name='custom_content']");
+      const cfgJsonField = form.querySelector("input[name='config_json']");
       const sourceId = form.getAttribute("data-editor-source");
       const sourceEl = sourceId ? document.getElementById(sourceId) : null;
 
@@ -1065,6 +1141,10 @@
       if (e) e.value = emulator;
       if (envFlag) envFlag.value = usingEnvPassword ? "1" : "0";
       if (customField && sourceEl) customField.value = sourceEl.value;
+      if (cfgJsonField) {
+        const swTa = document.getElementById("code-switch-sync-json");
+        if (swTa) cfgJsonField.value = swTa.value;
+      }
     });
   }
 
@@ -1302,6 +1382,349 @@
 
   validateJksvJson();
   syncDownloadForms();
+
+  // Visual Multi-Game & Emulator Root Builder (syncs live with #code-switch-sync-json)
+  (function initSwitchVisualBuilder() {
+    const jsonTa = document.getElementById("code-switch-sync-json");
+    const gamesContainer = document.getElementById("switch-games-builder");
+    const emusContainer = document.getElementById("switch-emu-roots-list");
+    if (!jsonTa || !gamesContainer || !emusContainer) return;
+
+    const PROFILES = {
+      odyssey: {
+        label: "Super Mario Odyssey Recomp",
+        process_names: ["OdysseyRecomp", "SuperOdyssey"],
+        required_files: ["Common.bin"],
+        default_dir: "~/Games/SuperOdysseyRecomp/save",
+      },
+      recomp: {
+        label: "Recomp genérico (PC)",
+        process_names: [],
+        required_files: [],
+        default_dir: "~/Games/MeuRecomp/save",
+      },
+      eden: {
+        label: "Eden / Yuzu / Sudachi",
+        process_names: ["eden", "yuzu", "sudachi", "citron"],
+        required_files: [],
+        default_dir: "~/.local/share/eden/nand/user/save/0000000000000000/<USER_ID>/<TITLE_ID>",
+      },
+      ryujinx: {
+        label: "Ryujinx",
+        process_names: ["Ryujinx"],
+        required_files: [],
+        default_dir: "~/.config/Ryujinx/bis/user/save/<ID>",
+      },
+    };
+
+    let stateObj = {
+      remote: "memcard-jksv:",
+      state_dir: "~/.local/state/memcard/switch-sync",
+      pc_prefix: "PC - ",
+      emulator_save_roots: [],
+      games: [],
+    };
+
+    try {
+      const parsed = JSON.parse(jsonTa.value);
+      if (parsed && typeof parsed === "object") {
+        stateObj = Object.assign(stateObj, parsed);
+        if (!Array.isArray(stateObj.emulator_save_roots)) stateObj.emulator_save_roots = [];
+        if (!Array.isArray(stateObj.games)) stateObj.games = [];
+      }
+    } catch (err) {}
+
+    function detectProfile(g) {
+      const req = (g.required_files || []).map(function (x) { return String(x).toLowerCase(); });
+      const procs = (g.process_names || []).map(function (x) { return String(x).toLowerCase(); });
+      if (req.indexOf("common.bin") !== -1 || procs.indexOf("odysseyrecomp") !== -1) return "odyssey";
+      if (procs.indexOf("ryujinx") !== -1 && procs.indexOf("eden") === -1) return "ryujinx";
+      if (procs.indexOf("eden") !== -1 || procs.indexOf("yuzu") !== -1) return "eden";
+      return "recomp";
+    }
+
+    function pushStateToJson() {
+      jsonTa.value = JSON.stringify(stateObj, null, 2) + "\n";
+      setDirtyState(jsonTa, true);
+      validateJksvJson();
+      syncDownloadForms();
+    }
+
+    function renderEmuRoots() {
+      emusContainer.innerHTML = "";
+      if (!stateObj.emulator_save_roots.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "0.8rem";
+        empty.textContent = "Nenhuma pasta automática de emulador adicionada (clique em + Eden ou + Yuzu / Sudachi acima para sincronizar todos os jogos do emulador automaticamente).";
+        emusContainer.appendChild(empty);
+        return;
+      }
+
+      stateObj.emulator_save_roots.forEach(function (emu, idx) {
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.style.display = "flex";
+        row.style.flexDirection = "column";
+        row.style.gap = "0.45rem";
+
+        const top = document.createElement("div");
+        top.style.display = "flex";
+        top.style.gap = "0.5rem";
+        top.style.flexWrap = "wrap";
+        top.style.alignItems = "center";
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "input";
+        nameInput.style.maxWidth = "160px";
+        nameInput.value = emu.name || "";
+        nameInput.placeholder = "Nome do emulador";
+        nameInput.addEventListener("input", function () {
+          emu.name = nameInput.value.trim() || "Emulador";
+          pushStateToJson();
+        });
+
+        const dirInput = document.createElement("input");
+        dirInput.type = "text";
+        dirInput.className = "input mono";
+        dirInput.style.flex = "1 1 260px";
+        dirInput.value = emu.root_dir || "";
+        dirInput.placeholder = "~/.local/share/eden/nand/user/save/0000000000000000";
+        dirInput.addEventListener("input", function () {
+          emu.root_dir = dirInput.value.trim();
+          pushStateToJson();
+        });
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn btn-danger btn-sm";
+        rmBtn.textContent = "Remover";
+        rmBtn.addEventListener("click", function () {
+          stateObj.emulator_save_roots.splice(idx, 1);
+          renderEmuRoots();
+          pushStateToJson();
+        });
+
+        top.appendChild(nameInput);
+        top.appendChild(dirInput);
+        top.appendChild(rmBtn);
+        row.appendChild(top);
+
+        const opt = document.createElement("label");
+        opt.style.display = "inline-flex";
+        opt.style.alignItems = "center";
+        opt.style.gap = "0.35rem";
+        opt.style.fontSize = "0.78rem";
+        opt.style.color = "var(--text-muted)";
+        opt.style.cursor = "pointer";
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = Boolean(emu.create_missing);
+        chk.addEventListener("change", function () {
+          emu.create_missing = chk.checked;
+          pushStateToJson();
+        });
+        opt.appendChild(chk);
+        opt.appendChild(document.createTextNode("Criar pasta automaticamente para jogos novos vindos do Switch"));
+        row.appendChild(opt);
+
+        emusContainer.appendChild(row);
+      });
+    }
+
+    function renderGames() {
+      gamesContainer.innerHTML = "";
+      if (!stateObj.games.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "0.82rem";
+        empty.textContent = "Nenhum jogo específico listado. Clique em '+ Adicionar jogo' (ou use uma pasta automática de emulador acima).";
+        gamesContainer.appendChild(empty);
+        return;
+      }
+
+      stateObj.games.forEach(function (g, idx) {
+        const card = document.createElement("div");
+        card.className = "setting-row";
+        card.style.display = "flex";
+        card.style.flexDirection = "column";
+        card.style.gap = "0.5rem";
+
+        const row1 = document.createElement("div");
+        row1.style.display = "flex";
+        row1.style.gap = "0.5rem";
+        row1.style.flexWrap = "wrap";
+        row1.style.alignItems = "center";
+
+        const folderInput = document.createElement("input");
+        folderInput.type = "text";
+        folderInput.className = "input";
+        folderInput.setAttribute("list", "jksv-folders-datalist");
+        folderInput.style.flex = "1 1 200px";
+        folderInput.placeholder = "Nome da pasta no JKSV (ex: Super Mario Odyssey)";
+        folderInput.value = g.jksv_folder || g.name || "";
+        folderInput.addEventListener("input", function () {
+          g.jksv_folder = folderInput.value.trim();
+          g.name = g.jksv_folder || "Jogo";
+          pushStateToJson();
+        });
+
+        const profSelect = document.createElement("select");
+        profSelect.className = "select";
+        profSelect.style.minWidth = "185px";
+        const currentProf = detectProfile(g);
+        Object.keys(PROFILES).forEach(function (key) {
+          const opt = document.createElement("option");
+          opt.value = key;
+          opt.textContent = PROFILES[key].label;
+          if (key === currentProf) opt.selected = true;
+          profSelect.appendChild(opt);
+        });
+        profSelect.addEventListener("change", function () {
+          const spec = PROFILES[profSelect.value];
+          if (spec) {
+            g.process_names = spec.process_names.slice();
+            g.required_files = spec.required_files.slice();
+            if (!g.local_dir || g.local_dir.indexOf("~/Games/") === 0) {
+              g.local_dir = spec.default_dir;
+              dirInput.value = g.local_dir;
+            }
+            pushStateToJson();
+          }
+        });
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn btn-danger btn-sm";
+        rmBtn.textContent = "Remover";
+        rmBtn.addEventListener("click", function () {
+          stateObj.games.splice(idx, 1);
+          renderGames();
+          pushStateToJson();
+        });
+
+        row1.appendChild(folderInput);
+        row1.appendChild(profSelect);
+        row1.appendChild(rmBtn);
+        card.appendChild(row1);
+
+        const row2 = document.createElement("div");
+        row2.style.display = "flex";
+        row2.style.gap = "0.5rem";
+        row2.style.flexWrap = "wrap";
+        row2.style.alignItems = "center";
+
+        const dirInput = document.createElement("input");
+        dirInput.type = "text";
+        dirInput.className = "input mono";
+        dirInput.style.flex = "2 1 260px";
+        dirInput.placeholder = "Pasta de saves no PC (ex: ~/Games/SuperOdysseyRecomp/save)";
+        dirInput.value = g.local_dir || "";
+        dirInput.addEventListener("input", function () {
+          g.local_dir = dirInput.value.trim();
+          pushStateToJson();
+        });
+
+        const existingSlotEntries = Object.entries(g.slot_map || {});
+        const pcSlot = document.createElement("input");
+        pcSlot.type = "text";
+        pcSlot.className = "input mono";
+        pcSlot.style.width = "120px";
+        pcSlot.placeholder = "Slot PC (opc.)";
+        pcSlot.value = existingSlotEntries.length ? existingSlotEntries[0][0] : "";
+
+        const swSlot = document.createElement("input");
+        swSlot.type = "text";
+        swSlot.className = "input mono";
+        swSlot.style.width = "130px";
+        swSlot.placeholder = "Slot Switch (opc.)";
+        swSlot.value = existingSlotEntries.length ? existingSlotEntries[0][1] : "";
+
+        function updateSlotMap() {
+          const a = pcSlot.value.trim();
+          const b = swSlot.value.trim();
+          g.slot_map = (a && b) ? { [a]: b } : {};
+          pushStateToJson();
+        }
+        pcSlot.addEventListener("input", updateSlotMap);
+        swSlot.addEventListener("input", updateSlotMap);
+
+        row2.appendChild(dirInput);
+        row2.appendChild(pcSlot);
+        row2.appendChild(swSlot);
+        card.appendChild(row2);
+
+        gamesContainer.appendChild(card);
+      });
+    }
+
+    function addGameEntry(folderName) {
+      const cleanName = (folderName || "").trim();
+      const isOdyssey = cleanName.toLowerCase().indexOf("odyssey") !== -1;
+      stateObj.games.push({
+        name: cleanName || "Novo Jogo",
+        jksv_folder: cleanName,
+        local_dir: isOdyssey
+          ? "~/Games/SuperOdysseyRecomp/save"
+          : (cleanName ? "~/Games/" + cleanName + "/save" : "~/Games/MeuJogo/save"),
+        process_names: isOdyssey ? ["OdysseyRecomp", "SuperOdyssey"] : [],
+        required_files: isOdyssey ? ["Common.bin"] : [],
+        slot_map: {},
+        enabled: true,
+      });
+      renderGames();
+      pushStateToJson();
+    }
+
+    function addEmuRoot(name, rootDir, procs) {
+      stateObj.emulator_save_roots.push({
+        name: name,
+        root_dir: rootDir,
+        process_names: procs,
+        create_missing: false,
+        enabled: true,
+      });
+      renderEmuRoots();
+      pushStateToJson();
+    }
+
+    const btnAddGame = document.getElementById("btn-add-switch-game");
+    if (btnAddGame) btnAddGame.addEventListener("click", function () { addGameEntry(""); });
+
+    const btnEden = document.getElementById("btn-add-emu-eden");
+    if (btnEden) {
+      btnEden.addEventListener("click", function () {
+        addEmuRoot("Eden", "~/.local/share/eden/nand/user/save/0000000000000000", ["eden"]);
+      });
+    }
+    const btnSudachi = document.getElementById("btn-add-emu-sudachi");
+    if (btnSudachi) {
+      btnSudachi.addEventListener("click", function () {
+        addEmuRoot("Yuzu / Sudachi", "~/.local/share/sudachi/nand/user/save/0000000000000000", ["yuzu", "sudachi", "citron"]);
+      });
+    }
+    const btnCustomEmu = document.getElementById("btn-add-emu-custom");
+    if (btnCustomEmu) {
+      btnCustomEmu.addEventListener("click", function () {
+        addEmuRoot("Emulador Switch", "~/.local/share/emulador/nand/user/save/0000000000000000", []);
+      });
+    }
+
+    document.querySelectorAll(".btn-quick-add-jksv").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const folder = btn.getAttribute("data-jksv-folder") || "";
+        const exists = stateObj.games.some(function (g) {
+          return (g.jksv_folder || "").toLowerCase() === folder.toLowerCase();
+        });
+        if (!exists) addGameEntry(folder);
+      });
+    });
+
+    renderEmuRoots();
+    renderGames();
+    syncDownloadForms();
+  })();
 
   // Active WebDAV diagnostic button
   const testWebdavBtn = document.getElementById("btn-test-webdav");

@@ -28,6 +28,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,18 @@ DEFAULT_PC_PREFIX = "PC - "
 META_FILENAMES = {".nx_save_meta.bin", ".jksv_meta"}
 DEFAULT_IGNORE_PATTERNS = [".DS_Store", "Thumbs.db", "*.tmp", "*.part", "*.bak"]
 MAX_LOCAL_BACKUPS = 10
+NX_META_HEADER_STRUCT = struct.Struct("<4sBQ")
+SWITCH_TID_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+
+
+def extract_title_id_from_nx_meta(data: bytes) -> str | None:
+    """Extrai o Title ID (16 hex maiúsculos) do cabeçalho binário `.nx_save_meta.bin` do JKSV."""
+    if len(data) < NX_META_HEADER_STRUCT.size:
+        return None
+    magic, _revision, app_id = NX_META_HEADER_STRUCT.unpack_from(data, 0)
+    if magic != b"JKSV" or app_id == 0:
+        return None
+    return f"{app_id:016X}"
 
 
 def slugify_name(name: str) -> str:
@@ -164,11 +177,23 @@ class GameMapping:
 
 
 @dataclass(frozen=True)
+class EmulatorSaveRoot:
+    """Pasta raiz de saves de emulador de Switch no PC (ex.: Eden/Yuzu/Sudachi) para auto-casamento por Title ID."""
+
+    name: str
+    root_dir: Path
+    process_names: tuple[str, ...] = ()
+    create_missing: bool = False
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
 class SyncConfig:
     remote: str
     state_dir: Path
     pc_prefix: str
     games: tuple[GameMapping, ...]
+    emulator_save_roots: tuple[EmulatorSaveRoot, ...] = ()
 
     @classmethod
     def from_file(cls, path: Path) -> "SyncConfig":
@@ -178,6 +203,26 @@ class SyncConfig:
             remote += ":"
         state_dir = _expand_path(str(raw.get("state_dir") or DEFAULT_STATE_DIR))
         pc_prefix = str(raw.get("pc_prefix", DEFAULT_PC_PREFIX))
+
+        emulator_roots: list[EmulatorSaveRoot] = []
+        for idx, item in enumerate(raw.get("emulator_save_roots") or []):
+            if not isinstance(item, dict):
+                raise ValueError(f"Entrada emulator_save_roots inválida no índice {idx}.")
+            emu_name = str(item.get("name") or f"Emulator {idx + 1}").strip()
+            root_raw = str(item.get("root_dir") or "").strip()
+            if not root_raw:
+                continue
+            emulator_roots.append(
+                EmulatorSaveRoot(
+                    name=emu_name,
+                    root_dir=_expand_path(root_raw),
+                    process_names=tuple(
+                        str(p) for p in (item.get("process_names") or [])
+                    ),
+                    create_missing=bool(item.get("create_missing", False)),
+                    enabled=bool(item.get("enabled", True)),
+                )
+            )
 
         games: list[GameMapping] = []
         for idx, item in enumerate(raw.get("games") or []):
@@ -226,6 +271,7 @@ class SyncConfig:
             state_dir=state_dir,
             pc_prefix=pc_prefix,
             games=tuple(games),
+            emulator_save_roots=tuple(emulator_roots),
         )
 
 
@@ -252,6 +298,27 @@ class RcloneBackend:
 
     def _remote_file(self, jksv_folder: str, filename: str) -> str:
         return f"{self._remote_folder(jksv_folder)}/{filename}"
+
+    def list_folders(self) -> list[str]:
+        """Lista todas as pastas de jogos existentes na raiz de `/jksv/`."""
+        target = self.remote.rstrip("/")
+        proc = subprocess.run(
+            [self.rclone_bin, "lsjson", "--dirs-only", target],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            stderr = (proc.stderr or "").strip()
+            if "directory not found" in stderr.lower() or "not found" in stderr.lower():
+                return []
+            raise RuntimeError(f"Erro ao listar pastas em '{target}' via rclone: {stderr}")
+        items = json.loads(proc.stdout or "[]")
+        return sorted(
+            str(item.get("Name") or "").strip("/")
+            for item in items
+            if item.get("IsDir") and str(item.get("Name") or "").strip("/")
+        )
 
     def list_zips(self, jksv_folder: str) -> list[RemoteZipEntry]:
         target = self._remote_folder(jksv_folder)
@@ -715,6 +782,116 @@ def sync_game(
     return GameSyncResult(game=game.name, action="conflict", detail=msg, remote_zip=remote_label)
 
 
+def _find_emulator_dir_for_title_id(
+    emu: EmulatorSaveRoot, title_id: str
+) -> Path | None:
+    """Localiza a pasta do Title ID em emuladores como Eden/Yuzu/Sudachi (`<root>/<profile>/<TID>` ou `<root>/<TID>`)."""
+    if not emu.root_dir.is_dir():
+        return None
+    tid_upper = title_id.upper()
+
+    # 1. Direto em root_dir/<TITLE_ID>
+    for child in sorted(emu.root_dir.iterdir()):
+        if child.is_dir() and child.name.upper() == tid_upper:
+            return child
+
+    # 2. Dentro de subpasta de perfil (<root_dir>/<profile_uuid>/<TITLE_ID>)
+    profile_dirs: list[Path] = []
+    for child in sorted(emu.root_dir.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if not SWITCH_TID_RE.match(child.name):
+            profile_dirs.append(child)
+        for sub in sorted(child.iterdir()):
+            if sub.is_dir() and sub.name.upper() == tid_upper:
+                return sub
+
+    # 3. Se create_missing=True, cria em <profile>/<TITLE_ID> (ou <root>/<TITLE_ID>)
+    if emu.create_missing:
+        base = profile_dirs[0] if profile_dirs else emu.root_dir
+        return base / tid_upper
+    return None
+
+
+def discover_emulator_games(
+    config: SyncConfig,
+    backend: RcloneBackend,
+    state: dict,
+    *,
+    dry_run: bool = False,
+) -> list[GameMapping]:
+    """Casa automaticamente TODAS as pastas em `/jksv/` com `emulator_save_roots` via Title ID do `.nx_save_meta.bin`."""
+    enabled_roots = [e for e in config.emulator_save_roots if e.enabled]
+    if not enabled_roots:
+        return []
+
+    explicit_folders = {g.jksv_folder.lower() for g in config.games}
+    title_id_cache = state.setdefault("title_ids", {})
+    discovered: list[GameMapping] = []
+
+    try:
+        remote_folders = backend.list_folders()
+    except Exception as exc:
+        logger.warning("Auto-descoberta de emuladores ignorada (%s).", exc)
+        return []
+
+    for folder in remote_folders:
+        if folder.lower() in explicit_folders:
+            continue
+
+        slug = slugify_name(folder)
+        title_id = str(title_id_cache.get(folder) or "").upper()
+
+        if not title_id:
+            cached_meta = _load_cached_meta(config.state_dir, slug)
+            nx_meta = cached_meta.get(".nx_save_meta.bin")
+            if nx_meta:
+                title_id = extract_title_id_from_nx_meta(nx_meta) or ""
+
+        if not title_id:
+            zips = backend.list_zips(folder)
+            if zips:
+                latest = zips[-1]
+                try:
+                    with tempfile.TemporaryDirectory(prefix="memcard-tid-") as tmpdir:
+                        zpath = Path(tmpdir) / latest.name
+                        backend.download_file(folder, latest.name, zpath)
+                        _, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
+                        if not dry_run and meta:
+                            _cache_meta_files(config.state_dir, slug, meta)
+                        nx_meta = meta.get(".nx_save_meta.bin")
+                        if nx_meta:
+                            title_id = extract_title_id_from_nx_meta(nx_meta) or ""
+                except Exception as exc:
+                    logger.debug("Não foi possível ler Title ID de '%s': %s", folder, exc)
+
+        if not title_id:
+            continue
+
+        title_id_cache[folder] = title_id
+        for emu in enabled_roots:
+            matched_dir = _find_emulator_dir_for_title_id(emu, title_id)
+            if matched_dir is not None:
+                logger.info(
+                    "[auto:%s] '%s' (%s) -> %s",
+                    emu.name,
+                    folder,
+                    title_id,
+                    matched_dir,
+                )
+                discovered.append(
+                    GameMapping(
+                        name=folder,
+                        jksv_folder=folder,
+                        local_dir=matched_dir,
+                        process_names=emu.process_names,
+                    )
+                )
+                break
+
+    return discovered
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Ponte bidirecional JKSV (WebDAV) <-> PC para recomps e emuladores de Switch."
@@ -801,7 +978,14 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Configuração inválida em %s: %s", args.config, exc)
         return 2
 
-    games = list(config.games)
+    backend = RcloneBackend(config.remote)
+    state_file = config.state_dir / "state.json"
+    state = _load_state(state_file)
+
+    discovered_games = discover_emulator_games(
+        config, backend, state, dry_run=args.dry_run
+    )
+    games = list(config.games) + discovered_games
     if args.game:
         wanted = args.game.strip().lower()
         games = [
@@ -812,10 +996,6 @@ def main(argv: list[str] | None = None) -> int:
         if not games:
             logger.error("Jogo '%s' não encontrado em %s.", args.game, args.config)
             return 2
-
-    backend = RcloneBackend(config.remote)
-    state_file = config.state_dir / "state.json"
-    state = _load_state(state_file)
 
     if args.wrap:
         wrap_cmd = list(args.wrap_cmd)

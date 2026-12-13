@@ -55,6 +55,7 @@ from .services.providers import (
     PROVIDER_FOLDERS,
     build_webdav_presets,
     get_provider_folder_status,
+    list_jksv_game_folders,
     normalize_origin,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
@@ -65,6 +66,7 @@ from .services.providers import (
     render_ludusavi_systemd_timer,
     render_retroarch_cfg,
     render_standalone_rclone_cmd,
+    render_switch_sync_all_in_one_installer,
     render_switch_sync_json,
     render_switch_sync_systemd_install_cmd,
     render_switch_sync_systemd_service,
@@ -1073,6 +1075,7 @@ def connect_hub(request):
         name for name, info in folder_status.items() if not info["exists"]
     ]
 
+    jksv_folders = list_jksv_game_folders()
     context = {
         "presets": presets,
         "default_origin": default_origin,
@@ -1084,6 +1087,7 @@ def connect_hub(request):
         "folder_status_list": list(folder_status.values()),
         "missing_folders": missing_folders,
         "saves_root": str(settings.SAVES_ROOT),
+        "jksv_folders": jksv_folders,
         "snippets": {
             "retroarch": render_retroarch_cfg(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
@@ -1094,7 +1098,7 @@ def connect_hub(request):
             "jksv_pc_rclone": render_jksv_pc_rclone_cmd(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
             ),
-            "switch_sync_json": render_switch_sync_json(),
+            "switch_sync_json": render_switch_sync_json(jksv_folders),
             "switch_sync_service": render_switch_sync_systemd_service(),
             "switch_sync_timer": render_switch_sync_systemd_timer(),
             "switch_sync_install": render_switch_sync_systemd_install_cmd(),
@@ -1140,6 +1144,7 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "switch-sync-service": ("switch-sync.service", "text/plain; charset=utf-8"),
     "switch-sync-timer": ("switch-sync.timer", "text/plain; charset=utf-8"),
     "switch-sync-install": ("install-switch-sync-timer.sh", "text/x-shellscript; charset=utf-8"),
+    "switch-sync-all-in-one": ("instalar-switch-sync.sh", "text/x-shellscript; charset=utf-8"),
     "retroarch": ("retroarch.cfg.snippet", "text/plain; charset=utf-8"),
     "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
@@ -1202,6 +1207,26 @@ def connect_download(request, artifact: str):
             content = render_switch_sync_systemd_timer()
         elif artifact == "switch-sync-install":
             content = render_switch_sync_systemd_install_cmd()
+        elif artifact == "switch-sync-all-in-one":
+            cfg_override = request.POST.get("config_json", "").strip()
+            if cfg_override:
+                if len(cfg_override.encode("utf-8")) > MAX_CUSTOM_CONFIG_BYTES:
+                    return HttpResponse(
+                        "Configuração JSON excede o limite permitido.", status=400
+                    )
+                try:
+                    parsed_cfg = json.loads(cfg_override)
+                    if not isinstance(parsed_cfg, dict):
+                        raise ValueError("Objeto JSON esperado")
+                    cfg_override = json.dumps(parsed_cfg, indent=2, ensure_ascii=False)
+                except ValueError:
+                    return HttpResponse("JSON de configuração inválido.", status=400)
+            content = render_switch_sync_all_in_one_installer(
+                origin,
+                username,
+                password,
+                config_json=cfg_override or None,
+            )
         elif artifact == "retroarch":
             content = render_retroarch_cfg(origin, username, password)
         elif artifact == "ludusavi-rclone":

@@ -880,6 +880,52 @@ class WebViewsTests(TestCase):
             dl_inst.content.decode("utf-8"),
         )
 
+        # Auto-discover multiple JKSV folders + download self-contained all-in-one installer
+        (self.tmp_root / "jksv" / "Super Mario Odyssey").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv" / "Metroid Dread").mkdir(parents=True, exist_ok=True)
+        page2 = self.client.get(reverse("saves:connect_hub"))
+        self.assertContains(page2, "Metroid Dread")
+        self.assertContains(page2, 'id="switch-games-builder"')
+        self.assertContains(page2, 'id="form-switch-all-in-one"')
+
+        custom_cfg = json.dumps(
+            {
+                "remote": "memcard-jksv:",
+                "emulator_save_roots": [
+                    {
+                        "name": "Eden",
+                        "root_dir": "~/.local/share/eden/nand/user/save/0000000000000000",
+                        "process_names": ["eden"],
+                        "enabled": True,
+                    }
+                ],
+                "games": [
+                    {
+                        "name": "Super Mario Odyssey",
+                        "jksv_folder": "Super Mario Odyssey",
+                        "local_dir": "~/Games/SuperOdysseyRecomp/save",
+                        "required_files": ["Common.bin"],
+                    }
+                ],
+            }
+        )
+        dl_all = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-all-in-one"]),
+            {
+                "origin": "http://10.0.0.5:8080",
+                "username": "memcard",
+                "password": "secret",
+                "config_json": custom_cfg,
+            },
+        )
+        self.assertEqual(dl_all.status_code, 200)
+        self.assertIn('filename="instalar-switch-sync.sh"', dl_all["Content-Disposition"])
+        installer_body = dl_all.content.decode("utf-8")
+        self.assertIn("extract_title_id_from_nx_meta", installer_body)
+        self.assertIn("rclone config create memcard-jksv webdav", installer_body)
+        self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
+        self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
+
 
 class ClientScriptsTests(TestCase):
     def _load_script(self, script_name: str):
@@ -1067,6 +1113,87 @@ class ClientScriptsTests(TestCase):
         backups = list((state_dir / "backups" / game.slug).iterdir())
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "File1.bin").read_bytes(), b"SLOT-PC-CONFLICT")
+
+    def test_switch_pc_sync_auto_discovers_all_emulator_games_via_title_id(self):
+        import shutil
+        import struct
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-swauto-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        remote_root = tmp / "remote"
+        eden_root = tmp / "eden_saves"
+        totk_dir = eden_root / "A1B2C3D4E5F60000" / "0100F2C0115B6000"
+        totk_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = tmp / "state"
+
+        # Real 86-byte JKSV .nx_save_meta.bin header with TotK Title ID 0x0100F2C0115B6000
+        totk_tid_int = 0x0100F2C0115B6000
+        nx_meta = struct.pack("<4sBQ", b"JKSV", 1, totk_tid_int) + (b"\x00" * 73)
+        self.assertEqual(mod.extract_title_id_from_nx_meta(nx_meta), "0100F2C0115B6000")
+
+        totk_zip = remote_root / "Zelda TotK" / "Switch - 2026-12-13.zip"
+        totk_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(totk_zip, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", nx_meta)
+            zf.writestr("slot_00/progress.sav", b"TOTK-PROGRESS-FROM-SWITCH")
+
+        class AutoFakeBackend:
+            def __init__(self, root: Path):
+                self.root = root
+
+            def list_folders(self):
+                return sorted(p.name for p in self.root.iterdir() if p.is_dir())
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                return [
+                    mod.RemoteZipEntry(name=p.name, mod_time="1", size=p.stat().st_size)
+                    for p in sorted(folder.glob("*.zip"))
+                ]
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+            def upload_file(self, src: Path, jksv_folder: str, filename: str):
+                shutil.copy2(src, self.root / jksv_folder / filename)
+
+        backend = AutoFakeBackend(remote_root)
+        config = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(),
+            emulator_save_roots=(
+                mod.EmulatorSaveRoot(
+                    name="Eden",
+                    root_dir=eden_root,
+                    process_names=("eden",),
+                    enabled=True,
+                ),
+            ),
+        )
+        state: dict = {"games": {}}
+        discovered = mod.discover_emulator_games(config, backend, state)
+        self.assertEqual(len(discovered), 1)
+        self.assertEqual(discovered[0].jksv_folder, "Zelda TotK")
+        self.assertEqual(discovered[0].local_dir, totk_dir)
+
+        res = mod.sync_game(
+            discovered[0],
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res.action, "pulled")
+        self.assertEqual(
+            (totk_dir / "slot_00/progress.sav").read_bytes(),
+            b"TOTK-PROGRESS-FROM-SWITCH",
+        )
 
     def test_n64_recomp_srm_converter_roundtrip_and_base_preservation(self):
         import shutil
