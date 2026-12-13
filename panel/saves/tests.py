@@ -1106,3 +1106,233 @@ class ClientScriptsTests(TestCase):
 
         # Word swap 32-bit
         self.assertEqual(mod.swap_words_32(b"\x01\x02\x03\x04\xaa\xbb\xcc\xdd"), b"\x04\x03\x02\x01\xdd\xcc\xbb\xaa")
+
+
+class ReliabilityAndWatcherTests(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-rel-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-rel-arch-"))
+        self.tmp_lock = Path(tempfile.mkdtemp(prefix="memcard-rel-lock-")) / ".scan.lock"
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_archive, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp_lock.parent, ignore_errors=True))
+
+        self._override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            SCAN_LOCK_FILE=self.tmp_lock,
+            SCAN_ASYNC_ENABLED=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="ops", password="secret-password")
+        self.client = Client()
+
+    def test_sqlite_pragmas_configured_on_connection(self):
+        from django.db import connection
+
+        if connection.vendor != "sqlite":
+            self.skipTest("Teste específico para SQLite")
+        with connection.cursor() as cursor:
+            cursor.execute("PRAGMA busy_timeout;")
+            busy = cursor.fetchone()[0]
+            cursor.execute("PRAGMA foreign_keys;")
+            fk = cursor.fetchone()[0]
+        self.assertGreaterEqual(busy, 30000)
+        self.assertEqual(fk, 1)
+
+    def test_scan_lock_prevents_concurrent_scans_and_recovers_stale_running(self):
+        from saves.services.scanner import (
+            ScanAlreadyRunningError,
+            acquire_scan_lock,
+            is_scan_locked,
+        )
+
+        # Simulate a stale RUNNING scan left over from a crashed process
+        stale_run = ScanRun.objects.create(status=ScanRun.Status.RUNNING)
+
+        with acquire_scan_lock():
+            self.assertTrue(is_scan_locked())
+            with self.assertRaises(ScanAlreadyRunningError):
+                scan_saves()
+            self.assertIsNone(scan_saves(skip_if_locked=True))
+
+        self.assertFalse(is_scan_locked())
+        run = scan_saves()
+        self.assertIsNotNone(run)
+        self.assertEqual(run.status, ScanRun.Status.OK)
+        stale_run.refresh_from_db()
+        self.assertEqual(stale_run.status, ScanRun.Status.ERROR)
+
+    def test_api_scan_webhook_auth_and_enqueue(self):
+        url = reverse("saves:api_trigger_scan")
+
+        # Disabled when token is empty
+        with override_settings(SCAN_WEBHOOK_TOKEN=""):
+            resp_off = self.client.post(url)
+            self.assertEqual(resp_off.status_code, 503)
+
+        with override_settings(SCAN_WEBHOOK_TOKEN="my-secret-webhook-token"):
+            # Missing or invalid token -> 401
+            self.assertEqual(self.client.post(url).status_code, 401)
+            self.assertEqual(
+                self.client.post(url, HTTP_AUTHORIZATION="Bearer wrong").status_code,
+                401,
+            )
+
+            # Valid Bearer token -> 202
+            with patch("saves.views.enqueue_scan", return_value=(True, "ok")) as mock_enq:
+                resp_ok = self.client.post(
+                    url,
+                    data='{"full": true, "notify": false}',
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer my-secret-webhook-token",
+                )
+                self.assertEqual(resp_ok.status_code, 202)
+                self.assertEqual(resp_ok.json()["status"], "accepted")
+                mock_enq.assert_called_once_with(
+                    full=True,
+                    notify=False,
+                    prune=False,
+                    fetch_covers=False,
+                    check_alerts=False,
+                )
+
+            # Valid X-MemCard-Token while scan is already running -> 409
+            with patch("saves.views.enqueue_scan", return_value=(False, "busy")):
+                resp_busy = self.client.post(
+                    url,
+                    HTTP_X_MEMCARD_TOKEN="my-secret-webhook-token",
+                )
+                self.assertEqual(resp_busy.status_code, 409)
+                self.assertEqual(resp_busy.json()["status"], "already_running")
+
+    def test_trigger_scan_and_cover_fetch_enqueue_and_status_endpoint(self):
+        self.client.force_login(self.user)
+        game = Game.objects.create(
+            name="Chrono Trigger",
+            canonical_key="chrono-trigger",
+            platform="SNES",
+        )
+
+        with patch("saves.views.enqueue_scan", return_value=(True, "Iniciada em background")) as m_scan:
+            resp = self.client.post(
+                reverse("saves:trigger_scan"),
+                {"full": "1", "next": "/scans/"},
+            )
+            self.assertEqual(resp.status_code, 302)
+            self.assertEqual(resp["Location"], "/scans/")
+            m_scan.assert_called_once_with(full=True, async_mode=None)
+
+        with override_settings(STEAMGRIDDB_API_KEY="key-123"):
+            with patch("saves.views.enqueue_cover_fetch", return_value=(True, "Capa em background")) as m_cov:
+                resp_cov = self.client.post(
+                    reverse("saves:game_fetch_cover", args=[game.pk])
+                )
+                self.assertEqual(resp_cov.status_code, 302)
+                m_cov.assert_called_once_with(game.pk, force=True)
+
+        status_resp = self.client.get(reverse("saves:scan_status"))
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertIn("running", status_resp.json())
+
+    def test_stale_sync_alert_respects_cooldown_and_force(self):
+        from datetime import timedelta
+        from saves.models import AlertState
+        from saves.services.notifications import check_stale_sync_alert
+
+        game = Game.objects.create(
+            name="Super Metroid",
+            canonical_key="super-metroid",
+            platform="SNES",
+        )
+        ver = SaveVersion.objects.create(
+            game=game,
+            relative_path="retroarch/saves/Snes9x/Super Metroid (USA).srm",
+            sha256="a" * 64,
+            size=1024,
+            modified_at=timezone.now() - timedelta(days=10),
+        )
+        SaveVersion.objects.filter(pk=ver.pk).update(
+            detected_at=timezone.now() - timedelta(days=10)
+        )
+
+        with override_settings(STALE_SYNC_DAYS=7, STALE_SYNC_COOLDOWN_HOURS=24):
+            with patch(
+                "saves.services.notifications.send_telegram_message",
+                return_value=True,
+            ) as mock_tg:
+                self.assertTrue(check_stale_sync_alert())
+                self.assertEqual(mock_tg.call_count, 1)
+                self.assertTrue(AlertState.objects.filter(key="stale_sync").exists())
+
+                # Second call inside 24h cooldown must not re-send
+                self.assertFalse(check_stale_sync_alert())
+                self.assertEqual(mock_tg.call_count, 1)
+
+                # force=True bypasses cooldown
+                self.assertTrue(check_stale_sync_alert(force=True))
+                self.assertEqual(mock_tg.call_count, 2)
+
+    def test_gc_orphan_snapshots_removes_only_unreferenced_blobs(self):
+        from saves.services.retention import gc_orphan_snapshots
+
+        # Create one referenced save via scanner
+        save_path = self.tmp_root / "retroarch/saves/Snes9x/EarthBound (USA).srm"
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_path.write_bytes(b"EARTHBOUND-REAL-SAVE")
+        scan_saves()
+        sv = SaveVersion.objects.get()
+        referenced_blob = self.tmp_archive / sv.archived_path
+        self.assertTrue(referenced_blob.is_file())
+
+        # Create an orphan blob and a hidden temp file
+        orphan_dir = self.tmp_archive / "ff"
+        orphan_dir.mkdir(parents=True, exist_ok=True)
+        orphan_blob = orphan_dir / ("f" * 64)
+        orphan_blob.write_bytes(b"ORPHAN-DATA-12345")
+        hidden_tmp = self.tmp_archive / ".snap-in-progress"
+        hidden_tmp.write_bytes(b"TEMP")
+
+        dry = gc_orphan_snapshots(dry_run=True)
+        self.assertEqual(dry.blobs_deleted, 1)
+        self.assertEqual(dry.bytes_freed, len(b"ORPHAN-DATA-12345"))
+        self.assertTrue(orphan_blob.is_file())
+
+        real = gc_orphan_snapshots(dry_run=False)
+        self.assertEqual(real.blobs_deleted, 1)
+        self.assertEqual(real.empty_dirs_removed, 1)
+        self.assertFalse(orphan_blob.exists())
+        self.assertFalse(orphan_dir.exists())
+        self.assertTrue(referenced_blob.is_file())
+        self.assertTrue(hidden_tmp.is_file())
+
+    def test_inotify_tree_watcher_detects_save_and_ignores_noise(self):
+        from saves.services.watcher import InotifyTreeWatcher, InotifyUnavailableError
+
+        (self.tmp_root / "retroarch/saves/Snes9x").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "retroarch/config/Snes9x").mkdir(parents=True, exist_ok=True)
+
+        try:
+            watcher = InotifyTreeWatcher(self.tmp_root)
+        except InotifyUnavailableError:
+            self.skipTest("inotify indisponível neste ambiente")
+
+        with watcher:
+            # Ignored file should not appear in returned changed_paths
+            (self.tmp_root / "retroarch/config/Snes9x/Snes9x.slangp").write_text(
+                'shaders = "1"\n', encoding="utf-8"
+            )
+            # Real save should be detected
+            (self.tmp_root / "retroarch/saves/Snes9x/Chrono Trigger (USA).srm").write_bytes(
+                b"CT-SAVE"
+            )
+            events = watcher.poll_events(timeout=1.0)
+
+        self.assertIn("retroarch/saves/Snes9x/Chrono Trigger (USA).srm", events)
+        self.assertNotIn("retroarch/config/Snes9x/Snes9x.slangp", events)

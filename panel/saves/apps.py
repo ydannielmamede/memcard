@@ -17,4 +17,7 @@ class SavesConfig(AppConfig):
     verbose_name = "MemCard Saves"
 
     def ready(self):
-        connection_created.connect(_configure_sqlite)
+        connection_created.connect(
+            _configure_sqlite,
+            dispatch_uid="memcard_configure_sqlite",
+        )

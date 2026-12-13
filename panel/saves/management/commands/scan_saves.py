@@ -4,7 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from saves.models import ScanRun
 from saves.services.covers import fetch_missing_covers
-from saves.services.notifications import notify_open_conflicts
+from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
 from saves.services.retention import prune_old_versions
 from saves.services.scanner import scan_saves
 
@@ -25,6 +25,11 @@ class Command(BaseCommand):
             help="Recalcula SHA-256 de todos os arquivos mesmo sem mudança de mtime/tamanho.",
         )
         parser.add_argument(
+            "--wait",
+            action="store_true",
+            help="Aguarda o lock caso já exista outra varredura em andamento.",
+        )
+        parser.add_argument(
             "--fetch-covers",
             action="store_true",
             help="Busca capas ausentes no SteamGridDB após a varredura.",
@@ -32,17 +37,35 @@ class Command(BaseCommand):
         parser.add_argument(
             "--prune",
             action="store_true",
-            help="Aplica a política de retenção após a varredura.",
+            help="Aplica a política de retenção e GC de snapshots órfãos após a varredura.",
         )
         parser.add_argument(
             "--notify",
             action="store_true",
             help="Envia alertas no Telegram para novos conflitos abertos.",
         )
+        parser.add_argument(
+            "--check-alerts",
+            action="store_true",
+            help="Verifica alerta de inatividade de sync (respeitando cooldown).",
+        )
 
     def handle(self, *args, **options):
         root = Path(options["path"]).resolve() if options["path"] else None
-        run = scan_saves(root=root, full=options["full"])
+        run = scan_saves(
+            root=root,
+            full=options["full"],
+            wait_for_lock=options["wait"],
+            skip_if_locked=not options["wait"],
+        )
+
+        if run is None:
+            self.stdout.write(
+                self.style.WARNING(
+                    "Varredura ignorada: já existe outra execução em andamento."
+                )
+            )
+            return
 
         if run.status == ScanRun.Status.ERROR:
             raise CommandError(f"Erro na varredura: {run.error_message}")
@@ -64,13 +87,19 @@ class Command(BaseCommand):
             )
 
         if options["prune"]:
-            report = prune_old_versions()
+            report = prune_old_versions(gc_orphans=True)
             self.stdout.write(
                 f"Retenção: {report.versions_pruned} versão(ões) podada(s), "
-                f"{report.blobs_deleted} arquivo(s) removido(s) ({report.bytes_freed} bytes)."
+                f"{report.blobs_deleted} snapshot(s) removido(s) ({report.bytes_freed} bytes), "
+                f"GC órfãos: {report.orphan_blobs_deleted} blob(s) ({report.orphan_bytes_freed} bytes)."
             )
 
         if options["notify"]:
             sent = notify_open_conflicts()
             if sent:
                 self.stdout.write(f"Telegram: {sent} alerta(s) de conflito enviado(s).")
+
+        if options["check_alerts"]:
+            stale_sent = check_stale_sync_alert()
+            if stale_sent:
+                self.stdout.write("Telegram: alerta de inatividade de sync enviado.")

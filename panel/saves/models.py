@@ -195,3 +195,20 @@ class ScanRun(models.Model):
 
     def __str__(self) -> str:
         return f"Varredura #{self.pk} ({self.status})"
+
+
+class AlertState(models.Model):
+    """Persiste o último disparo de alertas periódicos (cooldown anti-spam)."""
+
+    key = models.CharField(max_length=80, unique=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    last_payload = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["key"]
+        verbose_name = "Estado de Alerta"
+        verbose_name_plural = "Estados de Alerta"
+
+    def __str__(self) -> str:
+        return f"{self.key} ({self.last_sent_at or 'nunca'})"

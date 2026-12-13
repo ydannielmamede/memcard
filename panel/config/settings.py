@@ -138,6 +138,10 @@ SNAPSHOT_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFLICT_WINDOW_MINUTES = int(os.environ.get("CONFLICT_WINDOW_MINUTES", "30"))
 ALLOW_RESTORE = _env_bool("ALLOW_RESTORE", default=False)
+SCAN_ASYNC_ENABLED = _env_bool("SCAN_ASYNC_ENABLED", default=True)
+SCAN_DEBOUNCE_SECONDS = float(os.environ.get("SCAN_DEBOUNCE_SECONDS", "5"))
+SCAN_WEBHOOK_TOKEN = os.environ.get("SCAN_WEBHOOK_TOKEN", "").strip()
+SCAN_LOCK_FILE = Path(os.environ.get("SCAN_LOCK_FILE", DATA_DIR / ".scan.lock"))
 
 # SteamGridDB covers (Phase 8d)
 STEAMGRIDDB_API_KEY = os.environ.get("STEAMGRIDDB_API_KEY", "").strip()
@@ -151,6 +155,7 @@ RETENTION_KEEP_OTHER = int(os.environ.get("RETENTION_KEEP_OTHER", "15"))
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 STALE_SYNC_DAYS = int(os.environ.get("STALE_SYNC_DAYS", "7"))
+STALE_SYNC_COOLDOWN_HOURS = int(os.environ.get("STALE_SYNC_COOLDOWN_HOURS", "24"))
 
 # WebDAV connection helper (used by the "Conectar" tab)
 WEBDAV_USER = os.environ.get("WEBDAV_USER", "").strip()

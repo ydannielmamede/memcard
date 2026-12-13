@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+import signal
+import threading
+
+from django.conf import settings
+from django.core.management.base import BaseCommand
+from django.db import connections
+
+from saves.services.covers import fetch_missing_covers
+from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
+from saves.services.retention import prune_old_versions
+from saves.services.scanner import scan_saves
+from saves.services.watcher import watch_saves_loop
+
+logger = logging.getLogger(__name__)
+
+
+class Command(BaseCommand):
+    help = (
+        "Monitora SAVES_ROOT quase em tempo real (inotify com debounce) "
+        "combinado com varredura periódica de manutenção."
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--path",
+            type=str,
+            default=None,
+            help="Diretório alternativo para monitorar (padrão: settings.SAVES_ROOT).",
+        )
+        parser.add_argument(
+            "--debounce",
+            type=float,
+            default=None,
+            help="Segundos de debounce após alterações no disco (padrão: SCAN_DEBOUNCE_SECONDS).",
+        )
+        parser.add_argument(
+            "--interval",
+            type=float,
+            default=300.0,
+            help="Intervalo (segundos) da varredura periódica completa/manutenção (padrão: 300).",
+        )
+        parser.add_argument(
+            "--fetch-covers",
+            action="store_true",
+            help="Busca capas ausentes no SteamGridDB.",
+        )
+        parser.add_argument(
+            "--prune",
+            action="store_true",
+            help="Aplica retenção e GC de snapshots órfãos no ciclo periódico.",
+        )
+        parser.add_argument(
+            "--notify",
+            action="store_true",
+            help="Envia alertas de conflito no Telegram.",
+        )
+        parser.add_argument(
+            "--check-alerts",
+            action="store_true",
+            help="Verifica alerta de inatividade de sync (respeitando cooldown).",
+        )
+
+    def handle(self, *args, **options):
+        root = Path(options["path"]).resolve() if options["path"] else Path(settings.SAVES_ROOT).resolve()
+        debounce = (
+            options["debounce"]
+            if options["debounce"] is not None
+            else settings.SCAN_DEBOUNCE_SECONDS
+        )
+        interval = options["interval"]
+
+        stop_event = threading.Event()
+
+        def _handle_signal(signum, _frame):
+            self.stdout.write(f"Sinal {signum} recebido; encerrando monitor de saves...")
+            stop_event.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(sig, _handle_signal)
+            except ValueError:
+                pass
+
+        def run_maintenance(label: str) -> None:
+            connections.close_all()
+            run = scan_saves(root=root, skip_if_locked=True)
+            if run is not None:
+                self.stdout.write(
+                    f"[{label}] Varredura #{run.pk}: {run.files_seen} vistos, "
+                    f"{run.new_versions} novas versões, {run.conflicts_opened} conflitos."
+                )
+            if options["fetch_covers"]:
+                downloaded, checked = fetch_missing_covers()
+                if downloaded:
+                    self.stdout.write(
+                        f"[{label}] Capas: {downloaded} baixada(s) de {checked} verificada(s)."
+                    )
+            if options["prune"]:
+                report = prune_old_versions(gc_orphans=True)
+                if report.versions_pruned or report.orphan_blobs_deleted:
+                    self.stdout.write(
+                        f"[{label}] Retenção: {report.versions_pruned} podada(s), "
+                        f"{report.blobs_deleted} blob(s), "
+                        f"GC órfãos: {report.orphan_blobs_deleted} blob(s)."
+                    )
+            if options["notify"]:
+                sent = notify_open_conflicts()
+                if sent:
+                    self.stdout.write(f"[{label}] Telegram: {sent} conflito(s) notificado(s).")
+            if options["check_alerts"]:
+                if check_stale_sync_alert():
+                    self.stdout.write(f"[{label}] Telegram: alerta de inatividade enviado.")
+
+        def on_change(paths: list[str]) -> None:
+            connections.close_all()
+            self.stdout.write(
+                f"[inotify] Alteração detectada ({len(paths)} arquivo(s)); disparando varredura..."
+            )
+            run = scan_saves(root=root, skip_if_locked=True)
+            if run is not None:
+                self.stdout.write(
+                    f"[inotify] Varredura #{run.pk}: {run.new_versions} novas versões, "
+                    f"{run.conflicts_opened} conflitos."
+                )
+            if options["notify"]:
+                notify_open_conflicts()
+            if options["fetch_covers"]:
+                fetch_missing_covers(limit=10)
+
+        # Varredura inicial ao subir
+        run_maintenance("startup")
+
+        watch_saves_loop(
+            root,
+            on_change=on_change,
+            on_periodic=lambda: run_maintenance("periodic"),
+            debounce_seconds=debounce,
+            periodic_interval=interval,
+            stop_event=stop_event,
+        )

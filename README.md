@@ -5,7 +5,7 @@ Servidor próprio para sincronizar, versionar e proteger seus saves de jogos ent
 Ele sobe tudo pronto em Docker com 3 serviços:
 - **WebDAV (`saves-webdav`)**: recebe e envia os saves na porta `8080` (compatível nativamente com RetroArch 1.22+ e JKSV).
 - **Painel Web (`memcard-panel`)**: interface na porta `8000` para ver seus jogos, baixar versões antigas e resolver conflitos.
-- **Scanner (`memcard-scanner`)**: verifica automaticamente os saves a cada 5 minutos, guarda snapshots de cada alteração e limpa versões antigas.
+- **Scanner (`memcard-scanner`)**: monitora `/saves` em tempo real (`inotify` com debounce) + manutenção periódica a cada 5 minutos, guarda snapshots imutáveis, aplica retenção com GC de órfãos e envia alertas no Telegram.
 
 ---
 
@@ -185,8 +185,10 @@ O painel nunca sobrescreve um save sozinho:
 | Forçar varredura de saves agora | `docker compose exec panel python manage.py scan_saves` |
 | Recalcular SHA-256 de tudo | `docker compose exec panel python manage.py scan_saves --full` |
 | Baixar capas faltantes | `docker compose exec panel python manage.py fetch_covers` |
-| Simular limpeza de versões antigas | `docker compose exec panel python manage.py prune_versions --dry-run` |
-| Testar envio de alertas Telegram | `docker compose exec panel python manage.py check_alerts` |
+| Simular limpeza de versões antigas | `docker compose exec panel python manage.py prune_versions --dry-run --gc-orphans` |
+| Remover snapshots órfãos (GC) | `docker compose exec panel python manage.py gc_snapshots` |
+| Testar envio de alertas Telegram | `docker compose exec panel python manage.py check_alerts --force` |
+| Disparar varredura via Webhook | `curl -X POST -H "Authorization: Bearer $SCAN_WEBHOOK_TOKEN" http://<IP>:8000/api/scan/` |
 
 ---
 

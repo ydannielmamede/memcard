@@ -6,8 +6,10 @@ app_name = "saves"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
+    path("api/scan/", views.api_trigger_scan, name="api_trigger_scan"),
     path("", views.dashboard, name="dashboard"),
     path("scan/", views.trigger_scan, name="trigger_scan"),
+    path("scans/status/", views.scan_status, name="scan_status"),
     path("games/<int:game_id>/", views.game_detail, name="game_detail"),
     path("games/<int:game_id>/cover/", views.game_cover, name="game_cover"),
     path(

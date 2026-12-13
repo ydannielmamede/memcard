@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
+from .models import AlertState, Conflict, Device, Game, SaveVersion, ScanRun, TrackedFile
 
 
 @admin.register(Device)
@@ -71,3 +71,9 @@ class TrackedFileAdmin(admin.ModelAdmin):
     list_display = ("relative_path", "size", "last_sha256", "missing", "last_seen_at")
     list_filter = ("missing",)
     search_fields = ("relative_path", "last_sha256")
+
+
+@admin.register(AlertState)
+class AlertStateAdmin(admin.ModelAdmin):
+    list_display = ("key", "last_sent_at", "last_payload", "updated_at")
+    search_fields = ("key", "last_payload")

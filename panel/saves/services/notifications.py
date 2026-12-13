@@ -7,9 +7,11 @@ from django.conf import settings
 from django.utils import timezone
 import requests
 
-from saves.models import Conflict, SaveVersion
+from saves.models import AlertState, Conflict, SaveVersion
 
 logger = logging.getLogger(__name__)
+
+STALE_SYNC_ALERT_KEY = "stale_sync"
 
 
 def send_telegram_message(text: str) -> bool:
@@ -54,8 +56,12 @@ def notify_open_conflicts() -> int:
     return sent
 
 
-def check_stale_sync_alert() -> bool:
-    """Envia alerta caso o servidor fique muitos dias sem receber nenhum save."""
+def check_stale_sync_alert(*, force: bool = False) -> bool:
+    """Envia alerta caso o servidor fique muitos dias sem receber nenhum save.
+
+    Respeita cooldown persistido em AlertState (STALE_SYNC_COOLDOWN_HOURS) para
+    evitar spam quando executado periodicamente pelo memcard-scanner.
+    """
     days = settings.STALE_SYNC_DAYS
     if days <= 0:
         return False
@@ -64,9 +70,17 @@ def check_stale_sync_alert() -> bool:
     if latest is None:
         return False
 
-    age = timezone.now() - latest.detected_at
+    now = timezone.now()
+    age = now - latest.detected_at
     if age < timedelta(days=days):
         return False
+
+    cooldown_hours = max(0, int(getattr(settings, "STALE_SYNC_COOLDOWN_HOURS", 24)))
+    if not force and cooldown_hours > 0:
+        state = AlertState.objects.filter(key=STALE_SYNC_ALERT_KEY).first()
+        if state and state.last_sent_at:
+            if now - state.last_sent_at < timedelta(hours=cooldown_hours):
+                return False
 
     msg = (
         f"⏰ MemCard — Sem novos saves há {age.days} dia(s)\n"
@@ -74,4 +88,14 @@ def check_stale_sync_alert() -> bool:
         f"{timezone.localtime(latest.detected_at).strftime('%d/%m/%Y %H:%M')}.\n"
         f"Verifique se o WebDAV e o scanner continuam rodando."
     )
-    return send_telegram_message(msg)
+    if not send_telegram_message(msg):
+        return False
+
+    AlertState.objects.update_or_create(
+        key=STALE_SYNC_ALERT_KEY,
+        defaults={
+            "last_sent_at": now,
+            "last_payload": f"latest_version_id={latest.pk} age_days={age.days}",
+        },
+    )
+    return True

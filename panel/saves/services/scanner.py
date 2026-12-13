@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone as dt_timezone
+import fcntl
 import logging
 import os
 from pathlib import Path, PurePosixPath
@@ -19,6 +21,52 @@ NON_CONFLICT_EXTENSIONS: set[str] = {
     ".rtc",
 }
 MTIME_REGRESSION_TOLERANCE = timedelta(seconds=1)
+
+
+class ScanAlreadyRunningError(RuntimeError):
+    """Levantada quando já existe outra varredura segurando o lock."""
+
+
+def _get_lock_path() -> Path:
+    lock_path = Path(settings.SCAN_LOCK_FILE)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    return lock_path
+
+
+@contextmanager
+def acquire_scan_lock(*, blocking: bool = False):
+    """Adquire lock exclusivo cross-processo/container (fcntl.flock) em SCAN_LOCK_FILE."""
+    lock_path = _get_lock_path()
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o666)
+    flags = fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        try:
+            fcntl.flock(fd, flags)
+        except BlockingIOError as exc:
+            raise ScanAlreadyRunningError(
+                "Já existe uma varredura em andamento."
+            ) from exc
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        yield lock_path
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def is_scan_locked() -> bool:
+    """Retorna True se outro processo/thread estiver segurando o lock de varredura."""
+    try:
+        with acquire_scan_lock(blocking=False):
+            return False
+    except ScanAlreadyRunningError:
+        return True
 
 
 def _get_or_create_device(device_hint: str) -> Device | None:
@@ -222,9 +270,37 @@ def scan_saves(
     root: Path | None = None,
     *,
     full: bool = False,
+    wait_for_lock: bool = False,
+    skip_if_locked: bool = False,
+) -> ScanRun | None:
+    """Varre SAVES_ROOT, calcula SHA-256 apenas de arquivos novos/alterados e detecta conflitos.
+
+    Usa lock exclusivo cross-processo (fcntl.flock) para impedir execuções paralelas
+    entre o container memcard-scanner e os workers do memcard-panel.
+    """
+    try:
+        with acquire_scan_lock(blocking=wait_for_lock):
+            return _scan_saves_locked(root=root, full=full)
+    except ScanAlreadyRunningError:
+        if skip_if_locked:
+            logger.info("Varredura ignorada: já existe outra execução em andamento.")
+            return None
+        raise
+
+
+def _scan_saves_locked(
+    *,
+    root: Path | None = None,
+    full: bool = False,
 ) -> ScanRun:
-    """Varre SAVES_ROOT, calcula SHA-256 apenas de arquivos novos/alterados e detecta conflitos."""
     saves_root = (root or Path(settings.SAVES_ROOT)).resolve()
+    now = timezone.now()
+    # Como temos o lock exclusivo, qualquer ScanRun preso em RUNNING foi interrompido antes
+    ScanRun.objects.filter(status=ScanRun.Status.RUNNING).update(
+        status=ScanRun.Status.ERROR,
+        error_message="Varredura interrompida antes de finalizar.",
+        finished_at=now,
+    )
     run = ScanRun.objects.create(status=ScanRun.Status.RUNNING)
 
     if not saves_root.exists():

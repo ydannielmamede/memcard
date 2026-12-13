@@ -10,7 +10,10 @@
       Diretório monitorado: <span class="mono">{{ saves_root }}</span> · Janela de conflito: {{ conflict_window }} min
     </div>
   </div>
-  <div style="display:flex;gap:0.5rem;">
+  <div style="display:flex;gap:0.5rem;align-items:center;">
+    {% if scan_is_running %}
+      <span class="badge badge-warn" id="scan-live-badge">Varredura em execução...</span>
+    {% endif %}
     <form method="post" action="{% url 'saves:trigger_scan' %}">
       {% csrf_token %}
       <input type="hidden" name="next" value="{% url 'saves:scan_history' %}">
@@ -24,6 +27,16 @@
     </form>
   </div>
 </div>
+
+{% if has_webhook_token %}
+<section class="card" style="margin-bottom:1rem;font-size:0.86rem;">
+  <strong>Webhook de varredura sob demanda ativo</strong>
+  <div class="muted" style="margin-top:0.25rem;">
+    Scripts externos (ex.: pós-<span class="mono">rclone</span> do Ludusavi, Switch Sync ou Termux) podem disparar a varredura imediatamente:
+  </div>
+  <pre class="mono" style="margin:0.5rem 0 0;padding:0.65rem 0.8rem;background:rgba(0,0,0,0.25);border-radius:8px;overflow-x:auto;">curl -X POST -H "Authorization: Bearer $SCAN_WEBHOOK_TOKEN" {{ request.scheme }}://{{ request.get_host }}{% url 'saves:api_trigger_scan' %}</pre>
+</section>
+{% endif %}
 
 <section class="card">
   {% if runs %}
@@ -74,4 +87,27 @@
     <p class="muted">Nenhuma varredura executada ainda.</p>
   {% endif %}
 </section>
+
+{% if scan_is_running %}
+<script>
+(function () {
+  const statusUrl = "{% url 'saves:scan_status' %}";
+  function poll() {
+    fetch(statusUrl, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && !data.running) {
+          window.location.reload();
+        } else {
+          window.setTimeout(poll, 2000);
+        }
+      })
+      .catch(function () {
+        window.setTimeout(poll, 4000);
+      });
+  }
+  window.setTimeout(poll, 2000);
+})();
+</script>
+{% endif %}
 {% endblock %}

@@ -58,7 +58,7 @@ services:
       - "${SAVES_DIR:-/srv/saves}:/saves:ro"
       - "${PANEL_DATA_DIR:-./data/panel}:/app/data"
     command: >
-      sh -c 'while true; do
-        python manage.py scan_saves --notify --prune --fetch-covers || true;
-        sleep "${SCAN_INTERVAL:-300}";
-      done'
+      sh -c 'exec python manage.py watch_saves
+      --interval "${SCAN_INTERVAL:-300}"
+      --debounce "${SCAN_DEBOUNCE_SECONDS:-5}"
+      --notify --prune --fetch-covers --check-alerts'

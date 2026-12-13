@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+import json
 import mimetypes
 from pathlib import Path
 
@@ -10,11 +12,12 @@ from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import Conflict, Device, Game, SaveVersion, ScanRun
 from .services.archive import resolve_download_path, restore_version_to_active
-from .services.covers import fetch_cover_for_game
+from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
 from .services.providers import (
     DEFAULT_EMULATOR_FOLDER,
     DEFAULT_WEBDAV_USER,
@@ -121,20 +124,118 @@ def dashboard(request):
 @require_POST
 def trigger_scan(request):
     full = request.POST.get("full") == "1"
-    run = scan_saves(full=full)
-    if run.status == ScanRun.Status.OK:
-        messages.success(
-            request,
-            f"Varredura concluída: {run.files_seen} arquivos vistos, "
-            f"{run.new_versions} nova(s) versão(ões), "
-            f"{run.conflicts_opened} novo(s) conflito(s).",
-        )
+    sync_requested = request.POST.get("sync") == "1"
+    started, detail = enqueue_scan(
+        full=full,
+        async_mode=False if sync_requested else None,
+    )
+    if started:
+        messages.success(request, detail)
     else:
-        messages.error(request, f"Erro na varredura: {run.error_message}")
+        messages.warning(request, detail)
     next_url = request.POST.get("next") or "saves:dashboard"
     if next_url.startswith("/"):
         return redirect(next_url)
     return redirect("saves:dashboard")
+
+
+@login_required
+@require_GET
+def scan_status(request):
+    last_scan = ScanRun.objects.order_by("-started_at").first()
+    payload = {
+        "running": is_scan_active(),
+        "last_scan": (
+            {
+                "id": last_scan.pk,
+                "status": last_scan.status,
+                "files_seen": last_scan.files_seen,
+                "new_versions": last_scan.new_versions,
+                "conflicts_opened": last_scan.conflicts_opened,
+                "started_at": last_scan.started_at.isoformat(),
+                "finished_at": (
+                    last_scan.finished_at.isoformat()
+                    if last_scan.finished_at
+                    else None
+                ),
+            }
+            if last_scan
+            else None
+        ),
+    }
+    resp = JsonResponse(payload)
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+def _extract_bearer_token(request) -> str:
+    auth = request.META.get("HTTP_AUTHORIZATION", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.META.get("HTTP_X_MEMCARD_TOKEN", "").strip()
+
+
+def _parse_bool_flag(raw, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@csrf_exempt
+@require_POST
+def api_trigger_scan(request):
+    expected = settings.SCAN_WEBHOOK_TOKEN
+    if not expected:
+        return JsonResponse(
+            {
+                "status": "disabled",
+                "detail": "Webhook desativado: defina SCAN_WEBHOOK_TOKEN no .env.",
+            },
+            status=503,
+        )
+
+    provided = _extract_bearer_token(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        return JsonResponse(
+            {"status": "unauthorized", "detail": "Token inválido ou ausente."},
+            status=401,
+        )
+
+    body: dict = {}
+    if request.content_type and "application/json" in request.content_type.lower():
+        try:
+            parsed = json.loads(request.body.decode("utf-8") or "{}")
+            if isinstance(parsed, dict):
+                body = parsed
+        except ValueError:
+            return JsonResponse(
+                {"status": "bad_request", "detail": "Corpo JSON inválido."},
+                status=400,
+            )
+    else:
+        body = request.POST
+
+    full = _parse_bool_flag(body.get("full"), default=False)
+    notify = _parse_bool_flag(body.get("notify"), default=True)
+    prune = _parse_bool_flag(body.get("prune"), default=False)
+    fetch_covers = _parse_bool_flag(body.get("fetch_covers"), default=False)
+    check_alerts = _parse_bool_flag(body.get("check_alerts"), default=False)
+
+    started, detail = enqueue_scan(
+        full=full,
+        notify=notify,
+        prune=prune,
+        fetch_covers=fetch_covers,
+        check_alerts=check_alerts,
+    )
+    resp = JsonResponse(
+        {"status": "accepted" if started else "already_running", "detail": detail},
+        status=202 if started else 409,
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @login_required
@@ -203,13 +304,11 @@ def game_fetch_cover(request, game_id: int):
         )
         return redirect("saves:game_detail", game_id=game.pk)
 
-    ok = fetch_cover_for_game(game, force=True)
-    if ok:
-        messages.success(request, f"Capa atualizada para {game.name}.")
+    started, detail = enqueue_cover_fetch(game.pk, force=True)
+    if started:
+        messages.success(request, detail)
     else:
-        messages.warning(
-            request, f"Nenhuma capa encontrada no SteamGridDB para {game.name}."
-        )
+        messages.warning(request, detail)
     return redirect("saves:game_detail", game_id=game.pk)
 
 
@@ -408,6 +507,8 @@ def scan_history(request):
             "runs": runs,
             "saves_root": str(settings.SAVES_ROOT),
             "conflict_window": settings.CONFLICT_WINDOW_MINUTES,
+            "scan_is_running": is_scan_active(),
+            "has_webhook_token": bool(settings.SCAN_WEBHOOK_TOKEN),
         },
     )
 
