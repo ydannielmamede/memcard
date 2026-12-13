@@ -40,6 +40,11 @@
     O painel está montado em modo <strong>somente leitura</strong>: depois de testar, coloque manualmente o arquivo escolhido na pasta de saves e clique em <em>Marcar como escolhida</em>.
   {% else %}
     Ao clicar em <em>Usar esta versão</em>, o arquivo escolhido será copiado para o caminho ativo como uma nova versão e todas as outras continuarão preservadas no histórico.
+    {% if conflict.relative_path|slice:":10" == "retroarch/" %}
+      <div style="margin-top:0.35rem;">
+        <strong>Nota sobre RetroArch Cloud Sync:</strong> o RetroArch decide o que baixar a partir do <span class="mono">manifest.server</span>. Se o cliente não puxar automaticamente a versão restaurada pelo painel, baixe-a, aplique-a no aparelho principal e deixe o próprio RetroArch sincronizar.
+      </div>
+    {% endif %}
   {% endif %}
   <div style="margin-top:0.35rem;">
     <strong>Lembrete:</strong> depois de resolver, mova o save local do aparelho que ficou com a outra versão para fora da pasta de saves antes do próximo sync, para o RetroArch não reportar o mesmo conflito novamente.

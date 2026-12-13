@@ -44,6 +44,13 @@ class ParserTests(TestCase):
         self.assertEqual(jksv.kind, SaveVersion.Kind.JKSV)
         self.assertEqual(jksv.device_hint, "switch")
 
+        jksv_pc = parse_save_path(
+            "jksv/Super Mario Odyssey/PC - 2026-12-13_12-30-00.zip"
+        )
+        self.assertEqual(jksv_pc.platform, "Nintendo Switch")
+        self.assertEqual(jksv_pc.kind, SaveVersion.Kind.JKSV)
+        self.assertEqual(jksv_pc.device_hint, "pc")
+
         pc = parse_save_path("pc/Hades II/Profile1.sav")
         self.assertEqual(pc.platform, "PC")
         self.assertEqual(pc.kind, SaveVersion.Kind.PC)
@@ -733,13 +740,17 @@ class WebViewsTests(TestCase):
             self.assertIn('webdav_username = "player1"', body)
             self.assertIn('webdav_password = "custom-pass"', body)
             self.assertIn('cloud_sync_destructive = "false"', body)
+            self.assertIn('cloud_sync_sync_mode = "0"', body)
 
             # Download systemd service/timer and reject unknown artifacts
             dl_svc = self.client.post(
                 reverse("saves:connect_download", args=["ludusavi-service"])
             )
             self.assertEqual(dl_svc.status_code, 200)
-            self.assertIn("ludusavi backup --force", dl_svc.content.decode("utf-8"))
+            svc_body = dl_svc.content.decode("utf-8")
+            self.assertIn("ludusavi backup --force", svc_body)
+            self.assertIn("rclone copy %h/ludusavi-backup memcard-pc:", svc_body)
+            self.assertIn("flatpak run com.github.mtkennerly.ludusavi", svc_body)
 
             dl_tmr = self.client.post(
                 reverse("saves:connect_download", args=["ludusavi-timer"])
@@ -832,3 +843,266 @@ class WebViewsTests(TestCase):
         )
         self.assertIn("cat <<'EOF_1' > ~/.config/systemd/user/ludusavi-sync.service", safe_cmd)
         self.assertIn("cat <<'EOF' > ~/.config/systemd/user/ludusavi-sync.timer", safe_cmd)
+
+    def test_switch_pc_sync_connect_snippets_and_downloads(self):
+        import json
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'id="code-jksv-pc-rclone"')
+        self.assertContains(page, 'id="code-switch-sync-json"')
+        self.assertContains(page, 'id="code-switch-sync-install"')
+        self.assertContains(page, "rclone bisync")
+
+        dl_cfg = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-config"])
+        )
+        self.assertEqual(dl_cfg.status_code, 200)
+        self.assertIn('filename="switch-sync.json"', dl_cfg["Content-Disposition"])
+        cfg = json.loads(dl_cfg.content.decode("utf-8"))
+        self.assertEqual(cfg["remote"], "memcard-jksv:")
+        self.assertEqual(cfg["games"][0]["required_files"], ["Common.bin"])
+
+        dl_rclone = self.client.post(
+            reverse("saves:connect_download", args=["jksv-pc-rclone"]),
+            {"origin": "http://10.0.0.5:8080", "username": "memcard"},
+        )
+        self.assertEqual(dl_rclone.status_code, 200)
+        self.assertIn("memcard-jksv webdav", dl_rclone.content.decode("utf-8"))
+
+        dl_inst = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-install"])
+        )
+        self.assertEqual(dl_inst.status_code, 200)
+        self.assertIn(
+            "systemctl --user enable --now switch-sync.timer",
+            dl_inst.content.decode("utf-8"),
+        )
+
+
+class ClientScriptsTests(TestCase):
+    def _load_script(self, script_name: str):
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[2]
+        script_path = repo_root / "scripts" / script_name
+        spec = importlib.util.spec_from_file_location(
+            script_name.replace("-", "_").replace(".py", ""), script_path
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        import sys
+
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def test_switch_pc_sync_pull_meta_preservation_slot_map_and_conflicts(self):
+        import shutil
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-swsync-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        remote_root = tmp / "remote"
+        local_dir = tmp / "pc-save"
+        state_dir = tmp / "state"
+
+        class FakeBackend:
+            def __init__(self, root: Path):
+                self.root = root
+                self.counter = 0
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                if not folder.is_dir():
+                    return []
+                out = []
+                for p in sorted(folder.glob("*.zip")):
+                    st = p.stat()
+                    out.append(
+                        mod.RemoteZipEntry(
+                            name=p.name,
+                            mod_time=f"{st.st_mtime_ns}",
+                            size=st.st_size,
+                        )
+                    )
+                out.sort(key=lambda e: (e.mod_time, e.name))
+                return out
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+            def upload_file(self, src: Path, jksv_folder: str, filename: str):
+                dest = self.root / jksv_folder / filename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                self.counter += 1
+                ts = 1700000000 + self.counter * 10
+                os.utime(dest, (ts, ts))
+
+        backend = FakeBackend(remote_root)
+
+        # Seed remote Switch backup with .nx_save_meta.bin and File2.bin (mapped to File1.bin on PC)
+        seed_zip = remote_root / "Super Mario Odyssey" / "Switch - 2026-12-13.zip"
+        seed_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(seed_zip, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"NXMETA-BYTES")
+            zf.writestr("Common.bin", b"COMMON-V1")
+            zf.writestr("File2.bin", b"SLOT2-FROM-SWITCH")
+        os.utime(seed_zip, (1700000001, 1700000001))
+
+        game = mod.GameMapping(
+            name="Super Mario Odyssey",
+            jksv_folder="Super Mario Odyssey",
+            local_dir=local_dir,
+            process_names=("OdysseyRecomp",),
+            required_files=("Common.bin",),
+            slot_map={"File1.bin": "File2.bin"},
+        )
+        config = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(game,),
+        )
+        state: dict = {"games": {}}
+
+        # Running process blocks sync
+        res_run = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: ["odysseyrecomp"],
+        )
+        self.assertEqual(res_run.action, "skipped_running")
+
+        # 1. First sync pulls from Switch, maps File2.bin -> File1.bin, caches .nx_save_meta.bin
+        res_pull = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res_pull.action, "pulled")
+        self.assertEqual((local_dir / "Common.bin").read_bytes(), b"COMMON-V1")
+        self.assertEqual((local_dir / "File1.bin").read_bytes(), b"SLOT2-FROM-SWITCH")
+        self.assertFalse((local_dir / ".nx_save_meta.bin").exists())
+
+        # 2. Second sync without changes is up_to_date
+        res_noop = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res_noop.action, "up_to_date")
+
+        # 3. Missing required file blocks push
+        (local_dir / "Common.bin").unlink()
+        (local_dir / "File1.bin").write_bytes(b"SLOT-EDITED-PC")
+        res_err = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res_err.action, "error")
+
+        # 4. Restore Common.bin -> pushes PC zip preserving .nx_save_meta.bin and mapping File1.bin -> File2.bin
+        (local_dir / "Common.bin").write_bytes(b"COMMON-V2")
+        res_push = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res_push.action, "pushed")
+        self.assertTrue(res_push.remote_zip.startswith("PC - "))
+        pushed_zip = remote_root / "Super Mario Odyssey" / res_push.remote_zip
+        with zipfile.ZipFile(pushed_zip, "r") as zf:
+            self.assertEqual(zf.read(".nx_save_meta.bin"), b"NXMETA-BYTES")
+            self.assertEqual(zf.read("Common.bin"), b"COMMON-V2")
+            self.assertEqual(zf.read("File2.bin"), b"SLOT-EDITED-PC")
+
+        # 5. Divergent changes on both Switch and PC -> conflict (no overwrite)
+        switch_zip2 = remote_root / "Super Mario Odyssey" / "Switch - 2026-12-14.zip"
+        with zipfile.ZipFile(switch_zip2, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", b"NXMETA-BYTES")
+            zf.writestr("Common.bin", b"COMMON-SWITCH-NEW")
+            zf.writestr("File2.bin", b"SLOT-SWITCH-NEW")
+        os.utime(switch_zip2, (1700001000, 1700001000))
+        (local_dir / "File1.bin").write_bytes(b"SLOT-PC-CONFLICT")
+
+        with patch.object(mod, "notify_desktop"):
+            res_conf = mod.sync_game(
+                game,
+                config=config,
+                backend=backend,
+                state=state,
+                process_checker=lambda _: [],
+            )
+        self.assertEqual(res_conf.action, "conflict")
+        self.assertEqual((local_dir / "File1.bin").read_bytes(), b"SLOT-PC-CONFLICT")
+
+        # 6. force_pull backs up local dir and applies Switch version
+        res_fpull = mod.sync_game(
+            game,
+            config=config,
+            backend=backend,
+            state=state,
+            force_pull=True,
+            process_checker=lambda _: [],
+        )
+        self.assertEqual(res_fpull.action, "pulled")
+        self.assertEqual((local_dir / "File1.bin").read_bytes(), b"SLOT-SWITCH-NEW")
+        backups = list((state_dir / "backups" / game.slug).iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0] / "File1.bin").read_bytes(), b"SLOT-PC-CONFLICT")
+
+    def test_n64_recomp_srm_converter_roundtrip_and_base_preservation(self):
+        import shutil
+        import tempfile
+
+        mod = self._load_script("n64-recomp-srm.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-n64-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        # FlashRAM (128 KiB, e.g. Zelda64Recomp / Majora's Mask)
+        raw_fla = tmp / "mm.n64.us.1.0.bin"
+        fla_bytes = b"ZELDA64!" + bytes(range(256)) * 511 + b"\x00" * (131072 - 8 - 256 * 511)
+        raw_fla.write_bytes(fla_bytes)
+
+        srm_out = tmp / "Majora.srm"
+        detected = mod.raw_to_srm(raw_fla, srm_out)
+        self.assertEqual(detected, "flashram")
+        srm_bytes = srm_out.read_bytes()
+        self.assertEqual(len(srm_bytes), mod.SRM_TOTAL_SIZE)
+        self.assertEqual(srm_bytes[0x28800 : 0x28800 + 8], b"ZELDA64!")
+
+        # Roundtrip srm -> raw with auto-detect
+        extracted = tmp / "extracted.bin"
+        extracted_type = mod.srm_to_raw(srm_out, extracted)
+        self.assertEqual(extracted_type, "flashram")
+        self.assertEqual(extracted.read_bytes(), fla_bytes)
+
+        # Inject SRAM (32 KiB) using --base-srm preserves existing FlashRAM region
+        raw_sra = tmp / "oot.sra"
+        sra_bytes = b"OOT-SRAM" + b"\x12" * (32768 - 8)
+        raw_sra.write_bytes(sra_bytes)
+        merged_srm = tmp / "merged.srm"
+        self.assertEqual(mod.raw_to_srm(raw_sra, merged_srm, base_srm=srm_out), "sram")
+        merged_bytes = merged_srm.read_bytes()
+        self.assertEqual(merged_bytes[0x20800 : 0x20800 + 8], b"OOT-SRAM")
+        self.assertEqual(merged_bytes[0x28800 : 0x28800 + 8], b"ZELDA64!")
+
+        # Word swap 32-bit
+        self.assertEqual(mod.swap_words_32(b"\x01\x02\x03\x04\xaa\xbb\xcc\xdd"), b"\x04\x03\x02\x01\xdd\xcc\xbb\xaa")

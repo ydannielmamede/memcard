@@ -128,19 +128,20 @@ Pronto! Agora:
 
 ## Conectando seus dispositivos
 
-Use o usuário e a senha definidos em `WEBDAV_USER` e `WEBDAV_PASS`:
+Abra a aba **Conectar** no painel web (`http://<IP-DO-SERVIDOR>:8000/connect/`) para copiar ou baixar os arquivos já preenchidos com o IP, usuário e senha do seu servidor:
 
 - **RetroArch (PC, Android, iPhone, RG35XX Plus / muOS, Switch):**
-  - URL WebDAV: `http://<IP-DO-SERVIDOR>:8080/retroarch/`
-  - Modelo pronto em `clients/retroarch.cfg.snippet` (edite sempre com o RetroArch **fechado**).
-  - Deixe *Write Saves/States to Content Directory* **desligado**, organização por core **ligada** e *Destructive Cloud Sync* **desligado**. No muOS, desligue *Auto Load State*.
-- **Nintendo Switch (JKSV):**
-  - Copie `clients/jksv/webdav.json.example` para `sd:/config/JKSV/webdav.json` e preencha o IP, usuário e senha.
+  - URL WebDAV: `http://<IP-DO-SERVIDOR>:8080/retroarch/` (ou seu domínio HTTPS para celular).
+  - Baixe o `retroarch.cfg.snippet` pela aba **Conectar** (edite sempre com o RetroArch **fechado**).
+  - Deixe *Write Saves/States to Content Directory* **desligado**, organização por core **ligada**, *Destructive Cloud Sync* **desligado** e `cloud_sync_sync_mode = "0"`. No muOS, desligue *Auto Load State*.
+- **Nintendo Switch (JKSV) + Sync automático Switch ↔ PC (Recomps, Eden, Ryujinx):**
+  - Baixe o `webdav.json` na aba **Conectar** → **Switch (JKSV)** e copie para `sdmc:/config/JKSV/webdav.json`.
+  - Para sincronizar automaticamente os `.zip` de `/jksv/` com recomps/emuladores no PC (ex.: *Super Mario Odyssey* PC Recomp), use `scripts/switch-pc-sync.py` com `~/.config/memcard/switch-sync.json` e o `systemd` timer gerados na mesma aba (ou o modo `--wrap -- <comando>` estilo Steam Cloud).
 - **PC moderno (Ludusavi + rclone):**
-  - Configure um remote WebDAV no `rclone config` apontando para `http://<IP-DO-SERVIDOR>:8080/pc/` e use os arquivos em `clients/systemd/ludusavi-sync.{service,timer}` em `~/.config/systemd/user/`, ativando com:
-    ```bash
-    systemctl --user enable --now ludusavi-sync.timer
-    ```
+  - Na aba **Conectar** → **PC (Ludusavi + rclone)**, crie o remote `memcard-pc` e instale `ludusavi-sync.{service,timer}` em `~/.config/systemd/user/` (usa `rclone copy` para nunca apagar backups do servidor caso a pasta local esteja vazia).
+- **Emuladores standalone e Recomps N64:**
+  - Na aba **Conectar** → **Standalone / Android**, use `rclone copy` (1 aparelho) ou `rclone bisync` (2+ aparelhos).
+  - Para converter saves *raw* de recomps de N64 (ex.: *Zelda64Recomp*) ↔ `.srm` do RetroArch (`Mupen64Plus-Next`), use `scripts/n64-recomp-srm.py`.
 
 ---
 

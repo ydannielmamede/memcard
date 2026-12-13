@@ -293,8 +293,170 @@
     <li>Note que <span class="mono">origin</span> fica <strong>sem barra no final</strong> e <span class="mono">basepath</span> é exatamente <span class="mono">jksv</span> (sem barras).</li>
     <li>Conecte o Switch no Wi-Fi da rede local (mesmo com DNS MITM/90DNS, IPs locais funcionam normalmente).</li>
     <li>Abra o <strong>JKSV</strong>, selecione seu perfil e um jogo de teste, crie um backup (<strong>New</strong>) e aperte <strong>ZR</strong> sobre ele para enviar ao servidor.</li>
-    <li>Depois que testar o envio e a restauração, você pode habilitar o <strong>Auto-Upload</strong> nas opções do JKSV.</li>
+    <li>Depois que testar o envio e a restauração, habilite <strong>Auto Upload</strong> nas opções do JKSV para enviar backups automaticamente ao WebDAV.</li>
   </ol>
+
+  <hr style="border:none;border-top:1px solid var(--border);margin:1.35rem 0;">
+
+  <div class="provider-header" style="margin-bottom:0.85rem;">
+    <div>
+      <h3 style="margin:0 0 0.2rem;font-size:1.1rem;">Sincronização automática Switch ↔ PC (Recomps, Eden, Ryujinx)</h3>
+      <div class="muted" style="font-size:0.86rem;">
+        Usa <span class="mono">scripts/switch-pc-sync.py</span> + <span class="mono">rclone</span> para trocar saves entre os <span class="mono">.zip</span> de <span class="mono">/jksv/</span> e pastas de saves no PC (preservando <span class="mono">.nx_save_meta.bin</span>, checando processo aberto e bloqueando sobrescrita em conflito).
+      </div>
+    </div>
+  </div>
+
+  <div class="code-block" data-editor-block="jksv_pc_rclone">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">jksv-pc-rclone.sh</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-jksv-pc-rclone">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-jksv-pc-rclone">Copiar</button>
+        <form method="post" action="{% url 'saves:connect_download' 'jksv-pc-rclone' %}" class="download-config-form" data-editor-source="code-jksv-pc-rclone">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar .sh</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-jksv-pc-rclone"
+      class="code-editor"
+      rows="10"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="jksv_pc_rclone"
+      aria-label="Comandos rclone para sincronizar Switch JKSV com o PC"
+    >{{ snippets.jksv_pc_rclone }}</textarea>
+  </div>
+
+  <div class="code-block" data-editor-block="switch_sync_json">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">~/.config/memcard/switch-sync.json</span>
+        <span class="badge badge-ok" id="switch-sync-json-status">JSON válido</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-switch-sync-json">Restaurar padrão</button>
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-sync-json">Copiar JSON</button>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-config' %}" class="download-config-form" data-editor-source="code-switch-sync-json">
+          {% csrf_token %}
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-primary btn-sm">Baixar switch-sync.json</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-switch-sync-json"
+      class="code-editor"
+      rows="16"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="switch_sync_json"
+      aria-label="Arquivo de mapeamento switch-sync.json"
+    >{{ snippets.switch_sync_json }}</textarea>
+    <div class="editor-hint">
+      <span>Ajuste <span class="mono">jksv_folder</span>, <span class="mono">local_dir</span>, <span class="mono">required_files</span> e <span class="mono">slot_map</span> (ex.: <span class="mono">{"File1.bin": "File2.bin"}</span>) antes de salvar em <span class="mono">~/.config/memcard/switch-sync.json</span>.</span>
+      <span id="switch-sync-json-error" class="mono" style="color:#ff9c9c;"></span>
+    </div>
+  </div>
+
+  <div class="conflict-grid" style="margin-top:0.5rem;">
+    <div class="code-block" style="margin-bottom:0;" data-editor-block="switch_sync_service">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">switch-sync.service</span>
+          <span class="badge badge-accent editor-dirty-badge">Editado</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-switch-sync-service">Restaurar</button>
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-sync-service">Copiar</button>
+          <form method="post" action="{% url 'saves:connect_download' 'switch-sync-service' %}" class="download-config-form" data-editor-source="code-switch-sync-service">
+            {% csrf_token %}
+            <input type="hidden" name="custom_content" value="">
+            <button type="submit" class="btn btn-sm">Baixar</button>
+          </form>
+        </div>
+      </div>
+      <textarea
+        id="code-switch-sync-service"
+        class="code-editor"
+        rows="9"
+        spellcheck="false"
+        autocapitalize="off"
+        autocomplete="off"
+        data-editor-key="switch_sync_service"
+        aria-label="Arquivo systemd switch-sync.service"
+      >{{ snippets.switch_sync_service }}</textarea>
+    </div>
+
+    <div class="code-block" style="margin-bottom:0;" data-editor-block="switch_sync_timer">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">switch-sync.timer</span>
+          <span class="badge badge-accent editor-dirty-badge">Editado</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-switch-sync-timer">Restaurar</button>
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-sync-timer">Copiar</button>
+          <form method="post" action="{% url 'saves:connect_download' 'switch-sync-timer' %}" class="download-config-form" data-editor-source="code-switch-sync-timer">
+            {% csrf_token %}
+            <input type="hidden" name="custom_content" value="">
+            <button type="submit" class="btn btn-sm">Baixar</button>
+          </form>
+        </div>
+      </div>
+      <textarea
+        id="code-switch-sync-timer"
+        class="code-editor"
+        rows="9"
+        spellcheck="false"
+        autocapitalize="off"
+        autocomplete="off"
+        data-editor-key="switch_sync_timer"
+        aria-label="Arquivo systemd switch-sync.timer"
+      >{{ snippets.switch_sync_timer }}</textarea>
+    </div>
+  </div>
+
+  <div class="code-block" style="margin-top:1rem;margin-bottom:0;" data-editor-block="switch_sync_install">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">Instalar e ativar o timer Switch ↔ PC em 1 comando (~/.config/systemd/user/)</span>
+        <span class="badge badge-accent editor-dirty-badge">Editado</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm reset-editor-btn" data-reset-target="code-switch-sync-install">Restaurar padrão</button>
+        <button type="button" class="btn btn-primary btn-sm copy-btn" data-copy-target="code-switch-sync-install">Copiar comando</button>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-install' %}" class="download-config-form" data-editor-source="code-switch-sync-install">
+          {% csrf_token %}
+          <input type="hidden" name="custom_content" value="">
+          <button type="submit" class="btn btn-sm">Baixar .sh</button>
+        </form>
+      </div>
+    </div>
+    <textarea
+      id="code-switch-sync-install"
+      class="code-editor"
+      rows="15"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+      data-editor-key="switch_sync_install"
+      aria-label="Comando único para criar switch-sync.service, switch-sync.timer e ativar o timer"
+    >{{ snippets.switch_sync_install }}</textarea>
+  </div>
 </section>
 
 <!-- 3. PC (LUDUSAVI + RCLONE) -->
@@ -640,6 +802,8 @@
   const revealStatus = document.getElementById("reveal-status");
   const jksvJsonStatus = document.getElementById("jksv-json-status");
   const jksvJsonError = document.getElementById("jksv-json-error");
+  const switchSyncJsonStatus = document.getElementById("switch-sync-json-status");
+  const switchSyncJsonError = document.getElementById("switch-sync-json-error");
 
   const INITIAL_STATIC_DEFAULTS = {
     ludusavi_service: document.getElementById("code-ludusavi-service")
@@ -647,6 +811,15 @@
       : "",
     ludusavi_timer: document.getElementById("code-ludusavi-timer")
       ? document.getElementById("code-ludusavi-timer").value
+      : "",
+    switch_sync_json: document.getElementById("code-switch-sync-json")
+      ? document.getElementById("code-switch-sync-json").value
+      : "",
+    switch_sync_service: document.getElementById("code-switch-sync-service")
+      ? document.getElementById("code-switch-sync-service").value
+      : "",
+    switch_sync_timer: document.getElementById("code-switch-sync-timer")
+      ? document.getElementById("code-switch-sync-timer").value
       : "",
   };
 
@@ -712,6 +885,7 @@
         'webdav_username = "' + escapeCfg(username) + '"\n' +
         'webdav_password = "' + escapeCfg(password) + '"\n' +
         'cloud_sync_destructive = "false"\n' +
+        'cloud_sync_sync_mode = "0"\n' +
         'cloud_sync_sync_saves = "true"\n' +
         'cloud_sync_sync_configs = "false"\n' +
         'cloud_sync_sync_thumbs = "false"\n' +
@@ -736,15 +910,48 @@
         ) + "\n"
       );
     }
+    if (key === "jksv_pc_rclone") {
+      return (
+        "# 1. Criar o remote WebDAV /jksv/ no rclone (uma única vez)\n" +
+        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") +
+        " vendor=other user=" + shellSingleQuote(username) +
+        " pass=" + shellSingleQuote(password) + "\n\n" +
+        "# 2. Sincronizar manualmente Switch <-> PC (teste com --dry-run primeiro)\n" +
+        "python3 ~/memcard/scripts/switch-pc-sync.py --dry-run\n" +
+        "python3 ~/memcard/scripts/switch-pc-sync.py\n\n" +
+        "# 3. Opcional: usar como wrapper estilo Steam Cloud no atalho do jogo\n" +
+        "python3 ~/memcard/scripts/switch-pc-sync.py --game 'Super Mario Odyssey' --wrap -- /caminho/do/OdysseyRecomp\n"
+      );
+    }
+    if (key === "switch_sync_install") {
+      const svcEl = document.getElementById("code-switch-sync-service");
+      const tmrEl = document.getElementById("code-switch-sync-timer");
+      const svc = (svcEl ? svcEl.value : INITIAL_STATIC_DEFAULTS.switch_sync_service).replace(/\n+$/, "");
+      const tmr = (tmrEl ? tmrEl.value : INITIAL_STATIC_DEFAULTS.switch_sync_timer).replace(/\n+$/, "");
+      const svcDelim = heredocDelimiter(svc, "EOF");
+      const tmrDelim = heredocDelimiter(tmr, "EOF");
+      return (
+        "mkdir -p ~/.config/systemd/user\n\n" +
+        "cat <<'" + svcDelim + "' > ~/.config/systemd/user/switch-sync.service\n" +
+        svc + "\n" +
+        svcDelim + "\n\n" +
+        "cat <<'" + tmrDelim + "' > ~/.config/systemd/user/switch-sync.timer\n" +
+        tmr + "\n" +
+        tmrDelim + "\n\n" +
+        "systemctl --user daemon-reload\n" +
+        "systemctl --user enable --now switch-sync.timer\n"
+      );
+    }
     if (key === "ludusavi_rclone") {
       return (
         "# 1. Criar o remote WebDAV no rclone (uma única vez)\n" +
         "rclone config create memcard-pc webdav url=" + shellSingleQuote(origin + "/pc/") +
         " vendor=other user=" + shellSingleQuote(username) +
         " pass=" + shellSingleQuote(password) + "\n\n" +
-        "# 2. Fazer backup com o Ludusavi e enviar ao MemCard\n" +
+        "# 2. Fazer backup com o Ludusavi e enviar ao MemCard (usa copy para nunca apagar backups no servidor)\n" +
         "ludusavi backup --force\n" +
-        "rclone sync ~/ludusavi-backup memcard-pc:\n"
+        "# Se instalou o Ludusavi via Flatpak, use: flatpak run com.github.mtkennerly.ludusavi backup --force\n" +
+        "rclone copy ~/ludusavi-backup memcard-pc:\n"
       );
     }
     if (key === "standalone") {
@@ -753,8 +960,11 @@
         "rclone config create memcard-standalone webdav url=" + shellSingleQuote(origin + "/standalone/") +
         " vendor=other user=" + shellSingleQuote(username) +
         " pass=" + shellSingleQuote(password) + "\n\n" +
-        "# 2. Enviar a pasta inteira de saves do emulador (" + emulator + ")\n" +
-        "rclone sync /caminho/dos/saves/" + emulator + " memcard-standalone:" + emulator + "\n"
+        "# 2a. Backup unidirecional (1 aparelho) — seguro contra exclusões acidentais (" + emulator + ")\n" +
+        "rclone copy /caminho/dos/saves/" + emulator + " memcard-standalone:" + emulator + "\n\n" +
+        "# 2b. Sync bidirecional (2+ aparelhos) — rode com --resync na 1ª vez, depois sem --resync\n" +
+        "# rclone bisync /caminho/dos/saves/" + emulator + " memcard-standalone:" + emulator + " --resync\n" +
+        "# rclone bisync /caminho/dos/saves/" + emulator + " memcard-standalone:" + emulator + "\n"
       );
     }
     if (key === "curl") {
@@ -798,25 +1008,30 @@
     }
   }
 
-  function validateJksvJson() {
-    const ta = document.getElementById("code-jksv");
-    if (!ta || !jksvJsonStatus || !jksvJsonError) return;
+  function validateJsonEditor(textareaId, statusEl, errorEl) {
+    const ta = document.getElementById(textareaId);
+    if (!ta || !statusEl || !errorEl) return;
     try {
       const parsed = JSON.parse(ta.value);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        jksvJsonStatus.textContent = "JSON válido";
-        jksvJsonStatus.className = "badge badge-ok";
-        jksvJsonError.textContent = "";
+        statusEl.textContent = "JSON válido";
+        statusEl.className = "badge badge-ok";
+        errorEl.textContent = "";
       } else {
-        jksvJsonStatus.textContent = "JSON inválido";
-        jksvJsonStatus.className = "badge badge-danger";
-        jksvJsonError.textContent = "O conteúdo precisa ser um objeto JSON { ... }.";
+        statusEl.textContent = "JSON inválido";
+        statusEl.className = "badge badge-danger";
+        errorEl.textContent = "O conteúdo precisa ser um objeto JSON { ... }.";
       }
     } catch (err) {
-      jksvJsonStatus.textContent = "JSON inválido";
-      jksvJsonStatus.className = "badge badge-danger";
-      jksvJsonError.textContent = err && err.message ? err.message : "Erro de sintaxe JSON.";
+      statusEl.textContent = "JSON inválido";
+      statusEl.className = "badge badge-danger";
+      errorEl.textContent = err && err.message ? err.message : "Erro de sintaxe JSON.";
     }
+  }
+
+  function validateJksvJson() {
+    validateJsonEditor("code-jksv", jksvJsonStatus, jksvJsonError);
+    validateJsonEditor("code-switch-sync-json", switchSyncJsonStatus, switchSyncJsonError);
   }
 
   function syncDownloadForms() {
@@ -874,11 +1089,17 @@
       const key = ta.getAttribute("data-editor-key");
       const generated = generateSnippet(key);
       setDirtyState(ta, ta.value !== generated);
-      if (key === "jksv") validateJksvJson();
+      if (key === "jksv" || key === "switch_sync_json") validateJksvJson();
       if (key === "ludusavi_service" || key === "ludusavi_timer") {
         const installTa = document.getElementById("code-ludusavi-install");
         if (installTa && installTa.dataset.dirty !== "1") {
           installTa.value = generateSnippet("ludusavi_install");
+        }
+      }
+      if (key === "switch_sync_service" || key === "switch_sync_timer") {
+        const installTa = document.getElementById("code-switch-sync-install");
+        if (installTa && installTa.dataset.dirty !== "1") {
+          installTa.value = generateSnippet("switch_sync_install");
         }
       }
       syncDownloadForms();
@@ -901,11 +1122,17 @@
       const key = ta.getAttribute("data-editor-key");
       ta.value = generateSnippet(key);
       setDirtyState(ta, false);
-      if (key === "jksv") validateJksvJson();
+      if (key === "jksv" || key === "switch_sync_json") validateJksvJson();
       if (key === "ludusavi_service" || key === "ludusavi_timer") {
         const installTa = document.getElementById("code-ludusavi-install");
         if (installTa && installTa.dataset.dirty !== "1") {
           installTa.value = generateSnippet("ludusavi_install");
+        }
+      }
+      if (key === "switch_sync_service" || key === "switch_sync_timer") {
+        const installTa = document.getElementById("code-switch-sync-install");
+        if (installTa && installTa.dataset.dirty !== "1") {
+          installTa.value = generateSnippet("switch_sync_install");
         }
       }
       syncDownloadForms();

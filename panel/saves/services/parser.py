@@ -377,6 +377,12 @@ def parse_save_path(rel_posix: str) -> ParsedSavePath | None:
     if top == "jksv":
         raw_game = parts[1] if len(parts) >= 3 else filename
         game_name = clean_game_name(raw_game)
+        fname_lower = filename.lower()
+        device_hint = (
+            "pc"
+            if fname_lower.startswith(("pc - ", "pc-", "pc_"))
+            else "switch"
+        )
         return ParsedSavePath(
             relative_path=norm,
             game_name=game_name,
@@ -384,7 +390,7 @@ def parse_save_path(rel_posix: str) -> ParsedSavePath | None:
             platform="Nintendo Switch",
             core="JKSV",
             kind=SaveVersion.Kind.JKSV,
-            device_hint="switch",
+            device_hint=device_hint,
         )
 
     # 3. Plan layout: pc/<game>/... (Ludusavi)

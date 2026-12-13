@@ -23,6 +23,7 @@ from .services.providers import (
     get_provider_folder_status,
     normalize_origin,
     render_curl_test_cmd,
+    render_jksv_pc_rclone_cmd,
     render_jksv_webdav_json,
     render_ludusavi_rclone_cmd,
     render_ludusavi_systemd_install_cmd,
@@ -30,6 +31,10 @@ from .services.providers import (
     render_ludusavi_systemd_timer,
     render_retroarch_cfg,
     render_standalone_rclone_cmd,
+    render_switch_sync_json,
+    render_switch_sync_systemd_install_cmd,
+    render_switch_sync_systemd_service,
+    render_switch_sync_systemd_timer,
 )
 from .services.scanner import scan_saves
 
@@ -253,6 +258,13 @@ def version_restore(request, version_id: int):
             f"Versão {version.short_hash} restaurada para {version.canonical_target_path}. "
             "As versões anteriores continuam preservadas no histórico.",
         )
+        if version.canonical_target_path.startswith("retroarch/"):
+            messages.warning(
+                request,
+                "Atenção (RetroArch Cloud Sync): o RetroArch decide o que baixar pelo arquivo "
+                "manifest.server. Se o aparelho não puxar a versão restaurada automaticamente, "
+                "baixe este arquivo pelo painel, copie-o na pasta de saves do aparelho e sincronize a partir dele.",
+            )
     except Exception as exc:
         messages.error(request, f"Não foi possível restaurar a versão: {exc}")
 
@@ -369,6 +381,13 @@ def conflict_resolve(request, conflict_id: int):
             f"Conflito resolvido: versão {chosen.short_hash} aplicada ao caminho ativo "
             "e todas as outras versões foram mantidas no histórico.",
         )
+        if chosen.canonical_target_path.startswith("retroarch/"):
+            messages.warning(
+                request,
+                "Atenção (RetroArch Cloud Sync): o RetroArch decide o que baixar pelo manifest.server. "
+                "Se os aparelhos não baixarem esta versão automaticamente, baixe o arquivo escolhido, "
+                "aplique-o no aparelho principal e remova a cópia divergente dos outros antes do próximo sync.",
+            )
     else:
         messages.success(
             request,
@@ -422,6 +441,13 @@ def connect_hub(request):
             "jksv": render_jksv_webdav_json(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
             ),
+            "jksv_pc_rclone": render_jksv_pc_rclone_cmd(
+                default_origin, webdav_user, PASSWORD_PLACEHOLDER
+            ),
+            "switch_sync_json": render_switch_sync_json(),
+            "switch_sync_service": render_switch_sync_systemd_service(),
+            "switch_sync_timer": render_switch_sync_systemd_timer(),
+            "switch_sync_install": render_switch_sync_systemd_install_cmd(),
             "ludusavi_rclone": render_ludusavi_rclone_cmd(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
             ),
@@ -459,6 +485,11 @@ def connect_reveal_password(request):
 
 CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "jksv": ("webdav.json", "application/json; charset=utf-8"),
+    "jksv-pc-rclone": ("jksv-pc-rclone.sh", "text/x-shellscript; charset=utf-8"),
+    "switch-sync-config": ("switch-sync.json", "application/json; charset=utf-8"),
+    "switch-sync-service": ("switch-sync.service", "text/plain; charset=utf-8"),
+    "switch-sync-timer": ("switch-sync.timer", "text/plain; charset=utf-8"),
+    "switch-sync-install": ("install-switch-sync-timer.sh", "text/x-shellscript; charset=utf-8"),
     "retroarch": ("retroarch.cfg.snippet", "text/plain; charset=utf-8"),
     "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
@@ -511,6 +542,16 @@ def connect_download(request, artifact: str):
 
         if artifact == "jksv":
             content = render_jksv_webdav_json(origin, username, password)
+        elif artifact == "jksv-pc-rclone":
+            content = render_jksv_pc_rclone_cmd(origin, username, password)
+        elif artifact == "switch-sync-config":
+            content = render_switch_sync_json()
+        elif artifact == "switch-sync-service":
+            content = render_switch_sync_systemd_service()
+        elif artifact == "switch-sync-timer":
+            content = render_switch_sync_systemd_timer()
+        elif artifact == "switch-sync-install":
+            content = render_switch_sync_systemd_install_cmd()
         elif artifact == "retroarch":
             content = render_retroarch_cfg(origin, username, password)
         elif artifact == "ludusavi-rclone":

@@ -79,6 +79,12 @@
 
 <section class="card">
   <h2 style="margin-top:0;font-size:1.1rem;">Linha do tempo de versões</h2>
+  {% if allow_restore and versions.0.relative_path|slice:":10" == "retroarch/" %}
+  <div class="alert alert-warning" style="margin-bottom:0.9rem;font-size:0.86rem;">
+    <strong>RetroArch Cloud Sync (<span class="mono">manifest.server</span>):</strong>
+    restaurar um arquivo direto em <span class="mono">retroarch/</span> atualiza o disco no servidor, mas o RetroArch só baixa arquivos registrados no <span class="mono">manifest.server</span>. Se o aparelho não puxar a versão restaurada, baixe-a e coloque-a manualmente no aparelho principal para sincronizar.
+  </div>
+  {% endif %}
   {% if versions %}
   <div class="table-wrap">
     <table>
