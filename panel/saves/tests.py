@@ -966,6 +966,7 @@ class WebViewsTests(TestCase):
         self.assertIn("extract_title_id_from_nx_meta", installer_body)
         self.assertIn("discover_recomp_games", installer_body)
         self.assertIn("SUA_SENHA_WEBDAV", installer_body)
+        self.assertIn("switch-sync-watch.service", installer_body)
         self.assertIn("rclone config create memcard-jksv webdav", installer_body)
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
         self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
@@ -1092,6 +1093,53 @@ class WebViewsTests(TestCase):
         self.assertEqual(parsed_cfg.profile_for_folder("Super Mario Bros. Wonder"), "Daniel")
         self.assertEqual(parsed_cfg.profile_for_folder("super mario odyssey"), "Odyssey")
         self.assertEqual(parsed_cfg.profile_for_folder("Other Game"), "")
+
+        # Live confirmation status flow (pending -> PC publishes receipt -> applied!)
+        from saves.services.parser import is_ignored_file
+
+        self.assertTrue(is_ignored_file("jksv/.memcard-pc-status.json"))
+        r1_data = r1.json()
+        requested_at = r1_data["requested_at"]
+        status_url = r1_data["status_url"]
+
+        st_pending = self.client.get(f"{status_url}?since={requested_at}")
+        self.assertEqual(st_pending.status_code, 200)
+        self.assertFalse(st_pending.json()["applied"])
+
+        class ReceiptBackend:
+            def upload_root_file(self_b, src: Path, filename: str):
+                import shutil
+
+                shutil.copy2(src, self.tmp_root / "jksv" / filename)
+
+        wonder_mapping = mod.GameMapping(
+            name="Super Mario Bros. Wonder",
+            jksv_folder="Super Mario Bros. Wonder",
+            local_dir=self.tmp_root / "pc-wonder",
+        )
+        wonder_res = mod.GameSyncResult(
+            game="Super Mario Bros. Wonder",
+            action="pulled",
+            detail="Aplicado",
+            remote_zip="Daniel - 2026-12-13.zip",
+        )
+        mod.publish_pc_sync_status(
+            ReceiptBackend(),
+            [(wonder_mapping, wonder_res, "Daniel")],
+            config=mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=self.tmp_root / "st",
+                pc_prefix="PC - ",
+                games=(),
+                config_updated_at=requested_at,
+            ),
+        )
+        st_done = self.client.get(f"{status_url}?since={requested_at}")
+        self.assertEqual(st_done.status_code, 200)
+        done_json = st_done.json()
+        self.assertTrue(done_json["applied"])
+        self.assertTrue(done_json["ok"])
+        self.assertIn("Save atualizado para o perfil 'Daniel'", done_json["message"])
 
 
 class ClientScriptsTests(TestCase):

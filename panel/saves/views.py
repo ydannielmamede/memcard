@@ -12,6 +12,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
@@ -60,6 +61,7 @@ from .services.providers import (
     list_jksv_profiles,
     load_saved_switch_sync_payload,
     normalize_origin,
+    read_pc_sync_status,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
     render_jksv_webdav_json,
@@ -412,7 +414,7 @@ def game_set_jksv_profile(request, game_id: int):
     username = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
     password = settings.WEBDAV_PASS or None
 
-    published, method = set_game_jksv_profile(
+    published, method, requested_at = set_game_jksv_profile(
         jksv_folder,
         profile,
         origin=origin,
@@ -422,8 +424,7 @@ def game_set_jksv_profile(request, game_id: int):
     label = f"'{profile}'" if profile else "padrão (mais recente)"
     if published:
         detail = (
-            f"Perfil de {game.name} definido para {label} e publicado em /jksv/ "
-            "(o PC atualizará automaticamente no próximo sync)."
+            f"Perfil de {game.name} definido para {label} — aplicando no PC..."
         )
     else:
         detail = f"Perfil de {game.name} definido para {label} no painel."
@@ -437,6 +438,10 @@ def game_set_jksv_profile(request, game_id: int):
                 "profile": profile,
                 "published": published,
                 "method": method,
+                "requested_at": requested_at,
+                "status_url": reverse(
+                    "saves:game_jksv_profile_status", args=[game.pk]
+                ),
                 "detail": detail,
             }
         )
@@ -448,6 +453,73 @@ def game_set_jksv_profile(request, game_id: int):
     if next_url.startswith("/"):
         return redirect(next_url)
     return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_GET
+def game_jksv_profile_status(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    jksv_folder = resolve_game_jksv_folder(game)
+    if not jksv_folder:
+        return JsonResponse({"applied": False, "ok": False}, status=400)
+
+    since = request.GET.get("since", "").strip()
+    presets = build_webdav_presets(request_host=request.get_host())
+    origin = presets[0]["url"] if presets else None
+    username = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    password = settings.WEBDAV_PASS or None
+
+    status_data = read_pc_sync_status(
+        origin=origin, username=username, password=password
+    )
+    if not status_data:
+        resp = JsonResponse({"applied": False, "ok": True})
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+    games_map = status_data.get("games") or {}
+    entry = games_map.get(jksv_folder.lower()) if isinstance(games_map, dict) else None
+    if not isinstance(entry, dict):
+        resp = JsonResponse({"applied": False, "ok": True})
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+    entry_cfg_ts = str(entry.get("config_updated_at") or "")
+    entry_synced_at = str(entry.get("synced_at") or "")
+    if since and entry_cfg_ts != since and entry_synced_at < since:
+        resp = JsonResponse({"applied": False, "ok": True})
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+    action = str(entry.get("action") or "")
+    prof = str(entry.get("profile") or "").strip()
+    remote_zip = str(entry.get("remote_zip") or "").strip()
+    prof_label = f"'{prof}'" if prof else "padrão (mais recente)"
+
+    if action in {"pulled", "up_to_date"}:
+        zip_note = f" ({remote_zip})" if remote_zip else ""
+        msg = f"Save atualizado para o perfil {prof_label}{zip_note}."
+        ok = True
+    elif action == "skipped_running":
+        msg = f"Jogo aberto no PC — feche para aplicar o perfil {prof_label}."
+        ok = False
+    else:
+        msg = str(entry.get("detail") or f"Falha ao aplicar perfil {prof_label} no PC.")
+        ok = False
+
+    resp = JsonResponse(
+        {
+            "applied": True,
+            "ok": ok,
+            "action": action,
+            "profile": prof,
+            "remote_zip": remote_zip,
+            "synced_at": entry_synced_at,
+            "message": msg,
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @login_required

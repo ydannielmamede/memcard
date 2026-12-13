@@ -43,6 +43,7 @@ DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "memcard" / "switch-sync"
 DEFAULT_REMOTE = "memcard-jksv:"
 DEFAULT_PC_PREFIX = "PC - "
 REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
+REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
 DEFAULT_RECOMP_SCAN_ROOTS = (
     "~/.local/share",
     "~/.config",
@@ -330,6 +331,7 @@ class SyncConfig:
     save_debounce_seconds: float = 0.0
     jksv_profile: str = ""
     game_profiles: dict[str, str] = field(default_factory=dict)
+    config_updated_at: str = ""
 
     def profile_for_folder(self, jksv_folder: str) -> str:
         """Retorna o perfil JKSV configurado para uma pasta específica (ou o perfil global)."""
@@ -370,6 +372,7 @@ class SyncConfig:
         remote_config_sync = bool(raw.get("remote_config_sync", True))
         auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", False))
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
+        config_updated_at = str(raw.get("updated_at") or "").strip()
         raw_game_profiles = raw.get("game_profiles") or {}
         game_profiles: dict[str, str] = {}
         if isinstance(raw_game_profiles, dict):
@@ -460,6 +463,7 @@ class SyncConfig:
             save_debounce_seconds=save_debounce,
             jksv_profile=jksv_profile,
             game_profiles=game_profiles,
+            config_updated_at=config_updated_at,
         )
 
     @classmethod
@@ -594,6 +598,42 @@ class RcloneBackend:
             return False
         logger.debug("Não foi possível baixar '%s': %s", src, (proc.stderr or "").strip())
         return False
+
+    def upload_root_file(self, src: Path, filename: str) -> None:
+        """Envia um arquivo para a raiz de `/jksv/` (ex.: `.memcard-pc-status.json`)."""
+        base = self.remote.rstrip("/")
+        dest = f"{base}{filename}" if base.endswith(":") else f"{base}/{filename}"
+        proc = subprocess.run(
+            [self.rclone_bin, "copyto", str(src), dest],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Erro ao enviar '{dest}' via rclone: {(proc.stderr or '').strip()}"
+            )
+
+    def stat_root_file(self, filename: str) -> str | None:
+        """Retorna um token de versão (ModTime|Size) de um arquivo na raiz de `/jksv/`, ou None."""
+        base = self.remote.rstrip("/")
+        target = f"{base}{filename}" if base.endswith(":") else f"{base}/{filename}"
+        proc = subprocess.run(
+            [self.rclone_bin, "lsjson", "--files-only", target],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        try:
+            items = json.loads(proc.stdout or "[]")
+        except ValueError:
+            return None
+        for item in items:
+            if not item.get("IsDir"):
+                return f"{item.get('ModTime', '')}|{item.get('Size', '')}"
+        return None
 
 
 def _hash_payload_map(files: dict[str, bytes]) -> str:
@@ -1109,7 +1149,13 @@ def sync_game(
             effective_profile,
             latest_remote.name,
         )
-        return _do_pull()
+        res_sw = _do_pull()
+        if not dry_run and res_sw.action == "pulled":
+            notify_desktop(
+                f"MemCard — {game.name}",
+                f"Save atualizado para o perfil '{effective_profile}' ({latest_remote.name}).",
+            )
+        return res_sw
 
     if mode == "pull":
         if local_changed and remote_changed:
@@ -1866,6 +1912,137 @@ def install_desktop_wrappers(
     return wrapped_reports
 
 
+def publish_pc_sync_status(
+    backend: RcloneBackend,
+    results: list[tuple[GameMapping, GameSyncResult, str]],
+    *,
+    config: SyncConfig,
+    dry_run: bool = False,
+) -> None:
+    """Publica recibo `.memcard-pc-status.json` em `/jksv/` para o painel confirmar a troca de perfil ao vivo."""
+    if dry_run or not hasattr(backend, "upload_root_file"):
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    games_map: dict[str, dict] = {}
+    for game, res, eff_profile in results:
+        games_map[game.jksv_folder.lower()] = {
+            "game": game.name,
+            "jksv_folder": game.jksv_folder,
+            "profile": eff_profile,
+            "action": res.action,
+            "remote_zip": res.remote_zip,
+            "detail": res.detail,
+            "synced_at": now_iso,
+            "config_updated_at": config.config_updated_at,
+        }
+    payload = {
+        "updated_at": now_iso,
+        "config_updated_at": config.config_updated_at,
+        "games": games_map,
+    }
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-status-") as tmpdir:
+            out_path = Path(tmpdir) / REMOTE_STATUS_FILENAME
+            out_path.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            backend.upload_root_file(out_path, REMOTE_STATUS_FILENAME)
+    except Exception as exc:
+        logger.debug("Não foi possível publicar %s: %s", REMOTE_STATUS_FILENAME, exc)
+
+
+def run_watch_loop(
+    config_path: Path,
+    *,
+    interval_seconds: float = 3.0,
+    no_remote_config: bool = False,
+    dry_run: bool = False,
+    ignore_running: bool = False,
+    max_iterations: int | None = None,
+) -> int:
+    """Monitora mudanças de `.memcard-switch-sync.json` no WebDAV e aplica trocas de perfil imediatamente."""
+    config = SyncConfig.from_file(config_path)
+    backend = RcloneBackend(config.remote)
+    last_marker: str | None = None
+    iterations = 0
+    interval = max(1.0, float(interval_seconds))
+    logger.info(
+        "[watch] Monitorando alterações do painel em %s (a cada %.1fs)...",
+        config.remote,
+        interval,
+    )
+    try:
+        while max_iterations is None or iterations < max_iterations:
+            iterations += 1
+            try:
+                marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
+                if marker is not None and marker != last_marker:
+                    logger.info("[watch] Nova configuração detectada no painel; sincronizando agora...")
+                    if not no_remote_config:
+                        config = refresh_config_from_remote(
+                            config, config_path, backend, dry_run=dry_run
+                        )
+                    state_file = config.state_dir / "state.json"
+                    state = _load_state(state_file)
+                    discovered_emu = discover_emulator_games(
+                        config, backend, state, dry_run=dry_run
+                    )
+                    discovered_recomps = discover_recomp_games(
+                        config,
+                        backend,
+                        state,
+                        already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                        dry_run=dry_run,
+                    )
+                    games = list(config.games) + discovered_emu + discovered_recomps
+                    recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
+                    for game in games:
+                        eff_prof = (
+                            game.jksv_profile
+                            or config.profile_for_folder(game.jksv_folder)
+                            or ""
+                        ).strip()
+                        try:
+                            res = sync_game(
+                                game,
+                                config=config,
+                                backend=backend,
+                                state=state,
+                                mode="sync",
+                                dry_run=dry_run,
+                                ignore_running=ignore_running,
+                            )
+                            logger.info("[watch:%s] %s: %s", res.game, res.action, res.detail)
+                            recorded.append((game, res, eff_prof))
+                        except Exception as exc:
+                            logger.error("[watch:%s] Falha: %s", game.name, exc)
+                            recorded.append(
+                                (
+                                    game,
+                                    GameSyncResult(
+                                        game=game.name, action="error", detail=str(exc)
+                                    ),
+                                    eff_prof,
+                                )
+                            )
+                    if not dry_run:
+                        _save_state(state_file, state)
+                    publish_pc_sync_status(
+                        backend, recorded, config=config, dry_run=dry_run
+                    )
+                    last_marker = marker
+            except Exception as exc:
+                logger.warning("[watch] Erro temporário ao consultar servidor: %s", exc)
+
+            if max_iterations is not None and iterations >= max_iterations:
+                break
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        logger.info("[watch] Encerrado pelo usuário.")
+    return 0
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Ponte bidirecional JKSV (WebDAV) <-> PC para recomps e emuladores de Switch."
@@ -1936,6 +2113,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Não busca atualização automática de .memcard-switch-sync.json no servidor WebDAV.",
     )
     parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Modo daemon leve: monitora mudanças no painel e aplica trocas de perfil imediatamente.",
+    )
+    parser.add_argument(
+        "--watch-interval",
+        type=float,
+        default=3.0,
+        help="Intervalo em segundos do modo --watch (padrão: 3.0).",
+    )
+    parser.add_argument(
         "--ignore-running",
         action="store_true",
         help="Ignora a verificação de processo em execução.",
@@ -1972,6 +2160,15 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         logger.error("Configuração inválida em %s: %s", args.config, exc)
         return 2
+
+    if args.watch:
+        return run_watch_loop(
+            args.config,
+            interval_seconds=args.watch_interval,
+            no_remote_config=args.no_remote_config,
+            dry_run=args.dry_run,
+            ignore_running=args.ignore_running,
+        )
 
     backend = RcloneBackend(config.remote)
     if not args.no_remote_config:
@@ -2075,7 +2272,13 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = "pull" if args.pull else ("push" if args.push else "sync")
     exit_code = 0
+    recorded_results: list[tuple[GameMapping, GameSyncResult, str]] = []
     for game in games:
+        eff_prof = (
+            args.profile.strip()
+            if args.profile is not None
+            else (game.jksv_profile or config.profile_for_folder(game.jksv_folder) or "").strip()
+        )
         try:
             res = sync_game(
                 game,
@@ -2090,14 +2293,20 @@ def main(argv: list[str] | None = None) -> int:
                 profile_override=args.profile,
             )
             logger.info("[%s] %s: %s", res.game, res.action, res.detail)
+            recorded_results.append((game, res, eff_prof))
             if res.action in {"conflict", "error"}:
                 exit_code = 1
         except Exception as exc:
             logger.error("[%s] Falha inesperada: %s", game.name, exc)
+            recorded_results.append(
+                (game, GameSyncResult(game=game.name, action="error", detail=str(exc)), eff_prof)
+            )
             exit_code = 1
 
     if not args.dry_run:
         _save_state(state_file, state)
+        if recorded_results:
+            publish_pc_sync_status(backend, recorded_results, config=config, dry_run=False)
     return exit_code
 
 

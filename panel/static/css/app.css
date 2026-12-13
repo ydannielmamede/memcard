@@ -423,8 +423,13 @@ a:hover {
 }
 
 .game-card-profile-status {
+  flex: 1 0 100%;
   font-size: 0.75rem;
-  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.game-card-profile-status:empty {
+  display: none;
 }
 
 .jksv-profile-box {

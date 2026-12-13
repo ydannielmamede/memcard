@@ -194,15 +194,55 @@
     sel.addEventListener("change", syncButtonState);
     syncButtonState();
 
+    function pollPcApplyStatus(statusUrl, since, targetProfile) {
+      let attempts = 0;
+      const maxAttempts = 12;
+      const profLabel = targetProfile ? ("'" + targetProfile + "'") : "padrão";
+
+      function tick() {
+        attempts += 1;
+        fetch(statusUrl + "?since=" + encodeURIComponent(since || ""), {
+          headers: { "Accept": "application/json" },
+          credentials: "same-origin",
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (st) {
+            if (st && st.applied) {
+              if (statusEl) {
+                statusEl.textContent = st.ok
+                  ? ("✓ " + (st.message || ("Save atualizado para o perfil " + profLabel + ".")))
+                  : ("⚠ " + (st.message || "Falha ao aplicar no PC."));
+                statusEl.style.color = st.ok ? "var(--ok)" : "var(--danger)";
+                statusEl.title = st.message || "";
+              }
+              return;
+            }
+            if (attempts < maxAttempts) {
+              setTimeout(tick, 1500);
+            } else if (statusEl) {
+              statusEl.textContent = "✓ Salvo no painel (aguardando sync no PC)";
+              statusEl.style.color = "var(--ok)";
+            }
+          })
+          .catch(function () {
+            if (attempts < maxAttempts) {
+              setTimeout(tick, 1500);
+            }
+          });
+      }
+      setTimeout(tick, 1000);
+    }
+
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
       const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
+      const chosenProfile = sel.value;
       const body = new URLSearchParams();
-      body.set("profile", sel.value);
+      body.set("profile", chosenProfile);
       sel.disabled = true;
       btn.disabled = true;
       if (statusEl) {
-        statusEl.textContent = "...";
+        statusEl.textContent = "⏳ Salvando...";
         statusEl.style.color = "var(--text-muted)";
       }
       fetch(form.action, {
@@ -219,22 +259,25 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
           if (data.ok) {
-            form.setAttribute("data-saved", sel.value);
-          }
-          if (statusEl) {
-            statusEl.textContent = data.ok ? "✓ Salvo" : "Erro";
-            statusEl.style.color = data.ok ? "var(--ok)" : "var(--danger)";
-            statusEl.title = data.detail || "";
-            if (data.ok) {
-              setTimeout(function () {
-                if (statusEl.textContent === "✓ Salvo") statusEl.textContent = "";
-              }, 3500);
+            form.setAttribute("data-saved", chosenProfile);
+            if (data.published && data.status_url) {
+              if (statusEl) {
+                statusEl.textContent = "⏳ Aplicando no PC...";
+                statusEl.style.color = "var(--accent)";
+              }
+              pollPcApplyStatus(data.status_url, data.requested_at, chosenProfile);
+            } else if (statusEl) {
+              statusEl.textContent = "✓ Salvo no painel";
+              statusEl.style.color = "var(--ok)";
             }
+          } else if (statusEl) {
+            statusEl.textContent = data.detail || "Erro";
+            statusEl.style.color = "var(--danger)";
           }
         })
         .catch(function () {
           if (statusEl) {
-            statusEl.textContent = "Erro";
+            statusEl.textContent = "Erro ao salvar";
             statusEl.style.color = "var(--danger)";
           }
         })

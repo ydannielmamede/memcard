@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -373,6 +374,9 @@ def set_game_jksv_profile(
         if isinstance(item, dict) and str(item.get("jksv_folder") or "").strip().lower() == folder.lower():
             item["jksv_profile"] = prof
 
+    requested_at = datetime.now(timezone.utc).isoformat()
+    payload["updated_at"] = requested_at
+
     _, published, method = save_switch_sync_payload(
         json.dumps(payload, indent=2, ensure_ascii=False),
         origin=origin,
@@ -380,7 +384,44 @@ def set_game_jksv_profile(
         password=password,
         return_meta=True,
     )
-    return published, method
+    return published, method, requested_at
+
+
+def read_pc_sync_status(
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> dict | None:
+    """Lê `/jksv/.memcard-pc-status.json` publicado pelo agente no PC (disco local ou fallback WebDAV)."""
+    status_path = Path(settings.SAVES_ROOT) / "jksv" / REMOTE_PC_STATUS_NAME
+    if status_path.is_file():
+        try:
+            data = json.loads(status_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    if origin and webdav_user and webdav_pass:
+        try:
+            import requests
+
+            get_url = f"{normalize_origin(origin)}/jksv/{REMOTE_PC_STATUS_NAME}"
+            resp = requests.get(
+                get_url,
+                auth=(webdav_user, webdav_pass),
+                timeout=4,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return None
 
 
 def load_switch_pc_sync_script() -> str:
@@ -414,6 +455,7 @@ def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
 
 SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
 REMOTE_SWITCH_SYNC_CONFIG_NAME = ".memcard-switch-sync.json"
+REMOTE_PC_STATUS_NAME = ".memcard-pc-status.json"
 
 
 def default_switch_sync_payload() -> dict:
@@ -573,6 +615,22 @@ def render_switch_sync_systemd_timer() -> str:
     )
 
 
+def render_switch_sync_watch_service() -> str:
+    return (
+        "[Unit]\n"
+        "Description=Monitor instantâneo de trocas de perfil Switch <-> PC (MemCard)\n"
+        "After=network-online.target\n"
+        "Wants=network-online.target\n\n"
+        "[Service]\n"
+        "Type=simple\n"
+        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 3\n"
+        "Restart=on-failure\n"
+        "RestartSec=5\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
 def render_switch_sync_systemd_install_cmd(
     service_content: str | None = None,
     timer_content: str | None = None,
@@ -629,11 +687,13 @@ def render_switch_sync_all_in_one_installer(
         if timer_content is not None
         else render_switch_sync_systemd_timer()
     ).rstrip("\n")
+    watch_src = render_switch_sync_watch_service().rstrip("\n")
 
     py_delim = _heredoc_delimiter(script_src, "MEMCARD_PY_EOF")
     cfg_delim = _heredoc_delimiter(cfg_src, "MEMCARD_CFG_EOF")
     svc_delim = _heredoc_delimiter(svc_src, "MEMCARD_SVC_EOF")
     tmr_delim = _heredoc_delimiter(tmr_src, "MEMCARD_TMR_EOF")
+    watch_delim = _heredoc_delimiter(watch_src, "MEMCARD_WATCH_EOF")
 
     return (
         "#!/usr/bin/env bash\n"
@@ -676,17 +736,20 @@ def render_switch_sync_all_in_one_installer(
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
-        "echo '[4/5] Instalando e ativando timer automático (a cada 5 min) ...'\n"
+        "echo '[4/5] Instalando e ativando timer (5 min) + monitor instantâneo de perfis ...'\n"
         f"cat <<'{svc_delim}' > ~/.config/systemd/user/switch-sync.service\n"
         f"{svc_src}\n"
         f"{svc_delim}\n\n"
         f"cat <<'{tmr_delim}' > ~/.config/systemd/user/switch-sync.timer\n"
         f"{tmr_src}\n"
         f"{tmr_delim}\n\n"
+        f"cat <<'{watch_delim}' > ~/.config/systemd/user/switch-sync-watch.service\n"
+        f"{watch_src}\n"
+        f"{watch_delim}\n\n"
         "if command -v systemctl >/dev/null 2>&1; then\n"
         "  systemctl --user daemon-reload\n"
-        "  systemctl --user enable --now switch-sync.timer\n"
-        "  echo 'Timer switch-sync.timer ativado com sucesso!'\n"
+        "  systemctl --user enable --now switch-sync.timer switch-sync-watch.service\n"
+        "  echo 'Timer e monitor instantâneo (switch-sync-watch.service) ativados com sucesso!'\n"
         "else\n"
         "  echo 'Aviso: systemctl não encontrado; agende ~/.local/bin/memcard-switch-sync pelo cron.'\n"
         "fi\n\n"

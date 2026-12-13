@@ -60,23 +60,23 @@
           <span class="muted" style="font-size:0.76rem;">Pasta JKSV: <span class="mono">{{ jksv_sync.jksv_folder }}</span></span>
         </div>
         <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" style="display:inline;">
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="js-detail-jksv-form" style="display:inline;">
             {% csrf_token %}
             <input type="hidden" name="profile" value="">
-            <button type="submit" class="btn btn-sm {% if not jksv_sync.selected %}btn-primary{% endif %}">
+            <button type="submit" class="btn btn-sm js-detail-jksv-btn {% if not jksv_sync.selected %}btn-primary{% endif %}" data-profile="">
               {% if jksv_sync.global_profile %}Usar padrão ({{ jksv_sync.global_profile }}){% else %}Todos (mais recente){% endif %}
             </button>
           </form>
           {% for prof in jksv_sync.profiles %}
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" style="display:inline;">
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="js-detail-jksv-form" style="display:inline;">
             {% csrf_token %}
             <input type="hidden" name="profile" value="{{ prof }}">
-            <button type="submit" class="btn btn-sm {% if jksv_sync.selected|lower == prof|lower %}btn-primary{% endif %}">
+            <button type="submit" class="btn btn-sm js-detail-jksv-btn {% if jksv_sync.selected|lower == prof|lower %}btn-primary{% endif %}" data-profile="{{ prof }}">
               {{ prof }}
             </button>
           </form>
           {% endfor %}
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="inline-form" style="margin-left:auto;">
+          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="inline-form js-detail-jksv-form" style="margin-left:auto;">
             {% csrf_token %}
             <input
               type="text"
@@ -87,13 +87,105 @@
               placeholder="Outro perfil..."
               maxlength="80"
             >
-            <button type="submit" class="btn btn-sm">Aplicar</button>
+            <button type="submit" class="btn btn-sm">Confirmar</button>
           </form>
         </div>
-        <div class="muted" style="font-size:0.76rem;">
-          Ao trocar o perfil aqui, o painel publica a mudança em <span class="mono">/jksv/</span> e o <span class="mono">memcard-switch-sync</span> no PC faz backup do save anterior e carrega o perfil escolhido automaticamente.
+        <div id="game-jksv-profile-live-status" class="muted" style="font-size:0.8rem;" aria-live="polite">
+          Ao confirmar o perfil aqui, o PC aplica a troca imediatamente (com backup do save anterior) e confirma o resultado.
         </div>
       </div>
+      <script>
+      (function () {
+        const box = document.getElementById("game-jksv-profile-box");
+        const statusEl = document.getElementById("game-jksv-profile-live-status");
+        if (!box || !statusEl) return;
+
+        function highlightActive(chosen) {
+          const low = (chosen || "").trim().toLowerCase();
+          box.querySelectorAll(".js-detail-jksv-btn").forEach(function (b) {
+            const val = (b.getAttribute("data-profile") || "").trim().toLowerCase();
+            b.classList.toggle("btn-primary", val === low);
+          });
+        }
+
+        function pollStatus(statusUrl, since, chosen) {
+          let attempts = 0;
+          const maxAttempts = 12;
+          const label = chosen ? ("'" + chosen + "'") : "padrão (mais recente)";
+          function tick() {
+            attempts += 1;
+            fetch(statusUrl + "?since=" + encodeURIComponent(since || ""), {
+              headers: { "Accept": "application/json" },
+              credentials: "same-origin",
+            })
+              .then(function (r) { return r.json(); })
+              .then(function (st) {
+                if (st && st.applied) {
+                  statusEl.textContent = st.ok
+                    ? ("✓ " + (st.message || ("Save atualizado para o perfil " + label + ".")))
+                    : ("⚠ " + (st.message || "Falha ao aplicar no PC."));
+                  statusEl.style.color = st.ok ? "var(--ok)" : "var(--danger)";
+                  return;
+                }
+                if (attempts < maxAttempts) {
+                  setTimeout(tick, 1500);
+                } else {
+                  statusEl.textContent = "✓ Perfil " + label + " salvo no painel — aguardando sync no PC (ative switch-sync-watch.service para troca instantânea).";
+                  statusEl.style.color = "var(--ok)";
+                }
+              })
+              .catch(function () {
+                if (attempts < maxAttempts) setTimeout(tick, 1500);
+              });
+          }
+          setTimeout(tick, 1000);
+        }
+
+        box.querySelectorAll(".js-detail-jksv-form").forEach(function (form) {
+          form.addEventListener("submit", function (ev) {
+            ev.preventDefault();
+            const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
+            const profField = form.querySelector("input[name='profile']");
+            const chosen = profField ? profField.value.trim() : "";
+            const label = chosen ? ("'" + chosen + "'") : "padrão (mais recente)";
+            const body = new URLSearchParams();
+            body.set("profile", chosen);
+            statusEl.textContent = "⏳ Aplicando perfil " + label + " no PC...";
+            statusEl.style.color = "var(--accent)";
+            fetch(form.action, {
+              method: "POST",
+              headers: {
+                "X-CSRFToken": csrf ? csrf.value : "",
+                "Accept": "application/json",
+                "X-Requested-With": "XMLHttpRequest",
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              credentials: "same-origin",
+              body: body.toString(),
+            })
+              .then(function (r) { return r.json(); })
+              .then(function (data) {
+                if (!data.ok) {
+                  statusEl.textContent = data.detail || "Erro ao salvar perfil.";
+                  statusEl.style.color = "var(--danger)";
+                  return;
+                }
+                highlightActive(chosen);
+                if (data.published && data.status_url) {
+                  pollStatus(data.status_url, data.requested_at, chosen);
+                } else {
+                  statusEl.textContent = "✓ " + (data.detail || "Perfil salvo no painel.");
+                  statusEl.style.color = "var(--ok)";
+                }
+              })
+              .catch(function () {
+                statusEl.textContent = "Erro de conexão ao salvar perfil.";
+                statusEl.style.color = "var(--danger)";
+              });
+          });
+        });
+      })();
+      </script>
       {% endif %}
 
       {% if aliases %}

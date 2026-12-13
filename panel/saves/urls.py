@@ -17,6 +17,11 @@ urlpatterns = [
         views.game_set_jksv_profile,
         name="game_set_jksv_profile",
     ),
+    path(
+        "games/<int:game_id>/jksv-profile/status/",
+        views.game_jksv_profile_status,
+        name="game_jksv_profile_status",
+    ),
     path("games/<int:game_id>/rename/", views.game_rename, name="game_rename"),
     path("games/<int:game_id>/merge/", views.game_merge, name="game_merge"),
     path(
