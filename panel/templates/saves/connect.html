@@ -252,6 +252,14 @@
   </div>
 
   <div class="code-block" data-editor-block="jksv">
+    <div class="webdav-pass-banner" style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;padding:0.55rem 0.75rem;margin-bottom:0.65rem;border-radius:8px;border:1px solid rgba(255,193,7,0.45);background:rgba(255,193,7,0.08);font-size:0.82rem;">
+      <span class="webdav-pass-banner-text">
+        <strong>Atenção:</strong> clique em <strong>Usar senha do .env</strong> (ou digite a senha do WebDAV no topo) antes de baixar, senão o JKSV/script retornará <span class="mono">401 Unauthorized</span>.
+      </span>
+      {% if has_webdav_pass %}
+      <button type="button" class="btn btn-sm js-trigger-reveal-env">Usar senha do .env</button>
+      {% endif %}
+    </div>
     <div class="code-block-header">
       <div class="code-block-title">
         <span class="mono">webdav.json</span>
@@ -312,11 +320,16 @@
       <option value="{{ folder }}">
     {% endfor %}
   </datalist>
+  <datalist id="jksv-profiles-datalist">
+    {% for prof in jksv_profiles %}
+      <option value="{{ prof }}">
+    {% endfor %}
+  </datalist>
 
-  <!-- 0. Automação & Descoberta Automática -->
+  <!-- 1. Automação & Descoberta Automática -->
   <div class="manage-box" style="margin-bottom:0.9rem;">
     <div style="margin-bottom:0.55rem;">
-      <strong>Descoberta automática e comportamento no PC</strong>
+      <strong>1. Descoberta automática e comportamento no PC</strong>
       <div class="muted" style="font-size:0.8rem;">
         Sem precisar criar preset por jogo: basta abrir o recomp 1 vez no PC e fazer 1 backup no JKSV do Switch.
       </div>
@@ -335,6 +348,27 @@
         <span>Envolver atalhos <span class="mono">.desktop</span> automaticamente (estilo Steam Cloud: puxa ao abrir, envia ao fechar)</span>
       </label>
       <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
+        <label for="input-jksv-profile" class="muted" style="font-size:0.8rem;">Perfil do Switch (JKSV) neste PC:</label>
+        <input
+          type="text"
+          id="input-jksv-profile"
+          list="jksv-profiles-datalist"
+          class="input"
+          style="max-width:220px;"
+          placeholder="Todos (mais recente)"
+          autocomplete="off"
+        >
+        <div id="jksv-profile-chips" style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="">Todos</button>
+          {% for prof in jksv_profiles %}
+          <button type="button" class="btn btn-sm js-pick-jksv-profile" data-profile="{{ prof }}">{{ prof }}</button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="muted" style="font-size:0.76rem;">
+        Se houver vários perfis na pasta do jogo (ex.: <span class="mono">Daniel</span>, <span class="mono">MarioWonde</span>), escolha qual perfil este PC deve usar. Ao trocar de perfil e clicar em <strong>Salvar lista no painel</strong>, o PC faz backup do save anterior e carrega o novo perfil automaticamente.
+      </div>
+      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
         <label for="sel-initial-conflict-policy" class="muted" style="font-size:0.8rem;">1º sync se Switch e PC já tiverem save:</label>
         <select id="sel-initial-conflict-policy" class="select" style="max-width:340px;">
           <option value="newest">Preferir o mais recente (faz backup local antes)</option>
@@ -346,13 +380,13 @@
     </div>
   </div>
 
-  <!-- 1. Pastas automáticas de Emuladores -->
+  <!-- 2. Pastas automáticas de Emuladores -->
   <div class="manage-box" style="margin-bottom:0.9rem;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.6rem;">
       <div>
-        <strong>1. Pastas automáticas de Emuladores (todos os jogos de uma vez)</strong>
+        <strong>2. Pastas automáticas de Emuladores (opcional — todos os jogos pelo Title ID)</strong>
         <div class="muted" style="font-size:0.8rem;">
-          Adicione a pasta raiz do emulador 1 vez — qualquer jogo que você fizer backup no JKSV passa a sincronizar automaticamente pelo Title ID.
+          Se você usa emulador de Switch no PC, adicione a pasta raiz 1 vez para sincronizar todos os jogos automaticamente.
         </div>
       </div>
       <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
@@ -364,58 +398,73 @@
     <div id="switch-emu-roots-list" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
   </div>
 
-  <!-- 2. Jogos específicos / Recomps -->
-  <div class="manage-box" style="margin-bottom:0.95rem;">
-    <div style="margin-bottom:0.65rem;">
-      <strong>2. Regras manuais de jogos / Recomps (opcional)</strong>
-      <div class="muted" style="font-size:0.8rem;">
-        Só é necessário se você quiser forçar uma pasta fora do padrão ou remapear slots (<span class="mono">File1.bin ↔ File2.bin</span>). Recomps em pastas padrão já são descobertos sozinhos acima{% if jksv_folders %} ({{ jksv_folders|length }} pasta(s) em <span class="mono">/jksv/</span>){% endif %}.
-      </div>
-    </div>
-
-    <div class="input-row" style="margin-bottom:0.75rem;">
-      <input
-        type="search"
-        id="input-pick-jksv-game"
-        list="jksv-folders-datalist"
-        class="input"
-        placeholder="{% if jksv_folders %}Buscar entre {{ jksv_folders|length }} jogos de /jksv/ (ex.: Super Mario, Zelda, Metroid)...{% else %}Digite o nome exato da pasta do jogo no JKSV...{% endif %}"
-        autocomplete="off"
-      >
-      <button type="button" class="btn btn-primary btn-sm" id="btn-add-switch-game">
-        + Adicionar jogo
-      </button>
-    </div>
-
-    <div id="switch-games-builder" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
-  </div>
-
   <!-- 3. Instalador tudo-em-um (1 clique) -->
-  <div class="endpoint-box" style="margin-bottom:1rem;border-color:rgba(91,140,255,0.45);">
-    <div style="flex:1 1 320px;">
-      <strong style="display:block;margin-bottom:0.2rem;">3. Salvar e instalar no PC (apenas 1 vez)</strong>
-      <div class="muted" style="font-size:0.83rem;">
-        O instalador instala o agente <span class="mono">memcard-switch-sync</span>, configura o <span class="mono">rclone</span>, ativa o timer automático (5 min) e já descobre seus jogos. Depois, novas mudanças aqui no painel sincronizam sozinhas. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
-      </div>
-      <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
+  <div class="endpoint-box" style="margin-bottom:0.95rem;border-color:rgba(91,140,255,0.45);flex-direction:column;align-items:stretch;gap:0.7rem;">
+    <div class="webdav-pass-banner" id="switch-pass-banner" style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;padding:0.55rem 0.75rem;border-radius:8px;border:1px solid rgba(255,193,7,0.45);background:rgba(255,193,7,0.08);font-size:0.82rem;">
+      <span class="webdav-pass-banner-text">
+        <strong>Obrigatório antes de baixar:</strong> clique em <strong>Usar senha do .env</strong> (ou digite a senha do WebDAV no topo) para que o instalador configure o <span class="mono">rclone</span> sem erro <span class="mono">401 Unauthorized</span>.
+      </span>
+      {% if has_webdav_pass %}
+      <button type="button" class="btn btn-sm js-trigger-reveal-env">Usar senha do .env</button>
+      {% endif %}
     </div>
-    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-      <button type="button" class="btn btn-sm" id="btn-save-switch-list">
-        Salvar lista no painel
-      </button>
-      <form method="post" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}" class="download-config-form" id="form-switch-all-in-one">
-        {% csrf_token %}
-        <input type="hidden" name="origin" value="{{ default_origin }}">
-        <input type="hidden" name="username" value="{{ webdav_user }}">
-        <input type="hidden" name="password" value="">
-        <input type="hidden" name="use_env_password" value="0">
-        <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
-        <button type="submit" class="btn btn-primary">
-          Baixar instalador automático (.sh)
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+      <div style="flex:1 1 320px;">
+        <strong style="display:block;margin-bottom:0.2rem;">3. Salvar e instalar no PC (apenas 1 vez)</strong>
+        <div class="muted" style="font-size:0.83rem;">
+          O instalador instala o agente <span class="mono">memcard-switch-sync</span>, configura o <span class="mono">rclone</span>, ativa o timer automático (5 min) e já descobre seus jogos. Depois, novas mudanças aqui no painel sincronizam sozinhas. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+        </div>
+        <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-sm" id="btn-save-switch-list">
+          Salvar lista no painel
         </button>
-      </form>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}" class="download-config-form" id="form-switch-all-in-one">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
+          <button type="submit" class="btn btn-primary">
+            Baixar instalador automático (.sh)
+          </button>
+        </form>
+      </div>
     </div>
   </div>
+
+  <!-- Opcional: Regras manuais de jogos / Recomps (recolhido por padrão) -->
+  <details id="details-switch-manual-games" style="margin-bottom:0.65rem;">
+    <summary class="muted" style="cursor:pointer;font-size:0.86rem;margin-bottom:0.65rem;">
+      Opcional: Regras manuais de jogos / Recomps (apenas para pasta fora do padrão ou remapeamento de slots){% if jksv_folders %} — {{ jksv_folders|length }} pasta(s) em <span class="mono">/jksv/</span>{% endif %}
+    </summary>
+    <div class="manage-box" style="margin-bottom:0.5rem;">
+      <div style="margin-bottom:0.65rem;">
+        <strong>Regras manuais de jogos / Recomps</strong>
+        <div class="muted" style="font-size:0.8rem;">
+          Você <strong>não precisa</strong> adicionar jogos aqui no dia a dia — recomps em pastas padrão já são descobertos automaticamente pela assinatura dos arquivos. Use esta seção apenas para forçar um caminho customizado ou remapear slots (<span class="mono">File1.bin ↔ File2.bin</span>).
+        </div>
+      </div>
+
+      <div class="input-row" style="margin-bottom:0.75rem;">
+        <input
+          type="search"
+          id="input-pick-jksv-game"
+          list="jksv-folders-datalist"
+          class="input"
+          placeholder="{% if jksv_folders %}Buscar entre {{ jksv_folders|length }} jogos de /jksv/ (ex.: Super Mario, Zelda, Metroid)...{% else %}Digite o nome exato da pasta do jogo no JKSV...{% endif %}"
+          autocomplete="off"
+        >
+        <button type="button" class="btn btn-primary btn-sm" id="btn-add-switch-game">
+          + Adicionar jogo
+        </button>
+      </div>
+
+      <div id="switch-games-builder" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
+    </div>
+  </details>
 
   <details style="margin-top:0.5rem;">
     <summary class="muted" style="cursor:pointer;font-size:0.86rem;margin-bottom:0.75rem;">
@@ -1164,8 +1213,33 @@
     validateJsonEditor("code-switch-sync-json", switchSyncJsonStatus, switchSyncJsonError);
   }
 
+  function updatePasswordBanners() {
+    const { rawPass } = currentValues();
+    const hasRealPass = Boolean(rawPass) || usingEnvPassword;
+    document.querySelectorAll(".webdav-pass-banner").forEach(function (banner) {
+      const txt = banner.querySelector(".webdav-pass-banner-text");
+      const btn = banner.querySelector(".js-trigger-reveal-env");
+      if (hasRealPass) {
+        banner.style.borderColor = "rgba(46, 204, 113, 0.45)";
+        banner.style.background = "rgba(46, 204, 113, 0.08)";
+        if (txt) {
+          txt.innerHTML = "<strong>✓ Senha WebDAV preenchida</strong> — o arquivo/instalador baixado já vai autenticado (sem erro <span class=\"mono\">401</span>).";
+        }
+        if (btn) btn.style.display = "none";
+      } else {
+        banner.style.borderColor = "rgba(255, 193, 7, 0.45)";
+        banner.style.background = "rgba(255, 193, 7, 0.08)";
+        if (txt) {
+          txt.innerHTML = "<strong>Obrigatório antes de baixar:</strong> clique em <strong>Usar senha do .env</strong> (ou digite a senha do WebDAV no topo) para não dar erro <span class=\"mono\">401 Unauthorized</span>.";
+        }
+        if (btn) btn.style.display = "";
+      }
+    });
+  }
+
   function syncDownloadForms() {
     const { origin, username, rawPass, emulator } = currentValues();
+    updatePasswordBanners();
     document.querySelectorAll(".download-config-form").forEach(function (form) {
       const o = form.querySelector("input[name='origin']");
       const u = form.querySelector("input[name='username']");
@@ -1342,6 +1416,13 @@
     });
   }
 
+  // Shortcut buttons inside tabs trigger the main "Usar senha do .env" button
+  document.querySelectorAll(".js-trigger-reveal-env").forEach(function (shortcutBtn) {
+    shortcutBtn.addEventListener("click", function () {
+      if (revealEnvBtn) revealEnvBtn.click();
+    });
+  });
+
   // Fill password from .env on explicit POST click
   if (revealEnvBtn) {
     revealEnvBtn.addEventListener("click", function () {
@@ -1469,6 +1550,7 @@
       remote: "memcard-jksv:",
       state_dir: "~/.local/state/memcard/switch-sync",
       pc_prefix: "PC - ",
+      jksv_profile: "",
       auto_discover_recomps: true,
       recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
       initial_conflict_policy: "newest",
@@ -1492,13 +1574,45 @@
     const chkRemoteCfg = document.getElementById("chk-remote-config-sync");
     const chkAutoWrap = document.getElementById("chk-auto-wrap-desktop");
     const selInitPolicy = document.getElementById("sel-initial-conflict-policy");
+    const inputJksvProfile = document.getElementById("input-jksv-profile");
+    const profileChipBtns = document.querySelectorAll(".js-pick-jksv-profile");
+
+    function updateProfileChipStyles() {
+      const current = (stateObj.jksv_profile || "").trim().toLowerCase();
+      profileChipBtns.forEach(function (btn) {
+        const val = (btn.getAttribute("data-profile") || "").trim().toLowerCase();
+        if (val === current) {
+          btn.classList.add("btn-primary");
+        } else {
+          btn.classList.remove("btn-primary");
+        }
+      });
+    }
 
     function syncAutoControlsFromState() {
       if (chkAutoRecomps) chkAutoRecomps.checked = stateObj.auto_discover_recomps !== false;
       if (chkRemoteCfg) chkRemoteCfg.checked = stateObj.remote_config_sync !== false;
       if (chkAutoWrap) chkAutoWrap.checked = Boolean(stateObj.auto_wrap_desktop);
       if (selInitPolicy) selInitPolicy.value = stateObj.initial_conflict_policy || "newest";
+      if (inputJksvProfile) inputJksvProfile.value = stateObj.jksv_profile || "";
+      updateProfileChipStyles();
     }
+    if (inputJksvProfile) {
+      inputJksvProfile.addEventListener("input", function () {
+        stateObj.jksv_profile = inputJksvProfile.value.trim();
+        updateProfileChipStyles();
+        pushStateToJson();
+      });
+    }
+    profileChipBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const chosen = (btn.getAttribute("data-profile") || "").trim();
+        stateObj.jksv_profile = chosen;
+        if (inputJksvProfile) inputJksvProfile.value = chosen;
+        updateProfileChipStyles();
+        pushStateToJson();
+      });
+    });
     if (chkAutoRecomps) {
       chkAutoRecomps.addEventListener("change", function () {
         stateObj.auto_discover_recomps = chkAutoRecomps.checked;
@@ -1783,8 +1897,20 @@
         pcSlot.addEventListener("input", updateSlotMap);
         swSlot.addEventListener("input", updateSlotMap);
 
+        const profInput = document.createElement("input");
+        profInput.type = "text";
+        profInput.className = "input";
+        profInput.setAttribute("list", "jksv-profiles-datalist");
+        profInput.placeholder = "Perfil JKSV só deste jogo (opcional)";
+        profInput.value = g.jksv_profile || "";
+        profInput.addEventListener("input", function () {
+          g.jksv_profile = profInput.value.trim();
+          pushStateToJson();
+        });
+
         advGrid.appendChild(procInput);
         advGrid.appendChild(reqInput);
+        advGrid.appendChild(profInput);
         advGrid.appendChild(pcSlot);
         advGrid.appendChild(swSlot);
         adv.appendChild(advGrid);

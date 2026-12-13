@@ -284,6 +284,7 @@ class GameMapping:
     required_files: tuple[str, ...] = ()
     slot_map: dict[str, str] = field(default_factory=dict)
     ignore_patterns: tuple[str, ...] = tuple(DEFAULT_IGNORE_PATTERNS)
+    jksv_profile: str = ""
     enabled: bool = True
 
     @property
@@ -327,6 +328,7 @@ class SyncConfig:
     remote_config_sync: bool = True
     auto_wrap_desktop: bool = False
     save_debounce_seconds: float = 0.0
+    jksv_profile: str = ""
 
     @classmethod
     def from_dict(cls, raw: dict) -> "SyncConfig":
@@ -357,6 +359,7 @@ class SyncConfig:
 
         remote_config_sync = bool(raw.get("remote_config_sync", True))
         auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", False))
+        jksv_profile = str(raw.get("jksv_profile") or "").strip()
         try:
             save_debounce = max(0.0, float(raw.get("save_debounce_seconds", 0.0)))
         except (TypeError, ValueError):
@@ -421,6 +424,7 @@ class SyncConfig:
                     ),
                     slot_map=slot_map,
                     ignore_patterns=ignore_patterns,
+                    jksv_profile=str(item.get("jksv_profile") or "").strip(),
                     enabled=bool(item.get("enabled", True)),
                 )
             )
@@ -436,6 +440,7 @@ class SyncConfig:
             remote_config_sync=remote_config_sync,
             auto_wrap_desktop=auto_wrap_desktop,
             save_debounce_seconds=save_debounce,
+            jksv_profile=jksv_profile,
         )
 
     @classmethod
@@ -470,7 +475,11 @@ class RcloneBackend:
 
     def list_folders(self) -> list[str]:
         """Lista todas as pastas de jogos existentes na raiz de `/jksv/`."""
-        target = self.remote.rstrip("/")
+        return self.list_subfolders("")
+
+    def list_subfolders(self, jksv_folder: str) -> list[str]:
+        """Lista subpastas dentro de `/jksv/` ou `/jksv/<jksv_folder>/`."""
+        target = self._remote_folder(jksv_folder) if jksv_folder else self.remote.rstrip("/")
         proc = subprocess.run(
             [self.rclone_bin, "lsjson", "--dirs-only", target],
             capture_output=True,
@@ -797,6 +806,69 @@ def _parse_remote_mtime(raw: str) -> float | None:
         return None
 
 
+def _zip_matches_profile(zip_name: str, profile: str, pc_prefix: str = DEFAULT_PC_PREFIX) -> bool:
+    """Verifica se um `.zip` do JKSV pertence ao perfil informado (case-insensitive)."""
+    prof = (profile or "").strip().lower()
+    if not prof:
+        return True
+    stem = zip_name[:-4].lower() if zip_name.lower().endswith(".zip") else zip_name.lower()
+
+    def _starts_with_token(text: str, token: str) -> bool:
+        if text == token:
+            return True
+        for sep in (" - ", " -", "-", "_", " "):
+            if text.startswith(token + sep):
+                return True
+        return False
+
+    if _starts_with_token(stem, prof):
+        return True
+    pfx = (pc_prefix or "").lower()
+    if pfx and stem.startswith(pfx):
+        after_pfx = stem[len(pfx):].lstrip()
+        if _starts_with_token(after_pfx, prof):
+            return True
+    return False
+
+
+def _build_pc_zip_name(pc_prefix: str, profile: str, stamp: str) -> str:
+    """Monta o nome do `.zip` enviado pelo PC (ex.: `PC - Daniel - 2026-12-13_16-55-00.zip`)."""
+    prof = (profile or "").strip()
+    if prof:
+        return f"{pc_prefix}{prof} - {stamp}.zip"
+    return f"{pc_prefix}{stamp}.zip"
+
+
+def _resolve_remote_folder_and_zips(
+    backend: RcloneBackend,
+    jksv_folder: str,
+    profile: str,
+    pc_prefix: str,
+) -> tuple[str, list[RemoteZipEntry]]:
+    """Lista `.zip` filtrados pelo perfil; suporta tanto prefixo no `.zip` quanto subpasta `<jogo>/<perfil>/`."""
+    all_entries = backend.list_zips(jksv_folder)
+    prof = (profile or "").strip()
+    if not prof:
+        return jksv_folder, all_entries
+
+    matched = [e for e in all_entries if _zip_matches_profile(e.name, prof, pc_prefix)]
+    if matched:
+        return jksv_folder, matched
+
+    # Fallback: verifica se existe subpasta `<jksv_folder>/<perfil>/` (case-insensitive)
+    if hasattr(backend, "list_subfolders"):
+        try:
+            subs = backend.list_subfolders(jksv_folder)
+        except Exception:
+            subs = []
+        for sub in subs:
+            if sub.lower() == prof.lower():
+                sub_folder = f"{jksv_folder}/{sub}"
+                return sub_folder, backend.list_zips(sub_folder)
+
+    return jksv_folder, []
+
+
 @dataclass
 class GameSyncResult:
     game: str
@@ -816,6 +888,7 @@ def sync_game(
     force_push: bool = False,
     dry_run: bool = False,
     ignore_running: bool = False,
+    profile_override: str | None = None,
     process_checker=find_running_processes,
 ) -> GameSyncResult:
     if not game.enabled:
@@ -842,16 +915,28 @@ def sync_game(
                 logger.info("[%s] %s", game.name, msg)
                 return GameSyncResult(game=game.name, action="skipped_running", detail=msg)
 
+    effective_profile = (
+        profile_override.strip()
+        if profile_override is not None
+        else (game.jksv_profile or config.jksv_profile or "").strip()
+    )
+
     games_state = state.setdefault("games", {})
     gstate = dict(games_state.get(game.slug) or {})
     last_synced_hash = str(gstate.get("last_synced_hash") or "")
     last_remote_zip = str(gstate.get("last_remote_zip") or "")
     last_remote_mtime = str(gstate.get("last_remote_mtime") or "")
+    last_profile = str(gstate.get("last_profile") or "")
+    profile_switched = bool(effective_profile) and (
+        last_profile.lower() != effective_profile.lower()
+    )
 
     local_payload = collect_local_payload(game)
     local_hash = _hash_payload_map(local_payload)
 
-    remote_entries = backend.list_zips(game.jksv_folder)
+    remote_folder, remote_entries = _resolve_remote_folder_and_zips(
+        backend, game.jksv_folder, effective_profile, config.pc_prefix
+    )
     latest_remote = remote_entries[-1] if remote_entries else None
 
     remote_payload: dict[str, bytes] | None = None
@@ -860,7 +945,8 @@ def sync_game(
 
     if latest_remote is not None:
         same_as_last_remote = (
-            latest_remote.name == last_remote_zip
+            not profile_switched
+            and latest_remote.name == last_remote_zip
             and latest_remote.mod_time == last_remote_mtime
             and bool(last_synced_hash)
         )
@@ -869,7 +955,7 @@ def sync_game(
         else:
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:
                 zip_tmp = Path(tmpdir) / latest_remote.name
-                backend.download_file(game.jksv_folder, latest_remote.name, zip_tmp)
+                backend.download_file(remote_folder, latest_remote.name, zip_tmp)
                 remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns)
                 remote_hash = _hash_payload_map(remote_payload)
                 if not dry_run and remote_meta:
@@ -883,21 +969,23 @@ def sync_game(
             "last_synced_hash": synced_hash,
             "last_remote_zip": remote_name,
             "last_remote_mtime": remote_mtime,
+            "last_profile": effective_profile,
             "last_sync_at": datetime.now(timezone.utc).isoformat(),
         }
 
     def _do_pull() -> GameSyncResult:
         nonlocal remote_payload, remote_meta
         if latest_remote is None:
+            prof_note = f" para o perfil '{effective_profile}'" if effective_profile else ""
             return GameSyncResult(
                 game=game.name,
                 action="up_to_date",
-                detail="Nenhum backup remoto encontrado em /jksv/.",
+                detail=f"Nenhum backup remoto encontrado em /jksv/{prof_note}.",
             )
         if remote_payload is None:
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:
                 zip_tmp = Path(tmpdir) / latest_remote.name
-                backend.download_file(game.jksv_folder, latest_remote.name, zip_tmp)
+                backend.download_file(remote_folder, latest_remote.name, zip_tmp)
                 remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns)
                 if not dry_run and remote_meta:
                     _cache_meta_files(config.state_dir, game.slug, remote_meta)
@@ -936,7 +1024,9 @@ def sync_game(
             return GameSyncResult(game=game.name, action="error", detail=msg)
 
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        zip_name = f"{config.pc_prefix}{stamp}.zip"
+        # Se está usando subpasta dedicada por perfil, não duplica o nome do perfil no zip
+        zip_profile = "" if remote_folder != game.jksv_folder else effective_profile
+        zip_name = _build_pc_zip_name(config.pc_prefix, zip_profile, stamp)
         cached_meta = _load_cached_meta(config.state_dir, game.slug)
         if remote_meta:
             cached_meta.update(remote_meta)
@@ -946,17 +1036,17 @@ def sync_game(
             return GameSyncResult(
                 game=game.name,
                 action="pushed",
-                detail=f"[dry-run] Enviaria '{zip_name}'{meta_note} para {game.jksv_folder}/.",
+                detail=f"[dry-run] Enviaria '{zip_name}'{meta_note} para {remote_folder}/.",
                 remote_zip=zip_name,
             )
 
         with tempfile.TemporaryDirectory(prefix="memcard-push-") as tmpdir:
             zip_out = Path(tmpdir) / zip_name
             write_jksv_zip(zip_out, local_payload, cached_meta)
-            backend.upload_file(zip_out, game.jksv_folder, zip_name)
+            backend.upload_file(zip_out, remote_folder, zip_name)
 
         # Re-lê ModTime real gravado no WebDAV para cachear corretamente no próximo ciclo
-        refreshed = [e for e in backend.list_zips(game.jksv_folder) if e.name == zip_name]
+        refreshed = [e for e in backend.list_zips(remote_folder) if e.name == zip_name]
         recorded_mtime = (
             refreshed[-1].mod_time
             if refreshed
@@ -971,7 +1061,7 @@ def sync_game(
         return GameSyncResult(
             game=game.name,
             action="pushed",
-            detail=f"Enviado '{zip_name}' para {game.jksv_folder}/{meta_note}.",
+            detail=f"Enviado '{zip_name}' para {remote_folder}/{meta_note}.",
             remote_zip=zip_name,
         )
 
@@ -990,6 +1080,17 @@ def sync_game(
             detail="Saves já estão sincronizados.",
             remote_zip=latest_remote.name if latest_remote else "",
         )
+
+    # Ao trocar de perfil (ou ativar um perfil específico pela 1ª vez), puxa o save do perfil escolhido
+    # com backup local do save anterior para nunca sobrescrever um perfil com o save de outro.
+    if profile_switched and latest_remote is not None and mode in {"sync", "pull"}:
+        logger.info(
+            "[%s] Perfil JKSV selecionado ('%s') -> carregando '%s' (com backup local do anterior).",
+            game.name,
+            effective_profile,
+            latest_remote.name,
+        )
+        return _do_pull()
 
     if mode == "pull":
         if local_changed and remote_changed:
@@ -1523,7 +1624,19 @@ def discover_recomp_games(
     used_dirs: set[Path] = {g.local_dir.resolve() for g in discovered if g.local_dir.exists()}
 
     for folder in need_scan:
-        zips = backend.list_zips(folder)
+        inspect_folder, zips = _resolve_remote_folder_and_zips(
+            backend, folder, config.jksv_profile, config.pc_prefix
+        )
+        if not zips and not config.jksv_profile and hasattr(backend, "list_subfolders"):
+            try:
+                for sub in backend.list_subfolders(folder):
+                    sub_path = f"{folder}/{sub}"
+                    sub_zips = backend.list_zips(sub_path)
+                    if sub_zips:
+                        inspect_folder, zips = sub_path, sub_zips
+                        break
+            except Exception:
+                pass
         if not zips:
             continue
         latest = zips[-1]
@@ -1531,7 +1644,7 @@ def discover_recomp_games(
         try:
             with tempfile.TemporaryDirectory(prefix="memcard-recomp-") as tmpdir:
                 zpath = Path(tmpdir) / latest.name
-                backend.download_file(folder, latest.name, zpath)
+                backend.download_file(inspect_folder, latest.name, zpath)
                 remote_payload, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
                 if not dry_run and meta:
                     _cache_meta_files(config.state_dir, slug, meta)
@@ -1749,6 +1862,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Sincroniza apenas o jogo com este nome ou pasta JKSV.",
     )
+    parser.add_argument(
+        "--profile",
+        type=str,
+        default=None,
+        help="Filtra backups JKSV por perfil específico (ex.: Daniel), sobrescrevendo jksv_profile da config.",
+    )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
         "--pull",
@@ -1905,6 +2024,7 @@ def main(argv: list[str] | None = None) -> int:
             force_pull=args.force_pull,
             dry_run=args.dry_run,
             ignore_running=args.ignore_running,
+            profile_override=args.profile,
         )
         logger.info("[%s] pull -> %s: %s", pull_res.game, pull_res.action, pull_res.detail)
         if not args.dry_run:
@@ -1924,6 +2044,7 @@ def main(argv: list[str] | None = None) -> int:
             force_push=args.force_push,
             dry_run=args.dry_run,
             ignore_running=args.ignore_running,
+            profile_override=args.profile,
         )
         logger.info("[%s] push -> %s: %s", push_res.game, push_res.action, push_res.detail)
         if not args.dry_run:
@@ -1946,6 +2067,7 @@ def main(argv: list[str] | None = None) -> int:
                 force_push=args.force_push,
                 dry_run=args.dry_run,
                 ignore_running=args.ignore_running,
+                profile_override=args.profile,
             )
             logger.info("[%s] %s: %s", res.game, res.action, res.detail)
             if res.action in {"conflict", "error"}:

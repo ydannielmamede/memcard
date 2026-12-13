@@ -56,6 +56,7 @@ from .services.providers import (
     build_webdav_presets,
     get_provider_folder_status,
     list_jksv_game_folders,
+    list_jksv_profiles,
     normalize_origin,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
@@ -1077,6 +1078,7 @@ def connect_hub(request):
     ]
 
     jksv_folders = list_jksv_game_folders()
+    jksv_profiles = list_jksv_profiles()
     context = {
         "presets": presets,
         "default_origin": default_origin,
@@ -1089,6 +1091,7 @@ def connect_hub(request):
         "missing_folders": missing_folders,
         "saves_root": str(settings.SAVES_ROOT),
         "jksv_folders": jksv_folders,
+        "jksv_profiles": jksv_profiles,
         "snippets": {
             "retroarch": render_retroarch_cfg(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER

@@ -173,6 +173,73 @@ def list_jksv_game_folders() -> list[str]:
     return sorted(found, key=str.lower)
 
 
+def _extract_profile_from_jksv_filename(filename: str) -> str:
+    """Extrai o nome do perfil de um arquivo `.zip` do JKSV (ex.: `Daniel - 2026-12-13.zip` -> `Daniel`)."""
+    name = (filename or "").strip()
+    if not name.lower().endswith(".zip"):
+        return ""
+    stem = name[:-4].strip()
+    if not stem:
+        return ""
+    # Remove prefixo "PC - " se for um backup enviado pelo PC com perfil (`PC - Daniel - 2026...`)
+    if stem.lower().startswith("pc - "):
+        rest = stem[5:].strip()
+        if " - " in rest:
+            cand = rest.split(" - ", 1)[0].strip()
+            if cand and not cand[:4].isdigit():
+                return cand
+        return ""
+    if " - " in stem:
+        cand = stem.split(" - ", 1)[0].strip()
+        if cand and cand.lower() != "pc" and not cand[:4].isdigit():
+            return cand
+        return ""
+    # Ex.: Daniel_2026-12-13.zip ou Daniel.zip
+    parts = stem.split("_", 1)
+    cand = parts[0].strip()
+    if cand and cand.lower() != "pc" and not cand[:4].isdigit():
+        return cand
+    return ""
+
+
+def list_jksv_profiles() -> list[str]:
+    """Descobre automaticamente os perfis existentes nos backups de `/jksv/<Jogo>/` (prefixo do .zip ou subpasta)."""
+    found: dict[str, str] = {}
+    jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+    if jksv_dir.is_dir():
+        try:
+            for game_dir in jksv_dir.iterdir():
+                if not game_dir.is_dir() or game_dir.name.startswith("."):
+                    continue
+                for entry in game_dir.iterdir():
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_dir() and entry.name.lower() not in {"deleted", "pc"}:
+                        found.setdefault(entry.name.lower(), entry.name)
+                    elif entry.is_file() and entry.name.lower().endswith(".zip"):
+                        prof = _extract_profile_from_jksv_filename(entry.name)
+                        if prof:
+                            found.setdefault(prof.lower(), prof)
+        except OSError:
+            pass
+    try:
+        from saves.models import TrackedFile
+
+        for rel in TrackedFile.objects.filter(game__core="JKSV").values_list(
+            "relative_path", flat=True
+        ):
+            parts = [p for p in str(rel).split("/") if p]
+            if len(parts) >= 3:
+                if len(parts) >= 4 and parts[2].lower() not in {"deleted", "pc"}:
+                    found.setdefault(parts[2].lower(), parts[2])
+                prof = _extract_profile_from_jksv_filename(parts[-1])
+                if prof:
+                    found.setdefault(prof.lower(), prof)
+    except Exception:
+        pass
+    return sorted(found.values(), key=str.lower)
+
+
 def load_switch_pc_sync_script() -> str:
     """Carrega o código-fonte de `switch-pc-sync.py` para embutir no instalador 1-clique."""
     candidates = (
@@ -211,6 +278,7 @@ def default_switch_sync_payload() -> dict:
         "remote": "memcard-jksv:",
         "state_dir": "~/.local/state/memcard/switch-sync",
         "pc_prefix": "PC - ",
+        "jksv_profile": "",
         "auto_discover_recomps": True,
         "recomp_scan_roots": [
             "~/.local/share",
@@ -440,11 +508,24 @@ def render_switch_sync_all_in_one_installer(
         f"{py_delim}\n"
         "chmod +x ~/.local/bin/memcard-switch-sync\n\n"
         "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        f"WEBDAV_PASS={_shell_single_quote(password)}\n"
+        f"if [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ] || [ -z \"$WEBDAV_PASS\" ]; then\n"
+        "  echo ''\n"
+        "  echo 'Atenção: o instalador foi baixado sem clicar em \"Usar senha do .env\" no painel.'\n"
+        "  if [ -t 0 ]; then\n"
+        "    read -rsp 'Digite a senha real do WebDAV (WEBDAV_PASS) para configurar o rclone: ' WEBDAV_PASS\n"
+        "    echo ''\n"
+        "  fi\n"
+        f"  if [ -z \"$WEBDAV_PASS\" ] || [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ]; then\n"
+        "    echo 'Erro: senha WebDAV ausente. Volte ao painel, clique em \"Usar senha do .env\" e baixe novamente.' >&2\n"
+        "    exit 1\n"
+        "  fi\n"
+        "fi\n"
         f"rclone config create memcard-jksv webdav "
         f"url={_shell_single_quote(base + '/jksv/')} "
         f"vendor=other "
         f"user={_shell_single_quote(username)} "
-        f"pass={_shell_single_quote(password)} >/dev/null\n\n"
+        "pass=\"$WEBDAV_PASS\" >/dev/null\n\n"
         "echo '[3/5] Gravando mapeamento de jogos em ~/.config/memcard/switch-sync.json ...'\n"
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"

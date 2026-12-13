@@ -880,11 +880,18 @@ class WebViewsTests(TestCase):
             dl_inst.content.decode("utf-8"),
         )
 
-        # Auto-discover multiple JKSV folders in datalist (no noisy button wall) + save + all-in-one installer
+        # Auto-discover multiple JKSV folders and profiles in datalist/chips + save + all-in-one installer
         (self.tmp_root / "jksv" / "Super Mario Odyssey").mkdir(parents=True, exist_ok=True)
         (self.tmp_root / "jksv" / "Metroid Dread").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "Daniel - 2026-12-13.zip").write_bytes(b"zip")
+        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "MarioWonde - 2026-12-13.zip").write_bytes(b"zip")
+        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "PC - 2026-12-13.zip").write_bytes(b"zip")
         page2 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page2, "Metroid Dread")
+        self.assertContains(page2, 'id="input-jksv-profile"')
+        self.assertContains(page2, 'data-profile="Daniel"')
+        self.assertContains(page2, 'data-profile="MarioWonde"')
+        self.assertNotContains(page2, 'data-profile="PC"')
         self.assertContains(page2, 'id="input-pick-jksv-game"')
         self.assertNotContains(page2, "btn-quick-add-jksv")
         self.assertContains(page2, 'id="switch-games-builder"')
@@ -937,6 +944,13 @@ class WebViewsTests(TestCase):
         self.assertContains(page3, 'id="chk-remote-config-sync"')
         self.assertContains(page3, 'id="chk-auto-wrap-desktop"')
         self.assertContains(page3, 'id="sel-initial-conflict-policy"')
+        self.assertContains(page3, 'id="switch-pass-banner"')
+        self.assertContains(page3, 'id="details-switch-manual-games"')
+        body3 = page3.content.decode("utf-8")
+        self.assertLess(
+            body3.index('id="form-switch-all-in-one"'),
+            body3.index('id="details-switch-manual-games"'),
+        )
         dl_all = self.client.post(
             reverse("saves:connect_download", args=["switch-sync-all-in-one"]),
             {
@@ -951,6 +965,7 @@ class WebViewsTests(TestCase):
         installer_body = dl_all.content.decode("utf-8")
         self.assertIn("extract_title_id_from_nx_meta", installer_body)
         self.assertIn("discover_recomp_games", installer_body)
+        self.assertIn("SUA_SENHA_WEBDAV", installer_body)
         self.assertIn("rclone config create memcard-jksv webdav", installer_body)
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
         self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
@@ -1493,6 +1508,126 @@ class ClientScriptsTests(TestCase):
             )
         self.assertEqual(res2.action, "conflict")
         self.assertEqual(pc_sav.read_bytes(), b"PC-POST-SYNC-EDIT")
+
+    def test_switch_pc_sync_filters_and_switches_jksv_profiles(self):
+        import shutil
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-swprof-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        remote_root = tmp / "remote"
+        game_remote = remote_root / "Super Mario Bros. Wonder"
+        game_remote.mkdir(parents=True, exist_ok=True)
+        local_dir = tmp / "pc-wonder"
+        local_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = tmp / "state"
+
+        # Seed 3 zips in the same JKSV folder: Daniel (oldest), MarioWonde (newer), generic PC (newest)
+        def _mkzip(path: Path, payload: bytes, ts: int):
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr(".nx_save_meta.bin", b"WONDER-META")
+                zf.writestr("game_data.sav", payload)
+            os.utime(path, (ts, ts))
+
+        _mkzip(game_remote / "Daniel - 2026-12-13_10-00-00.zip", b"SAVE-DANIEL-V1", 1700000100)
+        _mkzip(game_remote / "MarioWonde - 2026-12-13_11-00-00.zip", b"SAVE-MARIOWONDE-V1", 1700000200)
+        _mkzip(game_remote / "PC - 2026-12-13_12-00-00.zip", b"SAVE-GENERIC-PC", 1700000300)
+
+        # PC already has a freshly created test save
+        (local_dir / "game_data.sav").write_bytes(b"PC-INITIAL-TEST")
+
+        class ProfFakeBackend:
+            def __init__(self, root: Path):
+                self.root = root
+                self.seq = 0
+
+            def list_subfolders(self, jksv_folder: str):
+                base = self.root / jksv_folder if jksv_folder else self.root
+                if not base.is_dir():
+                    return []
+                return sorted(p.name for p in base.iterdir() if p.is_dir())
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                if not folder.is_dir():
+                    return []
+                out = [
+                    mod.RemoteZipEntry(
+                        name=p.name, mod_time=f"{p.stat().st_mtime_ns}", size=p.stat().st_size
+                    )
+                    for p in sorted(folder.glob("*.zip"))
+                ]
+                out.sort(key=lambda e: (e.mod_time, e.name))
+                return out
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+            def upload_file(self, src: Path, jksv_folder: str, filename: str):
+                dest = self.root / jksv_folder / filename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                self.seq += 1
+                ts = 1700000500 + self.seq * 10
+                os.utime(dest, (ts, ts))
+
+        backend = ProfFakeBackend(remote_root)
+        game = mod.GameMapping(
+            name="Super Mario Bros. Wonder",
+            jksv_folder="Super Mario Bros. Wonder",
+            local_dir=local_dir,
+        )
+        cfg_daniel = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(game,),
+            jksv_profile="daniel",
+        )
+        state: dict = {"games": {}}
+
+        # 1. Selecting profile "daniel" pulls Daniel's zip (ignoring newer MarioWonde & generic PC) and backs up local save
+        res1 = mod.sync_game(
+            game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
+        )
+        self.assertEqual(res1.action, "pulled")
+        self.assertEqual(res1.remote_zip, "Daniel - 2026-12-13_10-00-00.zip")
+        self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-DANIEL-V1")
+
+        # 2. Playing on PC pushes as "PC - daniel - <timestamp>.zip"
+        (local_dir / "game_data.sav").write_bytes(b"SAVE-DANIEL-FROM-PC")
+        res2 = mod.sync_game(
+            game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
+        )
+        self.assertEqual(res2.action, "pushed")
+        self.assertTrue(res2.remote_zip.startswith("PC - daniel - "))
+
+        # 3. Even if MarioWonde makes a newer backup, profile "daniel" stays up_to_date
+        _mkzip(game_remote / "MarioWonde - 2026-12-14_10-00-00.zip", b"SAVE-MARIOWONDE-V2", 1700001000)
+        res3 = mod.sync_game(
+            game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
+        )
+        self.assertEqual(res3.action, "up_to_date")
+        self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-DANIEL-FROM-PC")
+
+        # 4. Switching profile in panel to "MarioWonde" pulls MarioWonde V2 cleanly (with backup of Daniel)
+        cfg_mw = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(game,),
+            jksv_profile="MarioWonde",
+        )
+        res4 = mod.sync_game(
+            game, config=cfg_mw, backend=backend, state=state, process_checker=lambda _: []
+        )
+        self.assertEqual(res4.action, "pulled")
+        self.assertEqual(res4.remote_zip, "MarioWonde - 2026-12-14_10-00-00.zip")
+        self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-MARIOWONDE-V2")
+        self.assertEqual(len(list((state_dir / "backups" / game.slug).iterdir())), 2)
 
     def test_n64_recomp_srm_converter_roundtrip_and_base_preservation(self):
         import shutil
