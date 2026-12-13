@@ -130,6 +130,7 @@ RECOMP_SCAN_SKIP_DIRS = {
     "sudachi",
     "citron",
     "ryujinx",
+    "longshot",
     "nand",
     "bis",
     "romfs",
@@ -325,6 +326,7 @@ class SyncConfig:
     recomp_scan_roots: tuple[Path, ...] = tuple(
         _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
     )
+    recomp_exclude_dirs: tuple[str, ...] = ()
     initial_conflict_policy: str = "ask"
     remote_config_sync: bool = True
     auto_wrap_desktop: bool = False
@@ -366,6 +368,13 @@ class SyncConfig:
             recomp_scan_roots = tuple(
                 _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
             )
+
+        raw_exclude_dirs = raw.get("recomp_exclude_dirs")
+        recomp_exclude_dirs = (
+            tuple(str(p).strip() for p in raw_exclude_dirs if str(p).strip())
+            if isinstance(raw_exclude_dirs, list)
+            else ()
+        )
 
         policy = str(raw.get("initial_conflict_policy") or "ask").strip().lower()
         if policy not in VALID_INITIAL_POLICIES:
@@ -463,6 +472,7 @@ class SyncConfig:
             emulator_save_roots=tuple(emulator_roots),
             auto_discover_recomps=auto_discover_recomps,
             recomp_scan_roots=recomp_scan_roots,
+            recomp_exclude_dirs=recomp_exclude_dirs,
             initial_conflict_policy=policy,
             remote_config_sync=remote_config_sync,
             auto_wrap_desktop=auto_wrap_desktop,
@@ -1433,11 +1443,15 @@ def _name_affinity_score(game_name: str, candidate_path: Path) -> float:
     return min(1.0, hits / max(1, min(len(game_tokens), 3)))
 
 
-def _is_skipped_scan_dir(dirname: str) -> bool:
+def _is_skipped_scan_dir(
+    dirname: str, extra_skip_names: set[str] | None = None
+) -> bool:
     low = dirname.lower()
     if low.startswith("."):
         return True
     if low in RECOMP_SCAN_SKIP_DIRS:
+        return True
+    if extra_skip_names and low in extra_skip_names:
         return True
     if "backup" in low or low.endswith(".bak"):
         return True
@@ -1448,6 +1462,7 @@ def _index_local_save_candidates(
     scan_roots: tuple[Path, ...],
     excluded_dirs: set[Path],
     *,
+    extra_skip_names: set[str] | None = None,
     max_depth: int = 5,
     max_files_per_dir: int = 120,
 ) -> list[tuple[Path, set[str]]]:
@@ -1492,7 +1507,9 @@ def _index_local_save_candidates(
                 dirnames[:] = []
             else:
                 dirnames[:] = sorted(
-                    d for d in dirnames if not _is_skipped_scan_dir(d)
+                    d
+                    for d in dirnames
+                    if not _is_skipped_scan_dir(d, extra_skip_names)
                 )
 
             if current == root_resolved or current in seen_dirs:
@@ -1766,7 +1783,15 @@ def discover_recomp_games(
     excluded_dirs: set[Path] = {g.local_dir for g in config.games}
     excluded_dirs.update(e.root_dir for e in config.emulator_save_roots)
     excluded_dirs.add(config.state_dir)
-    candidates = _index_local_save_candidates(config.recomp_scan_roots, excluded_dirs)
+    extra_skip_names: set[str] = set()
+    for raw_ex in config.recomp_exclude_dirs:
+        if "/" in raw_ex or raw_ex.startswith("~"):
+            excluded_dirs.add(_expand_path(raw_ex))
+        else:
+            extra_skip_names.add(raw_ex.lower())
+    candidates = _index_local_save_candidates(
+        config.recomp_scan_roots, excluded_dirs, extra_skip_names=extra_skip_names
+    )
     if not candidates:
         return discovered
 

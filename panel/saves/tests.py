@@ -1472,6 +1472,20 @@ class ClientScriptsTests(TestCase):
         unrelated.mkdir(parents=True, exist_ok=True)
         (unrelated / "config.ini").write_bytes(b"key=val")
 
+        # Longshot (Ocarina of Time Remaster using TotK save layout) must be skipped
+        longshot_save = scan_root / "longshot" / "zelda-saves"
+        (longshot_save / "slot_00").mkdir(parents=True, exist_ok=True)
+        (longshot_save / "account.sav").write_bytes(b"LONGSHOT-ACC")
+        (longshot_save / "option.sav").write_bytes(b"LONGSHOT-OPT")
+        (longshot_save / "slot_00" / "progress.sav").write_bytes(b"LONGSHOT-OOT")
+
+        totk_zip = remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        totk_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(totk_zip, "w") as zf:
+            zf.writestr("account.sav", b"TOTK-ACC")
+            zf.writestr("option.sav", b"TOTK-OPT")
+            zf.writestr("slot_00/progress.sav", b"TOTK-PROG")
+
         # Desktop entry with main Exec and a secondary Action Exec
         wonder_desktop = desktop_dir / "superwonders.desktop"
         wonder_desktop.write_text(
