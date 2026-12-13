@@ -1069,12 +1069,38 @@ class WebViewsTests(TestCase):
             },
         )
 
-        # Game detail displays the profile selector box with Daniel active
+        # Game detail displays the profile selector box and filters timeline by ?profile=
+        SaveVersion.objects.create(
+            game=wonder,
+            relative_path="jksv/Super Mario Bros. Wonder/MarioWonde - 2026-12-13.zip",
+            kind=SaveVersion.Kind.JKSV,
+            size=6,
+            modified_at=timezone.now(),
+            sha256="c" * 64,
+        )
+        SaveVersion.objects.create(
+            game=wonder,
+            relative_path="jksv/Super Mario Bros. Wonder/PC - Daniel.zip",
+            kind=SaveVersion.Kind.JKSV,
+            size=6,
+            modified_at=timezone.now(),
+            sha256="d" * 64,
+        )
         detail = self.client.get(reverse("saves:game_detail", args=[wonder.pk]))
         self.assertEqual(detail.status_code, 200)
         self.assertContains(detail, 'id="game-jksv-profile-box"')
         self.assertContains(detail, "Daniel")
         self.assertContains(detail, "MarioWonde")
+
+        detail_daniel = self.client.get(
+            reverse("saves:game_detail", args=[wonder.pk]) + "?profile=Daniel"
+        )
+        self.assertEqual(detail_daniel.status_code, 200)
+        filtered_names = [v.filename for v in detail_daniel.context["versions"]]
+        self.assertEqual(
+            set(filtered_names),
+            {"PC - Daniel.zip", "Daniel - 2026-12-13.zip"},
+        )
 
         # Verify switch-pc-sync SyncConfig resolves per-game profiles independently
         import importlib.util
@@ -1755,6 +1781,12 @@ class ClientScriptsTests(TestCase):
                 ts = 1700000500 + self.seq * 10
                 os.utime(dest, (ts, ts))
 
+            def delete_file(self, jksv_folder: str, filename: str):
+                (self.root / jksv_folder / filename).unlink(missing_ok=True)
+
+        # Also seed an older legacy timestamped PC zip for Daniel to confirm auto-cleanup
+        _mkzip(game_remote / "PC - Daniel - 2026-12-13_09-00-00.zip", b"LEGACY-PC-DANIEL", 1700000050)
+
         backend = ProfFakeBackend(remote_root)
         game = mod.GameMapping(
             name="Super Mario Bros. Wonder",
@@ -1778,13 +1810,18 @@ class ClientScriptsTests(TestCase):
         self.assertEqual(res1.remote_zip, "Daniel - 2026-12-13_10-00-00.zip")
         self.assertEqual((local_dir / "game_data.sav").read_bytes(), b"SAVE-DANIEL-V1")
 
-        # 2. Playing on PC pushes as "PC - daniel - <timestamp>.zip"
+        # 2. Playing on PC pushes as fixed "PC - daniel.zip" AND cleans up old timestamped PC zip for Daniel
+        #    while preserving Switch's Daniel zip and MarioWonde zip!
         (local_dir / "game_data.sav").write_bytes(b"SAVE-DANIEL-FROM-PC")
         res2 = mod.sync_game(
             game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
         )
         self.assertEqual(res2.action, "pushed")
-        self.assertTrue(res2.remote_zip.startswith("PC - daniel - "))
+        self.assertEqual(res2.remote_zip, "PC - daniel.zip")
+        self.assertTrue((game_remote / "PC - daniel.zip").is_file())
+        self.assertFalse((game_remote / "PC - Daniel - 2026-12-13_09-00-00.zip").exists())
+        self.assertTrue((game_remote / "Daniel - 2026-12-13_10-00-00.zip").is_file())
+        self.assertTrue((game_remote / "MarioWonde - 2026-12-13_11-00-00.zip").is_file())
 
         # 3. Even if MarioWonde makes a newer backup, profile "daniel" stays up_to_date
         _mkzip(game_remote / "MarioWonde - 2026-12-14_10-00-00.zip", b"SAVE-MARIOWONDE-V2", 1700001000)

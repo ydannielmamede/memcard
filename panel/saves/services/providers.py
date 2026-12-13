@@ -175,32 +175,45 @@ def list_jksv_game_folders() -> list[str]:
 
 
 def _extract_profile_from_jksv_filename(filename: str) -> str:
-    """Extrai o nome do perfil de um arquivo `.zip` do JKSV (ex.: `Daniel - 2026-12-13.zip` -> `Daniel`)."""
+    """Extrai o nome do perfil de um `.zip` do JKSV (`Daniel - 2026...zip`, `PC - Daniel.zip`, `PC - Daniel - 2026...zip`)."""
     name = (filename or "").strip()
     if not name.lower().endswith(".zip"):
         return ""
     stem = name[:-4].strip()
     if not stem:
         return ""
-    # Remove prefixo "PC - " se for um backup enviado pelo PC com perfil (`PC - Daniel - 2026...`)
+    # Remove prefixo "PC - " se for um backup enviado pelo PC (`PC - Daniel.zip` ou `PC - Daniel - 2026...`)
     if stem.lower().startswith("pc - "):
         rest = stem[5:].strip()
+        if not rest or rest.lower() == "latest" or rest[:4].isdigit():
+            return ""
         if " - " in rest:
             cand = rest.split(" - ", 1)[0].strip()
-            if cand and not cand[:4].isdigit():
+            if cand and cand.lower() != "latest" and not cand[:4].isdigit():
                 return cand
-        return ""
+            return ""
+        return rest
     if " - " in stem:
         cand = stem.split(" - ", 1)[0].strip()
-        if cand and cand.lower() != "pc" and not cand[:4].isdigit():
+        if cand and cand.lower() not in {"pc", "latest"} and not cand[:4].isdigit():
             return cand
         return ""
     # Ex.: Daniel_2026-12-13.zip ou Daniel.zip
     parts = stem.split("_", 1)
     cand = parts[0].strip()
-    if cand and cand.lower() != "pc" and not cand[:4].isdigit():
+    if cand and cand.lower() not in {"pc", "latest"} and not cand[:4].isdigit():
         return cand
     return ""
+
+
+def extract_jksv_profile_from_relpath(rel_posix: str) -> str:
+    """Extrai o perfil JKSV a partir de um `relative_path` (`jksv/<Jogo>/<Arquivo>.zip` ou `jksv/<Jogo>/<Perfil>/<Arquivo>.zip`)."""
+    parts = [p for p in str(rel_posix or "").replace("\\", "/").split("/") if p]
+    if len(parts) < 3 or parts[0].lower() != "jksv":
+        return ""
+    if len(parts) >= 4 and parts[2].lower() not in {"deleted", "pc"}:
+        return parts[2]
+    return _extract_profile_from_jksv_filename(parts[-1])
 
 
 def list_jksv_profiles() -> list[str]:
@@ -463,6 +476,8 @@ def default_switch_sync_payload() -> dict:
         "remote": "memcard-jksv:",
         "state_dir": "~/.local/state/memcard/switch-sync",
         "pc_prefix": "PC - ",
+        "pc_zip_mode": "fixed",
+        "cleanup_old_pc_zips": True,
         "jksv_profile": "",
         "game_profiles": {},
         "auto_discover_recomps": True,

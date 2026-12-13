@@ -332,6 +332,8 @@ class SyncConfig:
     jksv_profile: str = ""
     game_profiles: dict[str, str] = field(default_factory=dict)
     config_updated_at: str = ""
+    pc_zip_mode: str = "fixed"
+    cleanup_old_pc_zips: bool = True
 
     def profile_for_folder(self, jksv_folder: str) -> str:
         """Retorna o perfil JKSV configurado para uma pasta específica (ou o perfil global)."""
@@ -373,6 +375,10 @@ class SyncConfig:
         auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", False))
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
         config_updated_at = str(raw.get("updated_at") or "").strip()
+        pc_zip_mode = str(raw.get("pc_zip_mode") or "fixed").strip().lower()
+        if pc_zip_mode not in {"fixed", "timestamped"}:
+            pc_zip_mode = "fixed"
+        cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", True))
         raw_game_profiles = raw.get("game_profiles") or {}
         game_profiles: dict[str, str] = {}
         if isinstance(raw_game_profiles, dict):
@@ -464,6 +470,8 @@ class SyncConfig:
             jksv_profile=jksv_profile,
             game_profiles=game_profiles,
             config_updated_at=config_updated_at,
+            pc_zip_mode=pc_zip_mode,
+            cleanup_old_pc_zips=cleanup_old_pc_zips,
         )
 
     @classmethod
@@ -578,6 +586,21 @@ class RcloneBackend:
         if proc.returncode != 0:
             raise RuntimeError(
                 f"Erro ao enviar '{dest}' via rclone: {(proc.stderr or '').strip()}"
+            )
+
+    def delete_file(self, jksv_folder: str, filename: str) -> None:
+        target = self._remote_file(jksv_folder, filename)
+        proc = subprocess.run(
+            [self.rclone_bin, "deletefile", target],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            logger.debug(
+                "Não foi possível remover '%s': %s",
+                target,
+                (proc.stderr or "").strip(),
             )
 
     def download_root_file(self, filename: str, dest: Path) -> bool:
@@ -890,12 +913,36 @@ def _zip_matches_profile(zip_name: str, profile: str, pc_prefix: str = DEFAULT_P
     return False
 
 
-def _build_pc_zip_name(pc_prefix: str, profile: str, stamp: str) -> str:
-    """Monta o nome do `.zip` enviado pelo PC (ex.: `PC - Daniel - 2026-12-13_16-55-00.zip`)."""
+def _build_pc_zip_name(
+    pc_prefix: str, profile: str, stamp: str, *, mode: str = "fixed"
+) -> str:
+    """Monta o nome do `.zip` enviado pelo PC (`PC - Daniel.zip` no modo fixo ou com timestamp)."""
     prof = (profile or "").strip()
+    if mode == "fixed":
+        if prof:
+            return f"{pc_prefix}{prof}.zip"
+        return f"{pc_prefix}Latest.zip"
     if prof:
         return f"{pc_prefix}{prof} - {stamp}.zip"
     return f"{pc_prefix}{stamp}.zip"
+
+
+def _is_old_pc_zip_for_profile(
+    filename: str, keep_name: str, pc_prefix: str, profile: str
+) -> bool:
+    """Identifica `.zip` antigos gerados pelo PC para o mesmo perfil (nunca apaga backups do Switch)."""
+    low = filename.lower()
+    if low == keep_name.lower() or not low.endswith(".zip"):
+        return False
+    pfx = (pc_prefix or "").lower()
+    if not pfx or not low.startswith(pfx):
+        return False
+    prof = (profile or "").strip()
+    if prof:
+        return _zip_matches_profile(filename, prof, pc_prefix)
+    # Sem perfil: apaga apenas zips datados genéricos `PC - YYYY-...zip`
+    after_pfx = low[len(pfx):].lstrip()
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}", after_pfx))
 
 
 def _resolve_remote_folder_and_zips(
@@ -1085,7 +1132,9 @@ def sync_game(
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         # Se está usando subpasta dedicada por perfil, não duplica o nome do perfil no zip
         zip_profile = "" if remote_folder != game.jksv_folder else effective_profile
-        zip_name = _build_pc_zip_name(config.pc_prefix, zip_profile, stamp)
+        zip_name = _build_pc_zip_name(
+            config.pc_prefix, zip_profile, stamp, mode=config.pc_zip_mode
+        )
         cached_meta = _load_cached_meta(config.state_dir, game.slug)
         if remote_meta:
             cached_meta.update(remote_meta)
@@ -1103,6 +1152,26 @@ def sync_game(
             zip_out = Path(tmpdir) / zip_name
             write_jksv_zip(zip_out, local_payload, cached_meta)
             backend.upload_file(zip_out, remote_folder, zip_name)
+
+        # No modo fixo, limpa zips antigos datados do PC para este mesmo perfil (nunca apaga backups do Switch)
+        if (
+            config.pc_zip_mode == "fixed"
+            and config.cleanup_old_pc_zips
+            and hasattr(backend, "delete_file")
+        ):
+            for old_entry in backend.list_zips(remote_folder):
+                if _is_old_pc_zip_for_profile(
+                    old_entry.name, zip_name, config.pc_prefix, zip_profile
+                ):
+                    try:
+                        backend.delete_file(remote_folder, old_entry.name)
+                        logger.info(
+                            "[%s] Removido zip antigo redundante do PC: %s",
+                            game.name,
+                            old_entry.name,
+                        )
+                    except Exception as exc:
+                        logger.debug("Falha ao limpar '%s': %s", old_entry.name, exc)
 
         # Re-lê ModTime real gravado no WebDAV para cachear corretamente no próximo ciclo
         refreshed = [e for e in backend.list_zips(remote_folder) if e.name == zip_name]

@@ -315,7 +315,28 @@
 </div>
 
 <section class="card">
-  <h2 style="margin-top:0;font-size:1.1rem;">Linha do tempo de versões</h2>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+    <h2 style="margin:0;font-size:1.1rem;">Linha do tempo de versões</h2>
+    {% if jksv_sync and jksv_sync.profiles %}
+    <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+      <span class="muted" style="font-size:0.78rem;">Filtrar perfil:</span>
+      <a
+        class="btn btn-sm {% if not profile_filter %}btn-primary{% endif %}"
+        href="{% url 'saves:game_detail' game.pk %}{% if kind_filter %}?kind={{ kind_filter|urlencode }}{% endif %}"
+      >
+        Todos
+      </a>
+      {% for prof in jksv_sync.profiles %}
+      <a
+        class="btn btn-sm {% if profile_filter|lower == prof|lower %}btn-primary{% endif %}"
+        href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}profile={{ prof|urlencode }}"
+      >
+        {{ prof }}
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
   {% if allow_restore and versions.0.relative_path|slice:":10" == "retroarch/" %}
   <div class="alert alert-warning" style="margin-bottom:0.9rem;font-size:0.86rem;">
     <strong>RetroArch Cloud Sync (<span class="mono">manifest.server</span>):</strong>
@@ -358,7 +379,12 @@
                 </a>
               {% endif %}
               <div style="min-width:0;">
-                <div class="mono">{{ ver.filename }}</div>
+                <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                  <span class="mono">{{ ver.filename }}</span>
+                  {% if ver.jksv_profile %}
+                    <span class="badge badge-accent">{{ ver.jksv_profile }}</span>
+                  {% endif %}
+                </div>
                 <div class="muted mono" style="font-size:0.75rem;word-break:break-all;">{{ ver.relative_path }}</div>
               </div>
             </div>

@@ -55,6 +55,7 @@ from .services.providers import (
     PASSWORD_PLACEHOLDER,
     PROVIDER_FOLDERS,
     build_webdav_presets,
+    extract_jksv_profile_from_relpath,
     get_game_jksv_profile_info,
     get_provider_folder_status,
     list_jksv_game_folders,
@@ -324,18 +325,28 @@ def api_trigger_scan(request):
 def game_detail(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
     kind_filter = request.GET.get("kind", "").strip()
+    profile_filter = request.GET.get("profile", "").strip()
 
     versions_qs = game.versions.select_related("device").order_by(
         "-modified_at", "-detected_at"
     )
     if kind_filter:
         versions_qs = versions_qs.filter(kind=kind_filter)
+    if profile_filter:
+        prof_low = profile_filter.lower()
+        matching_ids = [
+            vid
+            for vid, rel in versions_qs.values_list("id", "relative_path")
+            if extract_jksv_profile_from_relpath(rel).lower() == prof_low
+        ]
+        versions_qs = versions_qs.filter(id__in=matching_ids)
 
     paginator = Paginator(versions_qs, 30)
     page_obj = paginator.get_page(request.GET.get("page"))
     versions = list(page_obj.object_list)
     for ver in versions:
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
+        ver.jksv_profile = extract_jksv_profile_from_relpath(ver.relative_path)
 
     open_conflicts = game.conflicts.filter(resolved_at__isnull=True).prefetch_related(
         "versions"
@@ -372,6 +383,7 @@ def game_detail(request, game_id: int):
             "versions": versions,
             "page_obj": page_obj,
             "kind_filter": kind_filter,
+            "profile_filter": profile_filter,
             "kind_counts": kind_counts,
             "kind_choices": SaveVersion.Kind.choices,
             "open_conflicts": open_conflicts,
