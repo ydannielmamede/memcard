@@ -862,7 +862,8 @@ class WebViewsTests(TestCase):
         self.assertIn('filename="switch-sync.json"', dl_cfg["Content-Disposition"])
         cfg = json.loads(dl_cfg.content.decode("utf-8"))
         self.assertEqual(cfg["remote"], "memcard-jksv:")
-        self.assertEqual(cfg["games"][0]["required_files"], ["Common.bin"])
+        self.assertTrue(cfg["auto_discover_recomps"])
+        self.assertEqual(cfg["games"], [])
 
         dl_rclone = self.client.post(
             reverse("saves:connect_download", args=["jksv-pc-rclone"]),
@@ -973,6 +974,12 @@ class WebViewsTests(TestCase):
 
         # Android (Termux) installer download + parser device_hint="android"
         self.assertContains(page3, 'id="switch-android-section"')
+        self.assertContains(page3, 'id="jksv-subtabs"')
+        self.assertContains(page3, 'id="code-switch-pc-preview"')
+        self.assertContains(page3, 'id="code-switch-android-preview"')
+        self.assertIn("rclone lsd memcard-jksv:", installer_body)
+        self.assertIn("systemctl --user restart switch-sync-watch.service", installer_body)
+        self.assertIn("~/.local/bin/memcard-switch-sync || true", installer_body)
         dl_android = self.client.post(
             reverse("saves:connect_download", args=["switch-sync-android"]),
             {
@@ -991,6 +998,9 @@ class WebViewsTests(TestCase):
         self.assertIn('"preserve_local_paths": true', and_body)
         self.assertIn("/storage/emulated/0/Sudachi/nand/user/save/0000000000000000", and_body)
         self.assertIn("Sync Switch (MemCard).sh", and_body)
+        self.assertIn("Monitor Switch Live (MemCard).sh", and_body)
+        self.assertIn("rclone lsd memcard-jksv:", and_body)
+        self.assertIn("~/.local/bin/memcard-switch-sync || true", and_body)
 
         from saves.services.parser import parse_save_path
         from saves.services.providers import extract_jksv_profile_from_relpath

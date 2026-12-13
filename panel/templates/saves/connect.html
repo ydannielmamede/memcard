@@ -429,7 +429,7 @@
       <div style="flex:1 1 320px;">
         <strong style="display:block;margin-bottom:0.2rem;">3. Salvar e instalar no PC (apenas 1 vez)</strong>
         <div class="muted" style="font-size:0.83rem;">
-          O instalador instala o agente <span class="mono">memcard-switch-sync</span>, configura o <span class="mono">rclone</span>, ativa o timer automático (5 min) e já descobre seus jogos. Depois, novas mudanças aqui no painel sincronizam sozinhas. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+          Faz <strong>tudo automaticamente</strong> sem passos extras: instala o agente no <span class="mono">PATH</span>, configura e testa o <span class="mono">rclone</span>, ativa o timer (5 min) + monitor instantâneo (2s) e já executa a 1ª sincronização. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
         </div>
         <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
       </div>
@@ -449,6 +449,30 @@
           </button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- Prévia ao vivo do instalador PC -->
+  <div class="code-block" style="margin-bottom:0.85rem;">
+    <div class="code-block-header">
+      <div class="code-block-title">
+        <span class="mono">Prévia: instalar-switch-sync.sh</span>
+        <span class="badge badge-ok">Atualiza ao vivo</span>
+      </div>
+      <div class="inline-form">
+        <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-pc-preview">Copiar prévia</button>
+      </div>
+    </div>
+    <textarea
+      id="code-switch-pc-preview"
+      class="code-editor"
+      rows="15"
+      readonly
+      spellcheck="false"
+      aria-label="Prévia ao vivo do script instalador PC"
+    ></textarea>
+    <div class="editor-hint">
+      <span>Reflete em tempo real todas as opções acima (o arquivo <span class="mono">.sh</span> baixado embute o código completo do agente <span class="mono">memcard-switch-sync</span>).</span>
     </div>
   </div>
 
@@ -706,12 +730,35 @@
         </form>
       </div>
 
-      <ol class="steps-list" style="margin-bottom:0;font-size:0.84rem;">
-        <li>Instale o <strong>Termux</strong> (via F-Droid/GitHub) — e opcionalmente o <strong>Termux:Widget</strong> para criar um botão de 1 toque na tela inicial.</li>
+      <ol class="steps-list" style="margin-bottom:0.85rem;font-size:0.84rem;">
+        <li>Instale o <strong>Termux</strong> (via F-Droid/GitHub) — e opcionalmente o <strong>Termux:Widget</strong> para criar botões de 1 toque na tela inicial.</li>
         <li>No emulador do Android (ex.: <strong>Eden</strong>), configure a pasta de dados fora de <span class="mono">Android/data</span> (ex.: <span class="mono">/storage/emulated/0/Eden</span>) para o Termux acessar sem root.</li>
-        <li>Clique em <strong>Usar senha do .env</strong> acima, baixe <span class="mono">instalar-switch-sync-android.sh</span> no celular e rode no Termux: <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span></li>
-        <li>Para sincronizar: toque no widget <strong>Sync Switch (MemCard)</strong> na tela inicial (1 toque) ou rode <span class="mono">~/.local/bin/memcard-switch-sync --watch</span> no Termux.</li>
+        <li>Clique em <strong>Usar senha do .env</strong> acima, baixe <span class="mono">instalar-switch-sync-android.sh</span> no celular e rode no Termux: <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span> — ele instala Python/rclone, configura tudo, cria os atalhos e já faz a 1ª sincronização!</li>
       </ol>
+
+      <!-- Prévia ao vivo do instalador Android -->
+      <div class="code-block" style="margin-bottom:0;">
+        <div class="code-block-header">
+          <div class="code-block-title">
+            <span class="mono">Prévia: instalar-switch-sync-android.sh</span>
+            <span class="badge badge-ok">Atualiza ao vivo</span>
+          </div>
+          <div class="inline-form">
+            <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-android-preview">Copiar prévia</button>
+          </div>
+        </div>
+        <textarea
+          id="code-switch-android-preview"
+          class="code-editor"
+          rows="15"
+          readonly
+          spellcheck="false"
+          aria-label="Prévia ao vivo do script instalador Android"
+        ></textarea>
+        <div class="editor-hint">
+          <span>Atualiza ao vivo conforme o emulador, pasta e credenciais escolhidos acima (o <span class="mono">.sh</span> baixado já embute o agente completo).</span>
+        </div>
+      </div>
     </div>
   </div><!-- /data-jksv-panel="android" -->
 </section>
@@ -1329,9 +1376,119 @@
     });
   }
 
+  function updateInstallerPreviews() {
+    const { origin, username, password } = currentValues();
+    const pcPrev = document.getElementById("code-switch-pc-preview");
+    if (pcPrev) {
+      const swTa = document.getElementById("code-switch-sync-json");
+      const cfgText = swTa ? swTa.value.trim() : "{}";
+      pcPrev.value = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        "",
+        "# [1/5] Instala ~/.local/bin/memcard-switch-sync (embutido no .sh) e adiciona ao PATH",
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/.config/systemd/user",
+        "chmod +x ~/.local/bin/memcard-switch-sync",
+        "",
+        "# [2/5] Configura e testa remote WebDAV memcard-jksv no rclone",
+        "WEBDAV_PASS=" + shellSingleQuote(password),
+        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS"',
+        "rclone lsd memcard-jksv: >/dev/null",
+        "",
+        "# [3/5] Grava ~/.config/memcard/switch-sync.json",
+        "cat <<'MEMCARD_CFG_EOF' > ~/.config/memcard/switch-sync.json",
+        cfgText,
+        "MEMCARD_CFG_EOF",
+        "",
+        "# [4/5] Ativa timer (5 min) + monitor instantâneo (2s) no systemd",
+        "systemctl --user daemon-reload",
+        "systemctl --user enable --now switch-sync.timer switch-sync-watch.service",
+        "systemctl --user restart switch-sync-watch.service",
+        "",
+        "# [5/5] Descobre jogos e executa a 1ª sincronização automaticamente",
+        "~/.local/bin/memcard-switch-sync --scan || true",
+        "~/.local/bin/memcard-switch-sync || true",
+      ].join("\n");
+    }
+
+    const andPrev = document.getElementById("code-switch-android-preview");
+    if (andPrev) {
+      const emuNameEl = document.getElementById("input-android-emu-name");
+      const emuDirEl = document.getElementById("input-android-emu-dir");
+      const emuCreateEl = document.getElementById("chk-android-create-missing");
+      const swTa = document.getElementById("code-switch-sync-json");
+      let savedProf = "";
+      let savedGameProfs = {};
+      let initPol = "newest";
+      if (swTa) {
+        try {
+          const parsed = JSON.parse(swTa.value);
+          if (parsed && typeof parsed === "object") {
+            savedProf = parsed.jksv_profile || "";
+            savedGameProfs = parsed.game_profiles || {};
+            initPol = parsed.initial_conflict_policy || "newest";
+          }
+        } catch (err) {}
+      }
+      const andCfg = {
+        remote: "memcard-jksv:",
+        state_dir: "~/.local/state/memcard/switch-sync",
+        pc_prefix: "Android - ",
+        pc_zip_mode: "fixed",
+        cleanup_old_pc_zips: true,
+        preserve_local_paths: true,
+        remote_config_sync: true,
+        auto_discover_recomps: false,
+        initial_conflict_policy: initPol,
+        jksv_profile: savedProf,
+        game_profiles: savedGameProfs,
+        emulator_save_roots: [
+          {
+            name: (emuNameEl ? emuNameEl.value.trim() : "") || "Eden Android",
+            root_dir: (emuDirEl ? emuDirEl.value.trim() : "") || "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+            process_names: [],
+            create_missing: emuCreateEl ? Boolean(emuCreateEl.checked) : true,
+            enabled: true,
+          },
+        ],
+        games: [],
+      };
+      andPrev.value = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        "",
+        "# [0/5] Instala python e rclone no Termux + solicita permissão de armazenamento",
+        "pkg update -y && pkg install -y python rclone",
+        "termux-setup-storage",
+        "",
+        "# [1/5] Instala ~/.local/bin/memcard-switch-sync (embutido no .sh) e adiciona ao PATH",
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/.shortcuts",
+        "",
+        "# [2/5] Configura e testa remote WebDAV memcard-jksv no rclone",
+        "WEBDAV_PASS=" + shellSingleQuote(password),
+        "rclone config create memcard-jksv webdav url=" + shellSingleQuote(origin + "/jksv/") + " vendor=other user=" + shellSingleQuote(username) + ' pass="$WEBDAV_PASS"',
+        "rclone lsd memcard-jksv: >/dev/null",
+        "",
+        "# [3/5] Grava ~/.config/memcard/switch-sync.json (Android)",
+        "cat <<'MEMCARD_CFG_EOF' > ~/.config/memcard/switch-sync.json",
+        JSON.stringify(andCfg, null, 2),
+        "MEMCARD_CFG_EOF",
+        "",
+        "# [4/5] Cria atalhos 1-toque para Termux:Widget (~/.shortcuts/)",
+        "#   - Sync Switch (MemCard).sh",
+        "#   - Monitor Switch Live (MemCard).sh",
+        "",
+        "# [5/5] Descobre jogos pelo Title ID e executa a 1ª sincronização automaticamente",
+        "~/.local/bin/memcard-switch-sync --scan || true",
+        "~/.local/bin/memcard-switch-sync || true",
+      ].join("\n");
+    }
+  }
+
   function syncDownloadForms() {
     const { origin, username, rawPass, emulator } = currentValues();
     updatePasswordBanners();
+    updateInstallerPreviews();
     document.querySelectorAll(".download-config-form").forEach(function (form) {
       const o = form.querySelector("input[name='origin']");
       const u = form.querySelector("input[name='username']");
@@ -2150,6 +2307,7 @@
       if (hidAndName && andName) hidAndName.value = andName.value.trim() || "Eden Android";
       if (hidAndDir && andDir) hidAndDir.value = andDir.value.trim();
       if (hidAndCreate && andCreate) hidAndCreate.value = andCreate.checked ? "1" : "0";
+      updateInstallerPreviews();
     }
     if (andName) andName.addEventListener("input", syncAndroidHidden);
     if (andDir) andDir.addEventListener("input", syncAndroidHidden);

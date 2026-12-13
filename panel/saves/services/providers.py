@@ -493,17 +493,7 @@ def default_switch_sync_payload() -> dict:
         "auto_wrap_desktop": False,
         "save_debounce_seconds": 3,
         "emulator_save_roots": [],
-        "games": [
-            {
-                "name": "Super Mario Odyssey",
-                "jksv_folder": "Super Mario Odyssey",
-                "local_dir": "~/Games/SuperOdysseyRecomp/save",
-                "process_names": ["OdysseyRecomp", "SuperOdyssey", "eden", "Ryujinx"],
-                "required_files": ["Common.bin"],
-                "slot_map": {},
-                "enabled": True,
-            }
-        ],
+        "games": [],
     }
 
 
@@ -728,8 +718,13 @@ def render_switch_sync_all_in_one_installer(
         f"cat <<'{py_delim}' > ~/.local/bin/memcard-switch-sync\n"
         f"{script_src}\n"
         f"{py_delim}\n"
-        "chmod +x ~/.local/bin/memcard-switch-sync\n\n"
-        "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        "chmod +x ~/.local/bin/memcard-switch-sync\n"
+        "for rc in \"$HOME/.bashrc\" \"$HOME/.zshrc\"; do\n"
+        "  if [ -f \"$rc\" ] && ! grep -q '.local/bin' \"$rc\"; then\n"
+        "    echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> \"$rc\"\n"
+        "  fi\n"
+        "done\n\n"
+        "echo '[2/5] Configurando e testando remote WebDAV memcard-jksv no rclone ...'\n"
         f"WEBDAV_PASS={_shell_single_quote(password)}\n"
         f"if [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ] || [ -z \"$WEBDAV_PASS\" ]; then\n"
         "  echo ''\n"
@@ -747,8 +742,10 @@ def render_switch_sync_all_in_one_installer(
         f"url={_shell_single_quote(base + '/jksv/')} "
         f"vendor=other "
         f"user={_shell_single_quote(username)} "
-        "pass=\"$WEBDAV_PASS\" >/dev/null\n\n"
-        "echo '[3/5] Gravando mapeamento de jogos em ~/.config/memcard/switch-sync.json ...'\n"
+        "pass=\"$WEBDAV_PASS\" >/dev/null\n"
+        "rclone lsd memcard-jksv: >/dev/null\n"
+        "echo 'Conexão WebDAV autenticada com sucesso!'\n\n"
+        "echo '[3/5] Gravando configuração em ~/.config/memcard/switch-sync.json ...'\n"
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
@@ -765,18 +762,17 @@ def render_switch_sync_all_in_one_installer(
         "if command -v systemctl >/dev/null 2>&1; then\n"
         "  systemctl --user daemon-reload\n"
         "  systemctl --user enable --now switch-sync.timer switch-sync-watch.service\n"
-        "  echo 'Timer e monitor instantâneo (switch-sync-watch.service) ativados com sucesso!'\n"
+        "  systemctl --user restart switch-sync-watch.service\n"
+        "  echo 'Timer e monitor instantâneo (switch-sync-watch.service) ativos!'\n"
         "else\n"
         "  echo 'Aviso: systemctl não encontrado; agende ~/.local/bin/memcard-switch-sync pelo cron.'\n"
         "fi\n\n"
-        "echo '[5/5] Descobrindo jogos (Emuladores + Recomps) e simulando (--dry-run) ...'\n"
+        "echo '[5/5] Descobrindo jogos e executando a 1ª sincronização agora ...'\n"
         "~/.local/bin/memcard-switch-sync --scan || true\n"
-        "~/.local/bin/memcard-switch-sync --dry-run || true\n\n"
+        "~/.local/bin/memcard-switch-sync || true\n\n"
         "echo ''\n"
-        "echo 'Pronto! Daqui em diante, novos jogos são descobertos automaticamente e alterações no painel'\n"
-        "echo 'são baixadas sem precisar rodar este instalador novamente.'\n"
-        "echo 'Para rodar a 1ª sincronização agora:'\n"
-        "echo '  ~/.local/bin/memcard-switch-sync'\n"
+        "echo 'Tudo pronto e sincronizado! Nenhum passo extra necessário.'\n"
+        "echo 'Troque os perfis de cada jogo diretamente na tela inicial (Jogos) do painel.'\n"
     )
 
 
@@ -850,8 +846,11 @@ def render_switch_sync_android_installer(
         f"cat <<'{py_delim}' > ~/.local/bin/memcard-switch-sync\n"
         f"{script_src}\n"
         f"{py_delim}\n"
-        "chmod +x ~/.local/bin/memcard-switch-sync\n\n"
-        "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        "chmod +x ~/.local/bin/memcard-switch-sync\n"
+        "if [ ! -f \"$HOME/.bashrc\" ] || ! grep -q '.local/bin' \"$HOME/.bashrc\"; then\n"
+        "  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> \"$HOME/.bashrc\"\n"
+        "fi\n\n"
+        "echo '[2/5] Configurando e testando remote WebDAV memcard-jksv no rclone ...'\n"
         f"WEBDAV_PASS={_shell_single_quote(password)}\n"
         f"if [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ] || [ -z \"$WEBDAV_PASS\" ]; then\n"
         "  echo ''\n"
@@ -869,28 +868,32 @@ def render_switch_sync_android_installer(
         f"url={_shell_single_quote(base + '/jksv/')} "
         f"vendor=other "
         f"user={_shell_single_quote(username)} "
-        "pass=\"$WEBDAV_PASS\" >/dev/null\n\n"
+        "pass=\"$WEBDAV_PASS\" >/dev/null\n"
+        "rclone lsd memcard-jksv: >/dev/null\n"
+        "echo 'Conexão WebDAV autenticada com sucesso!'\n\n"
         "echo '[3/5] Gravando configuração Android em ~/.config/memcard/switch-sync.json ...'\n"
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
-        "echo '[4/5] Criando atalho de 1 toque para Termux:Widget (~/.shortcuts/) ...'\n"
+        "echo '[4/5] Criando atalhos de 1 toque para Termux:Widget (~/.shortcuts/) ...'\n"
         "cat <<'WIDGET_EOF' > \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n"
         "#!/data/data/com.termux/files/usr/bin/bash\n"
         "~/.local/bin/memcard-switch-sync\n"
         "echo ''\n"
         "read -rp 'Concluído! Pressione Enter para fechar...' _\n"
         "WIDGET_EOF\n"
-        "chmod +x \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n\n"
-        "echo '[5/5] Descobrindo jogos do emulador pelo Title ID e simulando (--dry-run) ...'\n"
+        "chmod +x \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n"
+        "cat <<'WATCH_WIDGET_EOF' > \"$HOME/.shortcuts/Monitor Switch Live (MemCard).sh\"\n"
+        "#!/data/data/com.termux/files/usr/bin/bash\n"
+        "~/.local/bin/memcard-switch-sync --watch --watch-interval 2\n"
+        "WATCH_WIDGET_EOF\n"
+        "chmod +x \"$HOME/.shortcuts/Monitor Switch Live (MemCard).sh\"\n\n"
+        "echo '[5/5] Descobrindo jogos pelo Title ID e executando a 1ª sincronização agora ...'\n"
         "~/.local/bin/memcard-switch-sync --scan || true\n"
-        "~/.local/bin/memcard-switch-sync --dry-run || true\n\n"
+        "~/.local/bin/memcard-switch-sync || true\n\n"
         "echo ''\n"
-        "echo 'Pronto! No Android:'\n"
-        "echo '  - Sincronizar agora:    ~/.local/bin/memcard-switch-sync'\n"
-        "echo '  - Modo automático live: ~/.local/bin/memcard-switch-sync --watch'\n"
-        "echo '  - 1 toque na tela inicial: adicione o widget Termux:Widget -> Sync Switch (MemCard)'\n"
-        "echo 'Os perfis escolhidos no catálogo do painel sincronizam automaticamente!'\n"
+        "echo 'Tudo pronto e sincronizado no Android! Nenhum passo extra necessário.'\n"
+        "echo 'Use o widget Sync Switch (MemCard) na tela inicial sempre que quiser sincronizar com 1 toque.'\n"
     )
 
 
