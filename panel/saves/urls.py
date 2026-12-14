@@ -264,6 +264,11 @@ urlpatterns = [
         name="connect_switch_sync_agent",
     ),
     path(
+        "connect/agent/pc-save-sync.py",
+        views.connect_pc_save_sync_agent,
+        name="connect_pc_save_sync_agent",
+    ),
+    path(
         "connect/reveal-password/",
         views.connect_reveal_password,
         name="connect_reveal_password",

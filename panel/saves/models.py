@@ -158,6 +158,7 @@ class Conflict(models.Model):
         DELETED_COPY = "copia_em_deleted", "Cópia preservada em deleted/"
         SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
         SWITCH_CONFLICT = "switch_conflict", "Divergência Switch ↔ PC (JKSV)"
+        PC_CONFLICT = "pc_conflict", "Divergência entre PCs (Ludusavi)"
 
     game = models.ForeignKey(
         Game, on_delete=models.CASCADE, related_name="conflicts"

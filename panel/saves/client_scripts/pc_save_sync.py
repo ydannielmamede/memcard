@@ -1,0 +1,1807 @@
+#!/usr/bin/env python3
+"""MemCard PC Steam Cloud Sync — Agente bidirecional para jogos de PC (Ludusavi + rclone).
+
+Oferece experiência estilo Steam Cloud para qualquer jogo de PC (Steam/Proton, Heroic, Lutris,
+GOG, Epic e Non-Steam) sincronizando backups Ludusavi no servidor WebDAV `/pc/<Jogo>/`:
+  - `--game "<Jogo>" --wrap -- %command%`: puxa o save mais recente, abre o jogo e envia ao fechar;
+  - `--scan`: descobre automaticamente jogos instalados via Ludusavi + Steam/Heroic/Lutris;
+  - `--install-wrappers` / `--unwrap`: injeta/remove launch options na Steam, Heroic e Lutris;
+  - `--watch`: monitora pastas de saves em tempo real (Linux inotify / mtime) + auto-update;
+  - `--status`: exibe resumo de jogos, launchers, sincronizações e versão do agente;
+  - Detecção de conflitos multi-máquina integrada à tela Conflitos do painel MemCard.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from contextlib import contextmanager
+import ctypes
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import platform
+import re
+import select
+import shutil
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+
+AGENT_VERSION = "1.0.0"
+DEFAULT_REMOTE = "memcard-pc:"
+REMOTE_CLIENTS_DIR = ".memcard-clients"
+REMOTE_AGENT_DIR = ".memcard-agent"
+REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
+WRAPPER_MARKER = "memcard-pc-sync"
+ALL_ZERO_OR_FF_MIN_BYTES = 64
+
+logger = logging.getLogger("memcard-pc-sync")
+
+
+def slugify_name(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+    return slug or "game"
+
+
+def _expand_path(raw: str) -> Path:
+    return Path(os.path.expandvars(raw)).expanduser()
+
+
+def default_config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        return base / "memcard-pc-sync" / "config.json"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "memcard-pc-sync" / "config.json"
+
+
+def default_state_dir() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return base / "memcard-pc-sync"
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".local" / "state"
+    return base / "memcard-pc-sync"
+
+
+def get_client_device_id(device_id: str = "") -> str:
+    if device_id.strip():
+        return slugify_name(device_id)
+    host = socket.gethostname() or platform.node() or "pc"
+    return slugify_name(host)
+
+
+def send_desktop_notification(title: str, body: str, *, enabled: bool = True) -> None:
+    if not enabled:
+        return
+    try:
+        if sys.platform.startswith("linux") and shutil.which("notify-send"):
+            subprocess.run(
+                ["notify-send", "-a", "MemCard", title, body],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+        elif sys.platform == "darwin" and shutil.which("osascript"):
+            t = title.replace('"', "'")
+            b = body.replace('"', "'")
+            subprocess.run(
+                ["osascript", "-e", f'display notification "{b}" with title "{t}"'],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+    except Exception:
+        pass
+
+
+@contextmanager
+def acquire_game_lock(state_dir: Path, game_slug: str, timeout_s: float = 15.0):
+    """Lock exclusivo cross-platform (fcntl.flock / msvcrt) por jogo para evitar corridas entre --wrap e --watch."""
+    locks_dir = state_dir / "locks"
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = locks_dir / f"{game_slug}.lock"
+    fh = lock_path.open("a+b")
+    acquired = False
+    deadline = time.monotonic() + max(0.5, timeout_s)
+    try:
+        while True:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                elif msvcrt is not None:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                acquired = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Lock ocupado para '{game_slug}' após {timeout_s:.1f}s.")
+                time.sleep(0.15)
+        yield
+    finally:
+        if acquired:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        fh.close()
+
+
+# ---------------------------------------------------------------------------
+# Configuração e modelos de dados
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class PcGameEntry:
+    name: str
+    launcher: str = "ludusavi"  # steam | heroic | lutris | desktop | ludusavi
+    app_id: str = ""
+    save_dirs: list[str] = field(default_factory=list)
+    enabled: bool = True
+    wrapped: bool = False
+    config_path: str = ""
+
+    @property
+    def slug(self) -> str:
+        return slugify_name(self.name)
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "launcher": self.launcher,
+            "app_id": self.app_id,
+            "save_dirs": list(self.save_dirs),
+            "enabled": self.enabled,
+            "wrapped": self.wrapped,
+            "config_path": self.config_path,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "PcGameEntry":
+        return cls(
+            name=str(raw.get("name") or "").strip(),
+            launcher=str(raw.get("launcher") or "ludusavi").strip().lower(),
+            app_id=str(raw.get("app_id") or "").strip(),
+            save_dirs=[str(p) for p in (raw.get("save_dirs") or []) if str(p).strip()],
+            enabled=bool(raw.get("enabled", True)),
+            wrapped=bool(raw.get("wrapped", False)),
+            config_path=str(raw.get("config_path") or "").strip(),
+        )
+
+
+@dataclass
+class PcSyncConfig:
+    remote: str = DEFAULT_REMOTE
+    state_dir: Path = field(default_factory=default_state_dir)
+    staging_dir: Path | None = None
+    ludusavi_bin: str = "ludusavi"
+    rclone_bin: str = "rclone"
+    device_id: str = ""
+    agent_url: str = ""
+    auto_update: bool = True
+    notify_on_sync: bool = True
+    save_debounce_seconds: float = 5.0
+    conflict_policy: str = "ask"  # ask | remote | local
+    games: list[PcGameEntry] = field(default_factory=list)
+
+    @property
+    def effective_staging_dir(self) -> Path:
+        return self.staging_dir or (self.state_dir / "staging")
+
+    def to_dict(self) -> dict:
+        return {
+            "remote": self.remote,
+            "state_dir": str(self.state_dir),
+            "staging_dir": str(self.effective_staging_dir),
+            "ludusavi_bin": self.ludusavi_bin,
+            "rclone_bin": self.rclone_bin,
+            "device_id": self.device_id,
+            "agent_url": self.agent_url,
+            "auto_update": self.auto_update,
+            "notify_on_sync": self.notify_on_sync,
+            "save_debounce_seconds": self.save_debounce_seconds,
+            "conflict_policy": self.conflict_policy,
+            "games": [g.to_dict() for g in self.games],
+        }
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "PcSyncConfig":
+        state_dir = (
+            _expand_path(str(raw["state_dir"]))
+            if raw.get("state_dir")
+            else default_state_dir()
+        )
+        staging = (
+            _expand_path(str(raw["staging_dir"]))
+            if raw.get("staging_dir")
+            else None
+        )
+        games = [
+            PcGameEntry.from_dict(item)
+            for item in (raw.get("games") or [])
+            if isinstance(item, dict) and str(item.get("name") or "").strip()
+        ]
+        policy = str(raw.get("conflict_policy") or "ask").strip().lower()
+        if policy not in {"ask", "remote", "local"}:
+            policy = "ask"
+        return cls(
+            remote=str(raw.get("remote") or DEFAULT_REMOTE).strip(),
+            state_dir=state_dir,
+            staging_dir=staging,
+            ludusavi_bin=str(raw.get("ludusavi_bin") or "ludusavi").strip(),
+            rclone_bin=str(raw.get("rclone_bin") or "rclone").strip(),
+            device_id=str(raw.get("device_id") or "").strip(),
+            agent_url=str(raw.get("agent_url") or "").strip(),
+            auto_update=bool(raw.get("auto_update", True)),
+            notify_on_sync=bool(raw.get("notify_on_sync", True)),
+            save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),
+            conflict_policy=policy,
+            games=games,
+        )
+
+    @classmethod
+    def from_file(cls, path: Path) -> "PcSyncConfig":
+        if not path.is_file():
+            return cls()
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+@dataclass
+class PcSyncResult:
+    game: str
+    action: str  # pulled | pushed | up_to_date | conflict | offline_local | skipped_corrupt | skipped_empty | error
+    detail: str = ""
+    local_hash: str = ""
+    remote_hash: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Integridade e hash determinístico de backups Ludusavi
+# ---------------------------------------------------------------------------
+
+
+def hash_ludusavi_game_dir(game_dir: Path) -> str:
+    """Calcula SHA-256 determinístico de todos os arquivos de save de um backup Ludusavi."""
+    if not game_dir.is_dir():
+        return ""
+    files: list[tuple[str, Path]] = []
+    for p in sorted(game_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(game_dir).as_posix()
+        name_low = p.name.lower()
+        if name_low.startswith(".memcard-") or name_low == "mapping.yaml":
+            continue
+        files.append((rel, p))
+    if not files:
+        return ""
+    h = hashlib.sha256()
+    for rel, p in files:
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        with p.open("rb") as fh:
+            while chunk := fh.read(65536):
+                h.update(chunk)
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def check_backup_sanity(game_dir: Path) -> str | None:
+    """Save Sanity Check: impede envio de backup vazio ou corrompido (todo 0x00/0xFF)."""
+    if not game_dir.is_dir():
+        return "Pasta de backup Ludusavi inexistente."
+    save_files = [
+        p
+        for p in game_dir.rglob("*")
+        if p.is_file()
+        and p.name.lower() != "mapping.yaml"
+        and not p.name.lower().startswith(".memcard-")
+    ]
+    if not save_files:
+        return "Backup Ludusavi sem arquivos de save."
+
+    non_empty = 0
+    corrupt_all = True
+    for p in save_files:
+        data = p.read_bytes()
+        if not data:
+            continue
+        non_empty += 1
+        if len(data) < ALL_ZERO_OR_FF_MIN_BYTES:
+            corrupt_all = False
+            continue
+        first = data[0]
+        if first not in (0x00, 0xFF) or data.count(first) != len(data):
+            corrupt_all = False
+    if non_empty == 0:
+        return "Todos os arquivos de save no backup têm 0 bytes."
+    if corrupt_all:
+        return "Todos os arquivos de save estão preenchidos apenas com 0x00/0xFF (possível corrupção)."
+    return None
+
+
+def pack_dir_to_zip(src_dir: Path, zip_path: Path) -> None:
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(src_dir.rglob("*")):
+            if p.is_file():
+                zf.write(p, arcname=p.relative_to(src_dir).as_posix())
+
+
+# ---------------------------------------------------------------------------
+# Auto-descoberta de jogos de PC (Ludusavi + Steam + Heroic + Lutris)
+# ---------------------------------------------------------------------------
+
+
+def discover_steam_installed(steam_roots: list[Path] | None = None) -> list[dict]:
+    """Lê `libraryfolders.vdf` e `appmanifest_*.acf` para descobrir jogos Steam instalados."""
+    if steam_roots is None:
+        candidates = [
+            Path.home() / ".local" / "share" / "Steam",
+            Path.home() / ".steam" / "steam",
+            Path.home() / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+        ]
+        if os.name == "nt":
+            candidates.append(Path(os.environ.get("PROGRAMFILES(X86)", "C:/Program Files (x86)")) / "Steam")
+        steam_roots = [c for c in candidates if c.is_dir()]
+
+    library_dirs: list[Path] = []
+    seen_libs: set[str] = set()
+    for root in steam_roots:
+        for cand in (root,):
+            key = str(cand.resolve())
+            if key not in seen_libs:
+                seen_libs.add(key)
+                library_dirs.append(cand)
+        vdf = root / "steamapps" / "libraryfolders.vdf"
+        if vdf.is_file():
+            text = vdf.read_text(encoding="utf-8", errors="ignore")
+            for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+                lib = Path(match.group(1).replace("\\\\", "\\"))
+                if lib.is_dir():
+                    key = str(lib.resolve())
+                    if key not in seen_libs:
+                        seen_libs.add(key)
+                        library_dirs.append(lib)
+
+    games: list[dict] = []
+    seen_appids: set[str] = set()
+    for lib in library_dirs:
+        steamapps = lib / "steamapps"
+        if not steamapps.is_dir():
+            continue
+        for acf in sorted(steamapps.glob("appmanifest_*.acf")):
+            text = acf.read_text(encoding="utf-8", errors="ignore")
+            m_id = re.search(r'"appid"\s+"(\d+)"', text)
+            m_name = re.search(r'"name"\s+"([^"]+)"', text)
+            if not m_id or not m_name:
+                continue
+            appid = m_id.group(1)
+            if appid in seen_appids:
+                continue
+            seen_appids.add(appid)
+            name = m_name.group(1).strip()
+            # Ignora runtimes Steam / Proton
+            if any(
+                skip in name.lower()
+                for skip in ("proton ", "steam linux runtime", "steamworks common")
+            ):
+                continue
+            compat = steamapps / "compatdata" / appid
+            games.append(
+                {
+                    "name": name,
+                    "launcher": "steam",
+                    "app_id": appid,
+                    "compatdata_dir": str(compat) if compat.is_dir() else "",
+                }
+            )
+    return games
+
+
+def discover_heroic_installed(heroic_dir: Path | None = None) -> list[dict]:
+    """Lê bibliotecas instaladas do Heroic Games Launcher (Epic / GOG)."""
+    base = heroic_dir or (Path.home() / ".config" / "heroic")
+    if not base.is_dir():
+        return []
+    games: list[dict] = []
+    seen: set[str] = set()
+    for rel in (
+        "legendaryConfig/legendary/installed.json",
+        "gog_store/installed.json",
+        "installed.json",
+    ):
+        f = base / rel
+        if not f.is_file():
+            continue
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        entries = []
+        if isinstance(data, dict):
+            if isinstance(data.get("installed"), list):
+                entries = data["installed"]
+            else:
+                for k, v in data.items():
+                    if isinstance(v, dict):
+                        entries.append({"appName": k, **v})
+        elif isinstance(data, list):
+            entries = data
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            app_id = str(item.get("app_name") or item.get("appName") or item.get("appId") or "").strip()
+            title = str(item.get("title") or item.get("name") or app_id).strip()
+            if not title or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            cfg_file = base / "GamesConfig" / f"{app_id}.json"
+            games.append(
+                {
+                    "name": title,
+                    "launcher": "heroic",
+                    "app_id": app_id,
+                    "config_path": str(cfg_file) if app_id else "",
+                }
+            )
+    return games
+
+
+def discover_lutris_installed(lutris_dir: Path | None = None) -> list[dict]:
+    """Lê jogos instalados do Lutris (`pga.db` e/ou `games/*.yml`)."""
+    data_dir = lutris_dir or (Path.home() / ".local" / "share" / "lutris")
+    cfg_dir = Path.home() / ".config" / "lutris" / "games"
+    games: list[dict] = []
+    seen: set[str] = set()
+
+    db_path = data_dir / "pga.db"
+    if db_path.is_file():
+        try:
+            conn = sqlite3.connect(str(db_path))
+            rows = conn.execute(
+                "SELECT id, name, slug, configpath FROM games WHERE installed = 1"
+            ).fetchall()
+            conn.close()
+            for gid, name, slug, cfgpath in rows:
+                title = str(name or "").strip()
+                if not title or title.lower() in seen:
+                    continue
+                seen.add(title.lower())
+                yml = ""
+                if cfgpath:
+                    cand = cfg_dir / f"{cfgpath}.yml"
+                    if not cand.is_file():
+                        cand = data_dir / "games" / f"{cfgpath}.yml"
+                    yml = str(cand)
+                games.append(
+                    {
+                        "name": title,
+                        "launcher": "lutris",
+                        "app_id": str(slug or gid),
+                        "config_path": yml,
+                    }
+                )
+        except sqlite3.Error:
+            pass
+
+    for yml_root in (cfg_dir, data_dir / "games"):
+        if not yml_root.is_dir():
+            continue
+        for yml_file in sorted(yml_root.glob("*.yml")):
+            text = yml_file.read_text(encoding="utf-8", errors="ignore")
+            m_name = re.search(r"^name:\s*(.+)$", text, re.MULTILINE)
+            title = m_name.group(1).strip().strip("'\"") if m_name else yml_file.stem
+            if title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            games.append(
+                {
+                    "name": title,
+                    "launcher": "lutris",
+                    "app_id": yml_file.stem,
+                    "config_path": str(yml_file),
+                }
+            )
+    return games
+
+
+def discover_ludusavi_games(
+    ludusavi_bin: str = "ludusavi",
+    *,
+    runner=subprocess.run,
+) -> list[dict]:
+    """Executa `ludusavi backup --preview --api` e extrai jogos detectados + pastas reais de save."""
+    try:
+        proc = runner(
+            [ludusavi_bin, "backup", "--preview", "--api"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Não foi possível executar '%s': %s", ludusavi_bin, exc)
+        return []
+    if proc.returncode not in (0, 1) or not (proc.stdout or "").strip():
+        return []
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return []
+
+    raw_games = payload.get("games") if isinstance(payload, dict) else None
+    if not isinstance(raw_games, dict):
+        return []
+
+    discovered: list[dict] = []
+    for name, info in sorted(raw_games.items()):
+        if not isinstance(info, dict):
+            continue
+        files_map = info.get("files") if isinstance(info.get("files"), dict) else {}
+        if not files_map:
+            continue
+        save_dirs: list[str] = []
+        seen_dirs: set[str] = set()
+        for fpath in files_map.keys():
+            parent = str(Path(fpath).parent)
+            if parent and parent not in seen_dirs:
+                seen_dirs.add(parent)
+                save_dirs.append(parent)
+        discovered.append({"name": name, "save_dirs": save_dirs[:20]})
+    return discovered
+
+
+def scan_installed_pc_games(
+    *,
+    ludusavi_bin: str = "ludusavi",
+    steam_roots: list[Path] | None = None,
+    heroic_dir: Path | None = None,
+    lutris_dir: Path | None = None,
+    runner=subprocess.run,
+) -> list[PcGameEntry]:
+    """Cruza jogos descobertos pelo Ludusavi com metadados de Steam, Heroic e Lutris."""
+    ludusavi_games = discover_ludusavi_games(ludusavi_bin, runner=runner)
+    steam_list = discover_steam_installed(steam_roots=steam_roots)
+    heroic_list = discover_heroic_installed(heroic_dir=heroic_dir)
+    lutris_list = discover_lutris_installed(lutris_dir=lutris_dir)
+
+    launcher_index: dict[str, dict] = {}
+    for entry in steam_list + heroic_list + lutris_list:
+        launcher_index[slugify_name(entry["name"])] = entry
+
+    entries: list[PcGameEntry] = []
+    for lg in ludusavi_games:
+        name = lg["name"]
+        slug = slugify_name(name)
+        meta = launcher_index.get(slug)
+        if meta is None:
+            # Tenta match parcial por prefixo/subconjunto de palavras
+            for k, cand in launcher_index.items():
+                if k in slug or slug in k:
+                    meta = cand
+                    break
+        entries.append(
+            PcGameEntry(
+                name=name,
+                launcher=meta["launcher"] if meta else "ludusavi",
+                app_id=meta.get("app_id", "") if meta else "",
+                save_dirs=list(lg.get("save_dirs") or []),
+                config_path=meta.get("config_path", "") if meta else "",
+            )
+        )
+    return entries
+
+
+# ---------------------------------------------------------------------------
+# Wrappers seguros para Steam (localconfig.vdf), Heroic, Lutris e Launch Options
+# ---------------------------------------------------------------------------
+
+
+def format_launch_option(
+    game_name: str,
+    *,
+    sync_bin: str | Path = "~/.local/bin/memcard-pc-sync",
+) -> str:
+    bin_str = str(sync_bin)
+    if " " in bin_str:
+        bin_str = f'"{bin_str}"'
+    safe_game = game_name.replace('"', '\\"')
+    return f'{bin_str} --game "{safe_game}" --wrap -- %command%'
+
+
+def _backup_once(path: Path) -> Path:
+    bak = path.with_name(f"{path.name}.memcard.bak")
+    if not bak.exists() and path.is_file():
+        shutil.copy2(path, bak)
+    return bak
+
+
+def wrap_steam_launch_options(
+    localconfig_vdf: Path,
+    *,
+    app_id: str,
+    game_name: str,
+    sync_bin: Path,
+) -> bool:
+    """Injeta LaunchOptions do MemCard para `app_id` em `localconfig.vdf` (idempotente + backup `.memcard.bak`)."""
+    if not localconfig_vdf.is_file() or not app_id.isdigit():
+        return False
+    text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
+    # Localiza o bloco `"<app_id>"\n\t\t\t\t\t{ ... }` dentro de `apps`
+    block_re = re.compile(
+        rf'("{re.escape(app_id)}"\s*\n\s*\{{)(.*?)(\n\s*\}})',
+        re.DOTALL,
+    )
+    m = block_re.search(text)
+    if not m:
+        return False
+    body = m.group(2)
+    if WRAPPER_MARKER in body:
+        return False
+
+    launch_opt = format_launch_option(game_name, sync_bin=sync_bin).replace('"', '\\"')
+    lo_re = re.compile(r'("LaunchOptions"\s+")([^"]*)(")')
+    m_lo = lo_re.search(body)
+    if m_lo:
+        existing = m_lo.group(2).strip()
+        if existing:
+            new_val = f"{launch_opt} {existing}" if "%command%" not in existing else existing
+        else:
+            new_val = launch_opt
+        new_body = body[: m_lo.start(2)] + new_val + body[m_lo.end(2) :]
+    else:
+        indent = "\t\t\t\t\t\t"
+        new_body = body + f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"'
+
+    _backup_once(localconfig_vdf)
+    updated = text[: m.start(2)] + new_body + text[m.end(2) :]
+    localconfig_vdf.write_text(updated, encoding="utf-8")
+    return True
+
+
+def unwrap_steam_launch_options(localconfig_vdf: Path, *, app_id: str) -> bool:
+    """Remove o wrapper MemCard de `LaunchOptions` para `app_id` em `localconfig.vdf`."""
+    if not localconfig_vdf.is_file() or not app_id.isdigit():
+        return False
+    text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
+    block_re = re.compile(
+        rf'("{re.escape(app_id)}"\s*\n\s*\{{)(.*?)(\n\s*\}})',
+        re.DOTALL,
+    )
+    m = block_re.search(text)
+    if not m or WRAPPER_MARKER not in m.group(2):
+        return False
+    body = m.group(2)
+    new_body = re.sub(
+        r'\n?[ \t]*"LaunchOptions"\s+"[^"]*memcard-pc-sync[^"]*"',
+        "",
+        body,
+    )
+    if new_body == body:
+        return False
+    updated = text[: m.start(2)] + new_body + text[m.end(2) :]
+    localconfig_vdf.write_text(updated, encoding="utf-8")
+    return True
+
+
+def wrap_heroic_game_config(
+    game_json: Path,
+    *,
+    game_name: str,
+    sync_bin: Path,
+) -> bool:
+    """Injeta wrapper MemCard em Heroic `GamesConfig/<app>.json` (idempotente + backup)."""
+    if not game_json.is_file():
+        return False
+    try:
+        data = json.loads(game_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not data:
+        return False
+    app_key = next(iter(data.keys()))
+    cfg = data.get(app_key)
+    if not isinstance(cfg, dict):
+        return False
+    wrappers = cfg.get("wrapperOptions")
+    if not isinstance(wrappers, list):
+        wrappers = []
+    if any(WRAPPER_MARKER in str(w.get("exe", "")) for w in wrappers if isinstance(w, dict)):
+        return False
+    _backup_once(game_json)
+    wrappers.insert(
+        0,
+        {
+            "exe": str(sync_bin),
+            "args": f'--game "{game_name}" --wrap --',
+        },
+    )
+    cfg["wrapperOptions"] = wrappers
+    game_json.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
+
+
+def unwrap_heroic_game_config(game_json: Path) -> bool:
+    if not game_json.is_file():
+        return False
+    try:
+        data = json.loads(game_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not data:
+        return False
+    app_key = next(iter(data.keys()))
+    cfg = data.get(app_key)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("wrapperOptions"), list):
+        return False
+    before = len(cfg["wrapperOptions"])
+    cfg["wrapperOptions"] = [
+        w
+        for w in cfg["wrapperOptions"]
+        if not (isinstance(w, dict) and WRAPPER_MARKER in str(w.get("exe", "")))
+    ]
+    if len(cfg["wrapperOptions"]) == before:
+        return False
+    game_json.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
+
+
+def wrap_lutris_game_config(
+    game_yml: Path,
+    *,
+    game_name: str,
+    sync_bin: Path,
+) -> bool:
+    """Injeta `prefix_command` no YAML de jogo do Lutris (idempotente + backup)."""
+    if not game_yml.is_file():
+        return False
+    text = game_yml.read_text(encoding="utf-8", errors="ignore")
+    if WRAPPER_MARKER in text:
+        return False
+    safe_game = game_name.replace('"', '\\"')
+    prefix_cmd = f'{sync_bin} --game "{safe_game}" --wrap --'
+    _backup_once(game_yml)
+    if re.search(r"^system:\s*$", text, re.MULTILINE):
+        updated = re.sub(
+            r"^(system:\s*)$",
+            rf'\1\n  prefix_command: \'{prefix_cmd}\'',
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
+    else:
+        updated = text.rstrip("\n") + f"\nsystem:\n  prefix_command: '{prefix_cmd}'\n"
+    game_yml.write_text(updated, encoding="utf-8")
+    return True
+
+
+def unwrap_lutris_game_config(game_yml: Path) -> bool:
+    if not game_yml.is_file():
+        return False
+    text = game_yml.read_text(encoding="utf-8", errors="ignore")
+    if WRAPPER_MARKER not in text:
+        return False
+    updated = re.sub(
+        r"\n?[ \t]*prefix_command:\s*['\"]?[^\n]*memcard-pc-sync[^\n]*['\"]?",
+        "",
+        text,
+    )
+    if updated == text:
+        return False
+    game_yml.write_text(updated, encoding="utf-8")
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Backends rclone + Ludusavi
+# ---------------------------------------------------------------------------
+
+
+class LudusaviRunner:
+    def __init__(self, binary: str = "ludusavi"):
+        self.binary = binary
+
+    def backup(self, game_name: str, dest_root: Path) -> None:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [self.binary, "backup", "--force", "--path", str(dest_root), game_name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"ludusavi backup falhou ({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+            )
+
+    def restore(self, game_name: str, src_root: Path) -> None:
+        proc = subprocess.run(
+            [self.binary, "restore", "--force", "--path", str(src_root), game_name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"ludusavi restore falhou ({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+            )
+
+
+class RclonePcBackend:
+    """Backend WebDAV via `rclone` para a pasta `/pc/` do MemCard."""
+
+    def __init__(self, remote: str, rclone_bin: str = "rclone"):
+        self.remote = remote.rstrip("/")
+        self.rclone_bin = rclone_bin
+        self._http_probe_loaded = False
+        self._http_base_url: str | None = None
+        self._http_auth_header: str | None = None
+
+    def _remote_path(self, rel: str) -> str:
+        clean = rel.lstrip("/")
+        if self.remote.endswith(":"):
+            return f"{self.remote}{clean}"
+        return f"{self.remote}/{clean}"
+
+    def _init_http_probe(self) -> None:
+        if self._http_probe_loaded:
+            return
+        self._http_probe_loaded = True
+        remote_name, _, subpath = self.remote.partition(":")
+        if not remote_name:
+            return
+        try:
+            proc = subprocess.run(
+                [self.rclone_bin, "config", "dump"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+            if proc.returncode != 0:
+                return
+            dump = json.loads(proc.stdout or "{}")
+            cfg = dump.get(remote_name) if isinstance(dump, dict) else None
+            if not isinstance(cfg, dict) or str(cfg.get("type") or "").lower() != "webdav":
+                return
+            url = str(cfg.get("url") or "").strip().rstrip("/")
+            if subpath.strip("/"):
+                url = f"{url}/{subpath.strip('/')}"
+            user = str(cfg.get("user") or "").strip()
+            obscured = str(cfg.get("pass") or "").strip()
+            raw_pass = ""
+            if obscured:
+                rev = subprocess.run(
+                    [self.rclone_bin, "reveal", obscured],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                if rev.returncode == 0:
+                    raw_pass = rev.stdout.rstrip("\r\n")
+            self._http_base_url = url
+            if user and raw_pass:
+                tok = base64.b64encode(f"{user}:{raw_pass}".encode("utf-8")).decode("ascii")
+                self._http_auth_header = f"Basic {tok}"
+        except Exception:
+            self._http_base_url = None
+            self._http_auth_header = None
+
+    def stat_root_file(self, rel_name: str) -> str | None:
+        self._init_http_probe()
+        if not self._http_base_url:
+            return None
+        url = f"{self._http_base_url}/{rel_name.lstrip('/')}"
+        req = urllib.request.Request(url, method="HEAD")
+        if self._http_auth_header:
+            req.add_header("Authorization", self._http_auth_header)
+        try:
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                etag = (resp.headers.get("ETag") or "").strip()
+                last_mod = (resp.headers.get("Last-Modified") or "").strip()
+                length = (resp.headers.get("Content-Length") or "").strip()
+                marker = f"{etag}|{last_mod}|{length}"
+                return marker if marker != "||" else None
+        except urllib.error.HTTPError as exc:
+            return "" if exc.code == 404 else None
+        except Exception:
+            return None
+
+    def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [self.rclone_bin, "sync", self._remote_path(game_name), str(dest_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        if proc.returncode == 0:
+            return True
+        err = (proc.stderr or proc.stdout or "").lower()
+        if "directory not found" in err or "not found" in err or "404" in err:
+            return False
+        raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone pull")
+
+    def push_game_dir(self, src_dir: Path, game_name: str) -> None:
+        proc = subprocess.run(
+            [self.rclone_bin, "sync", str(src_dir), self._remote_path(game_name)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone push")
+
+    def upload_root_file(self, src: Path, rel_name: str) -> None:
+        proc = subprocess.run(
+            [self.rclone_bin, "copyto", str(src), self._remote_path(rel_name)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha upload_root_file")
+
+    def download_root_file(self, rel_name: str, dest: Path) -> bool:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [self.rclone_bin, "copyto", self._remote_path(rel_name), str(dest)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        return proc.returncode == 0 and dest.is_file()
+
+
+# ---------------------------------------------------------------------------
+# Motor de sincronização bidirecional + conflitos + telemetria
+# ---------------------------------------------------------------------------
+
+
+def _load_state(state_dir: Path) -> dict:
+    sf = state_dir / "state.json"
+    if not sf.is_file():
+        return {"games": {}}
+    try:
+        data = json.loads(sf.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("games", {})
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"games": {}}
+
+
+def _save_state(state_dir: Path, state: dict) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    sf = state_dir / "state.json"
+    sf.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _publish_pc_conflict(
+    backend,
+    game: PcGameEntry,
+    *,
+    config: PcSyncConfig,
+    local_dir: Path,
+    local_hash: str,
+    remote_hash: str,
+    dry_run: bool = False,
+) -> None:
+    if dry_run or not hasattr(backend, "upload_root_file"):
+        return
+    device_id = get_client_device_id(config.device_id)
+    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    pc_zip = f"CONFLICT-{game.slug}-{device_id}-{stamp}.zip"
+    descriptor = {
+        "slug": game.slug,
+        "game": game.name,
+        "pc_folder": game.name,
+        "device_id": device_id,
+        "hostname": hostname,
+        "local_hash": local_hash,
+        "remote_hash": remote_hash,
+        "pc_conflict_zip": pc_zip,
+        "detected_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-conf-") as tmpdir:
+            zip_out = Path(tmpdir) / pc_zip
+            pack_dir_to_zip(local_dir, zip_out)
+            backend.upload_root_file(zip_out, f"{REMOTE_CONFLICTS_DIR}/{pc_zip}")
+
+            json_out = Path(tmpdir) / f"{game.slug}.json"
+            json_out.write_text(
+                json.dumps(descriptor, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            backend.upload_root_file(json_out, f"{REMOTE_CONFLICTS_DIR}/{game.slug}.json")
+    except Exception as exc:
+        logger.debug("[%s] Falha ao publicar conflito PC: %s", game.name, exc)
+
+
+def _check_panel_pc_resolution(backend, game: PcGameEntry, gstate: dict) -> tuple[str, str] | None:
+    if not hasattr(backend, "download_root_file"):
+        return None
+    rel = f"{REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-res-") as tmpdir:
+            tmp_f = Path(tmpdir) / "resolved.json"
+            if not backend.download_root_file(rel, tmp_f):
+                return None
+            data = json.loads(tmp_f.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    side = str(data.get("chosen_side") or "").strip().lower()
+    resolved_at = str(data.get("resolved_at") or "").strip()
+    if side not in {"remote", "local"} or not resolved_at:
+        return None
+    if resolved_at == str(gstate.get("last_conflict_resolved_at") or ""):
+        return None
+    return side, resolved_at
+
+
+def sync_pc_game(
+    game: PcGameEntry,
+    *,
+    config: PcSyncConfig,
+    backend,
+    ludusavi: LudusaviRunner,
+    state: dict,
+    mode: str = "sync",  # sync | pull | push
+    force_pull: bool = False,
+    force_push: bool = False,
+    dry_run: bool = False,
+) -> PcSyncResult:
+    if not game.enabled:
+        return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
+
+    games_state = state.setdefault("games", {})
+    gstate = games_state.setdefault(game.slug, {})
+    last_hash = str(gstate.get("last_synced_hash") or "")
+
+    with acquire_game_lock(config.state_dir, game.slug):
+        with tempfile.TemporaryDirectory(prefix=f"memcard-pc-{game.slug}-") as tmpdir:
+            tmp_root = Path(tmpdir)
+            local_stage_root = tmp_root / "local"
+            remote_stage_root = tmp_root / "remote"
+            local_game_dir = local_stage_root / game.name
+            remote_game_dir = remote_stage_root / game.name
+
+            # 1. Verifica resolução pendente do painel web
+            panel_res = _check_panel_pc_resolution(backend, game, gstate)
+            if panel_res is not None:
+                chosen_side, resolved_at = panel_res
+                gstate["last_conflict_resolved_at"] = resolved_at
+                if chosen_side == "remote":
+                    force_pull = True
+                elif chosen_side == "local":
+                    force_push = True
+
+            # 2. Captura estado local via Ludusavi backup
+            local_hash = ""
+            try:
+                ludusavi.backup(game.name, local_stage_root)
+                local_hash = hash_ludusavi_game_dir(local_game_dir)
+            except Exception as exc:
+                if mode == "push":
+                    return PcSyncResult(game=game.name, action="error", detail=str(exc))
+
+            # 3. Baixa estado remoto de /pc/<Jogo>/
+            remote_hash = ""
+            if mode != "push" or not force_push:
+                try:
+                    has_remote = backend.pull_game_dir(game.name, remote_game_dir)
+                    if has_remote:
+                        remote_hash = hash_ludusavi_game_dir(remote_game_dir)
+                except Exception as exc:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="offline_local",
+                        detail=f"Servidor indisponível ({exc}) — usando save local.",
+                        local_hash=local_hash,
+                    )
+
+            # 4. Modo pull explícito ou force_pull
+            if (mode == "pull" or force_pull) and remote_hash:
+                if remote_hash == local_hash and not force_pull:
+                    gstate["last_synced_hash"] = remote_hash
+                    gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                    return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
+                if not dry_run:
+                    # Backup local de segurança antes de sobrescrever
+                    if local_hash:
+                        safety_zip = config.state_dir / "safety" / f"{game.slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+                        pack_dir_to_zip(local_game_dir, safety_zip)
+                    ludusavi.restore(game.name, remote_stage_root)
+                gstate["last_synced_hash"] = remote_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pulled",
+                    detail="Save restaurado da nuvem MemCard via Ludusavi.",
+                    local_hash=remote_hash,
+                    remote_hash=remote_hash,
+                )
+
+            # 5. Modo push explícito ou force_push
+            if mode == "push" or force_push:
+                if not local_hash:
+                    return PcSyncResult(game=game.name, action="skipped_empty", detail="Nenhum save local encontrado pelo Ludusavi.")
+                sanity_err = check_backup_sanity(local_game_dir)
+                if sanity_err and not force_push:
+                    return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
+                if local_hash == remote_hash and not force_push:
+                    gstate["last_synced_hash"] = local_hash
+                    gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                    return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
+                if not dry_run:
+                    try:
+                        backend.push_game_dir(local_game_dir, game.name)
+                    except Exception as exc:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="offline_local",
+                            detail=f"Servidor indisponível no push ({exc}) — save preservado localmente.",
+                            local_hash=local_hash,
+                        )
+                gstate["last_synced_hash"] = local_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pushed",
+                    detail="Save enviado para /pc/ na nuvem MemCard.",
+                    local_hash=local_hash,
+                    remote_hash=local_hash,
+                )
+
+            # 6. Modo sync bidirecional (comparação 3-way)
+            if not local_hash and not remote_hash:
+                return PcSyncResult(game=game.name, action="skipped_empty", detail="Nenhum save local ou remoto encontrado.")
+            if local_hash == remote_hash:
+                gstate["last_synced_hash"] = local_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
+
+            local_changed = bool(local_hash) and (local_hash != last_hash)
+            remote_changed = bool(remote_hash) and (remote_hash != last_hash)
+
+            if remote_changed and not local_changed:
+                if not dry_run:
+                    if local_hash:
+                        safety_zip = config.state_dir / "safety" / f"{game.slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+                        pack_dir_to_zip(local_game_dir, safety_zip)
+                    ludusavi.restore(game.name, remote_stage_root)
+                gstate["last_synced_hash"] = remote_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pulled",
+                    detail="Save atualizado a partir de /pc/.",
+                    local_hash=remote_hash,
+                    remote_hash=remote_hash,
+                )
+
+            if local_changed and not remote_changed:
+                sanity_err = check_backup_sanity(local_game_dir)
+                if sanity_err:
+                    return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
+                if not dry_run:
+                    backend.push_game_dir(local_game_dir, game.name)
+                gstate["last_synced_hash"] = local_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pushed",
+                    detail="Save enviado para /pc/.",
+                    local_hash=local_hash,
+                    remote_hash=local_hash,
+                )
+
+            # Divergência simultânea (conflito multi-máquina)
+            if config.conflict_policy == "remote":
+                if not dry_run:
+                    ludusavi.restore(game.name, remote_stage_root)
+                gstate["last_synced_hash"] = remote_hash
+                return PcSyncResult(game=game.name, action="pulled", detail="Conflito resolvido por política (remoto).")
+            if config.conflict_policy == "local":
+                sanity_err = check_backup_sanity(local_game_dir)
+                if sanity_err:
+                    return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err)
+                if not dry_run:
+                    backend.push_game_dir(local_game_dir, game.name)
+                gstate["last_synced_hash"] = local_hash
+                return PcSyncResult(game=game.name, action="pushed", detail="Conflito resolvido por política (local).")
+
+            _publish_pc_conflict(
+                backend,
+                game,
+                config=config,
+                local_dir=local_game_dir,
+                local_hash=local_hash,
+                remote_hash=remote_hash,
+                dry_run=dry_run,
+            )
+            return PcSyncResult(
+                game=game.name,
+                action="conflict",
+                detail="Save divergiu entre esta máquina e a nuvem — abra Conflitos no painel MemCard para escolher.",
+                local_hash=local_hash,
+                remote_hash=remote_hash,
+            )
+
+
+def publish_pc_client_status(
+    backend,
+    config: PcSyncConfig,
+    results: list[PcSyncResult],
+    *,
+    dry_run: bool = False,
+) -> None:
+    """Publica telemetria multi-cliente em `/pc/.memcard-clients/<device-id>.json`."""
+    if dry_run or not hasattr(backend, "upload_root_file"):
+        return
+    device_id = get_client_device_id(config.device_id)
+    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    res_map = {r.game: r for r in results}
+    games_payload: dict[str, dict] = {}
+    for g in config.games:
+        r = res_map.get(g.name)
+        games_payload[g.name] = {
+            "jksv_folder": g.name,
+            "pc_folder": g.name,
+            "launcher": g.launcher,
+            "app_id": g.app_id,
+            "wrapped": g.wrapped,
+            "local_dir": g.save_dirs[0] if g.save_dirs else "",
+            "action": r.action if r else "",
+            "synced_at": now_iso,
+        }
+    payload = {
+        "device_id": device_id,
+        "hostname": hostname,
+        "os": platform.system().lower() or "linux",
+        "agent_type": "pc-ludusavi",
+        "agent_version": AGENT_VERSION,
+        "updated_at": now_iso,
+        "games": games_payload,
+    }
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-status-") as tmpdir:
+            out = Path(tmpdir) / f"{device_id}.json"
+            out.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            backend.upload_root_file(out, f"{REMOTE_CLIENTS_DIR}/{device_id}.json")
+    except Exception as exc:
+        logger.debug("Falha ao publicar telemetria PC: %s", exc)
+
+
+def run_wrapped_game(
+    game: PcGameEntry,
+    command: list[str],
+    *,
+    config: PcSyncConfig,
+    backend,
+    ludusavi: LudusaviRunner,
+    state: dict,
+    dry_run: bool = False,
+    runner=subprocess.run,
+) -> int:
+    """Modo Steam Cloud (`--wrap -- %command%`): pull pré-jogo -> executa jogo -> push pós-jogo."""
+    pre = sync_pc_game(
+        game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync", dry_run=dry_run
+    )
+    if pre.action == "pulled":
+        send_desktop_notification(
+            f"MemCard — {game.name}",
+            "Save baixado da nuvem antes de abrir o jogo.",
+            enabled=config.notify_on_sync,
+        )
+    elif pre.action == "offline_local":
+        send_desktop_notification(
+            f"MemCard — {game.name}",
+            "Modo offline: abrindo com o save local.",
+            enabled=config.notify_on_sync,
+        )
+    elif pre.action == "conflict":
+        send_desktop_notification(
+            f"MemCard — Conflito em {game.name}",
+            "Save divergiu entre máquinas. Resolva no painel MemCard.",
+            enabled=config.notify_on_sync,
+        )
+    _save_state(config.state_dir, state)
+
+    proc = runner(command, check=False)
+    exit_code = int(getattr(proc, "returncode", 0))
+
+    post = sync_pc_game(
+        game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="push", dry_run=dry_run
+    )
+    if post.action == "pushed":
+        send_desktop_notification(
+            f"MemCard — {game.name}",
+            "Save sincronizado para a nuvem após fechar o jogo.",
+            enabled=config.notify_on_sync,
+        )
+    elif post.action == "skipped_corrupt":
+        send_desktop_notification(
+            f"MemCard — Envio bloqueado ({game.name})",
+            post.detail,
+            enabled=config.notify_on_sync,
+        )
+    _save_state(config.state_dir, state)
+    publish_pc_client_status(backend, config, [post], dry_run=dry_run)
+    return exit_code
+
+
+# ---------------------------------------------------------------------------
+# Auto-update via /pc/.memcard-agent/ + LocalDirWatcher (inotify / mtime)
+# ---------------------------------------------------------------------------
+
+
+def _is_running_from_git_checkout(target_path: Path) -> bool:
+    try:
+        resolved = target_path.resolve()
+    except OSError:
+        resolved = target_path
+    for parent in resolved.parents:
+        if (parent / ".git").exists() and (
+            (parent / "panel" / "saves" / "client_scripts" / "pc_save_sync.py").is_file()
+            or (parent / "docker-compose.yml").is_file()
+        ):
+            return True
+    return False
+
+
+def check_and_apply_self_update(
+    *,
+    backend=None,
+    agent_url: str = "",
+    target_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Verifica `/pc/.memcard-agent/version.json` (ou HTTP) e atualiza o binário atomicamente."""
+    dst = target_path or Path(sys.argv[0]).resolve()
+    if _is_running_from_git_checkout(dst):
+        return False, "Executando direto do checkout Git; auto-update ignorado."
+
+    remote_meta: dict | None = None
+    script_bytes: bytes | None = None
+
+    if backend is not None and hasattr(backend, "download_root_file"):
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-upd-") as tmpdir:
+            ver_file = Path(tmpdir) / "version.json"
+            if backend.download_root_file(f"{REMOTE_AGENT_DIR}/version.json", ver_file):
+                try:
+                    remote_meta = json.loads(ver_file.read_text(encoding="utf-8"))
+                except ValueError:
+                    remote_meta = None
+            if isinstance(remote_meta, dict) and str(remote_meta.get("version") or "") != AGENT_VERSION:
+                scr_file = Path(tmpdir) / "pc-save-sync.py"
+                if backend.download_root_file(f"{REMOTE_AGENT_DIR}/pc-save-sync.py", scr_file):
+                    script_bytes = scr_file.read_bytes()
+
+    if script_bytes is None and agent_url:
+        try:
+            with urllib.request.urlopen(f"{agent_url}?meta=1", timeout=6) as resp:
+                remote_meta = json.loads(resp.read().decode("utf-8"))
+            if isinstance(remote_meta, dict) and str(remote_meta.get("version") or "") != AGENT_VERSION:
+                with urllib.request.urlopen(agent_url, timeout=15) as resp:
+                    script_bytes = resp.read()
+        except Exception as exc:
+            return False, f"Falha ao consultar {agent_url}: {exc}"
+
+    if not isinstance(remote_meta, dict):
+        return False, "Metadados de atualização indisponíveis."
+    new_ver = str(remote_meta.get("version") or "").strip()
+    if not new_ver or new_ver == AGENT_VERSION:
+        return False, f"Já está na versão mais recente (v{AGENT_VERSION})."
+    if not script_bytes:
+        return False, "Não foi possível baixar o novo script do agente."
+
+    expected_sha = str(remote_meta.get("sha256") or "").strip().lower()
+    actual_sha = hashlib.sha256(script_bytes).hexdigest().lower()
+    if expected_sha and actual_sha != expected_sha:
+        return False, "SHA-256 do script baixado não confere com version.json."
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".pc-sync-upd-", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(script_bytes)
+        os.chmod(tmp_path, 0o755)
+        os.replace(tmp_path, dst)
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        return False, f"Falha ao substituir {dst}: {exc}"
+    return True, f"Atualizado de v{AGENT_VERSION} para v{new_ver}."
+
+
+class LocalDirWatcher:
+    """Monitora pastas de saves de PC em tempo real (Linux inotify com fallback mtime)."""
+
+    IN_MODIFY = 0x00000002
+    IN_CLOSE_WRITE = 0x00000008
+    IN_MOVED_TO = 0x00000080
+    IN_CREATE = 0x00000100
+    IN_DELETE = 0x00000200
+    WATCH_MASK = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE
+
+    def __init__(self, watch_map: dict[str, list[Path]]):
+        self.watch_map = watch_map
+        self._fd: int | None = None
+        self._libc = None
+        self._wd_to_slug: dict[int, str] = {}
+        self._mtime_snap: dict[str, float] = {}
+        self._init_inotify()
+
+    def _init_inotify(self) -> None:
+        if not sys.platform.startswith("linux"):
+            self._snapshot_mtimes()
+            return
+        try:
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            fd = libc.inotify_init1(0x800)  # IN_NONBLOCK
+            if fd < 0:
+                self._snapshot_mtimes()
+                return
+            self._libc = libc
+            self._fd = fd
+            for slug, dirs in self.watch_map.items():
+                for d in dirs:
+                    if d.is_dir():
+                        wd = libc.inotify_add_watch(fd, os.fsencode(str(d)), self.WATCH_MASK)
+                        if wd >= 0:
+                            self._wd_to_slug[wd] = slug
+            if not self._wd_to_slug:
+                os.close(fd)
+                self._fd = None
+                self._snapshot_mtimes()
+        except Exception:
+            self._fd = None
+            self._snapshot_mtimes()
+
+    def _snapshot_mtimes(self) -> dict[str, float]:
+        snap: dict[str, float] = {}
+        for slug, dirs in self.watch_map.items():
+            latest = 0.0
+            for d in dirs:
+                if not d.is_dir():
+                    continue
+                try:
+                    for p in d.rglob("*"):
+                        if p.is_file():
+                            latest = max(latest, p.stat().st_mtime)
+                except OSError:
+                    continue
+            snap[slug] = latest
+        self._mtime_snap = snap
+        return snap
+
+    def wait_dirty_slugs(self, timeout_s: float = 2.0) -> set[str]:
+        if self._fd is not None:
+            rlist, _, _ = select.select([self._fd], [], [], max(0.1, timeout_s))
+            if not rlist:
+                return set()
+            dirty: set[str] = set()
+            try:
+                buf = os.read(self._fd, 65536)
+            except BlockingIOError:
+                return set()
+            offset = 0
+            header_fmt = "iIII"
+            header_size = struct.calcsize(header_fmt)
+            while offset + header_size <= len(buf):
+                wd, _mask, _cookie, name_len = struct.unpack_from(header_fmt, buf, offset)
+                offset += header_size + name_len
+                if wd in self._wd_to_slug:
+                    dirty.add(self._wd_to_slug[wd])
+            return dirty
+
+        time.sleep(max(0.2, timeout_s))
+        old = dict(self._mtime_snap)
+        new = self._snapshot_mtimes()
+        return {slug for slug, mt in new.items() if mt > old.get(slug, 0.0)}
+
+    def close(self) -> None:
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="memcard-pc-sync",
+        description="Steam Cloud próprio para jogos de PC (Ludusavi + MemCard WebDAV).",
+    )
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=str(default_config_path()),
+        help="Caminho do config.json do memcard-pc-sync.",
+    )
+    parser.add_argument(
+        "--game",
+        type=str,
+        default="",
+        help="Sincroniza ou envolve apenas o jogo especificado (nome canônico Ludusavi).",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("sync", "pull", "push"),
+        default="sync",
+        help="Direção do sync (padrão: sync bidirecional).",
+    )
+    parser.add_argument(
+        "--wrap",
+        action="store_true",
+        help="Modo Steam Cloud: pull -> executa comando após '--' (ex.: %%command%%) -> push.",
+    )
+    parser.add_argument(
+        "--scan",
+        action="store_true",
+        help="Descobre automaticamente jogos instalados via Ludusavi + Steam/Heroic/Lutris.",
+    )
+    parser.add_argument(
+        "--install-wrappers",
+        action="store_true",
+        help="Injeta wrappers do MemCard nas configurações dos launchers descobertos (com backup).",
+    )
+    parser.add_argument(
+        "--unwrap",
+        action="store_true",
+        help="Remove os wrappers do MemCard dos launchers configurados.",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Exibe tabela resumida de jogos, launchers, último sync e versão do agente.",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Daemon contínuo: monitora saves em tempo real (inotify) + auto-update.",
+    )
+    parser.add_argument(
+        "--self-update",
+        action="store_true",
+        help="Verifica e aplica atualização do agente em /pc/.memcard-agent/.",
+    )
+    parser.add_argument("--force-pull", action="store_true", help="Força restauração do save remoto.")
+    parser.add_argument("--force-push", action="store_true", help="Força envio do save local.")
+    parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Logs detalhados.")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="Comando do jogo após '--'.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(message)s",
+    )
+
+    cfg_path = _expand_path(args.config)
+    config = PcSyncConfig.from_file(cfg_path)
+    state = _load_state(config.state_dir)
+    backend = RclonePcBackend(config.remote, rclone_bin=config.rclone_bin)
+    ludusavi = LudusaviRunner(config.ludusavi_bin)
+
+    if args.self_update:
+        ok, msg = check_and_apply_self_update(backend=backend, agent_url=config.agent_url)
+        print(msg)
+        return 0 if ok or "mais recente" in msg else 1
+
+    if args.scan:
+        found = scan_installed_pc_games(ludusavi_bin=config.ludusavi_bin)
+        existing_map = {g.slug: g for g in config.games}
+        for entry in found:
+            if entry.slug in existing_map:
+                existing_map[entry.slug].save_dirs = entry.save_dirs
+                if entry.launcher != "ludusavi":
+                    existing_map[entry.slug].launcher = entry.launcher
+                    existing_map[entry.slug].app_id = entry.app_id
+                    existing_map[entry.slug].config_path = entry.config_path
+            else:
+                config.games.append(entry)
+                existing_map[entry.slug] = entry
+        if not args.dry_run:
+            config.save(cfg_path)
+        print(f"Descobertos {len(found)} jogo(s) de PC via Ludusavi (total no config: {len(config.games)}).")
+        for g in found:
+            print(f"  - {g.name} [{g.launcher}{':' + g.app_id if g.app_id else ''}]")
+        publish_pc_client_status(backend, config, [], dry_run=args.dry_run)
+        return 0
+
+    if args.status:
+        print(f"MemCard PC Sync v{AGENT_VERSION} · remote={config.remote} · jogos={len(config.games)}")
+        for g in config.games:
+            gs = state.get("games", {}).get(g.slug, {})
+            ts = gs.get("last_synced_at") or "nunca"
+            wrap_tag = "wrapped" if g.wrapped else "manual"
+            print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · último sync: {ts}")
+        return 0
+
+    if args.install_wrappers or args.unwrap:
+        sync_bin = Path(sys.argv[0]).resolve()
+        changed = 0
+        for g in config.games:
+            if g.launcher == "heroic" and g.config_path:
+                ok = (
+                    wrap_heroic_game_config(Path(g.config_path), game_name=g.name, sync_bin=sync_bin)
+                    if args.install_wrappers
+                    else unwrap_heroic_game_config(Path(g.config_path))
+                )
+                if ok:
+                    g.wrapped = bool(args.install_wrappers)
+                    changed += 1
+            elif g.launcher == "lutris" and g.config_path:
+                ok = (
+                    wrap_lutris_game_config(Path(g.config_path), game_name=g.name, sync_bin=sync_bin)
+                    if args.install_wrappers
+                    else unwrap_lutris_game_config(Path(g.config_path))
+                )
+                if ok:
+                    g.wrapped = bool(args.install_wrappers)
+                    changed += 1
+        if changed and not args.dry_run:
+            config.save(cfg_path)
+        verb = "aplicado(s)" if args.install_wrappers else "removido(s)"
+        print(f"{changed} wrapper(s) {verb}.")
+        return 0
+
+    if args.wrap:
+        cmd = list(args.command or [])
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        if not args.game or not cmd:
+            parser.error("Use: memcard-pc-sync --game \"Nome do Jogo\" --wrap -- <comando>")
+        target = next(
+            (g for g in config.games if g.name.lower() == args.game.strip().lower()),
+            PcGameEntry(name=args.game.strip(), wrapped=True),
+        )
+        return run_wrapped_game(
+            target,
+            cmd,
+            config=config,
+            backend=backend,
+            ludusavi=ludusavi,
+            state=state,
+            dry_run=args.dry_run,
+        )
+
+    if args.watch:
+        watch_map = {
+            g.slug: [Path(d) for d in g.save_dirs]
+            for g in config.games
+            if g.enabled and g.save_dirs
+        }
+        watcher = LocalDirWatcher(watch_map)
+        last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
+        last_check = time.monotonic()
+        try:
+            print(f"MemCard PC Sync v{AGENT_VERSION} monitorando {len(watch_map)} jogo(s)...")
+            while True:
+                dirty = watcher.wait_dirty_slugs(timeout_s=2.0)
+                if dirty:
+                    time.sleep(config.save_debounce_seconds)
+                    results = []
+                    for g in config.games:
+                        if g.slug in dirty:
+                            r = sync_pc_game(
+                                g, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
+                            )
+                            results.append(r)
+                            print(f"[{g.name}] {r.action}: {r.detail}")
+                    _save_state(config.state_dir, state)
+                    publish_pc_client_status(backend, config, results)
+                if config.auto_update and (time.monotonic() - last_check >= 60.0):
+                    last_check = time.monotonic()
+                    marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
+                    if marker and marker != last_agent_marker:
+                        last_agent_marker = marker
+                        ok, msg = check_and_apply_self_update(
+                            backend=backend, agent_url=config.agent_url
+                        )
+                        if ok:
+                            print(f"[auto-update] {msg} Reiniciando...")
+                            os.execv(sys.executable, [sys.executable, *sys.argv])
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            watcher.close()
+
+    # Sync padrão (um jogo ou todos configurados)
+    targets = (
+        [
+            next(
+                (g for g in config.games if g.name.lower() == args.game.strip().lower()),
+                PcGameEntry(name=args.game.strip()),
+            )
+        ]
+        if args.game
+        else list(config.games)
+    )
+    results: list[PcSyncResult] = []
+    for g in targets:
+        r = sync_pc_game(
+            g,
+            config=config,
+            backend=backend,
+            ludusavi=ludusavi,
+            state=state,
+            mode=args.mode,
+            force_pull=args.force_pull,
+            force_push=args.force_push,
+            dry_run=args.dry_run,
+        )
+        results.append(r)
+        print(f"[{g.name}] {r.action}: {r.detail}")
+    _save_state(config.state_dir, state)
+    publish_pc_client_status(backend, config, results, dry_run=args.dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

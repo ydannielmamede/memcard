@@ -112,13 +112,16 @@ from .services.providers import (
     build_webdav_presets,
     extract_jksv_profile_from_relpath,
     get_game_jksv_profile_info,
+    get_pc_save_sync_agent_info,
     get_provider_folder_status,
     get_switch_pc_sync_agent_info,
     list_jksv_game_folders,
     list_jksv_profiles,
+    load_pc_save_sync_script,
     load_saved_switch_sync_payload,
     load_switch_pc_sync_script,
     normalize_origin,
+    publish_pc_conflict_resolution,
     publish_switch_conflict_resolution,
     read_all_client_statuses,
     read_pc_sync_status,
@@ -129,6 +132,11 @@ from .services.providers import (
     render_ludusavi_systemd_install_cmd,
     render_ludusavi_systemd_service,
     render_ludusavi_systemd_timer,
+    render_pc_sync_all_in_one_installer,
+    render_pc_sync_config_json,
+    render_pc_sync_launch_options,
+    render_pc_sync_macos_installer,
+    render_pc_sync_windows_installer,
     render_retroarch_cfg,
     render_standalone_rclone_cmd,
     render_switch_sync_all_in_one_installer,
@@ -1441,6 +1449,45 @@ def conflict_resolve(request, conflict_id: int):
             switch_res_note = (
                 f" Diretiva ({chosen_side.upper()}) publicada para o agente Switch Sync aplicar automaticamente."
             )
+    elif conflict.reason == Conflict.Reason.PC_CONFLICT or conflict.relative_path.startswith(
+        "pc/"
+    ):
+        pc_folder = conflict.game.name
+        game_slug = ""
+        cdir = Path(settings.SAVES_ROOT) / "pc" / ".memcard-conflicts"
+        if cdir.is_dir():
+            for desc_file in sorted(cdir.glob("*.json")):
+                if desc_file.name.endswith(".resolved.json"):
+                    continue
+                try:
+                    desc = json.loads(desc_file.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(desc, dict) and (
+                    str(desc.get("pc_folder") or desc.get("game") or "").strip().lower()
+                    == pc_folder.lower()
+                ):
+                    game_slug = str(desc.get("slug") or desc_file.stem).strip()
+                    pc_folder = str(desc.get("pc_folder") or pc_folder).strip()
+                    break
+        if not game_slug:
+            game_slug = slugify(pc_folder) or "game"
+        chosen_side = "local" if chosen.is_deleted_copy else "remote"
+        presets = build_webdav_presets(request_host=request.get_host())
+        origin = presets[0]["url"] if presets else None
+        published, _method = publish_pc_conflict_resolution(
+            game_slug=game_slug,
+            pc_folder=pc_folder,
+            chosen_side=chosen_side,
+            conflict_id=conflict.pk,
+            origin=origin,
+            username=settings.WEBDAV_USER or DEFAULT_WEBDAV_USER,
+            password=settings.WEBDAV_PASS or None,
+        )
+        if published:
+            switch_res_note = (
+                f" Diretiva ({chosen_side.upper()}) publicada para o agente memcard-pc-sync aplicar automaticamente."
+            )
 
     cleaned_count = 0
     if cleanup_sync and settings.ALLOW_RESTORE:
@@ -1685,6 +1732,11 @@ def connect_hub(request):
             reverse("saves:connect_switch_sync_agent")
         ),
         "switch_agent_info": get_switch_pc_sync_agent_info(),
+        "pc_agent_url": request.build_absolute_uri(
+            reverse("saves:connect_pc_save_sync_agent")
+        ),
+        "pc_agent_info": get_pc_save_sync_agent_info(),
+        "pc_launch_options": render_pc_sync_launch_options(),
         "connected_clients": read_all_client_statuses(
             origin=default_origin,
             username=webdav_user,
@@ -1773,6 +1825,49 @@ def connect_switch_sync_agent(request):
     return resp
 
 
+@require_GET
+def connect_pc_save_sync_agent(request):
+    """Serve o script cliente `pc-save-sync.py` (memcard-pc-sync) com headers de versão/SHA-256."""
+    if bool(get_setting("REQUIRE_AGENT_TOKEN", False)):
+        user_ok = bool(
+            getattr(request, "user", None) and request.user.is_authenticated
+        )
+        if not user_ok:
+            provided = (
+                _extract_bearer_token(request)
+                or request.GET.get("token", "").strip()
+            )
+            legacy_expected = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
+            token_ok = bool(
+                provided
+                and (
+                    authenticate_api_token(provided, "agent") is not None
+                    or (legacy_expected and hmac.compare_digest(provided, legacy_expected))
+                )
+            )
+            if not token_ok:
+                return JsonResponse(
+                    {
+                        "status": "unauthorized",
+                        "detail": "Token de API (escopo 'agent') obrigatório para baixar o agente.",
+                    },
+                    status=401,
+                )
+
+    info = get_pc_save_sync_agent_info()
+    if request.GET.get("meta") == "1" or request.GET.get("format") == "json":
+        resp = JsonResponse(info)
+        resp["Cache-Control"] = "no-store"
+        return resp
+    script_src = load_pc_save_sync_script()
+    resp = HttpResponse(script_src, content_type="text/x-python; charset=utf-8")
+    resp["Content-Disposition"] = 'inline; filename="pc-save-sync.py"'
+    resp["X-MemCard-Agent-Version"] = str(info["version"])
+    resp["X-MemCard-Agent-SHA256"] = str(info["sha256"])
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 @login_required
 @write_access_required
 @require_POST
@@ -1811,6 +1906,10 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "ludusavi-service": ("ludusavi-sync.service", "text/plain; charset=utf-8"),
     "ludusavi-timer": ("ludusavi-sync.timer", "text/plain; charset=utf-8"),
     "ludusavi-install": ("install-ludusavi-timer.sh", "text/x-shellscript; charset=utf-8"),
+    "pc-sync-all-in-one": ("instalar-pc-sync.sh", "text/x-shellscript; charset=utf-8"),
+    "pc-sync-windows": ("instalar-pc-sync.ps1", "text/plain; charset=utf-8"),
+    "pc-sync-macos": ("instalar-pc-sync-macos.sh", "text/x-shellscript; charset=utf-8"),
+    "pc-sync-config": ("pc-sync.json", "application/json; charset=utf-8"),
     "standalone-rclone": ("standalone-rclone.sh", "text/x-shellscript; charset=utf-8"),
 }
 MAX_CUSTOM_CONFIG_BYTES = 65536
@@ -1947,6 +2046,32 @@ def connect_download(request, artifact: str):
             content = render_ludusavi_systemd_timer()
         elif artifact == "ludusavi-install":
             content = render_ludusavi_systemd_install_cmd()
+        elif artifact == "pc-sync-all-in-one":
+            pc_agent_url = request.build_absolute_uri(
+                reverse("saves:connect_pc_save_sync_agent")
+            )
+            content = render_pc_sync_all_in_one_installer(
+                origin, username, password, agent_url=pc_agent_url
+            )
+        elif artifact == "pc-sync-windows":
+            pc_agent_url = request.build_absolute_uri(
+                reverse("saves:connect_pc_save_sync_agent")
+            )
+            content = render_pc_sync_windows_installer(
+                origin, username, password, agent_url=pc_agent_url
+            )
+        elif artifact == "pc-sync-macos":
+            pc_agent_url = request.build_absolute_uri(
+                reverse("saves:connect_pc_save_sync_agent")
+            )
+            content = render_pc_sync_macos_installer(
+                origin, username, password, agent_url=pc_agent_url
+            )
+        elif artifact == "pc-sync-config":
+            pc_agent_url = request.build_absolute_uri(
+                reverse("saves:connect_pc_save_sync_agent")
+            )
+            content = render_pc_sync_config_json(agent_url=pc_agent_url)
         elif artifact == "standalone-rclone":
             content = render_standalone_rclone_cmd(origin, username, password, emulator)
         else:

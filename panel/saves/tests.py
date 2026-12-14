@@ -5327,6 +5327,454 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             self.assertIn("memcard_games_total 1", m_auth.content.decode("utf-8"))
 
 
+class Section6PcSteamCloudTests(TestCase):
+    """Cobre todos os 5 itens da Seção 6 de melhorias.md ('Steam Cloud' próprio para jogos de PC)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-sec6-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-sec6-data-"))
+        (self.tmp_root / "pc").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="sec6admin", email="sec6@example.com", password="password123"
+        )
+        self.client.login(username="sec6admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            ALLOW_RESTORE=True,
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="secret123",
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def _load_pc_agent(self):
+        import importlib.util
+        import sys
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "saves"
+            / "client_scripts"
+            / "pc_save_sync.py"
+        )
+        spec = importlib.util.spec_from_file_location("pc_save_sync_sec6", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_pc_save_sync_wrap_offline_sanity_and_panel_conflict_resolution(self):
+        import shutil
+
+        mod = self._load_pc_agent()
+        pc_remote = self.tmp_root / "pc"
+        local_save_dir = self.tmp_data / "local-hollow"
+        local_save_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = self.tmp_data / "pc-state"
+
+        class FakeLudusavi:
+            def __init__(self, save_root: Path):
+                self.save_root = save_root
+
+            def backup(self, game_name: str, dest_root: Path):
+                gdir = dest_root / game_name
+                gdir.mkdir(parents=True, exist_ok=True)
+                (gdir / "mapping.yaml").write_text("name: Hollow Knight\n", encoding="utf-8")
+                for f in self.save_root.glob("*"):
+                    if f.is_file():
+                        shutil.copy2(f, gdir / f.name)
+
+            def restore(self, game_name: str, src_root: Path):
+                gdir = src_root / game_name
+                for f in gdir.glob("*"):
+                    if f.is_file() and f.name != "mapping.yaml":
+                        shutil.copy2(f, self.save_root / f.name)
+
+        class LocalPcBackend:
+            def __init__(self, root: Path):
+                self.root = root
+                self.offline = False
+
+            def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+                if self.offline:
+                    raise ConnectionError("connection refused")
+                src = self.root / game_name
+                if not src.is_dir():
+                    return False
+                shutil.copytree(src, dest_dir, dirs_exist_ok=True)
+                return True
+
+            def push_game_dir(self, src_dir: Path, game_name: str):
+                if self.offline:
+                    raise ConnectionError("connection refused")
+                dst = self.root / game_name
+                if dst.exists():
+                    shutil.rmtree(dst)
+                shutil.copytree(src_dir, dst)
+
+            def upload_root_file(self, src: Path, rel_name: str):
+                dst = self.root / rel_name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+
+            def download_root_file(self, rel_name: str, dest: Path) -> bool:
+                src = self.root / rel_name
+                if not src.is_file():
+                    return False
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                return True
+
+        backend = LocalPcBackend(pc_remote)
+        ludusavi = FakeLudusavi(local_save_dir)
+        game = mod.PcGameEntry(
+            name="Hollow Knight",
+            launcher="steam",
+            app_id="367520",
+            save_dirs=[str(local_save_dir)],
+            wrapped=True,
+        )
+        cfg = mod.PcSyncConfig(
+            remote="memcard-pc:",
+            state_dir=state_dir,
+            notify_on_sync=False,
+            games=[game],
+        )
+
+        # Seed remote save
+        remote_g = pc_remote / "Hollow Knight"
+        remote_g.mkdir(parents=True, exist_ok=True)
+        (remote_g / "user1.dat").write_bytes(b"CLOUD-SAVE-V1-" * 8)
+
+        state: dict = {}
+
+        def fake_game_run(cmd, check=False):
+            # Jogo leu o save puxado da nuvem e gravou progresso novo
+            self.assertEqual((local_save_dir / "user1.dat").read_bytes(), b"CLOUD-SAVE-V1-" * 8)
+            (local_save_dir / "user1.dat").write_bytes(b"AFTER-SESSION-V2-" * 8)
+
+            class _P:
+                returncode = 0
+
+            return _P()
+
+        # 1. --wrap: pull -> executa jogo -> push -> telemetria publicada
+        rc = mod.run_wrapped_game(
+            game,
+            ["hollow_knight"],
+            config=cfg,
+            backend=backend,
+            ludusavi=ludusavi,
+            state=state,
+            runner=fake_game_run,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual((remote_g / "user1.dat").read_bytes(), b"AFTER-SESSION-V2-" * 8)
+        self.assertTrue(any((pc_remote / ".memcard-clients").glob("*.json")))
+
+        # 2. Modo offline resiliente abre o jogo mesmo sem servidor
+        backend.offline = True
+        rc_off = mod.run_wrapped_game(
+            game,
+            ["hollow_knight"],
+            config=cfg,
+            backend=backend,
+            ludusavi=ludusavi,
+            state=state,
+            runner=lambda cmd, check=False: type("_P", (), {"returncode": 0})(),
+        )
+        self.assertEqual(rc_off, 0)
+        backend.offline = False
+
+        # 3. Save Sanity Check bloqueia envio de save zerado
+        (local_save_dir / "user1.dat").write_bytes(b"\x00" * 256)
+        r_corrupt = mod.sync_pc_game(
+            game, config=cfg, backend=backend, ludusavi=ludusavi, state=state, mode="push"
+        )
+        self.assertEqual(r_corrupt.action, "skipped_corrupt")
+
+        # 4. Divergência multi-máquina -> conflito no painel -> resolução automática
+        (remote_g / "user1.dat").write_bytes(b"STEAM-DECK-SAVE-V3-" * 8)
+        (local_save_dir / "user1.dat").write_bytes(b"DESKTOP-PC-SAVE-V3-" * 8)
+        r_conf = mod.sync_pc_game(
+            game, config=cfg, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
+        )
+        self.assertEqual(r_conf.action, "conflict")
+        self.assertTrue((pc_remote / ".memcard-conflicts" / "hollow-knight.json").is_file())
+
+        scan_saves(self.tmp_root)
+        conflict = Conflict.objects.filter(
+            reason=Conflict.Reason.PC_CONFLICT, resolved_at__isnull=True
+        ).first()
+        self.assertIsNotNone(conflict)
+        remote_ver = conflict.versions.filter(is_deleted_copy=False).first()
+        self.assertIsNotNone(remote_ver)
+
+        # Usuário escolhe manter a versão remota (Steam Deck)
+        res = self.client.post(
+            reverse("saves:conflict_resolve", args=[conflict.pk]),
+            {"chosen_version_id": str(remote_ver.pk), "action": "mark"},
+        )
+        self.assertEqual(res.status_code, 302)
+        self.assertTrue(
+            (pc_remote / ".memcard-conflicts" / "hollow-knight.resolved.json").is_file()
+        )
+
+        # Próximo sync aplica automaticamente a escolha do painel
+        r_apply = mod.sync_pc_game(
+            game, config=cfg, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
+        )
+        self.assertEqual(r_apply.action, "pulled")
+        self.assertEqual((local_save_dir / "user1.dat").read_bytes(), b"STEAM-DECK-SAVE-V3-" * 8)
+
+    def test_pc_save_sync_auto_discovery_steam_heroic_lutris_and_ludusavi(self):
+        import json
+
+        mod = self._load_pc_agent()
+        # Mock Steam library
+        steam_root = self.tmp_data / "Steam"
+        (steam_root / "steamapps" / "compatdata" / "1245620").mkdir(parents=True, exist_ok=True)
+        (steam_root / "steamapps" / "libraryfolders.vdf").write_text(
+            f'"libraryfolders"\n{{\n  "0" {{ "path" "{steam_root}" }}\n}}\n',
+            encoding="utf-8",
+        )
+        (steam_root / "steamapps" / "appmanifest_1245620.acf").write_text(
+            '"AppState"\n{\n  "appid" "1245620"\n  "name" "Elden Ring"\n}\n',
+            encoding="utf-8",
+        )
+
+        # Mock Heroic
+        heroic_dir = self.tmp_data / "heroic"
+        (heroic_dir / "gog_store").mkdir(parents=True, exist_ok=True)
+        (heroic_dir / "gog_store" / "installed.json").write_text(
+            json.dumps({"installed": [{"appName": "witcher3", "title": "The Witcher 3"}]}),
+            encoding="utf-8",
+        )
+
+        # Mock Lutris
+        lutris_dir = self.tmp_data / "lutris"
+        (lutris_dir / "games").mkdir(parents=True, exist_ok=True)
+        (lutris_dir / "games" / "celeste.yml").write_text(
+            "name: Celeste\nrunner: linux\n", encoding="utf-8"
+        )
+
+        fake_ludusavi_json = json.dumps(
+            {
+                "games": {
+                    "Elden Ring": {"files": {"/saves/elden/ER0000.sl2": {"bytes": 100}}},
+                    "The Witcher 3": {"files": {"/saves/w3/save.sav": {"bytes": 200}}},
+                    "Celeste": {"files": {"/saves/celeste/0.celeste": {"bytes": 50}}},
+                }
+            }
+        )
+
+        def fake_runner(cmd, **kw):
+            return type("_P", (), {"returncode": 0, "stdout": fake_ludusavi_json, "stderr": ""})()
+
+        found = mod.scan_installed_pc_games(
+            steam_roots=[steam_root],
+            heroic_dir=heroic_dir,
+            lutris_dir=lutris_dir,
+            runner=fake_runner,
+        )
+        by_name = {g.name: g for g in found}
+        self.assertEqual(by_name["Elden Ring"].launcher, "steam")
+        self.assertEqual(by_name["Elden Ring"].app_id, "1245620")
+        self.assertEqual(by_name["The Witcher 3"].launcher, "heroic")
+        self.assertEqual(by_name["Celeste"].launcher, "lutris")
+
+    def test_pc_save_sync_launcher_wrappers_unwrap_and_argparse(self):
+        import json
+
+        mod = self._load_pc_agent()
+        sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
+
+        # Steam localconfig.vdf
+        vdf = self.tmp_data / "localconfig.vdf"
+        vdf.write_text(
+            '"apps"\n{\n\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n}\n',
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            mod.wrap_steam_launch_options(
+                vdf, app_id="1245620", game_name="Elden Ring", sync_bin=sync_bin
+            )
+        )
+        self.assertTrue((self.tmp_data / "localconfig.vdf.memcard.bak").is_file())
+        self.assertIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+        # Idempotente
+        self.assertFalse(
+            mod.wrap_steam_launch_options(
+                vdf, app_id="1245620", game_name="Elden Ring", sync_bin=sync_bin
+            )
+        )
+        self.assertTrue(mod.unwrap_steam_launch_options(vdf, app_id="1245620"))
+        self.assertNotIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+
+        # Heroic GamesConfig JSON
+        hjson = self.tmp_data / "witcher3.json"
+        hjson.write_text(json.dumps({"witcher3": {"wrapperOptions": []}}), encoding="utf-8")
+        self.assertTrue(
+            mod.wrap_heroic_game_config(hjson, game_name="The Witcher 3", sync_bin=sync_bin)
+        )
+        self.assertIn("memcard-pc-sync", hjson.read_text(encoding="utf-8"))
+        self.assertTrue(mod.unwrap_heroic_game_config(hjson))
+        self.assertNotIn("memcard-pc-sync", hjson.read_text(encoding="utf-8"))
+
+        # Lutris YAML
+        lyml = self.tmp_data / "celeste.yml"
+        lyml.write_text("name: Celeste\nsystem:\n  reset_desktop: false\n", encoding="utf-8")
+        self.assertTrue(
+            mod.wrap_lutris_game_config(lyml, game_name="Celeste", sync_bin=sync_bin)
+        )
+        self.assertIn("memcard-pc-sync", lyml.read_text(encoding="utf-8"))
+        self.assertTrue(mod.unwrap_lutris_game_config(lyml))
+        self.assertNotIn("memcard-pc-sync", lyml.read_text(encoding="utf-8"))
+
+        # Python 3.14 argparse help formatting
+        help_text = mod.build_arg_parser().format_help()
+        self.assertIn("--wrap", help_text)
+        self.assertIn("%command%", help_text)
+
+    def test_pc_agent_publish_self_update_telemetry_and_watcher(self):
+        import hashlib
+        import json
+
+        from django.core.management import call_command
+
+        from saves.services.providers import (
+            build_steam_cloud_game_map,
+            read_all_client_statuses,
+        )
+
+        mod = self._load_pc_agent()
+        # publish_agent publica em /pc/.memcard-agent/
+        call_command("publish_agent")
+        self.assertTrue((self.tmp_root / "pc" / ".memcard-agent" / "pc-save-sync.py").is_file())
+        self.assertTrue((self.tmp_root / "pc" / ".memcard-agent" / "version.json").is_file())
+
+        # Telemetria em /pc/.memcard-clients/ aparece em read_all_client_statuses e ativa badge Steam Cloud
+        cdir = self.tmp_root / "pc" / ".memcard-clients"
+        cdir.mkdir(parents=True, exist_ok=True)
+        (cdir / "steam-deck.json").write_text(
+            json.dumps(
+                {
+                    "device_id": "steam-deck",
+                    "hostname": "steamdeck",
+                    "os": "linux",
+                    "agent_type": "pc-ludusavi",
+                    "agent_version": mod.AGENT_VERSION,
+                    "updated_at": timezone.now().isoformat(),
+                    "games": {
+                        "Hollow Knight": {
+                            "jksv_folder": "Hollow Knight",
+                            "wrapped": True,
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        clients = read_all_client_statuses()
+        self.assertTrue(any(c["device_id"] == "steam-deck" and c["is_online"] for c in clients))
+        sc_map = build_steam_cloud_game_map(clients)
+        self.assertTrue(sc_map["hollow knight"]["has_wrapped"])
+
+        # Self-update substitui cópia instalada quando versão sobe
+        installed = self.tmp_data / "bin" / "memcard-pc-sync"
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_text("#!/usr/bin/env python3\nAGENT_VERSION = '1.0.0'\n", encoding="utf-8")
+        new_src = b"#!/usr/bin/env python3\nAGENT_VERSION = '9.9.9'\n"
+
+        class UpdBackend:
+            def download_root_file(self, rel: str, dest: Path) -> bool:
+                if rel.endswith("version.json"):
+                    dest.write_text(
+                        json.dumps(
+                            {"version": "9.9.9", "sha256": hashlib.sha256(new_src).hexdigest()}
+                        ),
+                        encoding="utf-8",
+                    )
+                    return True
+                if rel.endswith("pc-save-sync.py"):
+                    dest.write_bytes(new_src)
+                    return True
+                return False
+
+        ok, msg = mod.check_and_apply_self_update(backend=UpdBackend(), target_path=installed)
+        self.assertTrue(ok, msg)
+        self.assertEqual(installed.read_bytes(), new_src)
+
+        # LocalDirWatcher detecta escrita real em pasta monitorada
+        wdir = self.tmp_data / "watched-game"
+        wdir.mkdir(parents=True, exist_ok=True)
+        watcher = mod.LocalDirWatcher({"hollow-knight": [wdir]})
+        try:
+            (wdir / "save.dat").write_bytes(b"NEW-SAVE")
+            dirty = watcher.wait_dirty_slugs(timeout_s=1.0)
+            self.assertIn("hollow-knight", dirty)
+        finally:
+            watcher.close()
+
+    def test_pc_sync_cross_platform_installers_and_agent_endpoint(self):
+        import subprocess
+        import tempfile
+
+        # Endpoint público do agente PC + ?meta=1
+        ag = self.client.get(reverse("saves:connect_pc_save_sync_agent"))
+        self.assertEqual(ag.status_code, 200)
+        self.assertIn("AGENT_VERSION", ag.content.decode("utf-8"))
+        self.assertIn("X-MemCard-Agent-Version", ag)
+
+        meta = self.client.get(f"{reverse('saves:connect_pc_save_sync_agent')}?meta=1")
+        self.assertEqual(meta.status_code, 200)
+        self.assertIn("sha256", meta.json())
+
+        # Instaladores Linux/Steam Deck, Windows (.ps1), macOS e config JSON
+        for artifact, expected_snippet, validate_bash in (
+            ("pc-sync-all-in-one", "memcard-pc-sync-watch.service", True),
+            ("pc-sync-windows", "Register-ScheduledTask", False),
+            ("pc-sync-macos", "com.memcard.pc-sync.plist", True),
+            ("pc-sync-config", '"remote": "memcard-pc:"', False),
+        ):
+            r = self.client.post(
+                reverse("saves:connect_download", args=[artifact]),
+                {
+                    "origin": "http://192.168.0.81:8080",
+                    "username": "memcard",
+                    "password": "secret",
+                },
+            )
+            self.assertEqual(r.status_code, 200, artifact)
+            text = r.content.decode("utf-8")
+            self.assertIn(expected_snippet, text, artifact)
+            if validate_bash:
+                with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
+                    tf.write(text)
+                    tpath = Path(tf.name)
+                try:
+                    proc = subprocess.run(
+                        ["bash", "-n", str(tpath)], capture_output=True, text=True, check=False
+                    )
+                    self.assertEqual(proc.returncode, 0, f"{artifact}: {proc.stderr}")
+                finally:
+                    tpath.unlink(missing_ok=True)
+
+
+
 
 
 

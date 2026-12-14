@@ -605,6 +605,82 @@ def _ingest_switch_sync_conflicts(saves_root: Path) -> int:
     return opened
 
 
+def _ingest_pc_sync_conflicts(saves_root: Path) -> int:
+    """Lê divergências publicadas pelo memcard-pc-sync em `/pc/.memcard-conflicts/*.json` e abre Conflicts."""
+    import json
+
+    conflicts_dir = saves_root / "pc" / ".memcard-conflicts"
+    if not conflicts_dir.is_dir():
+        return 0
+
+    opened = 0
+    for entry in sorted(conflicts_dir.glob("*.json")):
+        if entry.name.endswith(".resolved.json"):
+            continue
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        pc_folder = str(data.get("pc_folder") or data.get("game") or "").strip().strip("/")
+        pc_conflict_zip = str(data.get("pc_conflict_zip") or "").strip()
+        hostname = str(data.get("hostname") or data.get("device_id") or "PC").strip()
+        if not pc_folder:
+            continue
+
+        remote_ver = (
+            SaveVersion.objects.filter(
+                relative_path__istartswith=f"pc/{pc_folder}/",
+                kind=SaveVersion.Kind.PC,
+            )
+            .order_by("-modified_at", "-id")
+            .first()
+        )
+        if remote_ver is None:
+            continue
+
+        target_rel = f"pc/{pc_folder}"
+        candidates: list[SaveVersion] = [remote_ver]
+        if pc_conflict_zip:
+            pc_path = conflicts_dir / Path(pc_conflict_zip).name
+            if pc_path.is_file():
+                pc_sha = compute_sha256(pc_path)
+                pc_rel = f"pc/.memcard-conflicts/{pc_path.name}"
+                pc_ver = (
+                    SaveVersion.objects.filter(relative_path=pc_rel, sha256=pc_sha)
+                    .order_by("-id")
+                    .first()
+                )
+                if pc_ver is None:
+                    stat = pc_path.stat()
+                    pc_ver = SaveVersion.objects.create(
+                        game=remote_ver.game,
+                        device=_get_or_create_device(hostname),
+                        relative_path=pc_rel,
+                        origin_path=target_rel,
+                        sha256=pc_sha,
+                        size=stat.st_size,
+                        modified_at=datetime.fromtimestamp(stat.st_mtime, tz=dt_timezone.utc),
+                        kind=SaveVersion.Kind.PC,
+                        is_deleted_copy=True,
+                        archived_path=store_snapshot(pc_path, pc_sha),
+                    )
+                candidates.append(pc_ver)
+
+        if candidates:
+            _, created = _open_or_update_conflict(
+                game=remote_ver.game,
+                target_path=target_rel,
+                reason=Conflict.Reason.PC_CONFLICT,
+                candidate_versions=candidates,
+            )
+            if created:
+                opened += 1
+    return opened
+
+
 def _scan_saves_locked(
     *,
     root: Path | None = None,
@@ -785,7 +861,9 @@ def _scan_saves_locked(
                         )
 
         # Integra conflitos reportados pelo switch-pc-sync (/jksv/.memcard-conflicts/*.json)
+        # e pelo memcard-pc-sync (/pc/.memcard-conflicts/*.json)
         conflicts_opened += _ingest_switch_sync_conflicts(saves_root)
+        conflicts_opened += _ingest_pc_sync_conflicts(saves_root)
 
         # Marca arquivos que sumiram do disco (mantendo todo o histórico de SaveVersion)
         missing_paths = [

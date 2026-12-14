@@ -1,0 +1,1 @@
+../panel/saves/client_scripts/pc_save_sync.py

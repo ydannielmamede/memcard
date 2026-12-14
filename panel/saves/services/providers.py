@@ -634,7 +634,30 @@ def read_all_client_statuses(
                 continue
             cid = str(data.get("device_id") or entry.stem).strip() or entry.stem
             data["device_id"] = cid
+            data.setdefault("agent_type", "switch-jksv")
             clients_by_id[cid] = _annotate_client_telemetry(data, current_version)
+
+    # Lê também telemetria multi-cliente do agente PC (Ludusavi) em /pc/.memcard-clients/*.json
+    pc_clients_dir = Path(settings.SAVES_ROOT) / "pc" / REMOTE_CLIENTS_DIR
+    if pc_clients_dir.is_dir():
+        try:
+            pc_ver = str(get_pc_save_sync_agent_info().get("version") or "")
+        except Exception:
+            pc_ver = ""
+        for entry in sorted(pc_clients_dir.glob("*.json")):
+            try:
+                data = json.loads(entry.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            cid = str(data.get("device_id") or entry.stem).strip() or entry.stem
+            data["device_id"] = cid
+            data.setdefault("agent_type", "pc-ludusavi")
+            annotated = _annotate_client_telemetry(data, pc_ver)
+            # Evita sobrescrever se mesma máquina roda ambos agentes (chave composta quando já existe)
+            key = f"{cid}::pc" if cid in clients_by_id else cid
+            clients_by_id[key] = annotated
 
     # Fallback legado se nenhum cliente multi-máquina existir ainda
     if not clients_by_id:
@@ -1660,4 +1683,342 @@ def render_curl_test_cmd(
     return (
         f"curl -f -u {creds} -T /etc/hostname {target}\n"
         f"curl -f -u {creds} -X DELETE {target}\n"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Seção 6 — "Steam Cloud" próprio para jogos de PC em geral (Ludusavi + rclone)
+# ---------------------------------------------------------------------------
+
+REMOTE_PC_AGENT_SCRIPT_NAME = "pc-save-sync.py"
+
+
+def load_pc_save_sync_script() -> str:
+    """Carrega o código-fonte canônico de `pc-save-sync.py` (memcard-pc-sync)."""
+    candidates = (
+        Path(settings.BASE_DIR) / "saves" / "client_scripts" / "pc_save_sync.py",
+        Path(settings.BASE_DIR).parent / "scripts" / "pc-save-sync.py",
+    )
+    for path in candidates:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise FileNotFoundError("Script cliente pc-save-sync.py não encontrado.")
+
+
+def get_pc_save_sync_agent_info() -> dict[str, str | int]:
+    import hashlib
+
+    script_src = load_pc_save_sync_script()
+    raw_bytes = script_src.encode("utf-8")
+    return {
+        "version": _parse_agent_version(script_src),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "size": len(raw_bytes),
+    }
+
+
+def publish_pc_sync_agent_to_pc(
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    retries: int = 1,
+    retry_delay: float = 2.0,
+) -> tuple[bool, str, dict[str, str | int]]:
+    """Publica `pc-save-sync.py` e `version.json` em `/pc/.memcard-agent/` para auto-update."""
+    import time as _time
+
+    script_src = load_pc_save_sync_script()
+    info = get_pc_save_sync_agent_info()
+    meta_payload = {
+        "version": info["version"],
+        "sha256": info["sha256"],
+        "size": info["size"],
+        "script": REMOTE_PC_AGENT_SCRIPT_NAME,
+        "published_at": datetime.now(timezone.utc).isoformat(),
+    }
+    meta_json = json.dumps(meta_payload, indent=2, ensure_ascii=False) + "\n"
+
+    pc_dir = Path(settings.SAVES_ROOT) / "pc"
+    if pc_dir.is_dir():
+        agent_dir = pc_dir / REMOTE_AGENT_DIR
+        try:
+            agent_dir.mkdir(parents=True, exist_ok=True)
+            (agent_dir / REMOTE_PC_AGENT_SCRIPT_NAME).write_text(script_src, encoding="utf-8")
+            (agent_dir / REMOTE_AGENT_VERSION_NAME).write_text(meta_json, encoding="utf-8")
+            return True, "filesystem", meta_payload
+        except OSError:
+            pass
+
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    candidate_origins: list[str] = []
+    if origin:
+        candidate_origins.append(normalize_origin(origin))
+    internal = os.environ.get("WEBDAV_INTERNAL_URL", "").strip()
+    if internal:
+        candidate_origins.append(normalize_origin(internal))
+    if not candidate_origins:
+        candidate_origins.append("http://webdav:8080")
+
+    if webdav_user and webdav_pass:
+        import requests
+
+        for attempt in range(max(1, retries)):
+            for base_url in candidate_origins:
+                dir_url = f"{base_url}/pc/{REMOTE_AGENT_DIR}/"
+                try:
+                    requests.request("MKCOL", f"{base_url}/pc/", auth=(webdav_user, webdav_pass), timeout=4)
+                    requests.request("MKCOL", dir_url, auth=(webdav_user, webdav_pass), timeout=4)
+                    r1 = requests.put(
+                        f"{dir_url}{REMOTE_PC_AGENT_SCRIPT_NAME}",
+                        data=script_src.encode("utf-8"),
+                        auth=(webdav_user, webdav_pass),
+                        headers={"Content-Type": "text/x-python; charset=utf-8"},
+                        timeout=8,
+                    )
+                    if r1.status_code not in {200, 201, 204}:
+                        continue
+                    r2 = requests.put(
+                        f"{dir_url}{REMOTE_AGENT_VERSION_NAME}",
+                        data=meta_json.encode("utf-8"),
+                        auth=(webdav_user, webdav_pass),
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                        timeout=5,
+                    )
+                    if r2.status_code in {200, 201, 204}:
+                        return True, f"webdav ({base_url})", meta_payload
+                except Exception:
+                    continue
+            if attempt + 1 < retries:
+                _time.sleep(retry_delay)
+
+    return False, "skipped", meta_payload
+
+
+def publish_pc_conflict_resolution(
+    *,
+    game_slug: str,
+    pc_folder: str,
+    chosen_side: str,  # "remote" | "local"
+    conflict_id: int,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[bool, str]:
+    """Publica diretiva `/pc/.memcard-conflicts/<slug>.resolved.json` para o memcard-pc-sync aplicar."""
+    slug = (game_slug or "").strip()
+    if not slug:
+        return False, "invalid_slug"
+    payload = {
+        "conflict_id": conflict_id,
+        "pc_folder": pc_folder,
+        "chosen_side": chosen_side,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fname = f"{slug}.resolved.json"
+
+    pc_dir = Path(settings.SAVES_ROOT) / "pc"
+    if pc_dir.is_dir():
+        cdir = pc_dir / REMOTE_CONFLICTS_DIR
+        try:
+            cdir.mkdir(parents=True, exist_ok=True)
+            (cdir / fname).write_text(serialized, encoding="utf-8")
+            pending = cdir / f"{slug}.json"
+            if pending.is_file():
+                pending.unlink(missing_ok=True)
+            return True, "filesystem"
+        except OSError:
+            pass
+
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    base_url = (
+        normalize_origin(origin)
+        if origin
+        else normalize_origin(os.environ.get("WEBDAV_INTERNAL_URL", "http://webdav:8080"))
+    )
+    if base_url and webdav_user and webdav_pass:
+        try:
+            import requests
+
+            dir_url = f"{base_url}/pc/{REMOTE_CONFLICTS_DIR}/"
+            requests.request("MKCOL", dir_url, auth=(webdav_user, webdav_pass), timeout=4)
+            resp = requests.put(
+                f"{dir_url}{fname}",
+                data=serialized.encode("utf-8"),
+                auth=(webdav_user, webdav_pass),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                timeout=5,
+            )
+            if resp.status_code in {200, 201, 204}:
+                requests.delete(f"{dir_url}{slug}.json", auth=(webdav_user, webdav_pass), timeout=4)
+                return True, "webdav"
+        except Exception:
+            pass
+    return False, "panel_only"
+
+
+def render_pc_sync_config_json(*, agent_url: str = "") -> str:
+    payload = {
+        "remote": "memcard-pc:",
+        "ludusavi_bin": "ludusavi",
+        "rclone_bin": "rclone",
+        "agent_url": agent_url,
+        "auto_update": True,
+        "notify_on_sync": True,
+        "save_debounce_seconds": 5,
+        "conflict_policy": "ask",
+        "games": [],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def render_pc_sync_launch_options(game_name: str = "Nome do Jogo") -> dict[str, str]:
+    safe = (game_name or "Nome do Jogo").replace('"', '\\"')
+    return {
+        "steam": f'~/.local/bin/memcard-pc-sync --game "{safe}" --wrap -- %command%',
+        "heroic": f'~/.local/bin/memcard-pc-sync --game "{safe}" --wrap --',
+        "lutris": f'~/.local/bin/memcard-pc-sync --game "{safe}" --wrap --',
+        "windows": f'python "%LOCALAPPDATA%\\MemCard\\memcard-pc-sync.py" --game "{safe}" --wrap -- %command%',
+    }
+
+
+def render_pc_sync_all_in_one_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    agent_url: str = "",
+) -> str:
+    """Gera instalador 1-clique Linux / Steam Deck para o `memcard-pc-sync` (Steam Cloud próprio)."""
+    base = normalize_origin(origin)
+    script_src = load_pc_save_sync_script().rstrip("\n")
+    cfg_json = render_pc_sync_config_json(agent_url=agent_url).rstrip("\n")
+    py_delim = _heredoc_delimiter(script_src, "MEMCARD_PC_SYNC_EOF")
+    cfg_delim = _heredoc_delimiter(cfg_json, "MEMCARD_PC_CFG_EOF")
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n\n"
+        "echo '=== MemCard PC Steam Cloud (Ludusavi + rclone) — Linux / Steam Deck ==='\n"
+        "for dep in python3 rclone ludusavi; do\n"
+        "  if ! command -v \"$dep\" >/dev/null 2>&1; then\n"
+        "    echo \"AVISO: '$dep' não encontrado no PATH. Instale '$dep' antes de sincronizar.\" >&2\n"
+        "  fi\n"
+        "done\n\n"
+        "mkdir -p ~/.local/bin ~/.config/memcard-pc-sync ~/.config/systemd/user\n\n"
+        f"cat <<'{py_delim}' > ~/.local/bin/memcard-pc-sync\n"
+        f"{script_src}\n"
+        f"{py_delim}\n"
+        "chmod +x ~/.local/bin/memcard-pc-sync\n\n"
+        "if [ ! -f ~/.config/memcard-pc-sync/config.json ]; then\n"
+        f"cat <<'{cfg_delim}' > ~/.config/memcard-pc-sync/config.json\n"
+        f"{cfg_json}\n"
+        f"{cfg_delim}\n"
+        "fi\n\n"
+        "rclone config create memcard-pc webdav "
+        f"url={_shell_single_quote(base + '/pc/')} "
+        "vendor=other "
+        f"user={_shell_single_quote(username)} "
+        f"pass={_shell_single_quote(password)}\n\n"
+        "cat <<'SVC_EOF' > ~/.config/systemd/user/memcard-pc-sync-watch.service\n"
+        "[Unit]\n"
+        "Description=MemCard PC Steam Cloud (monitor em tempo real)\n"
+        "After=network-online.target\n\n"
+        "[Service]\n"
+        "ExecStart=%h/.local/bin/memcard-pc-sync --watch\n"
+        "Restart=on-failure\n"
+        "RestartSec=10\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+        "SVC_EOF\n\n"
+        "~/.local/bin/memcard-pc-sync --scan || true\n"
+        "systemctl --user daemon-reload || true\n"
+        "systemctl --user enable --now memcard-pc-sync-watch.service || true\n"
+        "echo '=== Instalação concluída! Use ~/.local/bin/memcard-pc-sync --status para verificar. ==='\n"
+    )
+
+
+def render_pc_sync_windows_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    agent_url: str = "",
+) -> str:
+    """Gera instalador PowerShell (.ps1) 1-clique para Windows (Ludusavi + rclone + Tarefa Agendada)."""
+    base = normalize_origin(origin)
+    cfg_json = render_pc_sync_config_json(agent_url=agent_url).rstrip("\n")
+    ps_url = base.replace("'", "''")
+    ps_user = username.replace("'", "''")
+    ps_pass = password.replace("'", "''")
+    ps_agent = (agent_url or f"{base}/pc/.memcard-agent/pc-save-sync.py").replace("'", "''")
+    return (
+        "# MemCard PC Steam Cloud — Instalador Windows (PowerShell)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "$BinDir = Join-Path $env:LOCALAPPDATA 'MemCard'\n"
+        "$CfgDir = Join-Path $env:APPDATA 'memcard-pc-sync'\n"
+        "New-Item -ItemType Directory -Force -Path $BinDir, $CfgDir | Out-Null\n\n"
+        f"Invoke-WebRequest -Uri '{ps_agent}' -OutFile (Join-Path $BinDir 'memcard-pc-sync.py')\n"
+        "$CfgPath = Join-Path $CfgDir 'config.json'\n"
+        "if (-not (Test-Path $CfgPath)) {\n"
+        "@'\n"
+        f"{cfg_json}\n"
+        "'@ | Set-Content -Path $CfgPath -Encoding UTF8\n"
+        "}\n\n"
+        f"& rclone config create memcard-pc webdav url='{ps_url}/pc/' vendor=other user='{ps_user}' pass='{ps_pass}'\n"
+        "$PyScript = Join-Path $BinDir 'memcard-pc-sync.py'\n"
+        "& python $PyScript --scan\n\n"
+        "$Action = New-ScheduledTaskAction -Execute 'pythonw.exe' -Argument \"`\"$PyScript`\" --watch\"\n"
+        "$Trigger = New-ScheduledTaskTrigger -AtLogOn\n"
+        "Register-ScheduledTask -TaskName 'MemCardPcSync' -Action $Action -Trigger $Trigger -Force | Out-Null\n"
+        "Write-Host 'MemCard PC Steam Cloud instalado no Windows com sucesso!'\n"
+    )
+
+
+def render_pc_sync_macos_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    agent_url: str = "",
+) -> str:
+    """Gera instalador 1-clique macOS (.sh) com LaunchAgent para o `memcard-pc-sync`."""
+    base = normalize_origin(origin)
+    script_src = load_pc_save_sync_script().rstrip("\n")
+    cfg_json = render_pc_sync_config_json(agent_url=agent_url).rstrip("\n")
+    py_delim = _heredoc_delimiter(script_src, "MEMCARD_PC_MAC_EOF")
+    cfg_delim = _heredoc_delimiter(cfg_json, "MEMCARD_PC_MAC_CFG_EOF")
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "mkdir -p \"$HOME/.local/bin\" \"$HOME/.config/memcard-pc-sync\" \"$HOME/Library/LaunchAgents\"\n"
+        f"cat <<'{py_delim}' > \"$HOME/.local/bin/memcard-pc-sync\"\n"
+        f"{script_src}\n"
+        f"{py_delim}\n"
+        "chmod +x \"$HOME/.local/bin/memcard-pc-sync\"\n"
+        "if [ ! -f \"$HOME/.config/memcard-pc-sync/config.json\" ]; then\n"
+        f"cat <<'{cfg_delim}' > \"$HOME/.config/memcard-pc-sync/config.json\"\n"
+        f"{cfg_json}\n"
+        f"{cfg_delim}\n"
+        "fi\n"
+        "rclone config create memcard-pc webdav "
+        f"url={_shell_single_quote(base + '/pc/')} "
+        "vendor=other "
+        f"user={_shell_single_quote(username)} "
+        f"pass={_shell_single_quote(password)}\n"
+        "cat <<PLIST_EOF > \"$HOME/Library/LaunchAgents/com.memcard.pc-sync.plist\"\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\"><dict>\n"
+        "  <key>Label</key><string>com.memcard.pc-sync</string>\n"
+        "  <key>ProgramArguments</key><array><string>$HOME/.local/bin/memcard-pc-sync</string><string>--watch</string></array>\n"
+        "  <key>RunAtLoad</key><true/>\n"
+        "  <key>KeepAlive</key><true/>\n"
+        "</dict></plist>\n"
+        "PLIST_EOF\n"
+        "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.pc-sync.plist\" || true\n"
+        "\"$HOME/.local/bin/memcard-pc-sync\" --scan || true\n"
+        "echo 'MemCard PC Steam Cloud instalado no macOS com sucesso!'\n"
     )

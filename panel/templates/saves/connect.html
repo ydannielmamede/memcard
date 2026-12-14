@@ -986,6 +986,61 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
     <button type="button" class="btn btn-sm copy-btn" data-copy-target="url-pc">Copiar URL</button>
   </div>
 
+  <!-- Steam Cloud Próprio para Jogos de PC (memcard-pc-sync + Ludusavi) -->
+  <div class="manage-box" style="margin-bottom:1rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+      <div>
+        <strong>"Steam Cloud" Próprio para Jogos de PC (<span class="mono">memcard-pc-sync</span> v{{ pc_agent_info.version }})</strong>
+        <div class="muted" style="font-size:0.82rem;">
+          Agente bidirecional com auto-descoberta via Ludusavi (Steam/Proton, Heroic, Lutris, GOG, Epic), modo <span class="mono">--wrap -- %command%</span>, monitoramento em tempo real (<span class="mono">inotify</span>), conflitos no painel e auto-update via <span class="mono">/pc/.memcard-agent/</span>.
+        </div>
+      </div>
+      <a href="{% url 'saves:connect_pc_save_sync_agent' %}" class="btn btn-sm" target="_blank" rel="noopener">
+        Baixar pc-save-sync.py
+      </a>
+    </div>
+
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin:0.65rem 0;">
+      <form method="post" action="{% url 'saves:connect_download' 'pc-sync-all-in-one' %}" class="download-config-form">
+        {% csrf_token %}
+        <input type="hidden" name="origin" value="{{ default_origin }}">
+        <input type="hidden" name="username" value="{{ webdav_user }}">
+        <input type="hidden" name="password" value="">
+        <input type="hidden" name="use_env_password" value="0">
+        <button type="submit" class="btn btn-primary btn-sm">Instalador 1-clique Linux / Steam Deck (.sh)</button>
+      </form>
+      <form method="post" action="{% url 'saves:connect_download' 'pc-sync-windows' %}" class="download-config-form">
+        {% csrf_token %}
+        <input type="hidden" name="origin" value="{{ default_origin }}">
+        <input type="hidden" name="username" value="{{ webdav_user }}">
+        <input type="hidden" name="password" value="">
+        <input type="hidden" name="use_env_password" value="0">
+        <button type="submit" class="btn btn-sm">Instalador Windows (.ps1)</button>
+      </form>
+      <form method="post" action="{% url 'saves:connect_download' 'pc-sync-macos' %}" class="download-config-form">
+        {% csrf_token %}
+        <input type="hidden" name="origin" value="{{ default_origin }}">
+        <input type="hidden" name="username" value="{{ webdav_user }}">
+        <input type="hidden" name="password" value="">
+        <input type="hidden" name="use_env_password" value="0">
+        <button type="submit" class="btn btn-sm">Instalador macOS (.sh)</button>
+      </form>
+    </div>
+
+    <details>
+      <summary class="muted" style="cursor:pointer;font-size:0.82rem;">
+        Launch Options estilo Steam Cloud (Steam / Heroic / Lutris / Windows)
+      </summary>
+      <div style="display:flex;flex-direction:column;gap:0.4rem;margin-top:0.5rem;font-size:0.78rem;">
+        <div><strong>Steam (Linux / Steam Deck):</strong> <code class="mono">{{ pc_launch_options.steam }}</code></div>
+        <div><strong>Heroic (Wrapper):</strong> <code class="mono">{{ pc_launch_options.heroic }}</code></div>
+        <div><strong>Lutris (Prefix Command):</strong> <code class="mono">{{ pc_launch_options.lutris }}</code></div>
+        <div><strong>Steam (Windows):</strong> <code class="mono">{{ pc_launch_options.windows }}</code></div>
+        <div class="muted">Dica: rode <code class="mono">~/.local/bin/memcard-pc-sync --scan</code> para descobrir jogos automaticamente e <code class="mono">--install-wrappers</code> / <code class="mono">--unwrap</code> para configurar Heroic/Lutris.</div>
+      </div>
+    </details>
+  </div>
+
   <div class="code-block" data-editor-block="ludusavi_rclone">
     <div class="code-block-header">
       <div class="code-block-title">
