@@ -5896,6 +5896,38 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(get_setting("BACKUP_MAX_AGE_HOURS", 48), 24)
         self.assertContains(post, "gdrive:memcard-backup")
 
+        # Salva token OAuth diretamente no rclone.conf do painel (sem precisar de SSH)
+        from saves.services.maintenance import get_panel_rclone_remotes
+
+        bad = self.client.post(
+            url,
+            {
+                "action": "save_rclone_token",
+                "backup_dest": "gdrive:memcard-backup",
+                "remote_name": "gdrive",
+                "remote_type": "drive",
+                "rclone_token": "not-json",
+            },
+            follow=True,
+        )
+        self.assertContains(bad, "não é um JSON de token válido")
+        self.assertFalse(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
+
+        ok_tok = self.client.post(
+            url,
+            {
+                "action": "save_rclone_token",
+                "backup_dest": "gdrive:memcard-backup",
+                "remote_name": "gdrive",
+                "remote_type": "drive",
+                "rclone_token": '---> {"access_token":"abc","refresh_token":"xyz"} <---',
+            },
+            follow=True,
+        )
+        self.assertEqual(ok_tok.status_code, 200)
+        self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
+        self.assertContains(ok_tok, "Conectado no painel")
+
 
 
 

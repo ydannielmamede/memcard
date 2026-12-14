@@ -37,6 +37,9 @@
   {% if backup_dest %}
     <span class="metric-divider" aria-hidden="true"></span>
     <span class="metric-item"><strong class="mono">{{ backup_dest }}</strong></span>
+    {% if active_remote_connected %}
+      <span class="badge badge-ok">✓ Conectado no painel</span>
+    {% endif %}
   {% endif %}
   {% if backup_status %}
     <span class="metric-divider" aria-hidden="true"></span>
@@ -144,18 +147,34 @@
     </form>
 
     <!-- PASSO 1 (OAuth no PC — só Google Drive / OneDrive) -->
-    <div class="manage-box" id="step-pc-auth-box" style="margin-bottom:0.85rem;">
+    <form method="post" action="{% url 'saves:backup_hub' %}" class="manage-box" id="step-pc-auth-box" style="margin-bottom:0.85rem;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_rclone_token">
+      <input type="hidden" name="backup_dest" id="hid-rclone-dest" value="{{ backup_dest }}">
+      <input type="hidden" name="remote_name" id="hid-rclone-name" value="gdrive">
+      <input type="hidden" name="remote_type" id="hid-rclone-type" value="drive">
+
       <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.5rem;">
-        <strong style="font-size:0.88rem;" id="step-pc-auth-title">1. Autorizar no seu PC</strong>
-        <span class="badge badge-accent">Rodar no PC</span>
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <strong style="font-size:0.88rem;" id="step-pc-auth-title">1. Autorizar no seu PC e salvar no painel</strong>
+          {% if active_remote_connected %}
+            <span class="badge badge-ok">✓ Já conectado</span>
+          {% endif %}
+        </div>
+        <span class="badge badge-accent">Sem precisar de SSH</span>
       </div>
+
       <div class="input-row" style="margin-bottom:0.55rem;">
         <input id="cmd-rclone-auth" type="text" class="input mono" readonly>
-        <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-rclone-auth">Copiar</button>
+        <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-rclone-auth">Copiar comando</button>
       </div>
+
       <div class="input-row">
-        <input id="id-rclone-token" type="password" class="input mono" placeholder="Cole aqui o JSON gerado pelo comando acima (opcional)" autocomplete="off">
+        <input id="id-rclone-token" name="rclone_token" type="password" class="input mono" placeholder="Cole aqui o JSON gerado pelo comando acima" autocomplete="off" {% if user_is_readonly %}disabled{% endif %}>
         <button type="button" class="btn btn-sm" id="btn-toggle-rclone-token">Mostrar</button>
+        {% if not user_is_readonly %}
+        <button type="submit" class="btn btn-primary btn-sm">Conectar no painel</button>
+        {% endif %}
       </div>
 
       <details class="disclosure" id="details-gdrive-oauth" style="margin-top:0.65rem;">
@@ -164,16 +183,16 @@
           <div class="connect-grid">
             <div class="form-field" style="margin-bottom:0;">
               <label for="id-gdrive-client-id">Client ID</label>
-              <input id="id-gdrive-client-id" type="text" class="input mono" placeholder="123456.apps.googleusercontent.com" autocomplete="off">
+              <input id="id-gdrive-client-id" name="client_id" type="text" class="input mono" placeholder="123456.apps.googleusercontent.com" autocomplete="off">
             </div>
             <div class="form-field" style="margin-bottom:0;">
               <label for="id-gdrive-client-secret">Client Secret</label>
-              <input id="id-gdrive-client-secret" type="password" class="input mono" placeholder="GOCSPX-..." autocomplete="off">
+              <input id="id-gdrive-client-secret" name="client_secret" type="password" class="input mono" placeholder="GOCSPX-..." autocomplete="off">
             </div>
           </div>
         </div>
       </details>
-    </div>
+    </form>
 
     <!-- PASSO 2 (Instalar e agendar no servidor) -->
     <div class="wizard-action-hero" style="margin-bottom:0;">
@@ -410,9 +429,16 @@
 
     if (stepPcBox) stepPcBox.hidden = !prov.usesOauth;
     if (gdriveOauthDetails) gdriveOauthDetails.hidden = prov.key !== "gdrive";
-    if (stepPcTitle) stepPcTitle.textContent = "1. Autorizar " + prov.label + " no seu PC";
-    if (stepServerTitle) stepServerTitle.textContent = prov.usesOauth ? "2. Ativar no servidor" : "Ativar no servidor";
+    if (stepPcTitle) stepPcTitle.textContent = "1. Autorizar " + prov.label + " no seu PC e salvar no painel";
+    if (stepServerTitle) stepServerTitle.textContent = prov.usesOauth ? "2. Agendar no servidor (opcional — ou use o botão azul acima)" : "Ativar no servidor";
     if (tokenBadge) tokenBadge.hidden = !(prov.usesOauth && pastedToken);
+
+    const hidDest = document.getElementById("hid-rclone-dest");
+    const hidName = document.getElementById("hid-rclone-name");
+    const hidType = document.getElementById("hid-rclone-type");
+    if (hidDest) hidDest.value = dest;
+    if (hidName) hidName.value = prov.remoteName || "gdrive";
+    if (hidType) hidType.value = prov.rcloneType || "drive";
 
     if (cmdAuth && prov.usesOauth) {
       cmdAuth.value = (prov.key === "gdrive" && cid && csec)
@@ -437,12 +463,19 @@
       if (prov.hasRemote) {
         const extraFlags = (prov.key === "gdrive" && cid && csec) ? (" client_id=" + shQuote(cid) + " client_secret=" + shQuote(csec)) : "";
         if (prov.usesOauth && pastedToken) {
-          lines.push("rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + " token=" + shQuote(pastedToken) + " --non-interactive");
+          lines.push(
+            "rclone config delete " + shQuote(prov.remoteName) + " >/dev/null 2>&1 || true",
+            "rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + " token=" + shQuote(pastedToken) + " --non-interactive >/dev/null",
+            'cp -f "$HOME/.config/rclone/rclone.conf" "$MEMCARD_DIR/data/panel/rclone.conf" 2>/dev/null || true'
+          );
         } else if (prov.usesOauth) {
           lines.push(
+            'if [ -f "$MEMCARD_DIR/data/panel/rclone.conf" ]; then mkdir -p "$HOME/.config/rclone" && cp -f "$MEMCARD_DIR/data/panel/rclone.conf" "$HOME/.config/rclone/rclone.conf"; fi',
             "if ! rclone listremotes | grep -qx " + shQuote(prov.remoteName + ":") + " || ! rclone config show " + shQuote(prov.remoteName) + " 2>/dev/null | grep -q 'token ='; then",
             '  read -rp "Cole o JSON do rclone authorize: " RCLONE_TOKEN </dev/tty',
-            "  rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + ' token="$RCLONE_TOKEN" --non-interactive',
+            "  rclone config delete " + shQuote(prov.remoteName) + " >/dev/null 2>&1 || true",
+            "  rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + ' token="$RCLONE_TOKEN" --non-interactive >/dev/null',
+            '  cp -f "$HOME/.config/rclone/rclone.conf" "$MEMCARD_DIR/data/panel/rclone.conf" 2>/dev/null || true',
             "fi"
           );
         } else {

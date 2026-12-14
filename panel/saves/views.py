@@ -98,7 +98,12 @@ from .services.jobs import (
     is_scanner_worker_alive,
     scanner_heartbeat_age_seconds,
 )
-from .services.maintenance import read_backup_status, read_snapshot_verify_status
+from .services.maintenance import (
+    get_panel_rclone_remotes,
+    read_backup_status,
+    read_snapshot_verify_status,
+    save_rclone_remote_token,
+)
 from .services.notifications import (
     get_configured_notification_channels,
     send_test_notification,
@@ -3620,6 +3625,37 @@ def backup_hub(request):
                 save_runtime_settings({"setting_BACKUP_DEST": ""}, only_keys={"BACKUP_DEST"})
             messages.success(request, "Status de backup limpo.")
             return redirect("saves:backup_hub")
+        if request.POST.get("action") == "save_rclone_token":
+            dest_val = (request.POST.get("backup_dest") or "").strip()
+            remote_name = (request.POST.get("remote_name") or (dest_val.split(":")[0] if ":" in dest_val else "gdrive")).strip()
+            remote_type = (request.POST.get("remote_type") or "drive").strip()
+            token_json = request.POST.get("rclone_token") or ""
+            client_id = request.POST.get("client_id") or ""
+            client_secret = request.POST.get("client_secret") or ""
+            try:
+                save_rclone_remote_token(
+                    remote_name,
+                    remote_type,
+                    token_json,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                )
+                if dest_val:
+                    save_runtime_settings({"setting_BACKUP_DEST": dest_val}, only_keys={"BACKUP_DEST"})
+                (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+                record_audit(
+                    request,
+                    AuditEvent.Action.SETTINGS_CHANGE,
+                    target=f"rclone:{remote_name}",
+                    detail=f"Provedor rclone '{remote_name}:' ({remote_type}) conectado no painel.",
+                )
+                messages.success(
+                    request,
+                    f"Provedor '{remote_name}:' conectado no painel! Agora você já pode clicar em 'Executar backup agora'.",
+                )
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            return redirect("saves:backup_hub")
         changed, errors = save_runtime_settings(request.POST, only_keys=backup_keys)
         if errors:
             for err in errors:
@@ -3654,6 +3690,12 @@ def backup_hub(request):
     webdav_presets = build_webdav_presets(request_host=request.get_host())
     webdav_origin = webdav_presets[0]["url"] if webdav_presets else ""
     webdav_user = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    panel_rclone_remotes = get_panel_rclone_remotes()
+    active_remote_name = backup_dest.split(":")[0] if ":" in backup_dest else ""
+    active_remote_connected = bool(
+        active_remote_name
+        and panel_rclone_remotes.get(active_remote_name, {}).get("has_token")
+    )
     return render(
         request,
         "saves/backup.html",
@@ -3664,6 +3706,8 @@ def backup_hub(request):
             "backup_status": backup_status,
             "recent_jobs": recent_jobs,
             "active_backup_job": active_backup_job,
+            "panel_rclone_remotes": panel_rclone_remotes,
+            "active_remote_connected": active_remote_connected,
             "repo_root": repo_root,
             "saves_root": str(settings.SAVES_ROOT),
             "webdav_origin": webdav_origin,
