@@ -3752,6 +3752,12 @@ class SwitchAgentCycle2Tests(TestCase):
         # Guard: running from inside a git checkout must never overwrite repo source
         self.assertTrue(mod._is_running_from_git_checkout(Path(__file__).resolve()))
 
+        # Argparse help strings must build cleanly (including Python 3.14 _check_help)
+        parser = mod.build_arg_parser()
+        help_text = parser.format_help()
+        self.assertIn("--self-update", help_text)
+        self.assertIn("%command%", help_text)
+
 
 class PanelUxCycle2Tests(TestCase):
     """Cobre todos os 8 itens da Seção 2 de melhorias.md (Painel Web, Visibilidade e UX)."""

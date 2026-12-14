@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.2.0"
+AGENT_VERSION = "2.2.1"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -3242,6 +3242,13 @@ def self_update_agent(
     )
 
 
+def _parse_semver_tuple(raw: str) -> tuple[int, ...] | None:
+    nums = re.findall(r"\d+", raw or "")
+    if not nums:
+        return None
+    return tuple(int(n) for n in nums[:4])
+
+
 def _is_running_from_git_checkout(target: Path) -> bool:
     """Retorna True se o arquivo estiver dentro de um repositório Git local (nunca sobrescreve o código-fonte)."""
     for parent in list(target.parents)[:5]:
@@ -3291,6 +3298,15 @@ def check_and_apply_remote_agent_update(
 
         if not force and current_sha and expected_sha == current_sha:
             return False, f"Agente já está na versão mais recente ({AGENT_VERSION})."
+
+        if not force:
+            cur_ver = _parse_semver_tuple(AGENT_VERSION)
+            rem_ver = _parse_semver_tuple(remote_version)
+            if cur_ver is not None and rem_ver is not None and rem_ver < cur_ver:
+                return (
+                    False,
+                    f"Versão local ({AGENT_VERSION}) é mais nova que a remota ({remote_version}); downgrade ignorado.",
+                )
 
         if dry_run:
             return (
@@ -3844,7 +3860,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--launch-options",
         action="store_true",
-        help="Imprime opções de inicialização prontas para Steam / Steam Deck (%command%), Lutris e Heroic.",
+        help="Imprime opções de inicialização prontas para Steam / Steam Deck (%%command%%), Lutris e Heroic.",
     )
     parser.add_argument(
         "--self-update",
