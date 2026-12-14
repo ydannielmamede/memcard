@@ -72,9 +72,18 @@
 {% endif %}
 
 {% if backup_status and backup_status.status != "ok" and backup_status.detail %}
-<div class="alert alert-danger" style="margin-bottom:1rem;">
-  <strong>Último erro:</strong>
-  <span class="mono" style="font-size:0.8rem;">{{ backup_status.detail|truncatechars:260 }}</span>
+<div class="alert alert-danger" style="margin-bottom:1rem;display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+  <div style="flex:1 1 320px;">
+    <strong>Último erro ({{ backup_status.dest|default:"backup" }}):</strong>
+    <span class="mono" style="font-size:0.8rem;">{{ backup_status.detail|truncatechars:260 }}</span>
+  </div>
+  {% if not user_is_readonly %}
+  <form method="post" action="{% url 'saves:backup_hub' %}" style="display:flex;gap:0.4rem;flex-wrap:wrap;flex-shrink:0;">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="clear_status">
+    <button type="submit" name="clear_dest" value="1" class="btn btn-sm">Desativar destino e limpar</button>
+  </form>
+  {% endif %}
 </div>
 {% endif %}
 

@@ -3613,11 +3613,20 @@ def backup_hub(request):
         if is_user_readonly(request.user):
             messages.error(request, "Conta em modo somente leitura não pode alterar configurações de backup.")
             return redirect("saves:backup_hub")
+        if request.POST.get("action") == "clear_status":
+            status_file = Path(settings.DATA_DIR) / "backup-status.json"
+            status_file.unlink(missing_ok=True)
+            if request.POST.get("clear_dest") == "1":
+                save_runtime_settings({"setting_BACKUP_DEST": ""}, only_keys={"BACKUP_DEST"})
+            messages.success(request, "Status de backup limpo.")
+            return redirect("saves:backup_hub")
         changed, errors = save_runtime_settings(request.POST, only_keys=backup_keys)
         if errors:
             for err in errors:
                 messages.error(request, err)
         elif changed:
+            # Ao mudar ou limpar o destino, remove eventual erro antigo de outro destino
+            (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
             record_audit(
                 request,
                 AuditEvent.Action.SETTINGS_CHANGE,
