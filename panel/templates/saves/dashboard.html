@@ -51,7 +51,7 @@
     <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
     <strong class="mono">{{ cli.hostname }}</strong>
     <span class="muted">({{ cli.os }})</span>
-    <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+    <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">{% if cli.agent_version == "desconhecida" %}versão antiga{% else %}v{{ cli.agent_version }}{% endif %}</span>
     <span class="muted">· {{ cli.last_seen_label }}</span>
     {% if cli.wrapped_games %}
       <span class="badge badge-accent">☁ {{ cli.wrapped_games|length }} wrap</span>

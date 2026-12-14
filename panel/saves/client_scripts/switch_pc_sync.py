@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.1.0"
+AGENT_VERSION = "2.2.0"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -105,6 +105,8 @@ KNOWN_DEVICE_PREFIXES = ("pc - ", "android - ")
 REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
 REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
+REMOTE_AGENT_VERSION_PATH = ".memcard-agent/version.json"
+REMOTE_AGENT_SCRIPT_PATH = ".memcard-agent/switch-pc-sync.py"
 DEFAULT_WATCH_INTERVAL = 5.0
 MAX_WATCH_INTERVAL = 30.0
 EMULATOR_DESKTOP_HINTS: dict[str, tuple[str, ...]] = {
@@ -726,6 +728,7 @@ class SyncConfig:
     cleanup_old_pc_zips: bool = True
     preserve_local_paths: bool = False
     notify_on_sync: bool = True
+    auto_update: bool = True
     device_id: str = ""
     agent_url: str = ""
     wrap_emulators: bool = False
@@ -785,6 +788,7 @@ class SyncConfig:
         cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", True))
         preserve_local_paths = bool(raw.get("preserve_local_paths", False))
         notify_on_sync = bool(raw.get("notify_on_sync", True))
+        auto_update = bool(raw.get("auto_update", True))
         device_id = str(raw.get("device_id") or "").strip()
         agent_url = str(raw.get("agent_url") or "").strip()
         wrap_emulators = bool(raw.get("wrap_emulators", False))
@@ -886,6 +890,7 @@ class SyncConfig:
             cleanup_old_pc_zips=cleanup_old_pc_zips,
             preserve_local_paths=preserve_local_paths,
             notify_on_sync=notify_on_sync,
+            auto_update=auto_update,
             device_id=device_id,
             agent_url=agent_url,
             wrap_emulators=wrap_emulators,
@@ -2658,7 +2663,7 @@ def refresh_config_from_remote(
             for local_keep in ("remote", "state_dir", "device_id", "agent_url"):
                 if local_raw.get(local_keep):
                     merged[local_keep] = local_raw[local_keep]
-            for local_bool in ("remote_config_sync", "notify_on_sync", "wrap_emulators"):
+            for local_bool in ("remote_config_sync", "notify_on_sync", "wrap_emulators", "auto_update"):
                 if local_bool in local_raw:
                     merged[local_bool] = local_raw[local_bool]
 
@@ -3237,6 +3242,106 @@ def self_update_agent(
     )
 
 
+def _is_running_from_git_checkout(target: Path) -> bool:
+    """Retorna True se o arquivo estiver dentro de um repositório Git local (nunca sobrescreve o código-fonte)."""
+    for parent in list(target.parents)[:5]:
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+def check_and_apply_remote_agent_update(
+    backend: RcloneBackend,
+    *,
+    target_path: Path | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+) -> tuple[bool, str]:
+    """Verifica `/jksv/.memcard-agent/version.json` no WebDAV e atualiza este agente automaticamente se houver nova versão."""
+    if not hasattr(backend, "download_root_file"):
+        return False, "Backend sem suporte a download de arquivos raiz."
+
+    if target_path is None:
+        raw_self = Path(__file__)
+        if raw_self.is_symlink():
+            return False, "Executando via symlink de desenvolvimento; auto-update ignorado."
+        target = raw_self.resolve()
+        if _is_running_from_git_checkout(target):
+            return False, "Executando dentro de repositório Git; auto-update ignorado."
+    else:
+        target = target_path.resolve()
+
+    current_sha = hashlib.sha256(target.read_bytes()).hexdigest().lower() if target.is_file() else ""
+
+    with tempfile.TemporaryDirectory(prefix="memcard-autoupdate-") as tmpdir:
+        ver_tmp = Path(tmpdir) / "version.json"
+        if not backend.download_root_file(REMOTE_AGENT_VERSION_PATH, ver_tmp):
+            return False, "Nenhum pacote publicado em /jksv/.memcard-agent/."
+        try:
+            meta = json.loads(ver_tmp.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return False, f"version.json remoto inválido: {exc}"
+        if not isinstance(meta, dict):
+            return False, "version.json remoto inválido."
+
+        expected_sha = str(meta.get("sha256") or "").strip().lower()
+        remote_version = str(meta.get("version") or "").strip() or "desconhecida"
+        if not expected_sha or len(expected_sha) != 64:
+            return False, "SHA-256 ausente ou inválido em /jksv/.memcard-agent/version.json."
+
+        if not force and current_sha and expected_sha == current_sha:
+            return False, f"Agente já está na versão mais recente ({AGENT_VERSION})."
+
+        if dry_run:
+            return (
+                True,
+                f"[dry-run] Atualizaria {target} via WebDAV ({AGENT_VERSION} -> {remote_version}, sha256 {expected_sha[:12]}).",
+            )
+
+        script_tmp = Path(tmpdir) / "switch-pc-sync.py"
+        if not backend.download_root_file(REMOTE_AGENT_SCRIPT_PATH, script_tmp):
+            raise RuntimeError("Não foi possível baixar /jksv/.memcard-agent/switch-pc-sync.py.")
+
+        data = script_tmp.read_bytes()
+        actual_sha = hashlib.sha256(data).hexdigest().lower()
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"SHA-256 divergente no auto-update WebDAV (esperado {expected_sha[:12]}, obtido {actual_sha[:12]})."
+            )
+
+        source_text = data.decode("utf-8")
+        compile(source_text, str(target), "exec")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".agent-autoupdate-", dir=target.parent)
+        tmp_out = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            if os.name != "nt":
+                try:
+                    mode = target.stat().st_mode if target.exists() else 0o755
+                    os.chmod(tmp_out, mode | 0o111)
+                except OSError:
+                    pass
+            os.replace(tmp_out, target)
+        except Exception:
+            tmp_out.unlink(missing_ok=True)
+            raise
+
+    return (
+        True,
+        f"Agente atualizado automaticamente via WebDAV: {AGENT_VERSION} -> {remote_version} (sha256 {expected_sha[:12]}).",
+    )
+
+
+def _reexec_current_process() -> None:
+    """Reinicia o processo atual em cima do novo binário atualizado (com guarda anti-loop)."""
+    env = dict(os.environ)
+    env["MEMCARD_AUTO_UPDATED"] = "1"
+    os.execve(sys.executable, [sys.executable, *sys.argv], env)
+
+
 _IN_CLOSE_WRITE = 0x00000008
 _IN_MOVED_TO = 0x00000080
 _IN_CREATE = 0x00000100
@@ -3408,6 +3513,7 @@ def run_watch_loop(
     config = SyncConfig.from_file(config_path)
     backend = RcloneBackend(config.remote)
     last_marker: str | None = None
+    last_agent_marker: str | None = None
     iterations = 0
     base_interval = max(1.0, float(interval_seconds))
     max_interval = max(base_interval, float(max_interval_seconds))
@@ -3454,6 +3560,26 @@ def run_watch_loop(
             # 1. Verifica mudanças remotas (polling adaptativo com ETag/HTTP HEAD)
             if now_mono >= next_remote_check:
                 try:
+                    # 1a. Verifica se há nova versão do agente publicada em /jksv/.memcard-agent/
+                    if (
+                        config.auto_update
+                        and not dry_run
+                        and os.environ.get("MEMCARD_AUTO_UPDATED") != "1"
+                    ):
+                        agent_marker = backend.stat_root_file(REMOTE_AGENT_VERSION_PATH)
+                        if agent_marker is not None and agent_marker != last_agent_marker:
+                            try:
+                                updated, upd_msg = check_and_apply_remote_agent_update(
+                                    backend, dry_run=False
+                                )
+                                last_agent_marker = agent_marker
+                                if updated:
+                                    logger.info("[watch] %s Reiniciando monitor...", upd_msg)
+                                    watcher.close()
+                                    _reexec_current_process()
+                            except Exception as exc:
+                                logger.warning("[watch] Falha no auto-update do agente: %s", exc)
+
                     marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
                     if marker is not None and marker != last_marker:
                         logger.info("[watch] Nova configuração detectada no painel; sincronizando agora...")
@@ -3737,6 +3863,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Força reescrever o agente mesmo se o SHA-256 já for igual.",
     )
     parser.add_argument(
+        "--no-auto-update",
+        action="store_true",
+        help="Desativa a verificação automática de nova versão do agente publicada no WebDAV.",
+    )
+    parser.add_argument(
         "--no-remote-config",
         action="store_true",
         help="Não busca atualização automática de .memcard-switch-sync.json no servidor WebDAV.",
@@ -4007,18 +4138,32 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.self_update:
         update_url = (args.update_url or "").strip()
-        if not update_url and args.config.is_file():
+        cfg_tmp: SyncConfig | None = None
+        if args.config.is_file():
             try:
                 cfg_tmp = SyncConfig.from_file(args.config)
-                update_url = cfg_tmp.agent_url
+                if not update_url:
+                    update_url = cfg_tmp.agent_url
             except Exception:
-                pass
+                cfg_tmp = None
         try:
-            _updated, msg = self_update_agent(
-                update_url,
-                dry_run=args.dry_run,
-                force=args.force_update,
-            )
+            if update_url:
+                _updated, msg = self_update_agent(
+                    update_url,
+                    dry_run=args.dry_run,
+                    force=args.force_update,
+                )
+            elif cfg_tmp is not None:
+                _updated, msg = check_and_apply_remote_agent_update(
+                    RcloneBackend(cfg_tmp.remote),
+                    dry_run=args.dry_run,
+                    force=args.force_update,
+                )
+            else:
+                raise ValueError(
+                    "Informe --update-url http://<IP>:8000/connect/agent/switch-pc-sync.py "
+                    "ou configure switch-sync.json para atualizar via WebDAV."
+                )
             logger.info("%s", msg)
             return 0
         except Exception as exc:
@@ -4058,6 +4203,24 @@ def main(argv: list[str] | None = None) -> int:
 
     backend = RcloneBackend(config.remote)
     state_file = config.state_dir / "state.json"
+
+    # Auto-update silencioso via WebDAV (/jksv/.memcard-agent/) em execuções normais (timer/manual)
+    if (
+        config.auto_update
+        and not args.no_auto_update
+        and not args.wrap
+        and not args.dry_run
+        and not args.status
+        and not args.launch_options
+        and os.environ.get("MEMCARD_AUTO_UPDATED") != "1"
+    ):
+        try:
+            updated, upd_msg = check_and_apply_remote_agent_update(backend, dry_run=False)
+            if updated:
+                logger.info("%s Reexecutando com a nova versão...", upd_msg)
+                _reexec_current_process()
+        except Exception as exc:
+            logger.debug("Auto-update via WebDAV ignorado nesta execução: %s", exc)
 
     if args.wrap:
         wrap_cmd = list(args.wrap_cmd)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 from urllib.parse import urlparse
@@ -687,6 +688,9 @@ SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
 REMOTE_SWITCH_SYNC_CONFIG_NAME = ".memcard-switch-sync.json"
 REMOTE_PC_STATUS_NAME = ".memcard-pc-status.json"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
+REMOTE_AGENT_DIR = ".memcard-agent"
+REMOTE_AGENT_SCRIPT_NAME = "switch-pc-sync.py"
+REMOTE_AGENT_VERSION_NAME = "version.json"
 
 
 def default_switch_sync_payload() -> dict:
@@ -712,6 +716,7 @@ def default_switch_sync_payload() -> dict:
         "auto_wrap_desktop": True,
         "wrap_emulators": False,
         "notify_on_sync": True,
+        "auto_update": True,
         "save_debounce_seconds": 3,
         "emulator_save_roots": [],
         "games": [],
@@ -783,6 +788,106 @@ def publish_switch_sync_config_to_jksv(
             pass
 
     return False, "panel_only"
+
+
+def publish_switch_sync_agent_to_jksv(
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    retries: int = 3,
+    retry_delay: float = 1.5,
+) -> tuple[bool, str, dict]:
+    """Publica o agente `switch-pc-sync.py` e `version.json` em `/jksv/.memcard-agent/` para auto-update dos clientes.
+
+    Tenta gravar direto no disco (`SAVES_ROOT/jksv/.memcard-agent/`) e, se `/saves` estiver
+    montado em somente leitura (`ro`), envia via WebDAV (`MKCOL` + `PUT`) usando o serviço
+    interno do Docker (`WEBDAV_INTERNAL_URL`, padrão `http://webdav:8080`) ou `origin`.
+    """
+    import time as _time
+
+    script_src = load_switch_pc_sync_script()
+    info = get_switch_pc_sync_agent_info()
+    meta_payload = {
+        "version": info["version"],
+        "sha256": info["sha256"],
+        "size": info["size"],
+        "published_at": datetime.now(timezone.utc).isoformat(),
+    }
+    meta_json = json.dumps(meta_payload, indent=2, ensure_ascii=False) + "\n"
+
+    # 1. Tentativa direta em disco (quando SAVES_ROOT/jksv tem permissão de escrita)
+    jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+    if jksv_dir.is_dir():
+        agent_dir = jksv_dir / REMOTE_AGENT_DIR
+        try:
+            agent_dir.mkdir(parents=True, exist_ok=True)
+            (agent_dir / REMOTE_AGENT_SCRIPT_NAME).write_text(script_src, encoding="utf-8")
+            (agent_dir / REMOTE_AGENT_VERSION_NAME).write_text(meta_json, encoding="utf-8")
+            return True, "filesystem", meta_payload
+        except OSError:
+            pass
+
+    # 2. Fallback WebDAV (container panel com /saves:ro falando com http://webdav:8080)
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    candidate_origins: list[str] = []
+    if origin:
+        candidate_origins.append(normalize_origin(origin))
+    env_internal = os.environ.get("WEBDAV_INTERNAL_URL", "").strip()
+    if env_internal:
+        candidate_origins.append(normalize_origin(env_internal))
+    bind_ip = (getattr(settings, "WEBDAV_BIND_IP", "") or "").strip()
+    port = (getattr(settings, "WEBDAV_PORT", "8080") or "8080").strip()
+    if bind_ip and bind_ip not in {"0.0.0.0", "::"}:
+        candidate_origins.append(f"http://{bind_ip}:{port}")
+    candidate_origins.append("http://webdav:8080")
+    # Deduplica mantendo ordem
+    seen_origins: list[str] = []
+    for o in candidate_origins:
+        if o and o not in seen_origins:
+            seen_origins.append(o)
+
+    if webdav_user and webdav_pass and seen_origins:
+        import requests
+
+        for attempt in range(max(1, retries)):
+            for base_url in seen_origins:
+                dir_url = f"{base_url}/jksv/{REMOTE_AGENT_DIR}/"
+                script_url = f"{dir_url}{REMOTE_AGENT_SCRIPT_NAME}"
+                ver_url = f"{dir_url}{REMOTE_AGENT_VERSION_NAME}"
+                try:
+                    # Garante pasta /jksv/.memcard-agent/
+                    requests.request(
+                        "MKCOL",
+                        dir_url,
+                        auth=(webdav_user, webdav_pass),
+                        timeout=4,
+                    )
+                    r1 = requests.put(
+                        script_url,
+                        data=script_src.encode("utf-8"),
+                        auth=(webdav_user, webdav_pass),
+                        headers={"Content-Type": "text/x-python; charset=utf-8"},
+                        timeout=8,
+                    )
+                    if r1.status_code not in {200, 201, 204}:
+                        continue
+                    r2 = requests.put(
+                        ver_url,
+                        data=meta_json.encode("utf-8"),
+                        auth=(webdav_user, webdav_pass),
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                        timeout=5,
+                    )
+                    if r2.status_code in {200, 201, 204}:
+                        return True, f"webdav ({base_url})", meta_payload
+                except Exception:
+                    continue
+            if attempt + 1 < retries:
+                _time.sleep(retry_delay)
+
+    return False, "skipped", meta_payload
 
 
 def save_switch_sync_payload(

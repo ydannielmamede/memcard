@@ -34,12 +34,16 @@ services:
     container_name: memcard-panel
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
+    depends_on:
+      webdav:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       DATA_DIR: /app/data
       SAVES_ROOT: /saves
       RUN_MIGRATIONS: "1"
+      WEBDAV_INTERNAL_URL: http://webdav:8080
     ports:
       - "${PANEL_BIND_IP:-127.0.0.1}:${PANEL_PORT:-8000}:8000"
     volumes:

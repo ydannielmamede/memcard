@@ -624,7 +624,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
               <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
               <strong class="mono">{{ cli.hostname }}</strong>
               <span class="muted">({{ cli.os }})</span>
-              <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+              <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">{% if cli.agent_version == "desconhecida" %}versão antiga{% else %}v{{ cli.agent_version }}{% endif %}</span>
             </span>
             <span class="muted">
               {{ cli.games|length }} jogo(s) · {{ cli.wrapped_games|length }} com --wrap · {{ cli.last_seen_label }}

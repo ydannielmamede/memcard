@@ -13,16 +13,6 @@
   <link rel="manifest" href="{% url 'saves:pwa_manifest' %}">
   <link rel="icon" type="image/svg+xml" href="{% static 'icons/icon.svg' %}">
   <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
-  <script>
-  (function () {
-    try {
-      var saved = localStorage.getItem("memcard-theme");
-      if (saved === "light" || saved === "dark") {
-        document.documentElement.setAttribute("data-theme", saved);
-      }
-    } catch (e) {}
-  })();
-  </script>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
 </head>
 <body>
@@ -68,9 +58,6 @@
         {% endif %}
       </nav>
       <div class="nav-actions">
-        <button type="button" id="btn-theme-toggle" class="btn btn-sm" title="Alternar tema (Automático do dispositivo / Claro / Escuro)">
-          Tema: Auto
-        </button>
         <button type="button" id="btn-open-quick-search" class="btn btn-sm" title="Busca instantânea (/ ou Ctrl+K)">
           Buscar <span class="kbd-hint">/</span>
         </button>
@@ -216,53 +203,6 @@
   </script>
   {% endif %}
   <script>
-  (function () {
-    const btn = document.getElementById("btn-theme-toggle");
-    const root = document.documentElement;
-    const mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
-    const modes = ["auto", "light", "dark"];
-    const labels = { auto: "◐ Auto", light: "☀ Claro", dark: "☾ Escuro" };
-
-    function currentMode() {
-      try {
-        const v = localStorage.getItem("memcard-theme");
-        return (v === "light" || v === "dark") ? v : "auto";
-      } catch (e) {
-        return "auto";
-      }
-    }
-
-    function applyMode(mode) {
-      if (mode === "light" || mode === "dark") {
-        root.setAttribute("data-theme", mode);
-      } else {
-        root.removeAttribute("data-theme");
-      }
-      if (btn) {
-        const eff = mode === "auto" ? ((mql && mql.matches) ? "claro" : "escuro") : (mode === "light" ? "claro" : "escuro");
-        btn.textContent = labels[mode] || "◐ Auto";
-        btn.title = "Tema: " + mode + " (ativo: " + eff + ") — clique para alternar Auto / Claro / Escuro";
-      }
-    }
-
-    applyMode(currentMode());
-    if (mql && mql.addEventListener) {
-      mql.addEventListener("change", function () {
-        if (currentMode() === "auto") applyMode("auto");
-      });
-    }
-    if (btn) {
-      btn.addEventListener("click", function () {
-        const cur = currentMode();
-        const next = modes[(modes.indexOf(cur) + 1) % modes.length];
-        try {
-          if (next === "auto") localStorage.removeItem("memcard-theme");
-          else localStorage.setItem("memcard-theme", next);
-        } catch (e) {}
-        applyMode(next);
-      });
-    }
-  })();
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
       navigator.serviceWorker.register("{% url 'saves:pwa_service_worker' %}").catch(function () {});

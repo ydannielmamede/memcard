@@ -3688,6 +3688,70 @@ class SwitchAgentCycle2Tests(TestCase):
         self.assertIn("com.memcard.switch-sync.plist", mac_dl.content.decode("utf-8"))
         self.assertIn("launchctl load", mac_dl.content.decode("utf-8"))
 
+    def test_publish_agent_command_and_webdav_auto_update(self):
+        import hashlib
+        import json
+        import shutil
+        from django.core.management import call_command
+
+        mod = self._load_agent()
+
+        # 1. Server publishes agent on startup (manage.py publish_agent)
+        call_command("publish_agent")
+        agent_dir = self.tmp_root / "jksv" / ".memcard-agent"
+        self.assertTrue((agent_dir / "switch-pc-sync.py").is_file())
+        self.assertTrue((agent_dir / "version.json").is_file())
+        meta = json.loads((agent_dir / "version.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["version"], mod.AGENT_VERSION)
+        self.assertEqual(
+            meta["sha256"],
+            hashlib.sha256((agent_dir / "switch-pc-sync.py").read_bytes()).hexdigest(),
+        )
+
+        # 2. Client auto-updates from /jksv/.memcard-agent/ via rclone backend
+        class AutoUpdateBackend:
+            def __init__(self, jksv_root: Path):
+                self.jksv_root = jksv_root
+
+            def download_root_file(self, filename: str, dest: Path) -> bool:
+                src = self.jksv_root / filename
+                if not src.is_file():
+                    return False
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                return True
+
+        backend = AutoUpdateBackend(self.tmp_root / "jksv")
+        fake_installed = self.tmp_data / "local-bin" / "memcard-switch-sync"
+        fake_installed.parent.mkdir(parents=True, exist_ok=True)
+        fake_installed.write_text("#!/usr/bin/env python3\nAGENT_VERSION = '1.0.0'\n", encoding="utf-8")
+
+        updated, msg = mod.check_and_apply_remote_agent_update(
+            backend, target_path=fake_installed
+        )
+        self.assertTrue(updated)
+        self.assertIn(mod.AGENT_VERSION, msg)
+        self.assertEqual(
+            fake_installed.read_bytes(),
+            (agent_dir / "switch-pc-sync.py").read_bytes(),
+        )
+
+        # Second call sees identical SHA-256 and skips cleanly
+        updated2, _ = mod.check_and_apply_remote_agent_update(
+            backend, target_path=fake_installed
+        )
+        self.assertFalse(updated2)
+
+        # Tampered script must be rejected by SHA-256 check
+        (agent_dir / "switch-pc-sync.py").write_text("# tampered\n", encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            mod.check_and_apply_remote_agent_update(
+                backend, target_path=fake_installed, force=True
+            )
+
+        # Guard: running from inside a git checkout must never overwrite repo source
+        self.assertTrue(mod._is_running_from_git_checkout(Path(__file__).resolve()))
+
 
 class PanelUxCycle2Tests(TestCase):
     """Cobre todos os 8 itens da Seção 2 de melhorias.md (Painel Web, Visibilidade e UX)."""
@@ -3977,7 +4041,6 @@ class PanelUxCycle2Tests(TestCase):
         dash = self.client.get(reverse("saves:dashboard"))
         self.assertContains(dash, 'media="(prefers-color-scheme: light)"')
         self.assertContains(dash, 'media="(prefers-color-scheme: dark)"')
-        self.assertContains(dash, 'id="btn-theme-toggle"')
         self.assertNotContains(dash, ">MC<")
 
 
