@@ -226,6 +226,16 @@ STALE_SYNC_COOLDOWN_HOURS = int(os.environ.get("STALE_SYNC_COOLDOWN_HOURS", "24"
 DISK_LOW_FREE_GB = float(os.environ.get("DISK_LOW_FREE_GB", "2.0"))
 DISK_ALERT_COOLDOWN_HOURS = int(os.environ.get("DISK_ALERT_COOLDOWN_HOURS", "24"))
 SCAN_ERROR_COOLDOWN_MINUTES = int(os.environ.get("SCAN_ERROR_COOLDOWN_MINUTES", "60"))
+PANEL_PUBLIC_URL = os.environ.get("PANEL_PUBLIC_URL", "").strip().rstrip("/")
+NOTIFY_TELEGRAM_EVENTS = os.environ.get("NOTIFY_TELEGRAM_EVENTS", "*").strip() or "*"
+NOTIFY_DISCORD_EVENTS = os.environ.get("NOTIFY_DISCORD_EVENTS", "*").strip() or "*"
+NOTIFY_NTFY_EVENTS = os.environ.get("NOTIFY_NTFY_EVENTS", "*").strip() or "*"
+WEEKLY_SUMMARY_ENABLED = _env_bool("WEEKLY_SUMMARY_ENABLED", default=False)
+SCAN_RUN_KEEP_DAYS = int(os.environ.get("SCAN_RUN_KEEP_DAYS", "30"))
+BACKUP_DEST = os.environ.get("BACKUP_DEST", "").strip()
+BACKUP_ARCHIVE_KEEP_DAYS = int(os.environ.get("BACKUP_ARCHIVE_KEEP_DAYS", "30"))
+BACKUP_MAX_AGE_HOURS = int(os.environ.get("BACKUP_MAX_AGE_HOURS", "48"))
+METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
 
 # Rate limiting & Segurança (proteção contra força bruta / proxies / segredos)
 RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", default=True)

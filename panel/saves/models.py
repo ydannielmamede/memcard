@@ -432,3 +432,45 @@ class AuditEvent(models.Model):
     def __str__(self) -> str:
         who = self.actor_username or "sistema"
         return f"[{self.action}] {who}: {self.target}"
+
+
+class BackgroundJob(models.Model):
+    """Fila persistente de jobs assíncronos processados pelo worker memcard-scanner."""
+
+    class JobType(models.TextChoices):
+        SCAN = "scan", "Varredura de saves"
+        FETCH_COVER = "fetch_cover", "Buscar capa de jogo"
+        FETCH_COVERS_ALL = "fetch_covers_all", "Buscar capas ausentes"
+        PRUNE = "prune", "Retenção e GC de snapshots"
+        VERIFY_SNAPSHOTS = "verify_snapshots", "Verificação de integridade dos snapshots"
+        BACKUP = "backup", "Backup externo do servidor"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Na fila"
+        RUNNING = "running", "Em execução"
+        OK = "ok", "Concluído"
+        ERROR = "error", "Erro"
+
+    job_type = models.CharField(max_length=32, choices=JobType.choices, db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    payload_json = models.TextField(blank=True, default="{}")
+    progress_pct = models.PositiveSmallIntegerField(default=0)
+    progress_message = models.CharField(max_length=255, blank=True)
+    result_summary = models.TextField(blank=True)
+    error_message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Job em Segundo Plano"
+        verbose_name_plural = "Jobs em Segundo Plano"
+
+    def __str__(self) -> str:
+        return f"Job #{self.pk} [{self.job_type}] ({self.status})"

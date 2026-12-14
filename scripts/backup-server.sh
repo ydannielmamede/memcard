@@ -2,22 +2,56 @@
 set -euo pipefail
 
 # Backup versionado completo: /srv/saves + banco SQLite consistente + snapshots + capas
+# Com retenção automática das pastas archive/<timestamp> e recibo JSON para o painel web.
+#
 # Uso:
 #   BACKUP_DEST="remoto:memcard-backup" ./scripts/backup-server.sh
-#   SAVES_DIR="/srv/saves" PANEL_DATA_DIR="./data/panel" BACKUP_DEST="/mnt/hd/memcard" ./scripts/backup-server.sh
+#   ARCHIVE_KEEP_DAYS=30 SAVES_DIR="/srv/saves" PANEL_DATA_DIR="./data/panel" BACKUP_DEST="/mnt/hd/memcard" ./scripts/backup-server.sh
 
 SAVES_DIR="${SAVES_DIR:-/srv/saves}"
 PANEL_DATA_DIR="${PANEL_DATA_DIR:-./data/panel}"
 BACKUP_DEST="${BACKUP_DEST:?Defina BACKUP_DEST (ex: gdrive:memcard-backup ou /mnt/hd-externo/memcard)}"
+ARCHIVE_KEEP_DAYS="${ARCHIVE_KEEP_DAYS:-30}"
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
+STARTED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+STATUS_FILE="${PANEL_DATA_DIR}/backup-status.json"
 
 TMP_DIR="$(mktemp -d -t memcard-backup-XXXXXX)"
+
+write_status() {
+  local state="$1"
+  local msg="$2"
+  local finished_iso
+  finished_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ -d "${PANEL_DATA_DIR}" ]]; then
+    python3 - "${STATUS_FILE}" "${state}" "${BACKUP_DEST}" "${STARTED_ISO}" "${finished_iso}" "${STAMP}" "${msg}" <<'PY' || true
+import json, sys
+out, state, dest, started, finished, stamp, msg = sys.argv[1:8]
+payload = {
+    "status": state,
+    "dest": dest,
+    "started_at": started,
+    "finished_at": finished,
+    "archive_stamp": stamp,
+    "detail": msg,
+}
+with open(out, "w", encoding="utf-8") as fh:
+    json.dump(payload, fh, indent=2, ensure_ascii=False)
+    fh.write("\n")
+PY
+  fi
+}
+
 cleanup() {
+  local rc=$?
   rm -rf "${TMP_DIR}"
+  if [[ $rc -ne 0 ]]; then
+    write_status "error" "Backup interrompido com código de saída ${rc}"
+  fi
 }
 trap cleanup EXIT
 
-echo "[${STAMP}] 1/3 — Backup de saves: ${SAVES_DIR} -> ${BACKUP_DEST}/current/saves"
+echo "[${STAMP}] 1/4 — Backup de saves: ${SAVES_DIR} -> ${BACKUP_DEST}/current/saves"
 rclone sync "${SAVES_DIR}" "${BACKUP_DEST}/current/saves" \
   --backup-dir "${BACKUP_DEST}/archive/${STAMP}/saves" \
   --fast-list \
@@ -26,7 +60,7 @@ rclone sync "${SAVES_DIR}" "${BACKUP_DEST}/current/saves" \
 if [[ -d "${PANEL_DATA_DIR}" ]]; then
   DB_FILE="${PANEL_DATA_DIR}/db.sqlite3"
   if [[ -f "${DB_FILE}" ]]; then
-    echo "[${STAMP}] 2/3 — Dump consistente do SQLite: ${DB_FILE}"
+    echo "[${STAMP}] 2/4 — Dump consistente do SQLite: ${DB_FILE}"
     TMP_DB="${TMP_DIR}/db.sqlite3"
     if command -v sqlite3 >/dev/null 2>&1; then
       sqlite3 "${DB_FILE}" ".backup '${TMP_DB}'"
@@ -44,10 +78,10 @@ PY
     rclone copyto "${TMP_DB}" "${BACKUP_DEST}/current/panel/db.sqlite3" \
       --backup-dir "${BACKUP_DEST}/archive/${STAMP}/panel"
   else
-    echo "[${STAMP}] 2/3 — Aviso: ${DB_FILE} não encontrado; pulando dump SQLite."
+    echo "[${STAMP}] 2/4 — Aviso: ${DB_FILE} não encontrado; pulando dump SQLite."
   fi
 
-  echo "[${STAMP}] 3/3 — Backup de snapshots e capas: ${PANEL_DATA_DIR}/{snapshots,media}"
+  echo "[${STAMP}] 3/4 — Backup de snapshots e capas: ${PANEL_DATA_DIR}/{snapshots,media}"
   for sub in snapshots media; do
     if [[ -d "${PANEL_DATA_DIR}/${sub}" ]]; then
       rclone sync "${PANEL_DATA_DIR}/${sub}" "${BACKUP_DEST}/current/panel/${sub}" \
@@ -61,4 +95,12 @@ else
   echo "[${STAMP}] Aviso: PANEL_DATA_DIR (${PANEL_DATA_DIR}) não encontrado; apenas saves foram enviados."
 fi
 
+if [[ "${ARCHIVE_KEEP_DAYS}" =~ ^[0-9]+$ ]] && [[ "${ARCHIVE_KEEP_DAYS}" -gt 0 ]]; then
+  echo "[${STAMP}] 4/4 — Aplicando retenção de archive/ (> ${ARCHIVE_KEEP_DAYS} dias)"
+  rclone delete "${BACKUP_DEST}/archive" --min-age "${ARCHIVE_KEEP_DAYS}d" --rmdirs || true
+else
+  echo "[${STAMP}] 4/4 — Retenção de archive/ desativada (ARCHIVE_KEEP_DAYS=${ARCHIVE_KEEP_DAYS})."
+fi
+
+write_status "ok" "Backup concluído com sucesso (archive=${STAMP})"
 echo "[${STAMP}] Backup completo concluído."

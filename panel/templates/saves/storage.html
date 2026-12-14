@@ -111,6 +111,78 @@
   </div>
 </section>
 
+<div class="conflict-grid" style="margin-bottom:1.15rem;">
+  <section class="card" style="margin-bottom:0;" id="sec-verify-snapshots">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+      <h2 style="margin:0;font-size:1.05rem;">Verificação de Integridade dos Snapshots</h2>
+      {% if snapshot_verify_status %}
+        {% if snapshot_verify_status.ok %}
+          <span class="badge badge-ok">Íntegro</span>
+        {% else %}
+          <span class="badge badge-danger">Corrupção detectada</span>
+        {% endif %}
+      {% else %}
+        <span class="badge">Nunca executado</span>
+      {% endif %}
+    </div>
+    <p class="muted" style="margin-top:0;font-size:0.82rem;">
+      Recalcula o SHA-256 original de cada blob em <span class="mono">SNAPSHOT_ARCHIVE_DIR</span> para detectar <em>bit rot</em> ou corrupção em disco antes de uma restauração crítica.
+    </p>
+    {% if snapshot_verify_status %}
+      <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
+        Última verificação: <span class="mono">{{ snapshot_verify_status.checked_at|slice:":19" }} UTC</span> ·
+        <strong>{{ snapshot_verify_status.blobs_ok }}/{{ snapshot_verify_status.blobs_checked }}</strong> OK ·
+        Corrompidos: <strong>{{ snapshot_verify_status.corrupt_count }}</strong> ·
+        Ausentes: <strong>{{ snapshot_verify_status.missing_count }}</strong>
+      </div>
+    {% endif %}
+    {% if not user_is_readonly %}
+    <form method="post" action="{% url 'saves:storage_verify_snapshots' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-primary">Verificar integridade agora</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card" style="margin-bottom:0;" id="sec-external-backup">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+      <h2 style="margin:0;font-size:1.05rem;">Backup Externo Gerenciado</h2>
+      {% if backup_status %}
+        {% if backup_status.status == "ok" %}
+          <span class="badge badge-ok">Último backup OK</span>
+        {% else %}
+          <span class="badge badge-danger">Falha no backup</span>
+        {% endif %}
+      {% elif backup_dest %}
+        <span class="badge badge-warn">Pendente</span>
+      {% else %}
+        <span class="badge">Não configurado</span>
+      {% endif %}
+    </div>
+    <p class="muted" style="margin-top:0;font-size:0.82rem;">
+      {% if backup_dest %}
+        Destino ativo: <span class="mono">{{ backup_dest }}</span> · usa <span class="mono">scripts/backup-server.sh</span> (restauração completa via <span class="mono">scripts/restore-server.sh</span>).
+      {% else %}
+        Configure <span class="mono">BACKUP_DEST</span> em <a href="{% url 'saves:settings_hub' %}#sec-notifications">Configurações</a> (ex.: <span class="mono">gdrive:memcard-backup</span>) para acionar backups e alertas de atraso pelo painel.
+      {% endif %}
+    </p>
+    {% if backup_status %}
+      <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
+        Última execução: <span class="mono">{{ backup_status.finished_at|default:backup_status.started_at|slice:":19" }} UTC</span>
+        {% if backup_status.status != "ok" and backup_status.detail %}
+          <div style="color:var(--danger);margin-top:0.2rem;">{{ backup_status.detail|truncatechars:180 }}</div>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if not user_is_readonly %}
+    <form method="post" action="{% url 'saves:storage_run_backup' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-primary" {% if not backup_dest %}disabled{% endif %}>Executar backup agora</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+
 <div class="conflict-grid">
   <section class="card" style="margin-bottom:0;">
     <h2 style="margin-top:0;font-size:1.05rem;">Uso por Plataforma</h2>

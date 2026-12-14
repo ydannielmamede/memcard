@@ -30,6 +30,7 @@ from .middleware import TOTP_SESSION_KEY
 from .models import (
     ApiToken,
     AuditEvent,
+    BackgroundJob,
     Conflict,
     Device,
     Game,
@@ -89,7 +90,15 @@ from .services.htpasswd import (
     upsert_htpasswd_user,
 )
 from .services.integrity import check_save_bytes_integrity
-from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
+from .services.jobs import (
+    enqueue_cover_fetch,
+    enqueue_job,
+    enqueue_scan,
+    is_scan_active,
+    is_scanner_worker_alive,
+    scanner_heartbeat_age_seconds,
+)
+from .services.maintenance import read_backup_status, read_snapshot_verify_status
 from .services.notifications import (
     get_configured_notification_channels,
     send_test_notification,
@@ -186,7 +195,44 @@ def write_access_required(view_func):
 
 @require_GET
 def healthz(request):
-    return JsonResponse({"status": "ok"})
+    import shutil
+
+    db_ok = True
+    games = 0
+    versions = 0
+    open_conflicts = 0
+    pending_jobs = 0
+    try:
+        games = Game.objects.count()
+        versions = SaveVersion.objects.count()
+        open_conflicts = Conflict.objects.filter(resolved_at__isnull=True).count()
+        pending_jobs = BackgroundJob.objects.filter(
+            status__in=[BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING]
+        ).count()
+    except Exception:
+        db_ok = False
+
+    hb_age = scanner_heartbeat_age_seconds()
+    disk_free = None
+    try:
+        disk_free = shutil.disk_usage(Path(settings.DATA_DIR)).free
+    except OSError:
+        pass
+
+    payload = {
+        "status": "ok" if db_ok else "degraded",
+        "db_ok": db_ok,
+        "scanner_alive": is_scanner_worker_alive(),
+        "scanner_heartbeat_age_s": round(hb_age, 1) if hb_age is not None else None,
+        "games": games,
+        "versions": versions,
+        "open_conflicts": open_conflicts,
+        "pending_jobs": pending_jobs,
+        "disk_free_bytes": disk_free,
+    }
+    resp = JsonResponse(payload, status=200 if db_ok else 503)
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @require_GET
@@ -1452,6 +1498,8 @@ def scan_history(request):
             "env_ignore_patterns": get_setting("EXTRA_IGNORED_PATTERNS", []),
             "title_serials": TitleSerial.objects.all(),
             "notification_channels": get_configured_notification_channels(),
+            "background_jobs": list(BackgroundJob.objects.all()[:20]),
+            "scanner_alive": is_scanner_worker_alive(),
         },
     )
 
@@ -2134,6 +2182,9 @@ def storage_dashboard(request):
             "gfs_daily_days": get_setting("RETENTION_GFS_DAILY_DAYS", 14),
             "gfs_weekly_weeks": get_setting("RETENTION_GFS_WEEKLY_WEEKS", 12),
             "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
+            "backup_dest": str(get_setting("BACKUP_DEST", "") or "").strip(),
+            "backup_status": read_backup_status(),
+            "snapshot_verify_status": read_snapshot_verify_status(),
             "prune_preview": None,
         },
     )
@@ -2176,6 +2227,9 @@ def storage_prune(request):
                 "gfs_daily_days": get_setting("RETENTION_GFS_DAILY_DAYS", 14),
                 "gfs_weekly_weeks": get_setting("RETENTION_GFS_WEEKLY_WEEKS", 12),
                 "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
+                "backup_dest": str(get_setting("BACKUP_DEST", "") or "").strip(),
+                "backup_status": read_backup_status(),
+                "snapshot_verify_status": read_snapshot_verify_status(),
                 "gc_orphans": gc_orphans,
                 "prune_preview": report,
             },
@@ -3374,3 +3428,76 @@ def security_reencrypt_secrets(request):
         f"{migrated} segredo(s) em texto plano foram criptografados em repouso no banco.",
     )
     return redirect("saves:security_hub")
+
+
+# ---------------------------------------------------------------------------
+# Seção 5 — Fila Persistente de Jobs, Verificação de Snapshots e Backup Externo
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_GET
+def jobs_status(request):
+    jobs = [
+        {
+            "id": j.pk,
+            "job_type": j.job_type,
+            "label": j.get_job_type_display(),
+            "status": j.status,
+            "progress_pct": j.progress_pct,
+            "progress_message": j.progress_message,
+            "result_summary": j.result_summary,
+            "error_message": j.error_message,
+            "created_at": j.created_at.isoformat(),
+            "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+        }
+        for j in BackgroundJob.objects.all()[:20]
+    ]
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "scanner_alive": is_scanner_worker_alive(),
+            "has_active": any(j["status"] in {"pending", "running"} for j in jobs),
+            "jobs": jobs,
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+@write_access_required
+@require_POST
+def storage_verify_snapshots(request):
+    started, msg, _job = enqueue_job(
+        BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+        {"notify": True},
+        dedupe_running=True,
+    )
+    if started:
+        messages.success(request, msg)
+    else:
+        messages.warning(request, msg)
+    return redirect("saves:storage_dashboard")
+
+
+@login_required
+@write_access_required
+@require_POST
+def storage_run_backup(request):
+    if not str(get_setting("BACKUP_DEST", "") or "").strip():
+        messages.error(
+            request,
+            "Defina BACKUP_DEST em Configurações (ou no .env) antes de executar o backup externo.",
+        )
+        return redirect("saves:storage_dashboard")
+    started, msg, _job = enqueue_job(
+        BackgroundJob.JobType.BACKUP,
+        {},
+        dedupe_running=True,
+    )
+    if started:
+        messages.success(request, msg)
+    else:
+        messages.warning(request, msg)
+    return redirect("saves:storage_dashboard")

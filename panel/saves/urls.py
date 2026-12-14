@@ -1,21 +1,35 @@
 from django.urls import path
 
-from . import views
+from . import api_v1, views
 
 app_name = "saves"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
+    path("metrics", api_v1.metrics_prometheus, name="metrics_prometheus"),
+    path("metrics/", api_v1.metrics_prometheus, name="metrics_prometheus_slash"),
     path("accounts/2fa/", views.totp_verify, name="totp_verify"),
     path("manifest.webmanifest", views.pwa_manifest, name="pwa_manifest"),
     path("sw.js", views.pwa_service_worker, name="pwa_service_worker"),
     path("api/scan/", views.api_trigger_scan, name="api_trigger_scan"),
     path("api/quick-search/", views.api_quick_search, name="api_quick_search"),
+    path("api/v1/", api_v1.api_v1_index, name="api_v1_index"),
+    path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
+    path(
+        "api/v1/games/<int:game_id>/",
+        api_v1.api_v1_game_detail,
+        name="api_v1_game_detail",
+    ),
+    path("api/v1/conflicts/", api_v1.api_v1_conflicts, name="api_v1_conflicts"),
+    path("api/v1/storage/", api_v1.api_v1_storage, name="api_v1_storage"),
+    path("api/v1/agents/", api_v1.api_v1_agents, name="api_v1_agents"),
+    path("api/v1/jobs/", api_v1.api_v1_jobs, name="api_v1_jobs"),
     path("", views.dashboard, name="dashboard"),
     path("activity/", views.activity_feed, name="activity_feed"),
     path("export/zip/", views.export_saves_zip, name="export_saves_zip"),
     path("scan/", views.trigger_scan, name="trigger_scan"),
     path("scans/status/", views.scan_status, name="scan_status"),
+    path("scans/jobs/", views.jobs_status, name="jobs_status"),
     path("games/bulk/", views.games_bulk_action, name="games_bulk_action"),
     path("games/<int:game_id>/", views.game_detail, name="game_detail"),
     path(
@@ -232,6 +246,16 @@ urlpatterns = [
         "storage/compress-snapshots/",
         views.storage_compress_snapshots,
         name="storage_compress_snapshots",
+    ),
+    path(
+        "storage/verify-snapshots/",
+        views.storage_verify_snapshots,
+        name="storage_verify_snapshots",
+    ),
+    path(
+        "storage/run-backup/",
+        views.storage_run_backup,
+        name="storage_run_backup",
     ),
     path("connect/", views.connect_hub, name="connect_hub"),
     path(

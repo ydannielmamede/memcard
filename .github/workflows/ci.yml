@@ -12,6 +12,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install desktop-file-utils (desktop-file-validate)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -22,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r panel/requirements.txt ruff
+          pip install -r panel/requirements.txt ruff coverage
 
       - name: Check switch-pc-sync parity
         run: cmp -s scripts/switch-pc-sync.py panel/saves/client_scripts/switch_pc_sync.py
@@ -33,6 +36,13 @@ jobs:
       - name: Validate shell scripts syntax
         run: bash -n scripts/*.sh
 
+      - name: Validate docker-compose.yml config
+        env:
+          WEBDAV_USER: ciuser
+          WEBDAV_PASS: cipass12345
+          SECRET_KEY: ci-test-secret-key-0123456789
+        run: docker compose config -q
+
       - name: Check Django migrations
         working-directory: panel
         env:
@@ -40,9 +50,20 @@ jobs:
           DEBUG: "False"
         run: python manage.py makemigrations --check --dry-run
 
-      - name: Run Django test suite
+      - name: Run Django test suite with coverage
         working-directory: panel
         env:
           SECRET_KEY: ci-test-secret-key-0123456789
           DEBUG: "False"
-        run: python manage.py test saves --verbosity=2
+        run: |
+          coverage run --source=saves manage.py test saves --verbosity=2
+          coverage report --skip-covered
+
+  docker-build-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Docker build smoke test (panel/Dockerfile)
+        run: docker build -t memcard-panel:ci-smoke ./panel

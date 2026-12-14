@@ -149,6 +149,66 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         min_value=0,
         max_value=10080,
     ),
+    SettingSpec(
+        key="PANEL_PUBLIC_URL",
+        section="notifications",
+        label="URL pública do painel (para links em alertas)",
+        description="Opcional. Ex.: https://saves.seu-dominio.com — adiciona links diretos aos conflitos e jogos nas notificações.",
+        placeholder="https://saves.seu-dominio.com",
+    ),
+    SettingSpec(
+        key="NOTIFY_TELEGRAM_EVENTS",
+        section="notifications",
+        label="Eventos enviados ao Telegram",
+        description="Use '*' para todos ou lista separada por vírgula: conflict, scan_error, stale_sync, low_disk, backup, weekly.",
+        placeholder="*",
+    ),
+    SettingSpec(
+        key="NOTIFY_DISCORD_EVENTS",
+        section="notifications",
+        label="Eventos enviados ao Discord",
+        description="Use '*' para todos ou lista separada por vírgula: conflict, scan_error, stale_sync, low_disk, backup, weekly.",
+        placeholder="*",
+    ),
+    SettingSpec(
+        key="NOTIFY_NTFY_EVENTS",
+        section="notifications",
+        label="Eventos enviados ao ntfy",
+        description="Use '*' para todos ou lista separada por vírgula: conflict, scan_error, stale_sync, low_disk, backup, weekly.",
+        placeholder="*",
+    ),
+    SettingSpec(
+        key="WEEKLY_SUMMARY_ENABLED",
+        section="notifications",
+        label="Resumo semanal de atividade e saúde",
+        description="Envia 1x por semana um resumo de novos saves, conflitos abertos, espaço em disco e agentes.",
+        value_type="bool",
+    ),
+    SettingSpec(
+        key="BACKUP_DEST",
+        section="notifications",
+        label="Destino de backup externo (rclone / pasta)",
+        description="Opcional. Ex.: gdrive:memcard-backup ou /mnt/hd/memcard (usado pelo backup gerenciado e alerta de atraso).",
+        placeholder="gdrive:memcard-backup",
+    ),
+    SettingSpec(
+        key="BACKUP_ARCHIVE_KEEP_DAYS",
+        section="notifications",
+        label="Retenção do arquivo de backup (dias)",
+        description="Quantos dias manter pastas archive/<timestamp> no destino de backup (0 desativa limpeza).",
+        value_type="int",
+        min_value=0,
+        max_value=3650,
+    ),
+    SettingSpec(
+        key="BACKUP_MAX_AGE_HOURS",
+        section="notifications",
+        label="Alerta de atraso de backup (horas)",
+        description="Dispara alerta se o último backup bem-sucedido ultrapassar este limite (0 desativa).",
+        value_type="int",
+        min_value=0,
+        max_value=720,
+    ),
     # Scanner, Conflitos e Retenção
     SettingSpec(
         key="CONFLICT_WINDOW_MINUTES",
@@ -235,6 +295,15 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         min_value=0,
         max_value=104,
     ),
+    SettingSpec(
+        key="SCAN_RUN_KEEP_DAYS",
+        section="scanner",
+        label="Retenção do histórico de varreduras (dias)",
+        description="Remove registros ScanRun bem-sucedidos mais antigos que N dias (erros e últimos 50 são preservados).",
+        value_type="int",
+        min_value=0,
+        max_value=3650,
+    ),
     # WebDAV e Dispositivos
     SettingSpec(
         key="WEBDAV_TAILSCALE_IP",
@@ -312,6 +381,15 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         description="Quando ativado, exige token (escopo 'agent' ou SCAN_WEBHOOK_TOKEN) para baixar /connect/agent/switch-pc-sync.py.",
         value_type="bool",
     ),
+    SettingSpec(
+        key="METRICS_TOKEN",
+        section="security",
+        label="Token do endpoint /metrics (Prometheus)",
+        description="Opcional. Quando preenchido, exige Bearer/X-MemCard-Token ou ApiToken (readonly) para consultar /metrics.",
+        secret=True,
+        generatable=True,
+        placeholder="Vazio = aberto na LAN (ou exigir token)",
+    ),
 )
 
 SPECS_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in SETTING_SPECS}
@@ -341,7 +419,7 @@ def _coerce_value(spec: SettingSpec, raw: Any) -> Any:
             return [str(item).strip() for item in raw if str(item).strip()]
         return [item.strip() for item in str(raw or "").split(",") if item.strip()]
     val_str = str(raw or "").strip()
-    if spec.key in {"WEBDAV_PUBLIC_URL", "NTFY_URL"}:
+    if spec.key in {"WEBDAV_PUBLIC_URL", "NTFY_URL", "PANEL_PUBLIC_URL"}:
         val_str = val_str.rstrip("/")
     return val_str
 

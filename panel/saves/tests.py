@@ -4983,5 +4983,350 @@ class Section4SecurityWebdavAuthTests(TestCase):
         self.assertEqual(get_setting("NTFY_TOKEN"), "legacy-plain-ntfy")
 
 
+class Section5OpsApiMetricsBackupTests(TestCase):
+    """Cobre todos os 8 itens da Seção 5 de melhorias.md (Arquitetura, Confiabilidade, Backup e Operação)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-sec5-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-sec5-data-"))
+        (self.tmp_root / "retroarch").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="sec5admin", email="sec5@example.com", password="password123"
+        )
+        self.client.login(username="sec5admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            SCAN_ASYNC_ENABLED=False,
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def test_persistent_background_job_queue_processing_and_recovery(self):
+        from saves.models import BackgroundJob
+        from saves.services.jobs import (
+            enqueue_job,
+            process_pending_jobs,
+            recover_stale_running_jobs,
+        )
+
+        # Simula container memcard-scanner vivo via heartbeat para que enqueue deixe PENDING
+        (self.tmp_data / ".scanner-heartbeat").touch()
+        p = self.tmp_root / "retroarch" / "saves" / "Snes9x" / "EarthBound.srm"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"EB-SAVE-DATA-" * 16)
+
+        with override_settings(SCAN_ASYNC_ENABLED=True):
+            started, _msg, job = enqueue_job(
+                BackgroundJob.JobType.SCAN, {"full": False}, dedupe_running=True
+            )
+            self.assertTrue(started)
+            self.assertIsNotNone(job)
+            self.assertEqual(job.status, BackgroundJob.Status.PENDING)
+
+            # Deduplicação impede segundo job igual enquanto pendente
+            started2, _msg2, _ = enqueue_job(
+                BackgroundJob.JobType.SCAN, {"full": False}, dedupe_running=True
+            )
+            self.assertFalse(started2)
+
+        processed = process_pending_jobs(limit=5)
+        self.assertEqual(processed, 1)
+        job.refresh_from_db()
+        self.assertEqual(job.status, BackgroundJob.Status.OK)
+        self.assertEqual(job.progress_pct, 100)
+        self.assertIn("Varredura", job.result_summary)
+
+        # Recuperação de job preso em RUNNING após reinício do worker
+        stuck = BackgroundJob.objects.create(
+            job_type=BackgroundJob.JobType.PRUNE,
+            status=BackgroundJob.Status.RUNNING,
+        )
+        self.assertEqual(recover_stale_running_jobs(), 1)
+        stuck.refresh_from_db()
+        self.assertEqual(stuck.status, BackgroundJob.Status.PENDING)
+
+        # Endpoint /scans/jobs/ retorna lista JSON
+        j_resp = self.client.get(reverse("saves:jobs_status"))
+        self.assertEqual(j_resp.status_code, 200)
+        self.assertTrue(j_resp.json()["ok"])
+        self.assertGreaterEqual(len(j_resp.json()["jobs"]), 2)
+
+    def test_rest_api_v1_endpoints_and_token_auth(self):
+        from saves.services.audit import create_api_token
+
+        p = self.tmp_root / "retroarch" / "saves" / "mGBA" / "Metroid Fusion.srm"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"METROID-FUSION-SAVE-" * 8)
+        scan_saves(self.tmp_root)
+        game = Game.objects.get(name="Metroid Fusion")
+
+        _tok, raw_tok = create_api_token(
+            name="HomeAssistant", scopes=["readonly"], created_by=self.user
+        )
+        self.client.logout()
+
+        # Sem autenticação -> 401
+        self.assertEqual(self.client.get(reverse("saves:api_v1_games")).status_code, 401)
+
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {raw_tok}"}
+        idx = self.client.get(reverse("saves:api_v1_index"), **headers)
+        self.assertEqual(idx.status_code, 200)
+        self.assertEqual(idx.json()["api"], "memcard-v1")
+
+        games_r = self.client.get(reverse("saves:api_v1_games"), **headers)
+        self.assertEqual(games_r.status_code, 200)
+        self.assertEqual(games_r.json()["total"], 1)
+        self.assertEqual(games_r.json()["games"][0]["name"], "Metroid Fusion")
+
+        detail_r = self.client.get(
+            reverse("saves:api_v1_game_detail", args=[game.pk]), **headers
+        )
+        self.assertEqual(detail_r.status_code, 200)
+        self.assertEqual(len(detail_r.json()["versions"]), 1)
+
+        for url_name in (
+            "saves:api_v1_conflicts",
+            "saves:api_v1_storage",
+            "saves:api_v1_agents",
+            "saves:api_v1_jobs",
+        ):
+            r = self.client.get(reverse(url_name), **headers)
+            self.assertEqual(r.status_code, 200, url_name)
+            self.assertTrue(r.json()["ok"])
+
+    def test_backup_and_restore_scripts_plus_stale_backup_alert(self):
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+
+        from saves.services.maintenance import check_backup_stale_alert, read_backup_status
+
+        # Alerta de backup atrasado/ausente dispara quando BACKUP_DEST está configurado
+        sent_messages: list[str] = []
+        with override_settings(BACKUP_DEST="/tmp/dest-fake", BACKUP_MAX_AGE_HOURS=24):
+            with patch(
+                "saves.services.notifications.send_notification",
+                side_effect=lambda msg, **kw: sent_messages.append(msg) or True,
+            ):
+                self.assertTrue(check_backup_stale_alert(force=True))
+                self.assertEqual(len(sent_messages), 1)
+                self.assertIn("Backup Externo", sent_messages[0])
+
+        # Se rclone estiver disponível no host, testa backup-server.sh + restore-server.sh de ponta a ponta
+        if shutil.which("rclone"):
+            repo_root = Path(__file__).resolve().parents[2]
+            backup_sh = repo_root / "scripts" / "backup-server.sh"
+            restore_sh = repo_root / "scripts" / "restore-server.sh"
+            dest_dir = Path(tempfile.mkdtemp(prefix="memcard-bkdest-"))
+            restore_saves = Path(tempfile.mkdtemp(prefix="memcard-rsaves-"))
+            restore_data = Path(tempfile.mkdtemp(prefix="memcard-rdata-"))
+            self.addCleanup(lambda: shutil.rmtree(dest_dir, ignore_errors=True))
+            self.addCleanup(lambda: shutil.rmtree(restore_saves, ignore_errors=True))
+            self.addCleanup(lambda: shutil.rmtree(restore_data, ignore_errors=True))
+
+            sample_save = self.tmp_root / "retroarch" / "saves" / "Snes9x" / "DRTest.srm"
+            sample_save.parent.mkdir(parents=True, exist_ok=True)
+            sample_save.write_bytes(b"DISASTER-RECOVERY-OK")
+            (self.tmp_data / "snapshots" / "aa").mkdir(parents=True, exist_ok=True)
+            (self.tmp_data / "snapshots" / "aa" / "blob").write_bytes(b"SNAP-BLOB")
+
+            env_bk = os.environ.copy()
+            env_bk["SAVES_DIR"] = str(self.tmp_root)
+            env_bk["PANEL_DATA_DIR"] = str(self.tmp_data)
+            env_bk["BACKUP_DEST"] = str(dest_dir)
+            env_bk["ARCHIVE_KEEP_DAYS"] = "30"
+            p_bk = subprocess.run(
+                ["bash", str(backup_sh)], env=env_bk, capture_output=True, text=True, check=False
+            )
+            self.assertEqual(p_bk.returncode, 0, p_bk.stderr)
+            st = read_backup_status()
+            self.assertIsNotNone(st)
+            self.assertEqual(st["status"], "ok")
+
+            # Backup recente OK não dispara alerta de atraso
+            with override_settings(BACKUP_DEST=str(dest_dir), BACKUP_MAX_AGE_HOURS=24):
+                self.assertFalse(check_backup_stale_alert(force=True))
+
+            # Restaura para diretórios limpos com restore-server.sh --yes
+            env_rs = os.environ.copy()
+            env_rs["SAVES_DIR"] = str(restore_saves)
+            env_rs["PANEL_DATA_DIR"] = str(restore_data)
+            env_rs["BACKUP_DEST"] = str(dest_dir)
+            p_rs = subprocess.run(
+                ["bash", str(restore_sh), "--yes"],
+                env=env_rs,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_rs.returncode, 0, p_rs.stderr)
+            self.assertEqual(
+                (restore_saves / "retroarch" / "saves" / "Snes9x" / "DRTest.srm").read_bytes(),
+                b"DISASTER-RECOVERY-OK",
+            )
+            self.assertEqual(
+                (restore_data / "snapshots" / "aa" / "blob").read_bytes(),
+                b"SNAP-BLOB",
+            )
+            # Valida também backup-status.json em caso de erro
+            (self.tmp_data / "backup-status.json").write_text(
+                json.dumps({"status": "error", "detail": "disk full"}), encoding="utf-8"
+            )
+            with override_settings(BACKUP_DEST=str(dest_dir), BACKUP_MAX_AGE_HOURS=24):
+                with patch(
+                    "saves.services.notifications.send_notification", return_value=True
+                ):
+                    self.assertTrue(check_backup_stale_alert(force=True))
+
+    def test_granular_notification_routing_direct_links_and_weekly_summary(self):
+        from saves.services.notifications import notify_open_conflicts, send_weekly_summary
+
+        g = Game.objects.create(name="Chrono Trigger", canonical_key="chrono", platform="SNES")
+        c = Conflict.objects.create(
+            game=g,
+            relative_path="retroarch/saves/Snes9x/Chrono.srm",
+            reason=Conflict.Reason.TWO_HASHES,
+        )
+
+        tg_calls: list[str] = []
+        dc_calls: list[str] = []
+        ntfy_calls: list[str] = []
+
+        with override_settings(
+            PANEL_PUBLIC_URL="https://saves.example.com",
+            NOTIFY_TELEGRAM_EVENTS="conflict",
+            NOTIFY_DISCORD_EVENTS="weekly,backup",
+            NOTIFY_NTFY_EVENTS="none",
+            WEEKLY_SUMMARY_ENABLED=True,
+        ):
+            with (
+                patch(
+                    "saves.services.notifications.send_telegram_message",
+                    side_effect=lambda txt: tg_calls.append(txt) or True,
+                ),
+                patch(
+                    "saves.services.notifications.send_discord_message",
+                    side_effect=lambda txt: dc_calls.append(txt) or True,
+                ),
+                patch(
+                    "saves.services.notifications.send_ntfy_message",
+                    side_effect=lambda txt, **kw: ntfy_calls.append(txt) or True,
+                ),
+            ):
+                sent = notify_open_conflicts()
+                self.assertEqual(sent, 1)
+                self.assertEqual(len(tg_calls), 1)
+                self.assertIn(f"https://saves.example.com/conflicts/{c.pk}/", tg_calls[0])
+                self.assertEqual(dc_calls, [])
+                self.assertEqual(ntfy_calls, [])
+
+                self.assertTrue(send_weekly_summary(force=True))
+                self.assertEqual(len(dc_calls), 1)
+                self.assertIn("Resumo Semanal", dc_calls[0])
+                self.assertIn("https://saves.example.com/activity/", dc_calls[0])
+                self.assertEqual(len(tg_calls), 1)
+                self.assertEqual(ntfy_calls, [])
+
+    def test_verify_snapshots_detects_ok_corrupt_and_missing_blobs(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from saves.services.maintenance import read_snapshot_verify_status, verify_snapshots
+
+        p = self.tmp_root / "retroarch" / "saves" / "Snes9x" / "BitRot.srm"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"HEALTHY-SAVE-DATA-BLOCK-" * 40)
+        scan_saves(self.tmp_root)
+
+        rep_ok = verify_snapshots()
+        self.assertTrue(rep_ok["ok"])
+        self.assertEqual(rep_ok["blobs_checked"], 1)
+        self.assertEqual(rep_ok["blobs_ok"], 1)
+        self.assertEqual(rep_ok["corrupt_count"], 0)
+        self.assertIsNotNone(read_snapshot_verify_status())
+
+        # Corrompe o arquivo físico do snapshot simulando bit rot
+        ver = SaveVersion.objects.get(relative_path="retroarch/saves/Snes9x/BitRot.srm")
+        blob_path = self.tmp_data / "snapshots" / ver.archived_path
+        raw_blob = bytearray(blob_path.read_bytes())
+        raw_blob[-1] ^= 0xFF
+        blob_path.write_bytes(bytes(raw_blob))
+
+        rep_bad = verify_snapshots()
+        self.assertFalse(rep_bad["ok"])
+        self.assertEqual(rep_bad["corrupt_count"], 1)
+
+        with self.assertRaises(CommandError):
+            call_command("verify_snapshots")
+
+    def test_cleanup_old_scan_runs_preserves_errors_and_optimizes_sqlite(self):
+        from datetime import timedelta
+
+        from saves.services.maintenance import cleanup_old_scan_runs, optimize_sqlite
+
+        now = timezone.now()
+        old_ok = ScanRun.objects.create(status=ScanRun.Status.OK)
+        ScanRun.objects.filter(pk=old_ok.pk).update(started_at=now - timedelta(days=45))
+        old_ok2 = ScanRun.objects.create(status=ScanRun.Status.OK)
+        ScanRun.objects.filter(pk=old_ok2.pk).update(started_at=now - timedelta(days=40))
+        recent_ok = ScanRun.objects.create(status=ScanRun.Status.OK)
+        old_err = ScanRun.objects.create(
+            status=ScanRun.Status.ERROR, error_message="falha"
+        )
+        ScanRun.objects.filter(pk=old_err.pk).update(started_at=now - timedelta(days=60))
+
+        deleted = cleanup_old_scan_runs(keep_days=30, keep_min=1)
+        self.assertEqual(deleted, 2)
+        self.assertTrue(ScanRun.objects.filter(pk=recent_ok.pk).exists())
+        self.assertTrue(ScanRun.objects.filter(pk=old_err.pk).exists())
+        self.assertTrue(optimize_sqlite())
+
+    def test_prometheus_metrics_and_detailed_healthz(self):
+        Game.objects.create(name="Zelda", canonical_key="zelda", platform="SNES")
+
+        hz = self.client.get(reverse("saves:healthz"))
+        self.assertEqual(hz.status_code, 200)
+        hz_data = hz.json()
+        self.assertEqual(hz_data["status"], "ok")
+        self.assertTrue(hz_data["db_ok"])
+        self.assertEqual(hz_data["games"], 1)
+        self.assertIn("disk_free_bytes", hz_data)
+
+        self.client.logout()
+        with override_settings(METRICS_TOKEN=""):
+            m_open = self.client.get(reverse("saves:metrics_prometheus"))
+            self.assertEqual(m_open.status_code, 200)
+            body = m_open.content.decode("utf-8")
+            self.assertIn("memcard_games_total 1", body)
+            self.assertIn("memcard_conflicts_open 0", body)
+            self.assertIn("memcard_agents_online", body)
+
+        with override_settings(METRICS_TOKEN="prom-secret-123"):
+            self.assertEqual(
+                self.client.get(reverse("saves:metrics_prometheus")).status_code, 401
+            )
+            m_auth = self.client.get(
+                reverse("saves:metrics_prometheus"),
+                HTTP_AUTHORIZATION="Bearer prom-secret-123",
+            )
+            self.assertEqual(m_auth.status_code, 200)
+            self.assertIn("memcard_games_total 1", m_auth.content.decode("utf-8"))
+
+
+
 
 

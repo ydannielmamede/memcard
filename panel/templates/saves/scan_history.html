@@ -60,6 +60,69 @@
   </form>
 </section>
 
+{% if background_jobs %}
+<section class="card" style="margin-bottom:1rem;" id="sec-background-jobs">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+    <div>
+      <h2 style="margin:0;font-size:1.05rem;">Fila Persistente de Tarefas (BackgroundJob)</h2>
+      <div class="muted" style="font-size:0.8rem;">
+        Processada pelo worker <span class="mono">memcard-scanner</span> (sobrevive a reinícios do Gunicorn).
+      </div>
+    </div>
+    {% if scanner_alive %}
+      <span class="badge badge-ok">Worker scanner online</span>
+    {% else %}
+      <span class="badge">Worker offline (modo fallback local)</span>
+    {% endif %}
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Tarefa</th>
+          <th>Status</th>
+          <th>Progresso</th>
+          <th>Resumo / Detalhes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for job in background_jobs|slice:":10" %}
+        <tr>
+          <td class="mono">#{{ job.pk }}</td>
+          <td>{{ job.get_job_type_display }}</td>
+          <td>
+            {% if job.status == "ok" %}
+              <span class="badge badge-ok">Concluído</span>
+            {% elif job.status == "error" %}
+              <span class="badge badge-danger">Erro</span>
+            {% elif job.status == "running" %}
+              <span class="badge badge-warn">Executando</span>
+            {% else %}
+              <span class="badge">Na fila</span>
+            {% endif %}
+          </td>
+          <td style="min-width:130px;">
+            <div style="background:rgba(128,128,128,0.2);border-radius:999px;height:7px;overflow:hidden;margin-bottom:0.2rem;">
+              <div style="width:{{ job.progress_pct }}%;height:100%;background:var(--accent);"></div>
+            </div>
+            <span class="muted" style="font-size:0.74rem;">{{ job.progress_pct }}% {% if job.progress_message %}· {{ job.progress_message }}{% endif %}</span>
+          </td>
+          <td style="font-size:0.8rem;">
+            {% if job.status == "error" %}
+              <span style="color:var(--danger);">{{ job.error_message|truncatechars:140 }}</span>
+            {% else %}
+              <span class="muted">{{ job.result_summary|default:"—"|truncatechars:140 }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="card">
   {% if runs %}
   <div class="table-wrap">

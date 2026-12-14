@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 import threading
+import time
 
-from django.db import connections
+from django.conf import settings
+from django.db import OperationalError, ProgrammingError, connections
+from django.utils import timezone
 
-from saves.models import Game
+from saves.models import BackgroundJob, Game
 from saves.services.covers import fetch_cover_for_game, fetch_missing_covers
+from saves.services.maintenance import run_external_backup, verify_snapshots
 from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
 from saves.services.retention import prune_old_versions
 from saves.services.runtime_settings import get_setting
@@ -14,49 +20,306 @@ from saves.services.scanner import is_scan_locked, scan_saves
 
 logger = logging.getLogger(__name__)
 
-_STATE_GUARD = threading.Lock()
-_SCAN_STARTING = False
-_INFLIGHT_COVER_GAMES: set[int] = set()
+SCANNER_HEARTBEAT_MAX_AGE_SECONDS = 120
 
 
-def _run_scan_job(
-    *,
-    full: bool,
-    notify: bool,
-    prune: bool,
-    fetch_covers: bool,
-    check_alerts: bool,
-) -> None:
-    global _SCAN_STARTING
+def scanner_heartbeat_age_seconds() -> float | None:
+    hb = Path(settings.DATA_DIR) / ".scanner-heartbeat"
     try:
-        connections.close_all()
-        with _STATE_GUARD:
-            _SCAN_STARTING = False
-        run = scan_saves(full=full, skip_if_locked=True)
-        if run is None:
-            return
-        if fetch_covers:
-            fetch_missing_covers()
-        if prune:
-            prune_old_versions(gc_orphans=True)
-        if notify:
-            notify_open_conflicts()
-        if check_alerts:
-            check_stale_sync_alert()
-    except Exception:
-        logger.exception("Erro na execução assíncrona de scan_saves")
-    finally:
-        with _STATE_GUARD:
-            _SCAN_STARTING = False
-        connections.close_all()
+        if not hb.is_file():
+            return None
+        return max(0.0, time.time() - hb.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def is_scanner_worker_alive() -> bool:
+    age = scanner_heartbeat_age_seconds()
+    return age is not None and age < SCANNER_HEARTBEAT_MAX_AGE_SECONDS
 
 
 def is_scan_active() -> bool:
-    """Retorna True se há uma varredura iniciando ou segurando o lock cross-processo."""
-    with _STATE_GUARD:
-        if _SCAN_STARTING:
+    """Retorna True se há um job de varredura ativo/pendente ou o lock de scan está ocupado."""
+    try:
+        if BackgroundJob.objects.filter(
+            job_type=BackgroundJob.JobType.SCAN,
+            status__in=[BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING],
+        ).exists():
             return True
+    except (OperationalError, ProgrammingError):
+        pass
     return is_scan_locked()
+
+
+def _update_job_progress(job_id: int, pct: int, message: str) -> None:
+    clamped = max(0, min(100, int(pct)))
+    try:
+        BackgroundJob.objects.filter(pk=job_id).update(
+            progress_pct=clamped,
+            progress_message=(message or "")[:255],
+        )
+    except (OperationalError, ProgrammingError):
+        pass
+
+
+def execute_job(job: BackgroundJob) -> BackgroundJob:
+    """Executa um BackgroundJob já marcado como RUNNING e grava resultado final."""
+    try:
+        payload = json.loads(job.payload_json or "{}")
+        if not isinstance(payload, dict):
+            payload = {}
+    except ValueError:
+        payload = {}
+
+    def progress(pct: int, msg: str) -> None:
+        _update_job_progress(job.pk, pct, msg)
+
+    try:
+        summary = ""
+        if job.job_type == BackgroundJob.JobType.SCAN:
+            progress(10, "Executando varredura de saves...")
+            run = scan_saves(
+                full=bool(payload.get("full", False)),
+                skip_if_locked=True,
+            )
+            if run is None:
+                summary = "Varredura ignorada (outra execução já estava ativa)."
+            else:
+                if payload.get("fetch_covers"):
+                    progress(65, "Buscando capas ausentes...")
+                    fetch_missing_covers()
+                if payload.get("prune"):
+                    progress(80, "Aplicando retenção e GC...")
+                    prune_old_versions(gc_orphans=True)
+                if payload.get("notify"):
+                    progress(90, "Enviando alertas de conflito...")
+                    notify_open_conflicts()
+                if payload.get("check_alerts"):
+                    check_stale_sync_alert()
+                if run.status == run.Status.ERROR:
+                    raise RuntimeError(run.error_message or "Erro na varredura.")
+                summary = (
+                    f"Varredura #{run.pk}: {run.files_seen} arquivos vistos, "
+                    f"{run.new_versions} nova(s) versão(ões), "
+                    f"{run.conflicts_opened} novo(s) conflito(s)."
+                )
+
+        elif job.job_type == BackgroundJob.JobType.FETCH_COVER:
+            game_id = int(payload.get("game_id", 0))
+            force = bool(payload.get("force", True))
+            progress(20, f"Buscando capa para jogo #{game_id}...")
+            game = Game.objects.filter(pk=game_id).first()
+            if game is None:
+                raise ValueError(f"Jogo #{game_id} não encontrado.")
+            ok = fetch_cover_for_game(game, force=force)
+            summary = (
+                f"Capa atualizada para {game.name}."
+                if ok
+                else f"Nenhuma capa encontrada no SteamGridDB para {game.name}."
+            )
+
+        elif job.job_type == BackgroundJob.JobType.FETCH_COVERS_ALL:
+            limit = int(payload.get("limit", 30))
+            progress(15, "Buscando capas ausentes no SteamGridDB...")
+            downloaded, checked = fetch_missing_covers(limit=limit)
+            summary = f"{downloaded} capa(s) baixada(s) de {checked} jogo(s) verificado(s)."
+
+        elif job.job_type == BackgroundJob.JobType.PRUNE:
+            progress(20, "Aplicando retenção e limpeza de snapshots...")
+            rep = prune_old_versions(
+                keep_saves=payload.get("keep_saves"),
+                keep_states=payload.get("keep_states"),
+                dry_run=False,
+                gc_orphans=bool(payload.get("gc_orphans", True)),
+            )
+            freed = rep.bytes_freed + rep.orphan_bytes_freed
+            summary = (
+                f"{rep.versions_pruned} versão(ões) podada(s), "
+                f"{rep.blobs_deleted + rep.orphan_blobs_deleted} blob(s) removido(s) ({freed} B)."
+            )
+
+        elif job.job_type == BackgroundJob.JobType.VERIFY_SNAPSHOTS:
+            rep = verify_snapshots(
+                progress_cb=progress,
+                notify=bool(payload.get("notify", True)),
+            )
+            summary = (
+                f"{rep['blobs_checked']} snapshot(s) verificado(s): "
+                f"{rep['blobs_ok']} OK, {rep['corrupt_count']} corrompido(s), "
+                f"{rep['missing_count']} ausente(s)."
+            )
+            if not rep["ok"]:
+                raise RuntimeError(summary)
+
+        elif job.job_type == BackgroundJob.JobType.BACKUP:
+            rep = run_external_backup(progress_cb=progress)
+            summary = f"Backup externo concluído para {rep.get('dest', '')}."
+
+        else:
+            raise ValueError(f"Tipo de job desconhecido: {job.job_type}")
+
+        job.status = BackgroundJob.Status.OK
+        job.progress_pct = 100
+        job.progress_message = "Concluído"
+        job.result_summary = summary
+        job.error_message = ""
+        job.finished_at = timezone.now()
+        job.save(
+            update_fields=[
+                "status",
+                "progress_pct",
+                "progress_message",
+                "result_summary",
+                "error_message",
+                "finished_at",
+            ]
+        )
+    except Exception as exc:
+        logger.warning("BackgroundJob #%s (%s) falhou: %s", job.pk, job.job_type, exc)
+        job.status = BackgroundJob.Status.ERROR
+        job.progress_pct = 100
+        job.progress_message = "Erro"
+        job.error_message = str(exc)[:2000]
+        job.finished_at = timezone.now()
+        job.save(
+            update_fields=[
+                "status",
+                "progress_pct",
+                "progress_message",
+                "error_message",
+                "finished_at",
+            ]
+        )
+    return job
+
+
+def recover_stale_running_jobs() -> int:
+    """Re-enfileira jobs que ficaram presos em RUNNING caso o container tenha reiniciado."""
+    try:
+        return BackgroundJob.objects.filter(
+            status=BackgroundJob.Status.RUNNING
+        ).update(
+            status=BackgroundJob.Status.PENDING,
+            progress_message="Reenfileirado após reinício do worker",
+        )
+    except (OperationalError, ProgrammingError):
+        return 0
+
+
+def process_pending_jobs(*, limit: int = 10) -> int:
+    """Consome e executa jobs pendentes da fila persistente `BackgroundJob`."""
+    processed = 0
+    for _ in range(max(1, limit)):
+        pending = (
+            BackgroundJob.objects.filter(status=BackgroundJob.Status.PENDING)
+            .order_by("created_at", "id")
+            .first()
+        )
+        if pending is None:
+            break
+        claimed = BackgroundJob.objects.filter(
+            pk=pending.pk,
+            status=BackgroundJob.Status.PENDING,
+        ).update(
+            status=BackgroundJob.Status.RUNNING,
+            started_at=timezone.now(),
+            progress_pct=5,
+            progress_message="Iniciando...",
+        )
+        if not claimed:
+            continue
+        pending.refresh_from_db()
+        execute_job(pending)
+        processed += 1
+    return processed
+
+
+def _run_job_in_fallback_thread(job_id: int) -> None:
+    try:
+        connections.close_all()
+        claimed = BackgroundJob.objects.filter(
+            pk=job_id, status=BackgroundJob.Status.PENDING
+        ).update(
+            status=BackgroundJob.Status.RUNNING,
+            started_at=timezone.now(),
+            progress_pct=5,
+            progress_message="Iniciando...",
+        )
+        if not claimed:
+            return
+        job = BackgroundJob.objects.filter(pk=job_id).first()
+        if job is not None:
+            execute_job(job)
+    except Exception:
+        logger.exception("Erro na thread fallback do BackgroundJob #%s", job_id)
+    finally:
+        connections.close_all()
+
+
+def enqueue_job(
+    job_type: str,
+    payload: dict | None = None,
+    *,
+    async_mode: bool | None = None,
+    dedupe_running: bool = True,
+) -> tuple[bool, str, BackgroundJob | None]:
+    """Cria um BackgroundJob persistente e executa via memcard-scanner (ou fallback local/síncrono)."""
+    data = payload or {}
+    serialized = json.dumps(data, sort_keys=True, ensure_ascii=False)
+
+    if dedupe_running:
+        existing = BackgroundJob.objects.filter(
+            job_type=job_type,
+            status__in=[BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING],
+        )
+        if job_type == BackgroundJob.JobType.FETCH_COVER:
+            existing = existing.filter(payload_json=serialized)
+        if existing.exists():
+            return False, "Já existe uma tarefa igual na fila ou em execução.", existing.first()
+
+    job = BackgroundJob.objects.create(
+        job_type=job_type,
+        status=BackgroundJob.Status.PENDING,
+        payload_json=serialized,
+        progress_pct=0,
+        progress_message="Na fila...",
+    )
+
+    use_async = (
+        bool(get_setting("SCAN_ASYNC_ENABLED", True))
+        if async_mode is None
+        else async_mode
+    )
+
+    if not use_async:
+        BackgroundJob.objects.filter(pk=job.pk).update(
+            status=BackgroundJob.Status.RUNNING,
+            started_at=timezone.now(),
+            progress_pct=5,
+            progress_message="Executando...",
+        )
+        job.refresh_from_db()
+        execute_job(job)
+        if job.status == BackgroundJob.Status.OK:
+            return True, job.result_summary or "Tarefa concluída.", job
+        return False, f"Erro: {job.error_message}", job
+
+    # Se o container memcard-scanner estiver vivo, ele drena a fila persistente automaticamente.
+    # Caso contrário (dev local / container único), dispara thread leve local para processar.
+    if not is_scanner_worker_alive():
+        thread = threading.Thread(
+            target=_run_job_in_fallback_thread,
+            args=(job.pk,),
+            name=f"memcard-job-{job.pk}",
+            daemon=True,
+        )
+        thread.start()
+
+    return (
+        True,
+        f"Tarefa #{job.pk} ({job.get_job_type_display()}) enfileirada em segundo plano.",
+        job,
+    )
 
 
 def enqueue_scan(
@@ -68,75 +331,31 @@ def enqueue_scan(
     check_alerts: bool = False,
     async_mode: bool | None = None,
 ) -> tuple[bool, str]:
-    """Dispara `scan_saves` em segundo plano (ou síncrono se `async_mode=False`).
+    """Compat wrapper: enfileira varredura na fila persistente `BackgroundJob`."""
+    if is_scan_locked():
+        return False, "Já existe uma varredura em andamento."
 
-    Retorna `(started, message)`.
-    """
-    global _SCAN_STARTING
-    use_async = (
-        bool(get_setting("SCAN_ASYNC_ENABLED", True))
-        if async_mode is None
-        else async_mode
-    )
-
-    if not use_async:
-        run = scan_saves(full=full, skip_if_locked=True)
-        if run is None:
-            return False, "Já existe uma varredura em andamento."
-        if fetch_covers:
-            fetch_missing_covers()
-        if prune:
-            prune_old_versions(gc_orphans=True)
-        if notify:
-            notify_open_conflicts()
-        if check_alerts:
-            check_stale_sync_alert()
-        if run.status == run.Status.OK:
-            return (
-                True,
-                f"Varredura concluída: {run.files_seen} arquivos vistos, "
-                f"{run.new_versions} nova(s) versão(ões), "
-                f"{run.conflicts_opened} novo(s) conflito(s).",
-            )
-        return False, f"Erro na varredura: {run.error_message}"
-
-    with _STATE_GUARD:
-        if _SCAN_STARTING or is_scan_locked():
-            return False, "Já existe uma varredura em andamento."
-        _SCAN_STARTING = True
-
-    thread = threading.Thread(
-        target=_run_scan_job,
-        kwargs={
+    started, msg, _job = enqueue_job(
+        BackgroundJob.JobType.SCAN,
+        {
             "full": full,
             "notify": notify,
             "prune": prune,
             "fetch_covers": fetch_covers,
             "check_alerts": check_alerts,
         },
-        name="memcard-scan-job",
-        daemon=True,
+        async_mode=async_mode,
+        dedupe_running=True,
     )
-    thread.start()
+    if not started:
+        return False, "Já existe uma varredura em andamento."
+    if async_mode is False or not bool(get_setting("SCAN_ASYNC_ENABLED", True)):
+        return True, msg
     kind_label = "completa (--full)" if full else "incremental"
     return (
         True,
-        f"Varredura {kind_label} iniciada em segundo plano. Acompanhe o resultado em Varreduras.",
+        f"Varredura {kind_label} enfileirada em segundo plano. Acompanhe o progresso em Varreduras.",
     )
-
-
-def _run_cover_job(game_id: int, *, force: bool) -> None:
-    try:
-        connections.close_all()
-        game = Game.objects.filter(pk=game_id).first()
-        if game is not None:
-            fetch_cover_for_game(game, force=force)
-    except Exception:
-        logger.exception("Erro na busca assíncrona de capa para jogo #%s", game_id)
-    finally:
-        with _STATE_GUARD:
-            _INFLIGHT_COVER_GAMES.discard(game_id)
-        connections.close_all()
 
 
 def enqueue_cover_fetch(
@@ -145,36 +364,19 @@ def enqueue_cover_fetch(
     force: bool = True,
     async_mode: bool | None = None,
 ) -> tuple[bool, str]:
-    """Dispara a busca de capa no SteamGridDB em segundo plano (sem travar o worker HTTP)."""
-    use_async = (
-        bool(get_setting("SCAN_ASYNC_ENABLED", True))
-        if async_mode is None
-        else async_mode
+    """Compat wrapper: enfileira busca de capa de um jogo na fila persistente `BackgroundJob`."""
+    started, msg, _job = enqueue_job(
+        BackgroundJob.JobType.FETCH_COVER,
+        {"game_id": game_id, "force": force},
+        async_mode=async_mode,
+        dedupe_running=True,
     )
-
-    if not use_async:
-        game = Game.objects.filter(pk=game_id).first()
-        if game is None:
-            return False, "Jogo não encontrado."
-        ok = fetch_cover_for_game(game, force=force)
-        if ok:
-            return True, f"Capa atualizada para {game.name}."
-        return False, f"Nenhuma capa encontrada no SteamGridDB para {game.name}."
-
-    with _STATE_GUARD:
-        if game_id in _INFLIGHT_COVER_GAMES:
-            return False, "Já existe uma busca de capa em andamento para este jogo."
-        _INFLIGHT_COVER_GAMES.add(game_id)
-
-    thread = threading.Thread(
-        target=_run_cover_job,
-        args=(game_id,),
-        kwargs={"force": force},
-        name=f"memcard-cover-{game_id}",
-        daemon=True,
-    )
-    thread.start()
+    if not started:
+        return False, "Já existe uma busca de capa em andamento para este jogo."
+    if async_mode is False or not bool(get_setting("SCAN_ASYNC_ENABLED", True)):
+        ok = "Capa atualizada" in msg
+        return ok, msg
     return (
         True,
-        "Busca de capa iniciada em segundo plano. Recarregue a página em alguns segundos.",
+        "Busca de capa enfileirada em segundo plano. Recarregue a página em alguns segundos.",
     )

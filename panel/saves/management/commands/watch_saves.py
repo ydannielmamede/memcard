@@ -11,11 +11,17 @@ from django.db import connections
 
 from saves.models import ScanRun
 from saves.services.covers import fetch_missing_covers
+from saves.services.jobs import process_pending_jobs, recover_stale_running_jobs
+from saves.services.maintenance import (
+    check_backup_stale_alert,
+    run_periodic_db_maintenance,
+)
 from saves.services.notifications import (
     check_low_disk_alert,
     check_stale_sync_alert,
     notify_open_conflicts,
     notify_scan_error,
+    send_weekly_summary,
 )
 from saves.services.retention import prune_old_versions
 from saves.services.scanner import scan_saves
@@ -134,6 +140,16 @@ class Command(BaseCommand):
                     self.stdout.write(f"[{label}] Alerta de inatividade enviado.")
                 if check_low_disk_alert():
                     self.stdout.write(f"[{label}] Alerta de espaço em disco baixo enviado.")
+                if check_backup_stale_alert():
+                    self.stdout.write(f"[{label}] Alerta de atraso/falha de backup enviado.")
+                if send_weekly_summary():
+                    self.stdout.write(f"[{label}] Resumo semanal enviado.")
+            maint = run_periodic_db_maintenance()
+            if maint.get("ran"):
+                self.stdout.write(
+                    f"[{label}] Manutenção DB: {maint['scan_runs_deleted']} ScanRun(s) antigo(s) removido(s), "
+                    f"PRAGMA optimize={maint['sqlite_optimized']}."
+                )
             _touch_scanner_heartbeat()
 
         def on_change(paths: list[str]) -> None:
@@ -156,14 +172,30 @@ class Command(BaseCommand):
                 fetch_missing_covers(limit=10)
             _touch_scanner_heartbeat()
 
-        def heartbeat_worker() -> None:
-            while not stop_event.wait(timeout=30.0):
-                _touch_scanner_heartbeat()
+        def heartbeat_and_jobs_worker() -> None:
+            ticks = 0
+            while not stop_event.wait(timeout=2.0):
+                ticks += 1
+                if ticks % 15 == 0:
+                    _touch_scanner_heartbeat()
+                try:
+                    connections.close_all()
+                    processed = process_pending_jobs(limit=5)
+                    if processed:
+                        self.stdout.write(
+                            f"[jobs] {processed} job(s) persistente(s) processado(s)."
+                        )
+                        _touch_scanner_heartbeat()
+                except Exception:
+                    logger.exception("Erro ao processar fila BackgroundJob")
 
-        # Varredura inicial ao subir + thread de heartbeat para Docker healthcheck
+        # Varredura inicial ao subir + thread de heartbeat/fila de jobs para Docker healthcheck
         _touch_scanner_heartbeat()
+        recovered = recover_stale_running_jobs()
+        if recovered:
+            self.stdout.write(f"[jobs] {recovered} job(s) reenfileirado(s) após reinício.")
         hb_thread = threading.Thread(
-            target=heartbeat_worker, name="memcard-heartbeat", daemon=True
+            target=heartbeat_and_jobs_worker, name="memcard-heartbeat-jobs", daemon=True
         )
         hb_thread.start()
         run_maintenance("startup")

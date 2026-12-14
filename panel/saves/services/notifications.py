@@ -9,7 +9,7 @@ from django.conf import settings
 from django.utils import timezone
 import requests
 
-from saves.models import AlertState, Conflict, SaveVersion, ScanRun
+from saves.models import AlertState, Conflict, Game, SaveVersion, ScanRun
 from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,25 @@ logger = logging.getLogger(__name__)
 STALE_SYNC_ALERT_KEY = "stale_sync"
 LOW_DISK_ALERT_KEY = "low_disk"
 SCAN_ERROR_ALERT_KEY = "scan_error"
+WEEKLY_SUMMARY_ALERT_KEY = "weekly_summary"
+
+
+def build_panel_link(path: str) -> str:
+    base = str(get_setting("PANEL_PUBLIC_URL", "") or "").strip().rstrip("/")
+    if not base:
+        return ""
+    norm = "/" + (path or "").lstrip("/")
+    return f"{base}{norm}"
+
+
+def _channel_accepts_event(setting_key: str, event: str) -> bool:
+    raw = str(get_setting(setting_key, "*") or "*").strip().lower()
+    if not raw or raw in {"*", "all"}:
+        return True
+    if raw in {"none", "off", "0"}:
+        return False
+    allowed = {item.strip() for item in raw.split(",") if item.strip()}
+    return event.strip().lower() in allowed
 
 
 def get_configured_notification_channels() -> list[str]:
@@ -95,14 +114,21 @@ def send_ntfy_message(text: str, *, title: str = "MemCard") -> bool:
         return False
 
 
-def send_notification(text: str, *, title: str = "MemCard") -> bool:
-    """Envia a mensagem para todos os canais configurados (Telegram, Discord, ntfy)."""
+def send_notification(
+    text: str,
+    *,
+    title: str = "MemCard",
+    event: str = "general",
+) -> bool:
+    """Envia a mensagem para os canais configurados respeitando o roteamento por tipo de evento."""
     any_ok = False
-    if send_telegram_message(text):
+    if _channel_accepts_event("NOTIFY_TELEGRAM_EVENTS", event) and send_telegram_message(text):
         any_ok = True
-    if send_discord_message(text):
+    if _channel_accepts_event("NOTIFY_DISCORD_EVENTS", event) and send_discord_message(text):
         any_ok = True
-    if send_ntfy_message(text, title=title):
+    if _channel_accepts_event("NOTIFY_NTFY_EVENTS", event) and send_ntfy_message(
+        text, title=title
+    ):
         any_ok = True
     return any_ok
 
@@ -135,14 +161,20 @@ def notify_open_conflicts() -> int:
 
     sent = 0
     for conflict in pending:
+        link = build_panel_link(f"/conflicts/{conflict.pk}/")
+        link_line = f"\nResolver agora: {link}" if link else ""
         msg = (
             f"⚠️ MemCard — Possível conflito de save\n"
             f"Jogo: {conflict.game.name} ({conflict.game.platform})\n"
             f"Arquivo: {conflict.relative_path}\n"
             f"Motivo: {conflict.get_reason_display()}\n"
-            f"Abra o painel para comparar e escolher qual versão manter."
+            f"Abra o painel para comparar e escolher qual versão manter.{link_line}"
         )
-        if send_notification(msg, title=f"MemCard — Conflito: {conflict.game.name}"):
+        if send_notification(
+            msg,
+            title=f"MemCard — Conflito: {conflict.game.name}",
+            event="conflict",
+        ):
             conflict.notified_at = timezone.now()
             conflict.save(update_fields=["notified_at"])
             sent += 1
@@ -171,13 +203,15 @@ def check_stale_sync_alert(*, force: bool = False) -> bool:
             if now - state.last_sent_at < timedelta(hours=cooldown_hours):
                 return False
 
+    link = build_panel_link("/activity/")
+    link_line = f"\nPainel: {link}" if link else ""
     msg = (
         f"⏰ MemCard — Sem novos saves há {age.days} dia(s)\n"
         f"Último save detectado: {latest.game.name} em "
         f"{timezone.localtime(latest.detected_at).strftime('%d/%m/%Y %H:%M')}.\n"
-        f"Verifique se o WebDAV e o scanner continuam rodando."
+        f"Verifique se o WebDAV e o scanner continuam rodando.{link_line}"
     )
-    if not send_notification(msg, title="MemCard — Sem novos saves"):
+    if not send_notification(msg, title="MemCard — Sem novos saves", event="stale_sync"):
         return False
 
     AlertState.objects.update_or_create(
@@ -203,12 +237,18 @@ def notify_scan_error(run: ScanRun, *, force: bool = False) -> bool:
             if now - state.last_sent_at < timedelta(minutes=cooldown_min):
                 return False
 
+    link = build_panel_link("/scans/")
+    link_line = f"\nVarreduras: {link}" if link else ""
     msg = (
         f"🚨 MemCard — Erro na varredura #{run.pk}\n"
         f"Detalhes: {run.error_message or 'Erro desconhecido'}\n"
-        f"Verifique os logs do container memcard-scanner e o diretório de saves."
+        f"Verifique os logs do container memcard-scanner e o diretório de saves.{link_line}"
     )
-    if not send_notification(msg, title=f"MemCard — Erro na varredura #{run.pk}"):
+    if not send_notification(
+        msg,
+        title=f"MemCard — Erro na varredura #{run.pk}",
+        event="scan_error",
+    ):
         return False
 
     AlertState.objects.update_or_create(
@@ -262,12 +302,14 @@ def check_low_disk_alert(*, force: bool = False) -> bool:
             if now - state.last_sent_at < timedelta(hours=cooldown_hours):
                 return False
 
+    link = build_panel_link("/storage/")
+    link_line = f"\nArmazenamento: {link}" if link else ""
     msg = (
         f"💾 MemCard — Espaço em disco baixo (< {min_free_gb:.1f} GB)\n"
         + "\n".join(f"• {t}" for t in low_targets)
-        + "\nExecute a limpeza de retenção em Armazenamento ou libere espaço no servidor."
+        + f"\nExecute a limpeza de retenção em Armazenamento ou libere espaço no servidor.{link_line}"
     )
-    if not send_notification(msg, title="MemCard — Disco quase cheio"):
+    if not send_notification(msg, title="MemCard — Disco quase cheio", event="low_disk"):
         return False
 
     AlertState.objects.update_or_create(
@@ -275,6 +317,56 @@ def check_low_disk_alert(*, force: bool = False) -> bool:
         defaults={
             "last_sent_at": now,
             "last_payload": "; ".join(low_targets)[:255],
+        },
+    )
+    return True
+
+
+def send_weekly_summary(*, force: bool = False) -> bool:
+    """Envia resumo semanal opcional de atividade e saúde do servidor (cooldown de 7 dias)."""
+    if not force and not bool(get_setting("WEEKLY_SUMMARY_ENABLED", False)):
+        return False
+
+    now = timezone.now()
+    if not force:
+        state = AlertState.objects.filter(key=WEEKLY_SUMMARY_ALERT_KEY).first()
+        if state and state.last_sent_at and (now - state.last_sent_at < timedelta(days=7)):
+            return False
+
+    since = now - timedelta(days=7)
+    new_versions = SaveVersion.objects.filter(detected_at__gte=since).count()
+    active_games = (
+        SaveVersion.objects.filter(detected_at__gte=since)
+        .values("game_id")
+        .distinct()
+        .count()
+    )
+    total_games = Game.objects.count()
+    open_conflicts = Conflict.objects.filter(resolved_at__isnull=True).count()
+    disk_str = "indisponível"
+    try:
+        du = shutil.disk_usage(Path(settings.DATA_DIR))
+        disk_str = f"{du.free / (1024**3):.1f} GB livres de {du.total / (1024**3):.1f} GB"
+    except OSError:
+        pass
+
+    link = build_panel_link("/activity/")
+    link_line = f"\nAtividade: {link}" if link else ""
+    msg = (
+        f"📊 MemCard — Resumo Semanal\n"
+        f"• Novos saves (7d): {new_versions} em {active_games} jogo(s)\n"
+        f"• Catálogo total: {total_games} jogo(s)\n"
+        f"• Conflitos abertos: {open_conflicts}\n"
+        f"• Disco (DATA_DIR): {disk_str}{link_line}"
+    )
+    if not send_notification(msg, title="MemCard — Resumo Semanal", event="weekly"):
+        return False
+
+    AlertState.objects.update_or_create(
+        key=WEEKLY_SUMMARY_ALERT_KEY,
+        defaults={
+            "last_sent_at": now,
+            "last_payload": f"versions_7d={new_versions} conflicts={open_conflicts}",
         },
     )
     return True
