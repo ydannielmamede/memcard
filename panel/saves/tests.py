@@ -5876,7 +5876,8 @@ class Section6PcSteamCloudTests(TestCase):
         url = reverse("saves:backup_hub")
         resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Destino e Retenção")
+        self.assertContains(resp, "BACKUP_DEST")
+        self.assertContains(resp, "No meu PC")
         self.assertContains(resp, "gdrive:memcard-backup")
 
         # Salva apenas as opções de backup sem alterar outras chaves booleanas

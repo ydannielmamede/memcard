@@ -3637,7 +3637,14 @@ def backup_hub(request):
         BackgroundJob.objects.filter(job_type=BackgroundJob.JobType.BACKUP)
         .order_by("-created_at")[:5]
     )
+    active_backup_job = next(
+        (j for j in recent_jobs if j.status in {BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING}),
+        None,
+    )
     repo_root = str(Path(settings.BASE_DIR).parent)
+    webdav_presets = build_webdav_presets(request_host=request.get_host())
+    webdav_origin = webdav_presets[0]["url"] if webdav_presets else ""
+    webdav_user = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
     return render(
         request,
         "saves/backup.html",
@@ -3647,8 +3654,13 @@ def backup_hub(request):
             "max_age_hours": max_age_hours,
             "backup_status": backup_status,
             "recent_jobs": recent_jobs,
+            "active_backup_job": active_backup_job,
             "repo_root": repo_root,
             "saves_root": str(settings.SAVES_ROOT),
+            "webdav_origin": webdav_origin,
+            "webdav_user": webdav_user,
+            "has_webdav_pass": bool(settings.WEBDAV_PASS),
+            "password_placeholder": PASSWORD_PLACEHOLDER,
         },
     )
 

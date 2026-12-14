@@ -6,264 +6,289 @@
 <header class="page-header">
   <div>
     <h1 class="page-title">Backup</h1>
-    <div class="page-subtitle">
-      Proteja seus saves, histórico de snapshots, capas e banco de dados na nuvem ou em um HD externo.
-    </div>
+    <div class="page-subtitle">Salve uma cópia completa dos seus saves, histórico e banco de dados.</div>
   </div>
   <div class="page-actions">
-    <a href="{% url 'saves:export_saves_zip' %}" class="btn btn-sm" title="Baixar cópia rápida dos saves mais recentes em ZIP">
-      Baixar ZIP agora
-    </a>
+    <a href="{% url 'saves:export_saves_zip' %}" class="btn btn-sm">Baixar ZIP</a>
     {% if not user_is_readonly %}
     <form method="post" action="{% url 'saves:storage_run_backup' %}">
       {% csrf_token %}
       <input type="hidden" name="next" value="backup_hub">
-      <button type="submit" class="btn btn-primary btn-sm" {% if not backup_dest %}disabled title="Configure o destino abaixo primeiro"{% endif %}>
-        Executar backup agora
+      <button type="submit" id="btn-run-backup" class="btn btn-primary btn-sm" {% if not backup_dest or active_backup_job %}disabled{% endif %}>
+        {% if active_backup_job %}Backup em andamento...{% else %}Executar backup agora{% endif %}
       </button>
     </form>
     {% endif %}
   </div>
 </header>
 
-<!-- Resumo do status atual -->
 <section class="metrics-strip" aria-label="Status do backup">
   <span class="metric-item">
-    <span>Status:</span>
-    {% if backup_status %}
-      {% if backup_status.status == "ok" %}
-        <span class="badge badge-ok">Último backup OK</span>
-      {% else %}
-        <span class="badge badge-danger">Falha no backup</span>
-      {% endif %}
+    {% if backup_status and backup_status.status == "ok" %}
+      <span class="badge badge-ok">Backup OK</span>
+    {% elif backup_status %}
+      <span class="badge badge-danger">Falha no backup</span>
     {% elif backup_dest %}
       <span class="badge badge-warn">Pendente</span>
     {% else %}
       <span class="badge">Não configurado</span>
     {% endif %}
   </span>
-
-  <span class="metric-divider" aria-hidden="true"></span>
-
-  <span class="metric-item">
-    <span>Destino:</span>
-    <strong class="mono">{{ backup_dest|default:"—" }}</strong>
-  </span>
-
+  {% if backup_dest %}
+    <span class="metric-divider" aria-hidden="true"></span>
+    <span class="metric-item"><strong class="mono">{{ backup_dest }}</strong></span>
+  {% endif %}
   {% if backup_status %}
-  <span class="metric-divider" aria-hidden="true"></span>
-  <span class="metric-item">
-    <span>Última execução:</span>
-    <strong class="mono">{{ backup_status.finished_at|default:backup_status.started_at|slice:":19" }} UTC</strong>
-  </span>
+    <span class="metric-divider" aria-hidden="true"></span>
+    <span class="metric-item muted">{{ backup_status.finished_at|default:backup_status.started_at|slice:":19" }} UTC</span>
   {% endif %}
 </section>
 
+{% if active_backup_job %}
+<section
+  class="card"
+  id="backup-live-progress"
+  data-job-id="{{ active_backup_job.pk }}"
+  data-jobs-url="{% url 'saves:jobs_status' %}"
+  style="border-color:var(--accent-border);"
+>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+    <div style="display:flex;align-items:center;gap:0.5rem;">
+      <span class="status-dot online" aria-hidden="true"></span>
+      <strong>Backup em andamento (<span class="mono">#{{ active_backup_job.pk }}</span>)</strong>
+      <span class="badge badge-warn" id="backup-live-badge">
+        {% if active_backup_job.status == "running" %}Executando{% else %}Na fila{% endif %}
+      </span>
+    </div>
+    <span class="mono muted" id="backup-live-pct" style="font-size:0.82rem;">{{ active_backup_job.progress_pct }}%</span>
+  </div>
+  <div class="bar-track" style="height:8px;margin-bottom:0.5rem;">
+    <div class="bar-fill" id="backup-live-bar" style="width:{{ active_backup_job.progress_pct }}%;transition:width 0.3s ease;"></div>
+  </div>
+  <div class="muted" id="backup-live-msg" style="font-size:0.8rem;">
+    {{ active_backup_job.progress_message|default:"Aguardando worker iniciar o backup..." }}
+  </div>
+</section>
+{% endif %}
+
 {% if backup_status and backup_status.status != "ok" and backup_status.detail %}
 <div class="alert alert-danger" style="margin-bottom:1rem;">
-  <strong>Último erro de backup:</strong>
-  <div class="mono" style="font-size:0.8rem;margin-top:0.3rem;white-space:pre-wrap;">{{ backup_status.detail|truncatechars:400 }}</div>
+  <strong>Último erro:</strong>
+  <span class="mono" style="font-size:0.8rem;">{{ backup_status.detail|truncatechars:260 }}</span>
 </div>
 {% endif %}
 
-<!-- Configuração do Destino & Retenção -->
 <section class="card">
-  <div class="card-header">
-    <div>
-      <h2 class="card-title">Destino e Retenção</h2>
-      <div class="card-desc">
-        Escolha um destino do <span class="mono">rclone</span> (Google Drive, OneDrive, S3/B2) ou uma pasta/HD local. Vale imediatamente, sem reiniciar o Docker.
-      </div>
-    </div>
+  <!-- Seletor de destino -->
+  <div class="tabs" role="tablist" aria-label="Destino do backup" style="margin-bottom:1.1rem;">
+    <button type="button" class="tab js-backup-preset" data-provider="gdrive" data-dest="gdrive:memcard-backup">Google Drive</button>
+    <button type="button" class="tab js-backup-preset" data-provider="onedrive" data-dest="onedrive:memcard-backup">OneDrive</button>
+    <button type="button" class="tab js-backup-preset" data-provider="mypc" data-dest="">No meu PC</button>
+    <button type="button" class="tab js-backup-preset" data-provider="local" data-dest="/mnt/hd-externo/memcard">HD no servidor</button>
+    <button type="button" class="tab js-backup-preset" data-provider="s3" data-dest="s3:memcard-backup">S3 / B2</button>
   </div>
 
-  <div class="connect-presets" style="margin-bottom:0.9rem;">
-    <span class="muted" style="font-size:0.8rem;">Atalhos rápidos:</span>
-    <button type="button" class="btn btn-sm js-backup-preset" data-dest="gdrive:memcard-backup">Google Drive</button>
-    <button type="button" class="btn btn-sm js-backup-preset" data-dest="onedrive:memcard-backup">OneDrive</button>
-    <button type="button" class="btn btn-sm js-backup-preset" data-dest="s3:memcard-backup">S3 / Backblaze B2</button>
-    <button type="button" class="btn btn-sm js-backup-preset" data-dest="/mnt/hd-externo/memcard">HD / Pasta local</button>
+  <!-- ========== MODO SERVIDOR (Google Drive / OneDrive / HD / S3) ========== -->
+  <div id="mode-server-wrap">
+    <form method="post" action="{% url 'saves:backup_hub' %}" style="margin-bottom:1rem;">
+      {% csrf_token %}
+      <div class="form-field" style="margin-bottom:0.65rem;">
+        <label for="id-backup-dest">Destino (<span class="mono">BACKUP_DEST</span>)</label>
+        <div class="input-row">
+          <input
+            id="id-backup-dest"
+            type="text"
+            name="setting_BACKUP_DEST"
+            value="{{ backup_dest }}"
+            class="input mono"
+            placeholder="gdrive:memcard-backup"
+            {% if user_is_readonly %}disabled{% endif %}
+          >
+          {% if not user_is_readonly %}
+          <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+          {% endif %}
+        </div>
+      </div>
+
+      <details class="disclosure" style="margin-top:0;">
+        <summary>
+          <span>Retenção e alertas ({{ archive_keep_days }}d histórico · {{ max_age_hours }}h alerta)</span>
+        </summary>
+        <div class="disclosure-body">
+          <div class="connect-grid">
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="id-archive-keep">Manter histórico <span class="mono">archive/</span> (dias)</label>
+              <input id="id-archive-keep" type="number" name="setting_BACKUP_ARCHIVE_KEEP_DAYS" value="{{ archive_keep_days }}" min="0" max="3650" class="input mono" {% if user_is_readonly %}disabled{% endif %}>
+            </div>
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="id-max-age">Alertar se atrasar mais de (horas)</label>
+              <input id="id-max-age" type="number" name="setting_BACKUP_MAX_AGE_HOURS" value="{{ max_age_hours }}" min="0" max="720" class="input mono" {% if user_is_readonly %}disabled{% endif %}>
+            </div>
+          </div>
+          {% if not user_is_readonly %}
+          <div style="display:flex;justify-content:flex-end;margin-top:0.75rem;">
+            <button type="submit" class="btn btn-primary btn-sm">Salvar retenção</button>
+          </div>
+          {% endif %}
+        </div>
+      </details>
+    </form>
+
+    <!-- PASSO 1 (OAuth no PC — só Google Drive / OneDrive) -->
+    <div class="manage-box" id="step-pc-auth-box" style="margin-bottom:0.85rem;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+        <strong style="font-size:0.88rem;" id="step-pc-auth-title">1. Autorizar no seu PC</strong>
+        <span class="badge badge-accent">Rodar no PC</span>
+      </div>
+      <div class="input-row" style="margin-bottom:0.55rem;">
+        <input id="cmd-rclone-auth" type="text" class="input mono" readonly>
+        <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-rclone-auth">Copiar</button>
+      </div>
+      <div class="input-row">
+        <input id="id-rclone-token" type="password" class="input mono" placeholder="Cole aqui o JSON gerado pelo comando acima (opcional)" autocomplete="off">
+        <button type="button" class="btn btn-sm" id="btn-toggle-rclone-token">Mostrar</button>
+      </div>
+
+      <details class="disclosure" id="details-gdrive-oauth" style="margin-top:0.65rem;">
+        <summary><span>Erro 403 no Google Drive? Usar Client ID próprio</span></summary>
+        <div class="disclosure-body">
+          <div class="connect-grid">
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="id-gdrive-client-id">Client ID</label>
+              <input id="id-gdrive-client-id" type="text" class="input mono" placeholder="123456.apps.googleusercontent.com" autocomplete="off">
+            </div>
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="id-gdrive-client-secret">Client Secret</label>
+              <input id="id-gdrive-client-secret" type="password" class="input mono" placeholder="GOCSPX-..." autocomplete="off">
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- PASSO 2 (Instalar e agendar no servidor) -->
+    <div class="wizard-action-hero" style="margin-bottom:0;">
+      <div class="wizard-action-row">
+        <div>
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <strong id="step-server-title">2. Ativar no servidor</strong>
+            <span class="badge badge-ok">Rodar no servidor</span>
+            <span class="badge badge-ok" id="badge-token-embedded" hidden>✓ Token embutido</span>
+          </div>
+          <div class="muted" style="font-size:0.8rem;margin-top:0.15rem;">
+            Instala o <span class="mono">rclone</span>, faz o 1º backup e agenda automaticamente no <span class="mono">crontab</span>.
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <select id="sel-cron-freq" class="select" aria-label="Frequência do backup" style="font-size:0.8rem;padding:0.32rem 0.5rem;">
+            <option value="0 3 * * *" selected>Diário 03:00</option>
+            <option value="0 */12 * * *">A cada 12h</option>
+            <option value="0 3 * * 0">Semanal</option>
+          </select>
+          <button type="button" class="btn btn-primary btn-sm js-copy-cmd" data-target="cmd-backup-setup">
+            Copiar comando do servidor
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <details class="disclosure">
+      <summary><span>Ver script e restauração de emergência</span></summary>
+      <div class="disclosure-body">
+        <div class="code-block">
+          <div class="code-block-header">
+            <span class="mono">Script do servidor</span>
+            <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-backup-setup">Copiar</button>
+          </div>
+          <textarea id="cmd-backup-setup" class="code-editor" rows="10" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="code-block" style="margin-bottom:0;">
+          <div class="code-block-header">
+            <span class="mono">Restaurar backup (restore-server.sh)</span>
+            <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-backup-restore">Copiar</button>
+          </div>
+          <textarea id="cmd-backup-restore" class="code-editor" rows="2" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </details>
   </div>
 
-  <form method="post" action="{% url 'saves:backup_hub' %}">
-    {% csrf_token %}
-    <div class="form-field">
-      <label for="id-backup-dest">Destino do backup (<span class="mono">BACKUP_DEST</span>)</label>
-      <input
-        id="id-backup-dest"
-        type="text"
-        name="setting_BACKUP_DEST"
-        value="{{ backup_dest }}"
-        class="input mono"
-        placeholder="gdrive:memcard-backup ou /mnt/hd-externo/memcard"
-        {% if user_is_readonly %}disabled{% endif %}
-      >
+  <!-- ========== MODO NO MEU PC (puxa direto via WebDAV / rclone, sem SSH) ========== -->
+  <div id="mode-mypc-wrap" hidden>
+    <div class="form-field" style="max-width:460px;margin-bottom:0.9rem;">
+      <label for="id-mypc-local-dir">Pasta de destino no seu PC</label>
+      <input id="id-mypc-local-dir" type="text" class="input mono" value="~/memcard-backup" placeholder="~/hd500/memcard-backup">
     </div>
 
-    <div class="connect-grid" style="margin-bottom:1rem;">
-      <div class="form-field" style="margin-bottom:0;">
-        <label for="id-archive-keep">Manter arquivos alterados em <span class="mono">archive/</span> (dias)</label>
-        <input
-          id="id-archive-keep"
-          type="number"
-          name="setting_BACKUP_ARCHIVE_KEEP_DAYS"
-          value="{{ archive_keep_days }}"
-          min="0"
-          max="3650"
-          class="input mono"
-          {% if user_is_readonly %}disabled{% endif %}
-        >
-        <div class="muted" style="font-size:0.75rem;margin-top:0.25rem;">0 desativa a limpeza automática do histórico.</div>
-      </div>
-
-      <div class="form-field" style="margin-bottom:0;">
-        <label for="id-max-age">Alertar se o backup atrasar mais de (horas)</label>
-        <input
-          id="id-max-age"
-          type="number"
-          name="setting_BACKUP_MAX_AGE_HOURS"
-          value="{{ max_age_hours }}"
-          min="0"
-          max="720"
-          class="input mono"
-          {% if user_is_readonly %}disabled{% endif %}
-        >
-        <div class="muted" style="font-size:0.75rem;margin-top:0.25rem;">Usa os canais configurados em Configurações (Telegram/Discord/ntfy).</div>
+    <div class="wizard-action-hero" style="margin-bottom:0;">
+      <div class="wizard-action-row">
+        <div>
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <strong>Puxar todos os saves do servidor para o seu PC</strong>
+            <span class="badge badge-accent">Rodar no PC</span>
+            <span class="badge badge-ok">Sem SSH · via WebDAV</span>
+          </div>
+          <div class="muted" style="font-size:0.8rem;margin-top:0.15rem;">
+            Espelha todos os saves (<span class="mono">/retroarch</span>, <span class="mono">/jksv</span>, <span class="mono">/pc</span>, <span class="mono">/standalone</span>) para a pasta acima usando <span class="mono">rclone</span>.
+          </div>
+        </div>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm js-copy-cmd" data-target="cmd-mypc-pull" data-needs-creds="1">Copiar comando</button>
+          <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-mypc-cron" data-needs-creds="1">Copiar agendamento diário</button>
+        </div>
       </div>
     </div>
 
-    {% if not user_is_readonly %}
-    <div style="display:flex;justify-content:flex-end;">
-      <button type="submit" class="btn btn-primary btn-sm">Salvar configurações de backup</button>
-    </div>
-    {% endif %}
-  </form>
-</section>
-
-<!-- Passo a passo + Script tudo-em-um para o servidor -->
-<section class="card">
-  <div class="card-header">
-    <div>
-      <h2 class="card-title">Configurar e Agendar em 1 Comando (no Servidor)</h2>
-      <div class="card-desc">
-        Cole o script abaixo no terminal do servidor: ele instala o <span class="mono">rclone</span>, conecta o provedor na nuvem (se ainda não estiver conectado), faz o 1º backup e já agenda o <span class="mono">crontab</span> automaticamente.
+    <details class="disclosure" id="details-mypc-cmds">
+      <summary><span>Ver comandos gerados</span></summary>
+      <div class="disclosure-body">
+        <div class="code-block">
+          <div class="code-block-header">
+            <span class="mono">Backup manual no PC (via WebDAV)</span>
+            <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-mypc-pull" data-needs-creds="1">Copiar</button>
+          </div>
+          <textarea id="cmd-mypc-pull" class="code-editor" rows="3" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="code-block" style="margin-bottom:0;">
+          <div class="code-block-header">
+            <span class="mono">Agendar backup diário no PC (crontab)</span>
+            <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-mypc-cron" data-needs-creds="1">Copiar</button>
+          </div>
+          <textarea id="cmd-mypc-cron" class="code-editor" rows="2" readonly spellcheck="false"></textarea>
+        </div>
       </div>
-    </div>
-    <div style="display:flex;align-items:center;gap:0.45rem;">
-      <label for="sel-cron-freq" class="muted" style="font-size:0.78rem;">Frequência:</label>
-      <select id="sel-cron-freq" class="select" style="font-size:0.8rem;padding:0.28rem 0.5rem;">
-        <option value="0 3 * * *" selected>Diário às 03:00</option>
-        <option value="0 */12 * * *">A cada 12 horas</option>
-        <option value="0 3 * * 0">Semanal (domingo 03:00)</option>
-      </select>
-    </div>
+    </details>
   </div>
-
-  <div class="code-block">
-    <div class="code-block-header">
-      <div class="code-block-title">
-        <span class="mono">Script tudo-em-um (conectar + 1º backup + agendar cron)</span>
-        <span class="badge badge-ok">Atualiza ao vivo</span>
-      </div>
-      <button type="button" class="btn btn-primary btn-sm js-copy-cmd" data-target="cmd-backup-setup">Copiar script</button>
-    </div>
-    <textarea id="cmd-backup-setup" class="code-editor" rows="13" readonly spellcheck="false"></textarea>
-  </div>
-
-  <details class="disclosure" id="details-rclone-ssh">
-    <summary>Dica: conectando Google Drive / OneDrive em servidor sem navegador (via SSH)</summary>
-    <div class="disclosure-body">
-      <ol class="steps-list" style="margin-bottom:0.75rem;">
-        <li>Quando o script perguntar <em>"Use web browser to automatically authenticate?"</em> no servidor SSH, responda <strong>n</strong> (não).</li>
-        <li>No <strong>seu PC</strong> (que tem navegador), rode o comando abaixo para fazer login e gerar o token:</li>
-      </ol>
-      <div class="code-block" style="margin-bottom:0.6rem;">
-        <div class="code-block-header">
-          <span class="mono">Rodar no seu PC (com navegador)</span>
-          <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-rclone-auth">Copiar</button>
-        </div>
-        <textarea id="cmd-rclone-auth" class="code-editor" rows="1" readonly spellcheck="false"></textarea>
-      </div>
-      <div class="muted" style="font-size:0.8rem;">
-        Copie o JSON de token que aparecer no PC, cole no terminal do servidor e pressione Enter — o script continua sozinho, faz o 1º backup e agenda o cron!
-      </div>
-    </div>
-  </details>
-
-  <details class="disclosure">
-    <summary>Ver comandos separados (teste manual, crontab e restauração de emergência)</summary>
-    <div class="disclosure-body">
-      <div class="code-block">
-        <div class="code-block-header">
-          <span class="mono">Executar backup manual agora</span>
-          <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-backup-test">Copiar</button>
-        </div>
-        <textarea id="cmd-backup-test" class="code-editor" rows="2" readonly spellcheck="false"></textarea>
-      </div>
-
-      <div class="code-block">
-        <div class="code-block-header">
-          <span class="mono">Linha do crontab -e</span>
-          <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-backup-cron">Copiar</button>
-        </div>
-        <textarea id="cmd-backup-cron" class="code-editor" rows="2" readonly spellcheck="false"></textarea>
-      </div>
-
-      <div class="code-block" style="margin-bottom:0;">
-        <div class="code-block-header">
-          <span class="mono">Restauração de emergência (restore-server.sh)</span>
-          <button type="button" class="btn btn-sm js-copy-cmd" data-target="cmd-backup-restore">Copiar</button>
-        </div>
-        <textarea id="cmd-backup-restore" class="code-editor" rows="2" readonly spellcheck="false"></textarea>
-      </div>
-    </div>
-  </details>
 </section>
 
 {% if recent_jobs %}
-<section class="card">
-  <div class="card-header">
-    <h2 class="card-title">Últimas execuções pelo painel</h2>
+<details class="disclosure">
+  <summary><span>Histórico de execuções pelo painel ({{ recent_jobs|length }})</span></summary>
+  <div class="disclosure-body">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>#</th><th>Status</th><th>Quando</th><th>Resumo</th></tr>
+        </thead>
+        <tbody>
+          {% for job in recent_jobs %}
+          <tr>
+            <td class="mono">#{{ job.pk }}</td>
+            <td>
+              {% if job.status == "ok" %}<span class="badge badge-ok">Concluído</span>
+              {% elif job.status == "error" %}<span class="badge badge-danger">Erro</span>
+              {% elif job.status == "running" %}<span class="badge badge-warn">Executando</span>
+              {% else %}<span class="badge">Na fila</span>{% endif %}
+            </td>
+            <td class="muted" style="white-space:nowrap;">{{ job.created_at|date:"d/m/Y H:i" }}</td>
+            <td class="muted" style="font-size:0.8rem;">{{ job.error_message|default:job.result_summary|default:"—"|truncatechars:120 }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Status</th>
-          <th>Quando</th>
-          <th>Resumo</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for job in recent_jobs %}
-        <tr>
-          <td class="mono">#{{ job.pk }}</td>
-          <td>
-            {% if job.status == "ok" %}
-              <span class="badge badge-ok">Concluído</span>
-            {% elif job.status == "error" %}
-              <span class="badge badge-danger">Erro</span>
-            {% elif job.status == "running" %}
-              <span class="badge badge-warn">Executando</span>
-            {% else %}
-              <span class="badge">Na fila</span>
-            {% endif %}
-          </td>
-          <td class="muted" style="white-space:nowrap;">{{ job.created_at|date:"d/m/Y H:i" }}</td>
-          <td style="font-size:0.82rem;">
-            {% if job.status == "error" %}
-              <span style="color:var(--danger-fg);">{{ job.error_message|truncatechars:140 }}</span>
-            {% else %}
-              <span class="muted">{{ job.result_summary|default:"—"|truncatechars:140 }}</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
+</details>
 {% endif %}
 {% endblock %}
 
@@ -273,47 +298,120 @@
   const destInput = document.getElementById("id-backup-dest");
   const keepInput = document.getElementById("id-archive-keep");
   const cronSelect = document.getElementById("sel-cron-freq");
+  const tokenInput = document.getElementById("id-rclone-token");
+  const toggleTokenBtn = document.getElementById("btn-toggle-rclone-token");
+  const tokenBadge = document.getElementById("badge-token-embedded");
+  const gdriveClientId = document.getElementById("id-gdrive-client-id");
+  const gdriveClientSecret = document.getElementById("id-gdrive-client-secret");
+  const gdriveOauthDetails = document.getElementById("details-gdrive-oauth");
+  const modeServerWrap = document.getElementById("mode-server-wrap");
+  const modeMyPcWrap = document.getElementById("mode-mypc-wrap");
+  const stepPcBox = document.getElementById("step-pc-auth-box");
+  const stepPcTitle = document.getElementById("step-pc-auth-title");
+  const stepServerTitle = document.getElementById("step-server-title");
   const cmdSetup = document.getElementById("cmd-backup-setup");
   const cmdAuth = document.getElementById("cmd-rclone-auth");
-  const cmdTest = document.getElementById("cmd-backup-test");
-  const cmdCron = document.getElementById("cmd-backup-cron");
   const cmdRestore = document.getElementById("cmd-backup-restore");
-  const sshDetails = document.getElementById("details-rclone-ssh");
+  const mypcLocalDir = document.getElementById("id-mypc-local-dir");
+  const cmdMyPcPull = document.getElementById("cmd-mypc-pull");
+  const cmdMyPcCron = document.getElementById("cmd-mypc-cron");
+  const mypcDetails = document.getElementById("details-mypc-cmds");
+  const presetBtns = document.querySelectorAll(".js-backup-preset");
   const repoRoot = "{{ repo_root|escapejs }}";
+  const webdavOrigin = "{{ webdav_origin|escapejs }}".replace(/\/+$/, "");
+  const webdavUser = "{{ webdav_user|escapejs }}";
+  const hasWebdavPass = {% if has_webdav_pass %}true{% else %}false{% endif %};
+  const revealUrl = "{% url 'saves:connect_reveal_password' %}";
+  let webdavPass = "{{ password_placeholder|escapejs }}";
+  let passLoaded = false;
+
+  function getCsrf() {
+    const inp = document.querySelector("input[name='csrfmiddlewaretoken']");
+    return inp ? inp.value : "";
+  }
+
+  function ensureWebdavPass() {
+    if (!hasWebdavPass || passLoaded) return Promise.resolve();
+    return fetch(revealUrl, {
+      method: "POST",
+      headers: { "X-CSRFToken": getCsrf(), "Accept": "application/json" },
+      credentials: "same-origin",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.configured && data.password) {
+          webdavPass = data.password;
+          passLoaded = true;
+          refreshCommands();
+        }
+      })
+      .catch(() => null);
+  }
+
+  let selectedMode = "auto";
 
   function shQuote(val) {
     return "'" + String(val || "").replace(/'/g, "'\"'\"'") + "'";
   }
 
-  function inferRcloneType(remoteName) {
-    const low = (remoteName || "").toLowerCase();
-    if (low.includes("gdrive") || low.includes("drive") || low.includes("google")) return "drive";
-    if (low.includes("onedrive")) return "onedrive";
-    if (low.includes("b2") || low.includes("backblaze")) return "b2";
-    if (low.includes("s3") || low.includes("aws") || low.includes("r2")) return "s3";
-    if (low.includes("dropbox")) return "dropbox";
-    return "";
+  function inferProvider(dest) {
+    if (selectedMode === "mypc") return { key: "mypc", label: "No meu PC", rcloneType: "", usesOauth: false, hasRemote: false, remoteName: "" };
+    const hasRemote = dest.includes(":");
+    const remoteName = hasRemote ? dest.split(":")[0] : "";
+    const low = remoteName.toLowerCase();
+    if (!hasRemote) return { key: "local", label: "HD no servidor", rcloneType: "", usesOauth: false, hasRemote: false, remoteName: "" };
+    if (low.includes("gdrive") || low.includes("drive") || low.includes("google")) return { key: "gdrive", label: "Google Drive", rcloneType: "drive", usesOauth: true, hasRemote: true, remoteName };
+    if (low.includes("onedrive")) return { key: "onedrive", label: "OneDrive", rcloneType: "onedrive", usesOauth: true, hasRemote: true, remoteName };
+    if (low.includes("dropbox")) return { key: "dropbox", label: "Dropbox", rcloneType: "dropbox", usesOauth: true, hasRemote: true, remoteName };
+    if (low.includes("b2") || low.includes("backblaze") || low.includes("s3") || low.includes("aws") || low.includes("r2")) return { key: "s3", label: "S3 / B2", rcloneType: "s3", usesOauth: false, hasRemote: true, remoteName };
+    return { key: "other", label: remoteName, rcloneType: "", usesOauth: false, hasRemote: true, remoteName };
   }
 
   function refreshCommands() {
     const dest = (destInput ? destInput.value.trim() : "") || "gdrive:memcard-backup";
     const keep = (keepInput ? keepInput.value.trim() : "") || "30";
     const cronExpr = cronSelect ? cronSelect.value : "0 3 * * *";
-    const hasRemote = dest.includes(":");
-    const remoteName = hasRemote ? dest.split(":")[0] : "";
-    const rcloneType = hasRemote ? inferRcloneType(remoteName) : "";
+    const pastedToken = tokenInput ? tokenInput.value.trim() : "";
+    const cid = gdriveClientId ? gdriveClientId.value.trim() : "";
+    const csec = gdriveClientSecret ? gdriveClientSecret.value.trim() : "";
+    const prov = inferProvider(dest);
 
-    if (sshDetails) sshDetails.hidden = !hasRemote;
-    if (cmdAuth && hasRemote) {
-      cmdAuth.value = 'rclone authorize "' + (rcloneType || "drive") + '"';
+    presetBtns.forEach((b) => b.classList.toggle("active", b.getAttribute("data-provider") === prov.key));
+
+    const isMyPc = prov.key === "mypc";
+    if (modeMyPcWrap) modeMyPcWrap.hidden = !isMyPc;
+    if (modeServerWrap) modeServerWrap.hidden = isMyPc;
+
+    if (isMyPc) {
+      const locDir = ((mypcLocalDir ? mypcLocalDir.value.trim() : "") || "~/memcard-backup").replace(/\/+$/, "");
+      const originUrl = webdavOrigin || ("http://" + (window.location.hostname || "192.168.0.81") + ":8083");
+      if (cmdMyPcPull) {
+        cmdMyPcPull.value = [
+          "mkdir -p " + locDir,
+          "rclone config create memcard-backup-src webdav url=" + shQuote(originUrl + "/") + " vendor=other user=" + shQuote(webdavUser) + " pass=" + shQuote(webdavPass) + " >/dev/null",
+          "rclone sync memcard-backup-src: " + locDir + " --progress",
+        ].join("\n");
+      }
+      if (cmdMyPcCron) {
+        const oneLine = "0 3 * * * rclone sync memcard-backup-src: " + locDir + " >/dev/null 2>&1";
+        cmdMyPcCron.value = '(crontab -l 2>/dev/null | grep -v "memcard-backup-src" || true; echo ' + shQuote(oneLine) + ') | crontab -';
+      }
+      return;
+    }
+
+    if (stepPcBox) stepPcBox.hidden = !prov.usesOauth;
+    if (gdriveOauthDetails) gdriveOauthDetails.hidden = prov.key !== "gdrive";
+    if (stepPcTitle) stepPcTitle.textContent = "1. Autorizar " + prov.label + " no seu PC";
+    if (stepServerTitle) stepServerTitle.textContent = prov.usesOauth ? "2. Ativar no servidor" : "Ativar no servidor";
+    if (tokenBadge) tokenBadge.hidden = !(prov.usesOauth && pastedToken);
+
+    if (cmdAuth && prov.usesOauth) {
+      cmdAuth.value = (prov.key === "gdrive" && cid && csec)
+        ? ('rclone authorize "drive" ' + shQuote(cid) + " " + shQuote(csec))
+        : ('rclone authorize "' + prov.rcloneType + '"');
     }
 
     const safeRepoRoot = (repoRoot && repoRoot !== "/" && repoRoot !== "/app") ? repoRoot : "$HOME/memcard";
-    const testLine = "cd " + (safeRepoRoot.startsWith("$HOME") ? '"' + safeRepoRoot + '"' : shQuote(safeRepoRoot)) + " && ARCHIVE_KEEP_DAYS=" + keep + " BACKUP_DEST=" + shQuote(dest) + " ./scripts/backup-server.sh";
-    const cronLine = cronExpr + " " + testLine + " >> /var/log/memcard-backup.log 2>&1";
-
-    if (cmdTest) cmdTest.value = testLine;
-    if (cmdCron) cmdCron.value = cronLine;
     if (cmdRestore) {
       cmdRestore.value = "cd " + (safeRepoRoot.startsWith("$HOME") ? '"' + safeRepoRoot + '"' : shQuote(safeRepoRoot)) + " && BACKUP_DEST=" + shQuote(dest) + " ./scripts/restore-server.sh";
     }
@@ -322,101 +420,140 @@
       const lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
-        "",
-        "echo '[1/4] Localizando pasta do MemCard e verificando rclone...'",
         'MEMCARD_DIR="${MEMCARD_DIR:-}"',
-        'if [ -z "$MEMCARD_DIR" ]; then',
-        '  for d in "$PWD" "$HOME/memcard" "/opt/memcard" "/srv/memcard"; do',
-        '    if [ -f "$d/scripts/backup-server.sh" ]; then MEMCARD_DIR="$d"; break; fi',
-        "  done",
-        "fi",
-        'if [ -z "$MEMCARD_DIR" ] || [ ! -f "$MEMCARD_DIR/scripts/backup-server.sh" ]; then',
-        '  read -rp "Caminho da pasta do memcard no servidor (ex: $HOME/memcard): " MEMCARD_DIR',
-        '  MEMCARD_DIR="${MEMCARD_DIR/#\\~/$HOME}"',
-        "fi",
-        "if ! command -v rclone >/dev/null 2>&1; then",
-        "  if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y rclone",
-        "  elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --needed --noconfirm rclone",
-        "  elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y rclone",
-        "  else curl -fsSL https://rclone.org/install.sh | sudo bash; fi",
-        "fi",
-        "",
+        'for d in "$PWD" "$HOME/memcard" "/opt/memcard" "/srv/memcard"; do [ -f "$d/scripts/backup-server.sh" ] && MEMCARD_DIR="$d" && break; done',
+        '[ -n "$MEMCARD_DIR" ] || { read -rp "Pasta do memcard: " MEMCARD_DIR </dev/tty; MEMCARD_DIR="${MEMCARD_DIR/#\\~/$HOME}"; }',
+        "command -v rclone >/dev/null 2>&1 || curl -fsSL https://rclone.org/install.sh | sudo bash",
       ];
-
-      if (hasRemote) {
-        const authType = rcloneType || "drive";
-        lines.push(
-          "echo '[2/4] Verificando provedor rclone (" + remoteName + ":)...'",
-          "NEEDS_AUTH=0",
-          "if ! rclone listremotes | grep -qx " + shQuote(remoteName + ":") + "; then NEEDS_AUTH=1; fi",
-          "if [ \"$NEEDS_AUTH\" = \"0\" ] && ! rclone config show " + shQuote(remoteName) + " 2>/dev/null | grep -q 'token ='; then NEEDS_AUTH=1; fi",
-          "if [ \"$NEEDS_AUTH\" = \"1\" ]; then",
-          "  echo 'Remote " + remoteName + ": precisa de autenticação.'",
-          '  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${SSH_CONNECTION:-}" ]; then',
-          "    " + (rcloneType ? ("rclone config create " + shQuote(remoteName) + " " + shQuote(rcloneType)) : "rclone config"),
-          "  else",
-          "    echo 'Servidor sem navegador detectado (SSH).'",
-          "    echo 'No seu PC (com navegador), rode:  rclone authorize \"" + authType + "\"'",
-          '    read -rp "Cole aqui o JSON do token gerado no PC e pressione Enter: " RCLONE_TOKEN </dev/tty',
-          "    " + (rcloneType ? ("rclone config create " + shQuote(remoteName) + " " + shQuote(rcloneType) + ' token="$RCLONE_TOKEN" --non-interactive') : "rclone config"),
-          "  fi",
-          "fi",
-          ""
-        );
+      if (prov.hasRemote) {
+        const extraFlags = (prov.key === "gdrive" && cid && csec) ? (" client_id=" + shQuote(cid) + " client_secret=" + shQuote(csec)) : "";
+        if (prov.usesOauth && pastedToken) {
+          lines.push("rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + " token=" + shQuote(pastedToken) + " --non-interactive");
+        } else if (prov.usesOauth) {
+          lines.push(
+            "if ! rclone listremotes | grep -qx " + shQuote(prov.remoteName + ":") + " || ! rclone config show " + shQuote(prov.remoteName) + " 2>/dev/null | grep -q 'token ='; then",
+            '  read -rp "Cole o JSON do rclone authorize: " RCLONE_TOKEN </dev/tty',
+            "  rclone config create " + shQuote(prov.remoteName) + " " + shQuote(prov.rcloneType) + extraFlags + ' token="$RCLONE_TOKEN" --non-interactive',
+            "fi"
+          );
+        } else {
+          lines.push("rclone listremotes | grep -qx " + shQuote(prov.remoteName + ":") + " || rclone config </dev/tty");
+        }
       } else {
-        lines.push(
-          "echo '[2/4] Preparando pasta local de destino...'",
-          "mkdir -p " + shQuote(dest),
-          ""
-        );
+        lines.push("mkdir -p " + shQuote(dest));
       }
-
       lines.push(
-        "echo '[3/4] Executando 1º backup completo agora...'",
         'cd "$MEMCARD_DIR" && ARCHIVE_KEEP_DAYS=' + keep + " BACKUP_DEST=" + shQuote(dest) + " ./scripts/backup-server.sh",
-        "",
-        "echo '[4/4] Agendando backup automático no crontab...'",
         'CRON_LINE="' + cronExpr + ' cd \\"$MEMCARD_DIR\\" && ARCHIVE_KEEP_DAYS=' + keep + " BACKUP_DEST=" + dest + ' ./scripts/backup-server.sh >> /var/log/memcard-backup.log 2>&1"',
         "(crontab -l 2>/dev/null | grep -v 'scripts/backup-server.sh' || true; echo \"$CRON_LINE\") | crontab -",
-        "echo 'Backup configurado e agendado com sucesso!'"
+        "echo 'Backup configurado e agendado!'"
       );
       cmdSetup.value = lines.join("\n");
     }
   }
 
-  document.querySelectorAll(".js-backup-preset").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      if (destInput && !destInput.disabled) {
+  if (toggleTokenBtn && tokenInput) {
+    toggleTokenBtn.addEventListener("click", () => {
+      const hidden = tokenInput.type === "password";
+      tokenInput.type = hidden ? "text" : "password";
+      toggleTokenBtn.textContent = hidden ? "Ocultar" : "Mostrar";
+    });
+  }
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pKey = btn.getAttribute("data-provider") || "auto";
+      selectedMode = pKey === "mypc" ? "mypc" : "auto";
+      if (pKey !== "mypc" && destInput && !destInput.disabled) {
         destInput.value = btn.getAttribute("data-dest") || "";
-        refreshCommands();
-        destInput.focus();
       }
+      refreshCommands();
     });
   });
 
-  [destInput, keepInput, cronSelect].forEach(function (el) {
+  if (mypcDetails) {
+    mypcDetails.addEventListener("toggle", () => { if (mypcDetails.open) ensureWebdavPass(); });
+  }
+
+  if (destInput) destInput.addEventListener("input", () => { selectedMode = "auto"; refreshCommands(); });
+  [keepInput, cronSelect, tokenInput, gdriveClientId, gdriveClientSecret, mypcLocalDir].forEach((el) => {
     if (!el) return;
     el.addEventListener("input", refreshCommands);
     el.addEventListener("change", refreshCommands);
   });
 
-  document.querySelectorAll(".js-copy-cmd").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      const target = document.getElementById(btn.getAttribute("data-target") || "");
-      if (!target) return;
+  document.querySelectorAll(".js-copy-cmd").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-target") || "";
+      const needsCreds = btn.getAttribute("data-needs-creds") === "1";
       const orig = btn.textContent;
-      const done = () => {
-        btn.textContent = "Copiado!";
-        btn.classList.add("btn-ok");
-        setTimeout(() => { btn.textContent = orig; btn.classList.remove("btn-ok"); }, 1400);
+      const runCopy = () => {
+        const target = document.getElementById(targetId);
+        if (!target) return;
+        const done = () => {
+          btn.textContent = "Copiado!";
+          btn.classList.add("btn-ok");
+          setTimeout(() => { btn.textContent = orig; btn.classList.remove("btn-ok"); }, 1400);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(target.value).then(done).catch(() => {});
+        }
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(target.value).then(done).catch(() => {});
+      if (needsCreds) {
+        btn.disabled = true;
+        ensureWebdavPass().finally(() => { btn.disabled = false; runCopy(); });
+      } else {
+        runCopy();
       }
     });
   });
 
   refreshCommands();
+
+  // Live polling for active backup job
+  const liveBox = document.getElementById("backup-live-progress");
+  if (liveBox) {
+    const jobId = Number(liveBox.getAttribute("data-job-id") || "0");
+    const jobsUrl = liveBox.getAttribute("data-jobs-url") || "";
+    const badgeEl = document.getElementById("backup-live-badge");
+    const pctEl = document.getElementById("backup-live-pct");
+    const barEl = document.getElementById("backup-live-bar");
+    const msgEl = document.getElementById("backup-live-msg");
+
+    function pollBackupJob() {
+      if (!jobsUrl || !jobId) return;
+      fetch(jobsUrl, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const job = data && Array.isArray(data.jobs) ? data.jobs.find((j) => j.id === jobId) : null;
+          if (!job) { setTimeout(pollBackupJob, 2500); return; }
+          const pct = Math.max(0, Math.min(100, Number(job.progress_pct || 0)));
+          if (pctEl) pctEl.textContent = pct + "%";
+          if (barEl) barEl.style.width = (job.status === "ok" ? 100 : Math.max(pct, 6)) + "%";
+          if (job.status === "running") {
+            if (badgeEl) { badgeEl.className = "badge badge-warn"; badgeEl.textContent = "Executando"; }
+            if (msgEl) msgEl.textContent = job.progress_message || "Enviando arquivos para o destino de backup...";
+            setTimeout(pollBackupJob, 2000);
+          } else if (job.status === "pending") {
+            if (badgeEl) { badgeEl.className = "badge"; badgeEl.textContent = "Na fila"; }
+            if (msgEl) msgEl.textContent = job.progress_message || "Aguardando worker...";
+            setTimeout(pollBackupJob, 2000);
+          } else if (job.status === "ok") {
+            if (badgeEl) { badgeEl.className = "badge badge-ok"; badgeEl.textContent = "Concluído"; }
+            if (msgEl) { msgEl.textContent = job.result_summary || "Backup concluído com sucesso! Atualizando..."; msgEl.style.color = "var(--ok-fg)"; }
+            setTimeout(() => window.location.reload(), 1200);
+          } else {
+            if (badgeEl) { badgeEl.className = "badge badge-danger"; badgeEl.textContent = "Erro"; }
+            if (barEl) barEl.style.background = "var(--danger)";
+            if (msgEl) { msgEl.textContent = job.error_message || "Falha ao executar backup."; msgEl.style.color = "var(--danger-fg)"; }
+            const runBtn = document.getElementById("btn-run-backup");
+            if (runBtn) { runBtn.disabled = false; runBtn.textContent = "Executar backup agora"; }
+          }
+        })
+        .catch(() => setTimeout(pollBackupJob, 3500));
+    }
+    setTimeout(pollBackupJob, 1500);
+  }
 })();
 </script>
 {% endblock %}

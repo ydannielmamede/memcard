@@ -241,52 +241,156 @@ def _write_backup_status(payload: dict) -> None:
 
 
 def run_external_backup(*, progress_cb=None) -> dict:
-    """Executa `scripts/backup-server.sh` com `BACKUP_DEST` configurado e grava status em `backup-status.json`."""
-    dest = str(get_setting("BACKUP_DEST", "") or "").strip()
+    """Executa backup completo (saves + SQLite consistente + snapshots + capas + retenção) via rclone."""
+    import shutil
+    import sqlite3
+    import tempfile
+
+    dest = str(get_setting("BACKUP_DEST", "") or "").strip().rstrip("/")
     if not dest:
         raise ValueError(
-            "BACKUP_DEST não configurado. Defina o destino do backup em Configurações ou no .env."
+            "BACKUP_DEST não configurado. Defina o destino do backup na aba Backup ou no .env."
         )
 
-    repo_root = Path(settings.BASE_DIR).parent
-    script_path = repo_root / "scripts" / "backup-server.sh"
-    if not script_path.is_file():
-        raise FileNotFoundError(f"Script de backup não encontrado em {script_path}")
+    rclone_bin = shutil.which("rclone")
+    if not rclone_bin:
+        raise RuntimeError(
+            "rclone não está instalado no container. Reconstrua a imagem com 'docker compose up -d --build'."
+        )
 
     started_at = datetime.now(dt_timezone.utc).isoformat()
-    if progress_cb:
-        progress_cb(15, f"Executando backup externo para {dest}...")
+    stamp = datetime.now(dt_timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+    keep_days = int(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30))
+    saves_dir = Path(settings.SAVES_ROOT)
+    data_dir = Path(settings.DATA_DIR)
 
     env = os.environ.copy()
-    env["SAVES_DIR"] = str(settings.SAVES_ROOT)
-    env["PANEL_DATA_DIR"] = str(settings.DATA_DIR)
-    env["BACKUP_DEST"] = dest
-    env["ARCHIVE_KEEP_DAYS"] = str(int(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30)))
+    # Permite colocar rclone.conf direto em data/panel/rclone.conf para uso dentro do Docker
+    panel_rclone_conf = data_dir / "rclone.conf"
+    if panel_rclone_conf.is_file() and not env.get("RCLONE_CONFIG"):
+        env["RCLONE_CONFIG"] = str(panel_rclone_conf)
 
-    proc = subprocess.run(
-        ["bash", str(script_path)],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-        timeout=3600,
-    )
-    finished_at = datetime.now(dt_timezone.utc).isoformat()
-    ok = proc.returncode == 0
-    payload = {
-        "status": "ok" if ok else "error",
-        "dest": dest,
-        "started_at": started_at,
-        "finished_at": finished_at,
-        "returncode": proc.returncode,
-        "detail": (proc.stdout if ok else (proc.stderr or proc.stdout))[-1000:].strip(),
-    }
-    _write_backup_status(payload)
-    if progress_cb:
-        progress_cb(100, "Backup externo concluído." if ok else "Falha no backup externo.")
-    if not ok:
-        raise RuntimeError(payload["detail"] or f"backup-server.sh retornou código {proc.returncode}")
-    return payload
+    def _run_rclone(args: list[str], step_label: str) -> None:
+        proc = subprocess.run(
+            [rclone_bin, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=3600,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()[-800:]
+            raise RuntimeError(f"Falha em '{step_label}': {err or f'rclone retornou código {proc.returncode}'}")
+
+    try:
+        # 1/4: Saves
+        if progress_cb:
+            progress_cb(15, f"1/4 — Enviando saves para {dest}/current/saves...")
+        if saves_dir.is_dir():
+            _run_rclone(
+                [
+                    "sync",
+                    str(saves_dir),
+                    f"{dest}/current/saves",
+                    "--backup-dir",
+                    f"{dest}/archive/{stamp}/saves",
+                    "--fast-list",
+                    "--transfers",
+                    "4",
+                ],
+                "backup de saves",
+            )
+
+        # 2/4: Dump consistente do banco SQLite
+        if progress_cb:
+            progress_cb(50, "2/4 — Gerando dump consistente do banco SQLite...")
+        db_file = data_dir / "db.sqlite3"
+        if db_file.is_file():
+            with tempfile.TemporaryDirectory(prefix="memcard-bk-") as tmpdir:
+                tmp_db = Path(tmpdir) / "db.sqlite3"
+                src_conn = sqlite3.connect(str(db_file))
+                dst_conn = sqlite3.connect(str(tmp_db))
+                try:
+                    with dst_conn:
+                        src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+                    src_conn.close()
+                _run_rclone(
+                    [
+                        "copyto",
+                        "--ignore-times",
+                        str(tmp_db),
+                        f"{dest}/current/panel/db.sqlite3",
+                        "--backup-dir",
+                        f"{dest}/archive/{stamp}/panel",
+                    ],
+                    "backup do banco SQLite",
+                )
+
+        # 3/4: Snapshots e capas
+        if progress_cb:
+            progress_cb(70, "3/4 — Enviando snapshots históricos e capas...")
+        for sub in ("snapshots", "media"):
+            sub_dir = data_dir / sub
+            if sub_dir.is_dir():
+                _run_rclone(
+                    [
+                        "sync",
+                        str(sub_dir),
+                        f"{dest}/current/panel/{sub}",
+                        "--backup-dir",
+                        f"{dest}/archive/{stamp}/panel/{sub}",
+                        "--exclude",
+                        ".snap-*",
+                        "--fast-list",
+                        "--transfers",
+                        "4",
+                    ],
+                    f"backup de {sub}",
+                )
+
+        # 4/4: Retenção do archive/
+        if keep_days > 0:
+            if progress_cb:
+                progress_cb(90, f"4/4 — Aplicando retenção de archive/ (> {keep_days} dias)...")
+            subprocess.run(
+                [rclone_bin, "delete", f"{dest}/archive", "--min-age", f"{keep_days}d", "--rmdirs"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+                timeout=300,
+            )
+
+        finished_at = datetime.now(dt_timezone.utc).isoformat()
+        payload = {
+            "status": "ok",
+            "dest": dest,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "archive_stamp": stamp,
+            "detail": f"Backup concluído com sucesso para {dest} (archive={stamp}).",
+        }
+        _write_backup_status(payload)
+        if progress_cb:
+            progress_cb(100, "Backup externo concluído com sucesso.")
+        return payload
+    except Exception as exc:
+        finished_at = datetime.now(dt_timezone.utc).isoformat()
+        payload = {
+            "status": "error",
+            "dest": dest,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "archive_stamp": stamp,
+            "detail": str(exc)[-1000:],
+        }
+        _write_backup_status(payload)
+        if progress_cb:
+            progress_cb(100, f"Falha no backup: {str(exc)[:180]}")
+        raise
 
 
 def check_backup_stale_alert(*, force: bool = False) -> bool:
