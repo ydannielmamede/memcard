@@ -3,14 +3,14 @@
 {% block title %}Varreduras — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+<header class="page-header">
   <div>
-    <h1 style="margin:0;font-size:1.5rem;">Histórico de Varreduras</h1>
-    <div class="muted" style="font-size:0.86rem;">
-      Diretório monitorado: <span class="mono">{{ saves_root }}</span> · Janela de conflito: {{ conflict_window }} min
+    <h1 class="page-title">Varreduras</h1>
+    <div class="page-subtitle">
+      Monitorando <span class="mono">{{ saves_root }}</span> · Janela de conflito: {{ conflict_window }} min
     </div>
   </div>
-  <div style="display:flex;gap:0.5rem;align-items:center;">
+  <div class="page-actions">
     {% if scan_is_running %}
       <span class="badge badge-warn" id="scan-live-badge">Varredura em execução...</span>
     {% endif %}
@@ -26,16 +26,21 @@
       <button type="submit" class="btn btn-sm">Reverificar hashes (--full)</button>
     </form>
   </div>
-</div>
+</header>
 
 {% if has_webhook_token %}
-<section class="card" style="margin-bottom:1rem;font-size:0.86rem;">
-  <strong>Webhook de varredura sob demanda ativo</strong>
-  <div class="muted" style="margin-top:0.25rem;">
-    Scripts externos (ex.: pós-<span class="mono">rclone</span> do Ludusavi, Switch Sync ou Termux) podem disparar a varredura imediatamente:
+<details class="disclosure" style="margin-bottom:1rem;margin-top:0;">
+  <summary>
+    <span>Webhook de varredura sob demanda</span>
+    <span class="badge badge-ok">Ativo</span>
+  </summary>
+  <div class="disclosure-body">
+    <div class="muted" style="font-size:0.82rem;margin-bottom:0.5rem;">
+      Dispare a varredura imediatamente a partir de scripts externos (pós-<span class="mono">rclone</span>, Termux):
+    </div>
+    <pre class="mono" style="margin:0;padding:0.65rem 0.8rem;background:var(--code-bg);border:1px solid var(--border);border-radius:6px;overflow-x:auto;font-size:0.8rem;">curl -X POST -H "Authorization: Bearer $SCAN_WEBHOOK_TOKEN" {{ request.scheme }}://{{ request.get_host }}{% url 'saves:api_trigger_scan' %}</pre>
   </div>
-  <pre class="mono" style="margin:0.5rem 0 0;padding:0.65rem 0.8rem;background:rgba(0,0,0,0.25);border-radius:8px;overflow-x:auto;">curl -X POST -H "Authorization: Bearer $SCAN_WEBHOOK_TOKEN" {{ request.scheme }}://{{ request.get_host }}{% url 'saves:api_trigger_scan' %}</pre>
-</section>
+</details>
 {% endif %}
 
 <section class="card" style="margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;font-size:0.88rem;">

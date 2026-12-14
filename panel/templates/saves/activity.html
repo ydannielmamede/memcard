@@ -4,14 +4,14 @@
 {% block title %}Atividade Recente — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+<header class="page-header">
   <div>
-    <h1 style="margin:0 0 0.2rem;font-size:1.5rem;">Atividade Recente e Estatísticas</h1>
-    <div class="muted" style="font-size:0.86rem;">
-      {{ total_versions }} versão(ões) sincronizada(s) · {{ pinned_versions }} fixada(s) com proteção contra retenção
+    <h1 class="page-title">Atividade Recente</h1>
+    <div class="page-subtitle">
+      {{ total_versions }} versão(ões) sincronizada(s) · {{ pinned_versions }} fixada(s)
     </div>
   </div>
-  <form method="get" class="inline-form" style="gap:0.45rem;flex-wrap:wrap;">
+  <form method="get" class="page-actions">
     <select class="select" name="platform" onchange="this.form.submit()">
       <option value="">Todas as plataformas</option>
       {% for plat in platforms %}
@@ -25,10 +25,10 @@
       {% endfor %}
     </select>
     {% if platform_filter or device_filter %}
-      <a class="btn btn-sm" href="{% url 'saves:activity_feed' %}">Limpar</a>
+      <a class="btn btn-ghost btn-sm" href="{% url 'saves:activity_feed' %}">Limpar</a>
     {% endif %}
   </form>
-</div>
+</header>
 
 <section class="manage-grid" style="margin-bottom:1rem;">
   <div class="card" style="margin:0;">

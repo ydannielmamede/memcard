@@ -3,14 +3,17 @@
 {% block title %}Dispositivos — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+<header class="page-header">
   <div>
-    <h1 style="margin:0;font-size:1.5rem;">Dispositivos</h1>
-    <div class="muted" style="font-size:0.88rem;">
-      Gerencie seus aparelhos (PC, RG35XX, Android, iPhone, Switch) para identificar a origem dos saves e conflitos.
+    <h1 class="page-title">Dispositivos</h1>
+    <div class="page-subtitle">
+      Gerencie seus aparelhos para identificar a origem dos saves e criar credenciais WebDAV individuais.
     </div>
   </div>
-</div>
+  <div class="page-actions">
+    <a href="{% url 'saves:connect_hub' %}" class="btn btn-primary btn-sm">Conectar novo aparelho</a>
+  </div>
+</header>
 
 <section class="card" style="margin-bottom:1.1rem;">
   <h2 style="margin-top:0;font-size:1.05rem;">Adicionar dispositivo</h2>

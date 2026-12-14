@@ -3,26 +3,26 @@
 {% block title %}Configurações — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+<header class="page-header">
   <div>
-    <h1 style="margin:0;font-size:1.5rem;">Configurações do Sistema</h1>
-    <div class="muted" style="font-size:0.88rem;">
-      Ajuste capas, alertas, retenção, webhook e segurança diretamente pelo painel — as alterações valem imediatamente (sem reiniciar o Docker) e sobrescrevem o <span class="mono">.env</span>.
+    <h1 class="page-title">Configurações do Sistema</h1>
+    <div class="page-subtitle">
+      Alterações valem imediatamente (sem reiniciar o Docker) e sobrescrevem o <span class="mono">.env</span>.
     </div>
   </div>
-  <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+  <div class="page-actions">
     {% if override_count %}
-      <span class="badge badge-accent">{{ override_count }} customizada(s) no painel</span>
+      <span class="badge badge-accent">{{ override_count }} customizada(s)</span>
       <form method="post" action="{% url 'saves:settings_hub' %}" onsubmit="return confirm('Remover todas as sobrescritas salvas no painel e voltar aos valores do .env?');">
         {% csrf_token %}
         <input type="hidden" name="action" value="reset_all">
-        <button type="submit" class="btn btn-danger btn-sm">Restaurar tudo para o .env</button>
+        <button type="submit" class="btn btn-danger btn-sm">Restaurar padrões</button>
       </form>
     {% else %}
       <span class="badge">Usando padrões do .env</span>
     {% endif %}
   </div>
-</div>
+</header>
 
 <form method="post" action="{% url 'saves:settings_hub' %}" id="runtime-settings-form">
   {% csrf_token %}
@@ -165,10 +165,11 @@
   {% csrf_token %}
 </form>
 
-<section class="card" style="margin-top:1.35rem;" id="sec-save-converter">
-  <h2 style="margin:0 0 0.25rem;font-size:1.05rem;">Conversor de Formatos de Save (N64 / NDS / GBA)</h2>
-  <div class="muted" style="font-size:0.83rem;margin-bottom:0.85rem;">
-    Converta saves diretamente entre formatos de emuladores (Mupen64Plus-Next <span class="mono">.srm</span> ↔ raw <span class="mono">.fla/.sra/.eep/.mpk</span>, DeSmuME <span class="mono">.dsv</span> ↔ melonDS/DraStic <span class="mono">.sav</span>, GBA <span class="mono">.sav</span> ↔ <span class="mono">.srm</span>). Também disponível por versão na página de cada jogo.
+<details class="disclosure" id="sec-save-converter" style="margin-top:1.25rem;">
+  <summary><span>Conversor de Formatos de Save (N64 / NDS / GBA)</span></summary>
+  <div class="disclosure-body">
+  <div class="muted" style="font-size:0.82rem;margin-bottom:0.85rem;">
+    Converta saves entre emuladores (Mupen64Plus-Next <span class="mono">.srm</span> ↔ raw, DeSmuME <span class="mono">.dsv</span> ↔ melonDS/DraStic <span class="mono">.sav</span>, GBA <span class="mono">.sav</span> ↔ <span class="mono">.srm</span>).
   </div>
   <form method="post" action="{% url 'saves:tools_convert_upload' %}" enctype="multipart/form-data" style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:flex-end;">
     {% csrf_token %}
@@ -200,15 +201,17 @@
     </label>
     <button type="submit" class="btn btn-primary btn-sm">Converter e baixar</button>
   </form>
-</section>
-
-<section class="card" style="margin-top:1.15rem;" id="sec-serial-import">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-    <h2 style="margin:0;font-size:1.05rem;">Importar Catálogo de Title IDs / Seriais (GameTDB / Switch TitleDB / CSV)</h2>
-    <span class="badge">{{ title_serial_count }} customizado(s) no banco</span>
   </div>
-  <div class="muted" style="font-size:0.83rem;margin-bottom:0.85rem;">
-    Aceita arquivos <span class="mono">wiitdb.txt</span> / GameTDB (<span class="mono">GALE01 = Super Smash Bros. Melee</span>), Switch TitleDB (<span class="mono">.json</span>) ou CSV (<span class="mono">serial,titulo,plataforma</span>). Depois de importar, use <strong>Aplicar aos jogos existentes</strong> em Varreduras.
+</details>
+
+<details class="disclosure" id="sec-serial-import">
+  <summary>
+    <span>Importar Catálogo de Title IDs / Seriais (GameTDB / Switch TitleDB / CSV)</span>
+    <span class="badge">{{ title_serial_count }} no banco</span>
+  </summary>
+  <div class="disclosure-body">
+  <div class="muted" style="font-size:0.82rem;margin-bottom:0.85rem;">
+    Aceita <span class="mono">wiitdb.txt</span> / GameTDB, Switch TitleDB (<span class="mono">.json</span>) ou CSV (<span class="mono">serial,titulo,plataforma</span>).
   </div>
   <form method="post" action="{% url 'saves:title_serial_import' %}" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:0.65rem;">
     {% csrf_token %}
@@ -228,12 +231,14 @@
       <textarea name="catalog_text" rows="4" class="input mono" style="width:100%;margin-top:0.45rem;font-size:0.78rem;" placeholder="GALE01 = Super Smash Bros. Melee&#10;0100000000010000,Super Mario Odyssey,Switch"></textarea>
     </details>
   </form>
-</section>
+  </div>
+</details>
 
-<section class="card" style="margin-top:1.35rem;">
-  <h2 style="margin:0 0 0.25rem;font-size:1.05rem;">Variáveis de Infraestrutura / Docker (somente <span class="mono">.env</span>)</h2>
-  <div class="muted" style="font-size:0.83rem;margin-bottom:0.8rem;">
-    Estes parâmetros controlam portas, permissões de volume (<span class="mono">ro</span>/<span class="mono">rw</span>) e inicialização do Django, por isso precisam ser alterados no <span class="mono">.env</span> seguidos de <span class="mono">docker compose up -d</span>.
+<details class="disclosure">
+  <summary><span>Variáveis de Infraestrutura / Docker (somente <span class="mono">.env</span>)</span></summary>
+  <div class="disclosure-body">
+  <div class="muted" style="font-size:0.82rem;margin-bottom:0.8rem;">
+    Controlam portas, permissões de volume (<span class="mono">ro</span>/<span class="mono">rw</span>) e inicialização do Django — altere no <span class="mono">.env</span> e rode <span class="mono">docker compose up -d</span>.
   </div>
   <div class="table-wrap">
     <table>
@@ -255,7 +260,8 @@
       </tbody>
     </table>
   </div>
-</section>
+  </div>
+</details>
 
 <script>
 (function () {

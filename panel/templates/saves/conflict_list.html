@@ -3,8 +3,11 @@
 {% block title %}Conflitos — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
-  <h1 style="margin:0;font-size:1.5rem;">Conflitos de Save</h1>
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Conflitos de Save</h1>
+    <div class="page-subtitle">Revise versões conflitantes e escolha qual manter no disco.</div>
+  </div>
   <div class="tabs" style="margin:0;">
     <a class="tab {% if show == 'open' %}active{% endif %}" href="?status=open">
       Abertos ({{ open_count }})
@@ -16,7 +19,7 @@
       Todos
     </a>
   </div>
-</div>
+</header>
 
 {% if conflicts %}
 <form method="post" action="{% url 'saves:conflicts_bulk_resolve' %}" id="conflicts-bulk-form">

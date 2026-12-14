@@ -4,9 +4,10 @@
 {% block title %}{{ game.name }} — MemCard{% endblock %}
 
 {% block content %}
-<div style="margin-bottom:0.9rem;">
-  <a href="{% url 'saves:dashboard' %}" class="muted">← Voltar para jogos</a>
-</div>
+<a href="{% url 'saves:dashboard' %}" class="back-link">
+  <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+  <span>Jogos</span>
+</a>
 
 <section class="card">
   <div class="detail-header">
@@ -22,19 +23,44 @@
     </div>
 
     <div class="detail-info">
-      <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
-        <h1 style="margin:0;">{{ game.name }}</h1>
-        <form method="post" action="{% url 'saves:game_toggle_favorite' game.pk %}" style="margin:0;">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm {% if game.is_favorite %}btn-primary{% endif %}" title="Marcar/desmarcar como Jogando agora">
-            {% if game.is_favorite %}★ Jogando agora{% else %}☆ Favoritar{% endif %}
-          </button>
-        </form>
+      <div class="detail-title-row">
+        <h1>{{ game.name }}</h1>
+        <div style="display:flex;align-items:center;gap:0.4rem;">
+          <form method="post" action="{% url 'saves:game_toggle_favorite' game.pk %}" style="margin:0;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm {% if game.is_favorite %}btn-primary{% endif %}" title="Marcar/desmarcar como Jogando agora">
+              {% if game.is_favorite %}★ Jogando agora{% else %}☆ Favoritar{% endif %}
+            </button>
+          </form>
+
+          <details class="action-menu" id="game-actions-menu">
+            <summary class="btn btn-sm btn-icon" title="Mais ações" aria-label="Mais ações">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+            </summary>
+            <div class="action-menu-panel">
+              {% if has_steamgriddb_key %}
+              <button type="button" class="action-menu-item" id="btn-open-cover-picker">
+                Escolher capa (SteamGridDB)
+              </button>
+              <form method="post" action="{% url 'saves:game_fetch_cover' game.pk %}" style="margin:0;">
+                {% csrf_token %}
+                <button type="submit" class="action-menu-item">
+                  {% if game.cover %}Atualizar capa automática{% else %}Buscar capa automática{% endif %}
+                </button>
+              </form>
+              {% endif %}
+              <button type="button" class="action-menu-item" id="btn-toggle-manage">
+                Renomear, mesclar, retenção ou upload
+              </button>
+            </div>
+          </details>
+        </div>
       </div>
-      <div class="game-meta" style="margin-bottom:0.9rem;margin-top:0.45rem;">
+
+      <div class="game-meta" style="margin-top:0.5rem;">
         <span class="badge badge-accent">{{ game.platform }}</span>
         {% if game.core %}
-          <span class="badge">Core: {{ game.core }}</span>
+          <span class="badge">{{ game.core }}</span>
         {% endif %}
         <span class="badge">{{ total_versions }} versão(ões)</span>
         {% if steam_cloud %}
@@ -46,67 +72,31 @@
         {% endif %}
       </div>
 
-      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
-        {% if has_steamgriddb_key %}
-        <form method="post" action="{% url 'saves:game_fetch_cover' game.pk %}">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm">
-            {% if game.cover %}Atualizar capa automática{% else %}Buscar capa (SteamGridDB){% endif %}
-          </button>
-        </form>
-        <button type="button" class="btn btn-sm" id="btn-open-cover-picker">
-          Escolher capa (SteamGridDB)
-        </button>
-        {% endif %}
-        <button type="button" class="btn btn-sm" id="btn-toggle-manage">
-          Renomear / Mesclar / Capa manual
-        </button>
+      <div class="detail-actions">
         {% if total_versions %}
-        <a class="btn btn-sm" href="{% url 'saves:game_download_zip' game.pk %}">
+        <a class="btn btn-primary btn-sm" href="{% url 'saves:game_download_zip' game.pk %}">
           Baixar saves (.zip)
         </a>
         {% endif %}
+        {% if has_steamgriddb_key and not game.cover %}
+        <button type="button" class="btn btn-sm" onclick="document.getElementById('btn-open-cover-picker').click();">
+          Escolher capa (SteamGridDB)
+        </button>
+        {% endif %}
       </div>
-
-      {% if steam_cloud %}
-      <div class="manage-box" style="margin-top:0.75rem;font-size:0.82rem;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-          <strong>☁ Agentes sincronizando este jogo</strong>
-          <a href="{% url 'saves:connect_hub' %}#switch-pc" class="muted" style="font-size:0.78rem;">Diagnóstico / Conectar →</a>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:0.35rem;">
-          {% for cli in steam_cloud.clients %}
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-            <span>
-              <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
-              <strong class="mono">{{ cli.hostname }}</strong>
-              <span class="muted">({{ cli.os }})</span>
-              <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">{% if cli.agent_version == "desconhecida" %}versão antiga{% else %}v{{ cli.agent_version }}{% endif %}</span>
-              {% if cli.wrapped %}
-                <span class="badge badge-ok">--wrap ativo{% if cli.desktop_entry %}: {{ cli.desktop_entry }}{% endif %}</span>
-              {% else %}
-                <span class="badge">timer/watch</span>
-              {% endif %}
-            </span>
-            <span class="muted">{{ cli.last_seen_label }}{% if cli.local_dir %} · <span class="mono">{{ cli.local_dir }}</span>{% endif %}</span>
-          </div>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
 
       {% if jksv_sync %}
       <div class="jksv-profile-box" id="game-jksv-profile-box">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
-          <strong style="font-size:0.86rem;">Perfil Switch ↔ PC para este jogo</strong>
-          <span class="muted" style="font-size:0.76rem;">Pasta JKSV: <span class="mono">{{ jksv_sync.jksv_folder }}</span></span>
+          <strong style="font-size:0.84rem;">Perfil Switch ↔ PC</strong>
+          <span class="muted mono" style="font-size:0.74rem;">{{ jksv_sync.jksv_folder }}</span>
         </div>
-        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
           <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="js-detail-jksv-form" style="display:inline;">
             {% csrf_token %}
             <input type="hidden" name="profile" value="">
             <button type="submit" class="btn btn-sm js-detail-jksv-btn {% if not jksv_sync.selected %}btn-primary{% endif %}" data-profile="">
-              {% if jksv_sync.global_profile %}Usar padrão ({{ jksv_sync.global_profile }}){% else %}Todos (mais recente){% endif %}
+              {% if jksv_sync.global_profile %}Padrão ({{ jksv_sync.global_profile }}){% else %}Auto{% endif %}
             </button>
           </form>
           {% for prof in jksv_sync.profiles %}
@@ -120,152 +110,67 @@
           {% endfor %}
           <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="inline-form js-detail-jksv-form" style="margin-left:auto;">
             {% csrf_token %}
-            <input
-              type="text"
-              name="profile"
-              class="input"
-              style="max-width:170px;padding:0.25rem 0.5rem;font-size:0.8rem;"
-              value="{{ jksv_sync.selected }}"
-              placeholder="Outro perfil..."
-              maxlength="80"
-            >
-            <button type="submit" class="btn btn-sm">Confirmar</button>
+            <input type="text" name="profile" class="input" style="max-width:140px;padding:0.25rem 0.5rem;font-size:0.78rem;" value="{{ jksv_sync.selected }}" placeholder="Outro perfil..." maxlength="80">
+            <button type="submit" class="btn btn-sm">Aplicar</button>
           </form>
         </div>
-        <div id="game-jksv-profile-live-status" class="muted" style="font-size:0.8rem;" aria-live="polite">
-          Ao confirmar o perfil aqui, o PC aplica a troca imediatamente (com backup do save anterior) e confirma o resultado.
+        <div id="game-jksv-profile-live-status" class="muted" style="font-size:0.78rem;" aria-live="polite"></div>
+      </div>
+      {% endif %}
+
+      {% if steam_cloud %}
+      <div class="manage-box" style="margin-top:0.8rem;padding:0.65rem 0.85rem;font-size:0.8rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.3rem;">
+          <strong>Agentes ativos</strong>
+          <a href="{% url 'saves:connect_hub' %}#switch-pc" class="muted" style="font-size:0.76rem;">Configurar →</a>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:0.3rem;">
+          {% for cli in steam_cloud.clients %}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <span>
+              <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
+              <strong class="mono">{{ cli.hostname }}</strong>
+              <span class="muted">({{ cli.os }})</span>
+              {% if cli.wrapped %}
+                <span class="badge badge-ok">--wrap{% if cli.desktop_entry %}: {{ cli.desktop_entry }}{% endif %}</span>
+              {% endif %}
+            </span>
+            <span class="muted">{{ cli.last_seen_label }}</span>
+          </div>
+          {% endfor %}
         </div>
       </div>
-      <script>
-      (function () {
-        const box = document.getElementById("game-jksv-profile-box");
-        const statusEl = document.getElementById("game-jksv-profile-live-status");
-        if (!box || !statusEl) return;
-
-        function highlightActive(chosen) {
-          const low = (chosen || "").trim().toLowerCase();
-          box.querySelectorAll(".js-detail-jksv-btn").forEach(function (b) {
-            const val = (b.getAttribute("data-profile") || "").trim().toLowerCase();
-            b.classList.toggle("btn-primary", val === low);
-          });
-        }
-
-        function pollStatus(statusUrl, since, chosen) {
-          let attempts = 0;
-          const maxAttempts = 20;
-          const label = chosen ? ("'" + chosen + "'") : "padrão (mais recente)";
-          function tick() {
-            attempts += 1;
-            fetch(statusUrl + "?since=" + encodeURIComponent(since || ""), {
-              headers: { "Accept": "application/json" },
-              credentials: "same-origin",
-            })
-              .then(function (r) { return r.json(); })
-              .then(function (st) {
-                if (st && st.applied) {
-                  statusEl.textContent = st.ok
-                    ? ("✓ " + (st.message || ("Save atualizado para o perfil " + label + ".")))
-                    : ("⚠ " + (st.message || "Falha ao aplicar no PC."));
-                  statusEl.style.color = st.ok ? "var(--ok)" : "var(--danger)";
-                  return;
-                }
-                if (attempts < maxAttempts) {
-                  setTimeout(tick, 1500);
-                } else {
-                  statusEl.textContent = "✓ Perfil " + label + " salvo no painel — aguardando sync no PC (ative switch-sync-watch.service para troca instantânea).";
-                  statusEl.style.color = "var(--ok)";
-                }
-              })
-              .catch(function () {
-                if (attempts < maxAttempts) setTimeout(tick, 1500);
-              });
-          }
-          setTimeout(tick, 1000);
-        }
-
-        box.querySelectorAll(".js-detail-jksv-form").forEach(function (form) {
-          form.addEventListener("submit", function (ev) {
-            ev.preventDefault();
-            const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
-            const profField = form.querySelector("input[name='profile']");
-            const chosen = profField ? profField.value.trim() : "";
-            const label = chosen ? ("'" + chosen + "'") : "padrão (mais recente)";
-            const body = new URLSearchParams();
-            body.set("profile", chosen);
-            statusEl.textContent = "⏳ Aplicando perfil " + label + " no PC...";
-            statusEl.style.color = "var(--accent)";
-            fetch(form.action, {
-              method: "POST",
-              headers: {
-                "X-CSRFToken": csrf ? csrf.value : "",
-                "Accept": "application/json",
-                "X-Requested-With": "XMLHttpRequest",
-                "Content-Type": "application/x-www-form-urlencoded",
-              },
-              credentials: "same-origin",
-              body: body.toString(),
-            })
-              .then(function (r) { return r.json(); })
-              .then(function (data) {
-                if (!data.ok) {
-                  statusEl.textContent = data.detail || "Erro ao salvar perfil.";
-                  statusEl.style.color = "var(--danger)";
-                  return;
-                }
-                highlightActive(chosen);
-                if (data.published && data.status_url) {
-                  pollStatus(data.status_url, data.requested_at, chosen);
-                } else {
-                  statusEl.textContent = "✓ " + (data.detail || "Perfil salvo no painel.");
-                  statusEl.style.color = "var(--ok)";
-                }
-              })
-              .catch(function () {
-                statusEl.textContent = "Erro de conexão ao salvar perfil.";
-                statusEl.style.color = "var(--danger)";
-              });
-          });
-        });
-      })();
-      </script>
       {% endif %}
 
       {% if aliases %}
-      <div class="muted" style="font-size:0.78rem;margin-top:0.6rem;">
-        Aliases vinculados:
-        {% for alias in aliases %}
-          <span class="mono">{{ alias.canonical_key }}</span>{% if not forloop.last %}, {% endif %}
-        {% endfor %}
+      <div class="muted" style="font-size:0.75rem;margin-top:0.6rem;">
+        Aliases: {% for alias in aliases %}<span class="mono">{{ alias.canonical_key }}</span>{% if not forloop.last %}, {% endif %}{% endfor %}
       </div>
       {% endif %}
     </div>
   </div>
 
-  <!-- Painel expansível: Renomear, Mesclar e Upload manual de capa -->
+  <!-- Painel expansível: Gerenciamento avançado -->
   <div id="manage-game-panel" class="manage-panel" hidden>
     <div class="manage-grid">
       <form method="post" action="{% url 'saves:game_rename' game.pk %}" class="manage-box">
         {% csrf_token %}
-        <strong>Renomear jogo</strong>
-        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          O nome antigo fica salvo como alias para não duplicar nas próximas varreduras.
-        </div>
+        <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Renomear jogo</strong>
+        <div class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;">O nome antigo fica salvo como alias.</div>
         <div class="input-row">
           <input type="text" name="name" class="input" value="{{ game.name }}" maxlength="200" required>
-          <button type="submit" class="btn btn-primary btn-sm">Salvar nome</button>
+          <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
         </div>
       </form>
 
       {% if merge_candidates %}
       <form method="post" action="{% url 'saves:game_merge' game.pk %}" class="manage-box" onsubmit="return confirm('Mesclar todas as versões e conflitos deste jogo no jogo escolhido?');">
         {% csrf_token %}
-        <strong>Mesclar em outro jogo</strong>
-        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          Move todas as versões deste jogo para o destino e cria alias automático.
-        </div>
+        <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Mesclar em outro jogo</strong>
+        <div class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;">Move versões para o destino e cria alias.</div>
         <div class="input-row">
           <select name="target_game_id" class="select" required>
-            <option value="">Escolha o jogo de destino...</option>
+            <option value="">Escolha o destino...</option>
             {% for cand in merge_candidates %}
               <option value="{{ cand.pk }}">{{ cand.name }} ({{ cand.platform }})</option>
             {% endfor %}
@@ -277,10 +182,8 @@
 
       <form method="post" action="{% url 'saves:game_cover_upload' game.pk %}" enctype="multipart/form-data" class="manage-box">
         {% csrf_token %}
-        <strong>Enviar capa personalizada</strong>
-        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          PNG, JPG ou WEBP (até 8 MB).
-        </div>
+        <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Enviar capa manual</strong>
+        <div class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;">PNG, JPG ou WEBP (ideal 2:3, até 8 MB).</div>
         <div class="input-row">
           <input type="file" name="cover" accept="image/png,image/jpeg,image/webp" class="input" required>
           <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
@@ -289,23 +192,18 @@
 
       <form method="post" action="{% url 'saves:game_set_retention' game.pk %}" class="manage-box">
         {% csrf_token %}
-        <strong>Retenção personalizada</strong>
-        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          Versões recentes mantidas para este jogo (padrão global: {{ default_keep_saves }} · política {{ retention_policy|upper }}). Deixe vazio para herdar o global.
-        </div>
+        <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Retenção personalizada</strong>
+        <div class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;">Padrão global: {{ default_keep_saves }} ({{ retention_policy|upper }}).</div>
         <div class="input-row">
           <input type="number" name="retention_keep_override" min="1" max="500" class="input mono" value="{{ game.retention_keep_override|default:'' }}" placeholder="Global ({{ default_keep_saves }})">
-          <button type="submit" class="btn btn-primary btn-sm">Salvar retenção</button>
+          <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
         </div>
       </form>
 
       {% if allow_restore and active_save_paths %}
-      <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" onsubmit="return confirm('Substituir o save ativo selecionado? A versão atual será arquivada no histórico antes.');">
+      <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" onsubmit="return confirm('Substituir o save ativo selecionado? A versão atual será arquivada antes.');">
         {% csrf_token %}
-        <strong>Enviar save manual</strong>
-        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          Arquiva o save atual automaticamente e valida integridade antes de gravar.
-        </div>
+        <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Enviar save manual</strong>
         <select name="target_path" class="select" style="width:100%;margin-bottom:0.45rem;" required>
           {% for path in active_save_paths %}
             <option value="{{ path }}">{{ path }}</option>
@@ -313,172 +211,141 @@
         </select>
         <div class="input-row">
           <input type="file" name="save_file" class="input" required>
-          <button type="submit" class="btn btn-ok btn-sm">Enviar save</button>
+          <button type="submit" class="btn btn-ok btn-sm">Enviar</button>
         </div>
-        <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;color:var(--text-muted);margin-top:0.35rem;cursor:pointer;">
+        <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.75rem;color:var(--text-muted);margin-top:0.35rem;cursor:pointer;">
           <input type="checkbox" name="force_corrupt" value="1">
-          Ignorar bloqueio do Save Sanity Check (forçar envio)
+          Ignorar Save Sanity Check
         </label>
       </form>
       {% endif %}
     </div>
   </div>
 
-  <!-- Painel expansível: Escolher entre múltiplos resultados do SteamGridDB -->
+  <!-- Painel expansível: Picker do SteamGridDB (capas 2:3 integrais) -->
   {% if has_steamgriddb_key %}
   <div id="cover-picker-panel" class="manage-panel" hidden>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
       <strong>Escolher capa no SteamGridDB</strong>
-      <div class="input-row" style="max-width:440px;width:100%;">
+      <div class="input-row" style="max-width:420px;width:100%;">
         <input type="search" id="cover-search-query" class="input" value="{{ game.name }}" placeholder="Termo de busca...">
         <button type="button" class="btn btn-primary btn-sm" id="btn-run-cover-search">Buscar</button>
       </div>
     </div>
-    <div id="cover-picker-status" class="muted" style="font-size:0.84rem;margin-bottom:0.65rem;"></div>
+    <div id="cover-picker-status" class="muted" style="font-size:0.82rem;margin-bottom:0.65rem;"></div>
     <div id="cover-picker-grid" class="cover-picker-grid"></div>
   </div>
   {% endif %}
 </section>
 
 {% if open_conflicts %}
-<section class="alert alert-danger" style="margin-bottom:1.1rem;">
-  <strong>Possível conflito detectado para este jogo:</strong>
-  <ul style="margin:0.5rem 0 0;padding-left:1.25rem;">
+<section class="alert alert-danger" style="margin-bottom:1rem;">
+  <strong>Conflito detectado para este jogo:</strong>
+  <ul style="margin:0.45rem 0 0;padding-left:1.25rem;">
     {% for conflict in open_conflicts %}
-    <li style="margin-bottom:0.35rem;">
-      <span class="mono">{{ conflict.relative_path }}</span>
-      ({{ conflict.get_reason_display }}) —
-      <a href="{% url 'saves:conflict_detail' conflict.pk %}" style="font-weight:600;color:#fff;text-decoration:underline;">
-        Revisar e escolher versão
-      </a>
+    <li style="margin-bottom:0.3rem;">
+      <span class="mono">{{ conflict.relative_path }}</span> ({{ conflict.get_reason_display }}) —
+      <a href="{% url 'saves:conflict_detail' conflict.pk %}" style="font-weight:600;text-decoration:underline;">Revisar e resolver</a>
     </li>
     {% endfor %}
   </ul>
 </section>
 {% endif %}
 
-<div class="tabs">
-  <a class="tab {% if not kind_filter %}active{% endif %}" href="{% url 'saves:game_detail' game.pk %}">
-    Todos ({{ total_versions }})
-  </a>
-  {% for value, label in kind_choices %}
-    {% with cnt=kind_counts|get_item:value %}
-      {% if cnt %}
-      <a class="tab {% if kind_filter == value %}active{% endif %}" href="?kind={{ value }}">
-        {{ label }} ({{ cnt }})
-      </a>
-      {% endif %}
-    {% endwith %}
-  {% endfor %}
+<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+  <div class="tabs" style="margin-bottom:0;">
+    <a class="tab {% if not kind_filter %}active{% endif %}" href="{% url 'saves:game_detail' game.pk %}">
+      Todos ({{ total_versions }})
+    </a>
+    {% for value, label in kind_choices %}
+      {% with cnt=kind_counts|get_item:value %}
+        {% if cnt %}
+        <a class="tab {% if kind_filter == value %}active{% endif %}" href="?kind={{ value }}">
+          {{ label }} ({{ cnt }})
+        </a>
+        {% endif %}
+      {% endwith %}
+    {% endfor %}
+  </div>
+
+  {% if jksv_sync and jksv_sync.profiles %}
+  <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">
+    <span class="muted" style="font-size:0.78rem;">Perfil:</span>
+    <a class="btn btn-sm {% if not profile_filter %}btn-primary{% endif %}" href="{% url 'saves:game_detail' game.pk %}{% if kind_filter %}?kind={{ kind_filter|urlencode }}{% endif %}">Todos</a>
+    {% for prof in jksv_sync.profiles %}
+    <a class="btn btn-sm {% if profile_filter|lower == prof|lower %}btn-primary{% endif %}" href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}profile={{ prof|urlencode }}">{{ prof }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>
 
 <section class="card">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.85rem;">
-    <h2 style="margin:0;font-size:1.1rem;">Linha do tempo de versões</h2>
-    {% if jksv_sync and jksv_sync.profiles %}
-    <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
-      <span class="muted" style="font-size:0.78rem;">Filtrar perfil:</span>
-      <a
-        class="btn btn-sm {% if not profile_filter %}btn-primary{% endif %}"
-        href="{% url 'saves:game_detail' game.pk %}{% if kind_filter %}?kind={{ kind_filter|urlencode }}{% endif %}"
-      >
-        Todos
-      </a>
-      {% for prof in jksv_sync.profiles %}
-      <a
-        class="btn btn-sm {% if profile_filter|lower == prof|lower %}btn-primary{% endif %}"
-        href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}profile={{ prof|urlencode }}"
-      >
-        {{ prof }}
-      </a>
-      {% endfor %}
-    </div>
+  <div class="card-header">
+    <h2 class="card-title">Linha do tempo de versões</h2>
+    {% if zip_versions|length >= 2 %}
+    <details>
+      <summary class="btn btn-sm" style="list-style:none;">Comparar 2 .zip</summary>
+      <div class="manage-box" style="margin-top:0.65rem;">
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <select id="sel-zip-diff-a" class="select" style="max-width:230px;font-size:0.78rem;">
+            {% for zv in zip_versions %}
+              <option value="{{ zv.pk }}" {% if forloop.counter == 2 %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
+            {% endfor %}
+          </select>
+          <span class="muted">→</span>
+          <select id="sel-zip-diff-b" class="select" style="max-width:230px;font-size:0.78rem;">
+            {% for zv in zip_versions %}
+              <option value="{{ zv.pk }}" {% if forloop.first %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
+            {% endfor %}
+          </select>
+          <button type="button" id="btn-run-zip-diff" class="btn btn-sm btn-primary">Comparar</button>
+        </div>
+        <div id="zip-diff-output" class="zip-diff-box" hidden></div>
+      </div>
+    </details>
     {% endif %}
   </div>
-  {% if allow_restore and versions.0.relative_path|slice:":10" == "retroarch/" %}
-  <div class="alert alert-info" style="margin-bottom:0.9rem;font-size:0.86rem;">
-    <strong>RetroArch Cloud Sync (<span class="mono">manifest.server</span>):</strong>
-    ao restaurar ou enviar um arquivo em <span class="mono">retroarch/</span>, o MemCard atualiza automaticamente o hash correspondente no <span class="mono">manifest.server</span> (quando presente) para que os dispositivos baixem esta versão no próximo sync.
-  </div>
-  {% endif %}
-  {% if zip_versions|length >= 2 %}
-  <div class="manage-box" style="margin-bottom:0.85rem;">
-    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-      <strong style="font-size:0.85rem;">Comparar 2 arquivos .zip (diff interno):</strong>
-      <select id="sel-zip-diff-a" class="select" style="max-width:240px;font-size:0.8rem;">
-        {% for zv in zip_versions %}
-          <option value="{{ zv.pk }}" {% if forloop.counter == 2 %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
-        {% endfor %}
-      </select>
-      <span class="muted">→</span>
-      <select id="sel-zip-diff-b" class="select" style="max-width:240px;font-size:0.8rem;">
-        {% for zv in zip_versions %}
-          <option value="{{ zv.pk }}" {% if forloop.first %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
-        {% endfor %}
-      </select>
-      <button type="button" id="btn-run-zip-diff" class="btn btn-sm btn-primary">Comparar</button>
-    </div>
-    <div id="zip-diff-output" class="zip-diff-box" hidden></div>
-  </div>
-  {% endif %}
 
   {% if versions %}
   <div class="table-wrap">
     <table class="mobile-cards">
       <thead>
         <tr>
-          <th>Modificado em</th>
-          <th>Arquivo / Caminho</th>
+          <th>Modificado</th>
+          <th>Arquivo</th>
           <th>Tipo</th>
           <th>Tamanho</th>
-          <th>SHA-256</th>
           <th>Dispositivo</th>
-          <th>Ações</th>
+          <th style="text-align:right;">Ações</th>
         </tr>
       </thead>
       <tbody>
         {% for ver in versions %}
         <tr>
-          <td data-label="Modificado">
-            <div>
-              <div>{{ ver.modified_at|date:"d/m/Y H:i:s" }}</div>
-              <div class="muted" style="font-size:0.78rem;">Detectado {{ ver.detected_at|date:"d/m H:i" }}</div>
-            </div>
+          <td data-label="Modificado" style="white-space:nowrap;">
+            <div>{{ ver.modified_at|date:"d/m/Y H:i" }}</div>
+            <div class="muted mono" style="font-size:0.72rem;" title="SHA-256: {{ ver.sha256 }}">{{ ver.short_hash }}</div>
           </td>
           <td data-label="Arquivo" class="mobile-cell-stack">
-            <div style="display:flex;align-items:center;gap:0.65rem;">
+            <div style="display:flex;align-items:center;gap:0.6rem;">
               {% if ver.has_screenshot %}
-                <a href="{% url 'saves:version_screenshot' ver.pk %}" target="_blank" rel="noopener" title="Abrir screenshot do save state">
-                  <img
-                    src="{% url 'saves:version_screenshot' ver.pk %}"
-                    alt="Screenshot de {{ ver.filename }}"
-                    class="state-thumb"
-                    loading="lazy"
-                  >
+                <a href="{% url 'saves:version_screenshot' ver.pk %}" target="_blank" rel="noopener" title="Abrir screenshot">
+                  <img src="{% url 'saves:version_screenshot' ver.pk %}" alt="Screenshot de {{ ver.filename }}" class="state-thumb" loading="lazy">
                 </a>
               {% endif %}
               <div style="min-width:0;">
-                <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
-                  <span class="mono">{{ ver.filename }}</span>
-                  {% if ver.jksv_profile %}
-                    <span class="badge badge-accent">{{ ver.jksv_profile }}</span>
-                  {% endif %}
-                  {% if ver.pinned %}
-                    <span class="badge badge-ok" title="Protegido contra retenção automática">📌 Fixado</span>
-                  {% endif %}
+                <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+                  <span class="mono" style="font-size:0.82rem;">{{ ver.filename }}</span>
+                  {% if ver.jksv_profile %}<span class="badge badge-accent">{{ ver.jksv_profile }}</span>{% endif %}
+                  {% if ver.pinned %}<span class="badge badge-ok" title="Protegido contra retenção">📌</span>{% endif %}
                   {% if ver.integrity_status == 'corrupt' %}
-                    <span class="badge badge-danger" title="{{ ver.integrity_detail }}">✖ Corrompido</span>
+                    <span class="badge badge-danger" title="{{ ver.integrity_detail }}">Corrompido</span>
                   {% elif ver.integrity_status == 'warning' %}
-                    <span class="badge badge-warn" title="{{ ver.integrity_detail }}">⚠ Suspeito</span>
+                    <span class="badge badge-warn" title="{{ ver.integrity_detail }}">Suspeito</span>
                   {% endif %}
                 </div>
-                <div class="muted mono" style="font-size:0.75rem;word-break:break-all;">{{ ver.relative_path }}</div>
-                {% if ver.integrity_status != 'ok' and ver.integrity_detail %}
-                  <div style="font-size:0.76rem;color:var(--warn);margin-top:0.15rem;">{{ ver.integrity_detail }}</div>
-                {% endif %}
-                {% if ver.note %}
-                  <div style="font-size:0.78rem;color:var(--text);margin-top:0.2rem;">📝 {{ ver.note }}</div>
-                {% endif %}
+                <div class="muted mono" style="font-size:0.72rem;word-break:break-all;">{{ ver.relative_path }}</div>
+                {% if ver.note %}<div style="font-size:0.76rem;margin-top:0.15rem;">📝 {{ ver.note }}</div>{% endif %}
                 <div id="zip-inspect-{{ ver.pk }}" class="zip-diff-box" hidden></div>
               </div>
             </div>
@@ -492,62 +359,25 @@
               <span class="badge badge-accent">{{ ver.get_kind_display }}</span>
             {% endif %}
           </td>
-          <td data-label="Tamanho">{{ ver.size|human_bytes }}</td>
-          <td data-label="SHA-256" class="mono" title="{{ ver.sha256 }}">{{ ver.short_hash }}</td>
+          <td data-label="Tamanho" style="white-space:nowrap;">{{ ver.size|human_bytes }}</td>
           <td data-label="Dispositivo">
-            <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form" style="gap:0.3rem;flex-wrap:wrap;">
+            <form method="post" action="{% url 'saves:version_set_device' ver.pk %}" class="inline-form">
               {% csrf_token %}
-              <select name="device_id" class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;" onchange="if (this.value === '__new__') { var inp = this.form.querySelector('input[name=new_device_name]'); inp.hidden = false; inp.focus(); } else { this.form.submit(); }">
+              <select name="device_id" class="select" style="padding:0.22rem 0.4rem;font-size:0.78rem;" onchange="if (this.value === '__new__') { var inp = this.form.querySelector('input[name=new_device_name]'); inp.hidden = false; inp.focus(); } else { this.form.submit(); }">
                 <option value="">—</option>
                 {% for dev in devices %}
                   <option value="{{ dev.pk }}" {% if ver.device_id == dev.pk %}selected{% endif %}>{{ dev.name }}</option>
                 {% endfor %}
-                <option value="__new__">+ Novo dispositivo...</option>
+                <option value="__new__">+ Novo...</option>
               </select>
-              <input type="text" name="new_device_name" class="input" placeholder="Nome + Enter" maxlength="50" style="padding:0.22rem 0.45rem;font-size:0.78rem;width:110px;" hidden>
+              <input type="text" name="new_device_name" class="input" placeholder="Nome + Enter" maxlength="50" style="padding:0.2rem 0.4rem;font-size:0.76rem;width:105px;" hidden>
             </form>
           </td>
           <td data-label="Ações">
-            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
+            <div style="display:flex;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
               {% if ver.pruned_at %}
                 <span class="badge">Podado</span>
               {% else %}
-                <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" class="inline-form" style="gap:0.25rem;">
-                  {% csrf_token %}
-                  <input type="hidden" name="action" value="toggle">
-                  <button type="submit" class="btn btn-sm {% if ver.pinned %}btn-ok{% endif %}" title="{% if ver.pinned %}Desfixar versão{% else %}Fixar versão (protege contra retenção){% endif %}">
-                    {% if ver.pinned %}📌{% else %}Fixar{% endif %}
-                  </button>
-                </form>
-                <details style="display:inline-block;">
-                  <summary class="btn btn-sm" style="list-style:none;cursor:pointer;" title="Adicionar ou editar nota desta versão">Nota</summary>
-                  <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" class="inline-form" style="margin-top:0.35rem;gap:0.25rem;">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="note">
-                    <input type="text" name="note" class="input" value="{{ ver.note }}" placeholder="Ex.: Antes do chefe final" maxlength="240" style="width:180px;font-size:0.78rem;padding:0.22rem 0.4rem;">
-                    <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
-                  </form>
-                </details>
-                {% if ver.is_zip %}
-                <button
-                  type="button"
-                  class="btn btn-sm js-inspect-zip"
-                  data-url="{% url 'saves:version_inspect_zip' ver.pk %}"
-                  data-target="zip-inspect-{{ ver.pk }}"
-                >Inspecionar .zip</button>
-                {% endif %}
-                {% if ver.conversions %}
-                <details style="display:inline-block;">
-                  <summary class="btn btn-sm" style="list-style:none;cursor:pointer;" title="Converter formato do save para outro emulador">Converter</summary>
-                  <div style="display:flex;flex-direction:column;gap:0.25rem;margin-top:0.35rem;">
-                    {% for conv in ver.conversions %}
-                      <a class="btn btn-sm" href="{% url 'saves:version_convert_download' ver.pk %}?target={{ conv.key|urlencode }}">
-                        {{ conv.label }}
-                      </a>
-                    {% endfor %}
-                  </div>
-                </details>
-                {% endif %}
                 <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
                 {% if allow_restore %}
                 <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para {{ ver.canonical_target_path|escapejs }}?');">
@@ -555,6 +385,32 @@
                   <button type="submit" class="btn btn-ok btn-sm">Restaurar</button>
                 </form>
                 {% endif %}
+                <details class="action-menu">
+                  <summary class="btn btn-ghost btn-sm btn-icon" aria-label="Mais opções da versão">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+                  </summary>
+                  <div class="action-menu-panel">
+                    <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" style="margin:0;">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="toggle">
+                      <button type="submit" class="action-menu-item">{% if ver.pinned %}Desfixar versão{% else %}📌 Fixar versão{% endif %}</button>
+                    </form>
+                    {% if ver.is_zip %}
+                    <button type="button" class="action-menu-item js-inspect-zip" data-url="{% url 'saves:version_inspect_zip' ver.pk %}" data-target="zip-inspect-{{ ver.pk }}">Inspecionar .zip</button>
+                    {% endif %}
+                    {% for conv in ver.conversions %}
+                    <a class="action-menu-item" href="{% url 'saves:version_convert_download' ver.pk %}?target={{ conv.key|urlencode }}">Converter: {{ conv.label }}</a>
+                    {% endfor %}
+                    <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" style="padding:0.35rem 0.5rem;border-top:1px solid var(--border);margin-top:0.2rem;">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="note">
+                      <div class="input-row">
+                        <input type="text" name="note" class="input" value="{{ ver.note }}" placeholder="Nota..." maxlength="240" style="font-size:0.76rem;padding:0.24rem 0.4rem;">
+                        <button type="submit" class="btn btn-primary btn-sm">OK</button>
+                      </div>
+                    </form>
+                  </div>
+                </details>
               {% endif %}
             </div>
           </td>
@@ -563,12 +419,13 @@
       </tbody>
     </table>
   </div>
+
   {% if page_obj.paginator.num_pages > 1 %}
   <nav class="pagination" aria-label="Paginação de versões">
     {% if page_obj.has_previous %}
       <a class="btn btn-sm" href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>
     {% endif %}
-    <span class="muted" style="font-size:0.86rem;">
+    <span class="muted" style="font-size:0.84rem;">
       Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} versões)
     </span>
     {% if page_obj.has_next %}
@@ -577,17 +434,79 @@
   </nav>
   {% endif %}
   {% else %}
-    <p class="muted">Nenhuma versão encontrada para este filtro.</p>
+    <p class="muted" style="margin:0;">Nenhuma versão encontrada para este filtro.</p>
   {% endif %}
 </section>
+{% endblock %}
 
+{% block extra_scripts %}
 <script>
 (function () {
+  const actionsMenu = document.getElementById("game-actions-menu");
   const manageBtn = document.getElementById("btn-toggle-manage");
   const managePanel = document.getElementById("manage-game-panel");
   if (manageBtn && managePanel) {
     manageBtn.addEventListener("click", function () {
       managePanel.hidden = !managePanel.hidden;
+      if (actionsMenu) actionsMenu.open = false;
+    });
+  }
+
+  // JKSV live profile switch
+  const box = document.getElementById("game-jksv-profile-box");
+  const jksvStatusEl = document.getElementById("game-jksv-profile-live-status");
+  if (box && jksvStatusEl) {
+    function highlightActive(chosen) {
+      const low = (chosen || "").trim().toLowerCase();
+      box.querySelectorAll(".js-detail-jksv-btn").forEach(function (b) {
+        b.classList.toggle("btn-primary", (b.getAttribute("data-profile") || "").trim().toLowerCase() === low);
+      });
+    }
+    function pollStatus(statusUrl, since, chosen) {
+      let attempts = 0;
+      const label = chosen ? ("'" + chosen + "'") : "padrão";
+      function tick() {
+        attempts += 1;
+        fetch(statusUrl + "?since=" + encodeURIComponent(since || ""), { headers: { "Accept": "application/json" }, credentials: "same-origin" })
+          .then((r) => r.json())
+          .then((st) => {
+            if (st && st.applied) {
+              jksvStatusEl.textContent = st.ok ? ("✓ " + (st.message || ("Aplicado: " + label))) : ("⚠ " + (st.message || "Falha ao aplicar."));
+              jksvStatusEl.style.color = st.ok ? "var(--ok)" : "var(--danger)";
+              return;
+            }
+            if (attempts < 20) setTimeout(tick, 1500);
+            else { jksvStatusEl.textContent = "✓ Salvo no painel — aguardando sync no PC."; jksvStatusEl.style.color = "var(--ok)"; }
+          })
+          .catch(() => { if (attempts < 20) setTimeout(tick, 1500); });
+      }
+      setTimeout(tick, 1000);
+    }
+    box.querySelectorAll(".js-detail-jksv-form").forEach(function (form) {
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
+        const profField = form.querySelector("input[name='profile']");
+        const chosen = profField ? profField.value.trim() : "";
+        const body = new URLSearchParams();
+        body.set("profile", chosen);
+        jksvStatusEl.textContent = "Aplicando perfil...";
+        jksvStatusEl.style.color = "var(--accent)";
+        fetch(form.action, {
+          method: "POST",
+          headers: { "X-CSRFToken": csrf ? csrf.value : "", "Accept": "application/json", "X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded" },
+          credentials: "same-origin",
+          body: body.toString(),
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (!data.ok) { jksvStatusEl.textContent = data.detail || "Erro ao salvar."; jksvStatusEl.style.color = "var(--danger)"; return; }
+            highlightActive(chosen);
+            if (data.published && data.status_url) pollStatus(data.status_url, data.requested_at, chosen);
+            else { jksvStatusEl.textContent = "✓ " + (data.detail || "Perfil salvo."); jksvStatusEl.style.color = "var(--ok)"; }
+          })
+          .catch(() => { jksvStatusEl.textContent = "Erro de conexão."; jksvStatusEl.style.color = "var(--danger)"; });
+      });
     });
   }
 
@@ -604,35 +523,29 @@
     return String(n) + " B";
   }
 
-  // Inspetor inline de .zip
+  // Inline .zip inspector
   document.querySelectorAll(".js-inspect-zip").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      const box = document.getElementById(btn.getAttribute("data-target") || "");
-      if (!box) return;
-      if (!box.hidden && box.dataset.loaded === "1") {
-        box.hidden = true;
-        return;
-      }
-      box.hidden = false;
-      box.innerHTML = '<span class="muted">Lendo conteúdo do .zip...</span>';
+      const boxEl = document.getElementById(btn.getAttribute("data-target") || "");
+      if (!boxEl) return;
+      const menu = btn.closest("details");
+      if (menu) menu.open = false;
+      if (!boxEl.hidden && boxEl.dataset.loaded === "1") { boxEl.hidden = true; return; }
+      boxEl.hidden = false;
+      boxEl.innerHTML = '<span class="muted">Lendo conteúdo do .zip...</span>';
       fetch(btn.getAttribute("data-url"), { credentials: "same-origin" })
         .then((r) => r.json())
         .then((data) => {
-          if (!data || !data.ok) {
-            box.innerHTML = '<span style="color:#ff9c9c;">' + escHtml((data && data.detail) || "Erro ao inspecionar .zip.") + '</span>';
-            return;
-          }
-          box.dataset.loaded = "1";
-          const rows = (data.entries || []).map((e) =>
-            '<li class="mono">' + escHtml(e.name) + ' <span class="muted">(' + fmtBytes(e.size) + (e.modified_at ? ' · ' + escHtml(e.modified_at) : '') + ')</span></li>'
-          ).join("");
-          box.innerHTML = '<strong>Conteúdo (' + data.total_files + ' arquivo(s)):</strong><ul style="margin:0.35rem 0 0;padding-left:1rem;max-height:180px;overflow:auto;">' + (rows || '<li class="muted">Vazio</li>') + '</ul>';
+          if (!data || !data.ok) { boxEl.innerHTML = '<span style="color:var(--danger-fg);">' + escHtml((data && data.detail) || "Erro.") + '</span>'; return; }
+          boxEl.dataset.loaded = "1";
+          const rows = (data.entries || []).map((e) => '<li class="mono">' + escHtml(e.name) + ' <span class="muted">(' + fmtBytes(e.size) + ')</span></li>').join("");
+          boxEl.innerHTML = '<strong>Conteúdo (' + data.total_files + '):</strong><ul style="margin:0.35rem 0 0;padding-left:1rem;max-height:170px;overflow:auto;">' + (rows || '<li class="muted">Vazio</li>') + '</ul>';
         })
-        .catch(() => { box.innerHTML = '<span style="color:#ff9c9c;">Erro de rede ao ler .zip.</span>'; });
+        .catch(() => { boxEl.innerHTML = '<span style="color:var(--danger-fg);">Erro de rede.</span>'; });
     });
   });
 
-  // Diff entre 2 versões .zip
+  // Diff between 2 .zip versions
   const diffBtn = document.getElementById("btn-run-zip-diff");
   const diffOut = document.getElementById("zip-diff-output");
   const diffUrl = "{% url 'saves:version_diff_zip' %}";
@@ -641,19 +554,16 @@
       const a = document.getElementById("sel-zip-diff-a").value;
       const b = document.getElementById("sel-zip-diff-b").value;
       diffOut.hidden = false;
-      diffOut.innerHTML = '<span class="muted">Comparando arquivos internos...</span>';
+      diffOut.innerHTML = '<span class="muted">Comparando...</span>';
       fetch(diffUrl + "?a=" + encodeURIComponent(a) + "&b=" + encodeURIComponent(b), { credentials: "same-origin" })
         .then((r) => r.json())
         .then((d) => {
-          if (!d || !d.ok) {
-            diffOut.innerHTML = '<span style="color:#ff9c9c;">' + escHtml((d && d.detail) || "Erro ao comparar.") + '</span>';
-            return;
-          }
-          let html = '<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.45rem;">'
-            + '<span class="badge diff-added">+' + d.added.length + ' adicionado(s)</span>'
-            + '<span class="badge diff-removed">-' + d.removed.length + ' removido(s)</span>'
-            + '<span class="badge diff-modified">~' + d.modified.length + ' alterado(s)</span>'
-            + '<span class="badge">' + d.unchanged_count + ' inalterado(s)</span></div>';
+          if (!d || !d.ok) { diffOut.innerHTML = '<span style="color:var(--danger-fg);">' + escHtml((d && d.detail) || "Erro.") + '</span>'; return; }
+          let html = '<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.45rem;">'
+            + '<span class="badge diff-added">+' + d.added.length + '</span>'
+            + '<span class="badge diff-removed">-' + d.removed.length + '</span>'
+            + '<span class="badge diff-modified">~' + d.modified.length + '</span>'
+            + '<span class="badge">' + d.unchanged_count + ' iguais</span></div>';
           if (d.has_changes) {
             html += '<ul style="margin:0;padding-left:1.1rem;">';
             d.added.forEach((f) => { html += '<li class="mono diff-added">+ ' + escHtml(f.name) + ' (' + fmtBytes(f.size) + ')</li>'; });
@@ -661,14 +571,15 @@
             d.modified.forEach((f) => { html += '<li class="mono diff-modified">~ ' + escHtml(f.name) + ' (' + fmtBytes(f.size_before) + ' → ' + fmtBytes(f.size_after) + ')</li>'; });
             html += '</ul>';
           } else {
-            html += '<span class="muted">Os arquivos internos dos dois .zip são idênticos.</span>';
+            html += '<span class="muted">Conteúdo idêntico.</span>';
           }
           diffOut.innerHTML = html;
         })
-        .catch(() => { diffOut.innerHTML = '<span style="color:#ff9c9c;">Erro de rede ao comparar .zip.</span>'; });
+        .catch(() => { diffOut.innerHTML = '<span style="color:var(--danger-fg);">Erro de rede.</span>'; });
     });
   }
 
+  // SteamGridDB cover picker
   const pickerBtn = document.getElementById("btn-open-cover-picker");
   const pickerPanel = document.getElementById("cover-picker-panel");
   const searchBtn = document.getElementById("btn-run-cover-search");
@@ -685,45 +596,22 @@
     const q = (searchInput ? searchInput.value : "").trim();
     statusEl.textContent = "Buscando capas no SteamGridDB...";
     gridEl.innerHTML = "";
-    fetch(searchUrl + "?q=" + encodeURIComponent(q), {
-      credentials: "same-origin",
-      headers: { "Accept": "application/json" }
-    })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        if (data.error) {
-          statusEl.textContent = data.error;
-          return;
-        }
+    fetch(searchUrl + "?q=" + encodeURIComponent(q), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.error) { statusEl.textContent = data.error; return; }
         const items = data.candidates || [];
-        if (!items.length) {
-          statusEl.textContent = "Nenhuma capa encontrada para esse termo. Tente simplificar o nome.";
-          return;
-        }
-        statusEl.textContent = items.length + " opção(ões) encontrada(s). Clique para aplicar:";
+        if (!items.length) { statusEl.textContent = "Nenhuma capa encontrada. Tente simplificar o nome."; return; }
+        statusEl.textContent = items.length + " opção(ões) encontrada(s):";
         items.forEach(function (item) {
           const card = document.createElement("form");
           card.method = "post";
           card.action = selectUrl;
           card.className = "cover-pick-card";
-
-          const csrf = document.createElement("input");
-          csrf.type = "hidden";
-          csrf.name = "csrfmiddlewaretoken";
-          csrf.value = csrfToken;
-          card.appendChild(csrf);
-
-          const urlField = document.createElement("input");
-          urlField.type = "hidden";
-          urlField.name = "image_url";
-          urlField.value = item.url;
-          card.appendChild(urlField);
-
-          const idField = document.createElement("input");
-          idField.type = "hidden";
-          idField.name = "sgdb_game_id";
-          idField.value = item.sgdb_game_id || "";
-          card.appendChild(idField);
+          const addHidden = (name, val) => { const i = document.createElement("input"); i.type = "hidden"; i.name = name; i.value = val; card.appendChild(i); };
+          addHidden("csrfmiddlewaretoken", csrfToken);
+          addHidden("image_url", item.url);
+          addHidden("sgdb_game_id", item.sgdb_game_id || "");
 
           const img = document.createElement("img");
           img.src = item.thumb || item.url;
@@ -738,39 +626,25 @@
 
           const btn = document.createElement("button");
           btn.type = "submit";
-          btn.className = "btn btn-primary btn-sm";
-          btn.style.width = "100%";
+          btn.className = "btn btn-primary btn-sm btn-block";
           btn.textContent = "Usar capa";
           card.appendChild(btn);
-
           gridEl.appendChild(card);
         });
       })
-      .catch(function () {
-        statusEl.textContent = "Erro ao consultar o SteamGridDB.";
-      });
+      .catch(() => { statusEl.textContent = "Erro ao consultar o SteamGridDB."; });
   }
 
   if (pickerBtn && pickerPanel) {
     pickerBtn.addEventListener("click", function () {
       const opening = pickerPanel.hidden;
       pickerPanel.hidden = !pickerPanel.hidden;
-      if (opening && gridEl && !gridEl.children.length) {
-        loadCovers();
-      }
+      if (actionsMenu) actionsMenu.open = false;
+      if (opening && gridEl && !gridEl.children.length) loadCovers();
     });
   }
-  if (searchBtn) {
-    searchBtn.addEventListener("click", loadCovers);
-  }
-  if (searchInput) {
-    searchInput.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        loadCovers();
-      }
-    });
-  }
+  if (searchBtn) searchBtn.addEventListener("click", loadCovers);
+  if (searchInput) searchInput.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); loadCovers(); } });
 })();
 </script>
 {% endblock %}

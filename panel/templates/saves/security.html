@@ -3,17 +3,17 @@
 {% block title %}Segurança & Auditoria — MemCard{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+<header class="page-header">
   <div>
-    <h1 style="margin:0;font-size:1.5rem;">Segurança &amp; Auditoria</h1>
-    <div class="muted" style="font-size:0.88rem;">
-      Autenticação em duas etapas (2FA / TOTP), Tokens de API com escopo, gerenciamento de usuários (Admin vs Somente Leitura) e histórico de auditoria.
+    <h1 class="page-title">Segurança &amp; Auditoria</h1>
+    <div class="page-subtitle">
+      2FA (TOTP), Tokens de API com escopo, usuários do painel e histórico de auditoria.
     </div>
   </div>
   {% if user_is_readonly %}
     <span class="badge badge-warn">Conta somente leitura</span>
   {% endif %}
-</div>
+</header>
 
 <!-- 2FA / TOTP -->
 <section class="card" style="margin-bottom:1.1rem;" id="sec-totp">
