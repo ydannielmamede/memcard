@@ -485,6 +485,7 @@ def default_switch_sync_payload() -> dict:
         "jksv_profile": "",
         "game_profiles": {},
         "auto_discover_recomps": True,
+        "auto_scan_mounted_drives": True,
         "recomp_scan_roots": [
             "~/.local/share",
             "~/.config",

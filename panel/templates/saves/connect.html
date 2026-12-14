@@ -355,6 +355,10 @@
         <span>Detectar <strong>recomps de PC</strong> automaticamente pela assinatura dos arquivos do <span class="mono">.zip</span> (<span class="mono">~/.local/share</span>, <span class="mono">~/.config</span>, <span class="mono">~/Games</span>)</span>
       </label>
       <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-auto-scan-mounted-drives">
+        <span>Varrer <strong>outros discos/partições montados</strong> automaticamente (<span class="mono">/proc/mounts</span> — ex.: HDs extras em <span class="mono">/mnt</span>, <span class="mono">/media</span>, <span class="mono">/run/media</span> ou <span class="mono">~/hd500</span>)</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
         <input type="checkbox" id="chk-remote-config-sync">
         <span>Sincronizar alterações desta tela automaticamente para o PC via <span class="mono">/jksv/.memcard-switch-sync.json</span> (sem baixar o <span class="mono">.sh</span> de novo)</span>
       </label>
@@ -371,6 +375,24 @@
           <option value="ask">Perguntar / abrir conflito manual</option>
         </select>
       </div>
+      <details style="margin-top:0.2rem;">
+        <summary class="muted" style="cursor:pointer;font-size:0.78rem;">
+          Pastas/discos extras para descoberta de recomps (<span class="mono">recomp_scan_roots</span>)
+        </summary>
+        <div style="margin-top:0.5rem;">
+          <div id="switch-scan-roots-list" style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.5rem;"></div>
+          <div class="input-row">
+            <input
+              type="text"
+              id="input-add-scan-root"
+              class="input mono"
+              placeholder="/mnt/jogos ou /home/usuario/hd500"
+              autocomplete="off"
+            >
+            <button type="button" class="btn btn-sm" id="btn-add-scan-root">+ Adicionar pasta/disco</button>
+          </div>
+        </div>
+      </details>
       <details style="margin-top:0.2rem;">
         <summary class="muted" style="cursor:pointer;font-size:0.78rem;">
           Perfil padrão global (opcional — recomendamos escolher por jogo na tela <strong>Jogos</strong>)
@@ -1892,6 +1914,7 @@
       pc_prefix: "PC - ",
       jksv_profile: "",
       auto_discover_recomps: true,
+      auto_scan_mounted_drives: true,
       recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
       initial_conflict_policy: "newest",
       remote_config_sync: true,
@@ -1905,17 +1928,24 @@
       const parsed = JSON.parse(jsonTa.value);
       if (parsed && typeof parsed === "object") {
         stateObj = Object.assign(stateObj, parsed);
+        if (!Array.isArray(stateObj.recomp_scan_roots)) {
+          stateObj.recomp_scan_roots = ["~/.local/share", "~/.config", "~/Games", "~/.var/app"];
+        }
         if (!Array.isArray(stateObj.emulator_save_roots)) stateObj.emulator_save_roots = [];
         if (!Array.isArray(stateObj.games)) stateObj.games = [];
       }
     } catch (err) {}
 
     const chkAutoRecomps = document.getElementById("chk-auto-discover-recomps");
+    const chkAutoMountedDrives = document.getElementById("chk-auto-scan-mounted-drives");
     const chkRemoteCfg = document.getElementById("chk-remote-config-sync");
     const chkAutoWrap = document.getElementById("chk-auto-wrap-desktop");
     const selInitPolicy = document.getElementById("sel-initial-conflict-policy");
     const inputJksvProfile = document.getElementById("input-jksv-profile");
     const profileChipBtns = document.querySelectorAll(".js-pick-jksv-profile");
+    const scanRootsContainer = document.getElementById("switch-scan-roots-list");
+    const inputAddScanRoot = document.getElementById("input-add-scan-root");
+    const btnAddScanRoot = document.getElementById("btn-add-scan-root");
 
     function updateProfileChipStyles() {
       const current = (stateObj.jksv_profile || "").trim().toLowerCase();
@@ -1929,13 +1959,89 @@
       });
     }
 
+    function renderScanRoots() {
+      if (!scanRootsContainer) return;
+      scanRootsContainer.innerHTML = "";
+      const roots = Array.isArray(stateObj.recomp_scan_roots) ? stateObj.recomp_scan_roots : [];
+      if (!roots.length) {
+        const empty = document.createElement("span");
+        empty.className = "muted";
+        empty.style.fontSize = "0.78rem";
+        empty.textContent = "Nenhuma pasta raiz configurada (usando padrões).";
+        scanRootsContainer.appendChild(empty);
+        return;
+      }
+      roots.forEach(function (rootPath, idx) {
+        const chip = document.createElement("span");
+        chip.className = "badge";
+        chip.style.display = "inline-flex";
+        chip.style.alignItems = "center";
+        chip.style.gap = "0.35rem";
+        chip.style.padding = "0.2rem 0.5rem";
+
+        const text = document.createElement("span");
+        text.className = "mono";
+        text.textContent = rootPath;
+        chip.appendChild(text);
+
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.title = "Remover raiz";
+        rm.style.background = "none";
+        rm.style.border = "none";
+        rm.style.color = "inherit";
+        rm.style.cursor = "pointer";
+        rm.style.padding = "0";
+        rm.style.fontWeight = "700";
+        rm.addEventListener("click", function () {
+          stateObj.recomp_scan_roots.splice(idx, 1);
+          renderScanRoots();
+          pushStateToJson();
+        });
+        chip.appendChild(rm);
+        scanRootsContainer.appendChild(chip);
+      });
+    }
+
+    function addScanRootFromInput() {
+      if (!inputAddScanRoot) return;
+      const val = inputAddScanRoot.value.trim();
+      if (!val) return;
+      if (!Array.isArray(stateObj.recomp_scan_roots)) stateObj.recomp_scan_roots = [];
+      if (stateObj.recomp_scan_roots.indexOf(val) === -1) {
+        stateObj.recomp_scan_roots.push(val);
+        renderScanRoots();
+        pushStateToJson();
+      }
+      inputAddScanRoot.value = "";
+      inputAddScanRoot.focus();
+    }
+
     function syncAutoControlsFromState() {
       if (chkAutoRecomps) chkAutoRecomps.checked = stateObj.auto_discover_recomps !== false;
+      if (chkAutoMountedDrives) chkAutoMountedDrives.checked = stateObj.auto_scan_mounted_drives !== false;
       if (chkRemoteCfg) chkRemoteCfg.checked = stateObj.remote_config_sync !== false;
       if (chkAutoWrap) chkAutoWrap.checked = Boolean(stateObj.auto_wrap_desktop);
       if (selInitPolicy) selInitPolicy.value = stateObj.initial_conflict_policy || "newest";
       if (inputJksvProfile) inputJksvProfile.value = stateObj.jksv_profile || "";
       updateProfileChipStyles();
+      renderScanRoots();
+    }
+    if (btnAddScanRoot) btnAddScanRoot.addEventListener("click", addScanRootFromInput);
+    if (inputAddScanRoot) {
+      inputAddScanRoot.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          addScanRootFromInput();
+        }
+      });
+    }
+    if (chkAutoMountedDrives) {
+      chkAutoMountedDrives.addEventListener("change", function () {
+        stateObj.auto_scan_mounted_drives = chkAutoMountedDrives.checked;
+        pushStateToJson();
+      });
     }
     if (inputJksvProfile) {
       inputJksvProfile.addEventListener("input", function () {

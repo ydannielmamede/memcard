@@ -51,6 +51,53 @@ DEFAULT_RECOMP_SCAN_ROOTS = (
     "~/Games",
     "~/.var/app",
 )
+MOUNTED_DRIVE_FSTYPES = {
+    "ext2",
+    "ext3",
+    "ext4",
+    "btrfs",
+    "xfs",
+    "f2fs",
+    "zfs",
+    "jfs",
+    "reiserfs",
+    "bcachefs",
+    "ntfs",
+    "ntfs3",
+    "fuseblk",
+    "exfat",
+    "vfat",
+}
+SYSTEM_MOUNT_EXACT = {
+    "/",
+    "/boot",
+    "/boot/efi",
+    "/efi",
+    "/home",
+    "/var",
+    "/usr",
+    "/opt",
+    "/tmp",
+    "/srv",
+    "/etc",
+    "/root",
+    "/snap",
+    "/nix",
+    "/swap",
+}
+SYSTEM_MOUNT_PREFIXES = (
+    "/boot/",
+    "/var/",
+    "/usr/",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run/snapd",
+    "/run/user/",
+    "/snap/",
+    "/nix/",
+    "/etc/",
+)
 DEFAULT_DESKTOP_DIRS = ("~/.local/share/applications",)
 VALID_INITIAL_POLICIES = {"ask", "newest", "prefer_switch", "prefer_pc"}
 META_FILENAMES = {".nx_save_meta.bin", ".jksv_meta"}
@@ -144,6 +191,20 @@ RECOMP_SCAN_SKIP_DIRS = {
     "backup",
     "tmp",
     "temp",
+    "lost+found",
+    "$recycle.bin",
+    "system volume information",
+    "steamlibrary",
+    "steamapps",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "timeshift",
+    "msocache",
+    "perflogs",
+    "boot",
+    "efi",
 }
 NAME_STOPWORDS = {
     "the",
@@ -324,6 +385,7 @@ class SyncConfig:
     games: tuple[GameMapping, ...]
     emulator_save_roots: tuple[EmulatorSaveRoot, ...] = ()
     auto_discover_recomps: bool = True
+    auto_scan_mounted_drives: bool = True
     recomp_scan_roots: tuple[Path, ...] = tuple(
         _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
     )
@@ -359,6 +421,7 @@ class SyncConfig:
         pc_prefix = str(raw.get("pc_prefix", DEFAULT_PC_PREFIX))
 
         auto_discover_recomps = bool(raw.get("auto_discover_recomps", True))
+        auto_scan_mounted_drives = bool(raw.get("auto_scan_mounted_drives", True))
         raw_scan_roots = raw.get("recomp_scan_roots")
         if isinstance(raw_scan_roots, list) and raw_scan_roots:
             recomp_scan_roots = tuple(
@@ -474,6 +537,7 @@ class SyncConfig:
             games=tuple(games),
             emulator_save_roots=tuple(emulator_roots),
             auto_discover_recomps=auto_discover_recomps,
+            auto_scan_mounted_drives=auto_scan_mounted_drives,
             recomp_scan_roots=recomp_scan_roots,
             recomp_exclude_dirs=recomp_exclude_dirs,
             initial_conflict_policy=policy,
@@ -1465,6 +1529,122 @@ def _name_affinity_score(game_name: str, candidate_path: Path) -> float:
     return min(1.0, hits / max(1, min(len(game_tokens), 3)))
 
 
+def _unescape_proc_mount_path(raw: str) -> str:
+    """Decodifica escapes octais usados em `/proc/mounts` (ex.: `\\040` -> espaço)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw)
+
+
+def discover_mounted_drive_roots(
+    mounts_file: Path = Path("/proc/mounts"),
+    *,
+    home_dir: Path | None = None,
+) -> tuple[Path, ...]:
+    """Descobre automaticamente discos/partições extras montados no Linux (ex.: `/mnt/*`, `/media/*`, `~/hd500`)."""
+    if not mounts_file.is_file():
+        return ()
+
+    try:
+        raw_text = mounts_file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ()
+
+    try:
+        resolved_home = (home_dir or Path.home()).resolve()
+    except OSError:
+        resolved_home = home_dir or Path.home()
+
+    discovered: list[Path] = []
+    seen: set[Path] = set()
+    for line in raw_text.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        device, raw_mp, fstype, options = parts[0], parts[1], parts[2].lower(), parts[3]
+        if fstype not in MOUNTED_DRIVE_FSTYPES:
+            continue
+        if device.startswith(("/dev/loop", "/dev/zram", "/dev/sr")):
+            continue
+        opt_set = {o.strip() for o in options.split(",") if o.strip()}
+        if "ro" in opt_set:
+            continue
+
+        mp_str = _unescape_proc_mount_path(raw_mp).rstrip("/") or "/"
+        if mp_str in SYSTEM_MOUNT_EXACT:
+            continue
+        if any(mp_str == p.rstrip("/") or mp_str.startswith(p) for p in SYSTEM_MOUNT_PREFIXES):
+            continue
+
+        mp_path = Path(mp_str)
+        if any(part.startswith(".") for part in mp_path.parts[1:]):
+            continue
+        try:
+            resolved_mp = mp_path.resolve()
+        except OSError:
+            continue
+        if resolved_mp == resolved_home:
+            continue
+        if resolved_mp in seen:
+            continue
+        if not resolved_mp.is_dir() or not os.access(resolved_mp, os.R_OK | os.X_OK):
+            continue
+        seen.add(resolved_mp)
+        discovered.append(resolved_mp)
+
+    return tuple(discovered)
+
+
+def resolve_recomp_scan_roots(
+    config: SyncConfig,
+    *,
+    mounted_roots: tuple[Path, ...] | None = None,
+    excluded_dirs: set[Path] | None = None,
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Retorna `(todas_as_raizes, discos_extras_adicionados)` sem duplicatas ou exclusões."""
+    resolved_excluded: set[Path] = set()
+    for ex in excluded_dirs or ():
+        try:
+            resolved_excluded.add(ex.resolve())
+        except OSError:
+            resolved_excluded.add(ex)
+
+    def _is_ex(path: Path) -> bool:
+        for ex in resolved_excluded:
+            if path == ex or ex in path.parents:
+                return True
+        return False
+
+    combined: list[Path] = []
+    seen_resolved: list[Path] = []
+    for root in config.recomp_scan_roots:
+        try:
+            res = root.resolve()
+        except OSError:
+            res = root
+        if res not in seen_resolved:
+            seen_resolved.append(res)
+            combined.append(root)
+
+    extra_added: list[Path] = []
+    if config.auto_scan_mounted_drives:
+        raw_mounted = (
+            discover_mounted_drive_roots() if mounted_roots is None else mounted_roots
+        )
+        for mroot in raw_mounted:
+            try:
+                res = mroot.resolve()
+            except OSError:
+                res = mroot
+            if _is_ex(res):
+                continue
+            if any(res == existing or existing in res.parents for existing in seen_resolved):
+                continue
+            seen_resolved.append(res)
+            combined.append(mroot)
+            extra_added.append(mroot)
+
+    return tuple(combined), tuple(extra_added)
+
+
 def _is_skipped_scan_dir(
     dirname: str, extra_skip_names: set[str] | None = None
 ) -> bool:
@@ -1487,6 +1667,8 @@ def _index_local_save_candidates(
     extra_skip_names: set[str] | None = None,
     max_depth: int = 5,
     max_files_per_dir: int = 120,
+    max_files_per_subdir: int = 40,
+    max_nested_total: int = 400,
 ) -> list[tuple[Path, set[str]]]:
     """Varre raízes padrão do PC em 1 passada rápida e indexa pastas candidatas com seus arquivos relativos."""
     candidates: list[tuple[Path, set[str]]] = []
@@ -1546,15 +1728,18 @@ def _index_local_save_candidates(
             rel_set: set[str] = {f.lower() for f in visible_files}
 
             # Também inclui arquivos 1 nível abaixo (para saves aninhados como `slot_00/progress.sav`)
-            if dirnames and len(dirnames) <= 20:
+            if dirnames and len(dirnames) <= 32:
                 for sub_name in dirnames:
+                    if len(rel_set) >= max_nested_total:
+                        break
                     sub_path = current / sub_name
                     try:
-                        sub_entries = list(sub_path.iterdir())
+                        sub_entries = sorted(sub_path.iterdir(), key=lambda p: p.name.lower())
                     except OSError:
                         continue
-                    if len(sub_entries) > max_files_per_dir:
+                    if len(sub_entries) > 500:
                         continue
+                    added_from_sub = 0
                     for entry in sub_entries:
                         if (
                             entry.is_file()
@@ -1562,12 +1747,14 @@ def _index_local_save_candidates(
                             and not entry.name.startswith(".")
                         ):
                             rel_set.add(f"{sub_name.lower()}/{entry.name.lower()}")
-                            if len(rel_set) > max_files_per_dir:
+                            added_from_sub += 1
+                            if (
+                                added_from_sub >= max_files_per_subdir
+                                or len(rel_set) >= max_nested_total
+                            ):
                                 break
-                    if len(rel_set) > max_files_per_dir:
-                        break
 
-            if 1 <= len(rel_set) <= max_files_per_dir:
+            if 1 <= len(rel_set) <= max_nested_total:
                 seen_dirs.add(current)
                 candidates.append((current, rel_set))
 
@@ -1741,6 +1928,7 @@ def discover_recomp_games(
     *,
     already_mapped_folders: set[str] | None = None,
     desktop_dirs: tuple[Path, ...] | None = None,
+    mounted_roots: tuple[Path, ...] | None = None,
     dry_run: bool = False,
     force_rescan: bool = False,
     unmatched_ttl_seconds: float = 3600.0,
@@ -1811,8 +1999,20 @@ def discover_recomp_games(
             excluded_dirs.add(_expand_path(raw_ex))
         else:
             extra_skip_names.add(raw_ex.lower())
+
+    scan_roots, extra_drives = resolve_recomp_scan_roots(
+        config,
+        mounted_roots=mounted_roots,
+        excluded_dirs=excluded_dirs,
+    )
+    if extra_drives:
+        log_fn = logger.info if force_rescan else logger.debug
+        log_fn(
+            "[auto:recomp] Discos extras incluídos na varredura: %s",
+            ", ".join(str(p) for p in extra_drives),
+        )
     candidates = _index_local_save_candidates(
-        config.recomp_scan_roots, excluded_dirs, extra_skip_names=extra_skip_names
+        scan_roots, excluded_dirs, extra_skip_names=extra_skip_names
     )
     if not candidates:
         return discovered
@@ -2352,6 +2552,19 @@ def main(argv: list[str] | None = None) -> int:
     games = list(config.games) + discovered_emu + discovered_recomps
 
     if args.scan:
+        if config.auto_discover_recomps:
+            all_roots, extra_drives = resolve_recomp_scan_roots(config)
+            logger.info(
+                "Raízes de descoberta (%d): %s",
+                len(all_roots),
+                ", ".join(str(p) for p in all_roots),
+            )
+            if extra_drives:
+                logger.info(
+                    "Discos extras detectados automaticamente (%d): %s",
+                    len(extra_drives),
+                    ", ".join(str(p) for p in extra_drives),
+                )
         logger.info("Total de jogos prontos para sync: %d", len(games))
         for g in games:
             desk = find_matching_desktop_entry(g.name, g.local_dir)

@@ -1647,6 +1647,161 @@ class ClientScriptsTests(TestCase):
         )
         self.assertEqual(wrapped_again, [])
 
+    def test_switch_pc_sync_discovers_mounted_drives_and_totk_nested_saves(self):
+        import shutil
+        import tempfile
+        import zipfile
+
+        mod = self._load_script("switch-pc-sync.py")
+        tmp = Path(tempfile.mkdtemp(prefix="memcard-drives-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+
+        # 1. Test /proc/mounts parser with real secondary drives + excluded mounts
+        fake_home = tmp / "home" / "user"
+        hd500 = fake_home / "hd500"
+        spaced_drive = tmp / "mnt" / "My Games"
+        ro_drive = tmp / "mnt" / "readonly"
+        loop_drive = tmp / "mnt" / "loopdisk"
+        hidden_snap = tmp / "mnt" / ".snapshots"
+        for d in (fake_home, hd500, spaced_drive, ro_drive, loop_drive, hidden_snap):
+            d.mkdir(parents=True, exist_ok=True)
+
+        fake_mounts = tmp / "proc_mounts"
+        fake_mounts.write_text(
+            "\n".join(
+                [
+                    "/dev/nvme0n1p2 / ext4 rw,relatime 0 0",
+                    "/dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0",
+                    f"/dev/nvme0n1p3 {fake_home} ext4 rw,relatime 0 0",
+                    f"/dev/sdb1 {hd500} ext4 rw,relatime 0 0",
+                    f"/dev/sdc1 {str(spaced_drive).replace(' ', r'\040')} ntfs3 rw,relatime 0 0",
+                    f"/dev/sdd1 {ro_drive} ext4 ro,relatime 0 0",
+                    f"/dev/loop0 {loop_drive} ext4 rw,relatime 0 0",
+                    f"/dev/sde1 {hidden_snap} btrfs rw,relatime 0 0",
+                    "tmpfs /tmp tmpfs rw,nosuid,nodev 0 0",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        mounts = mod.discover_mounted_drive_roots(fake_mounts, home_dir=fake_home)
+        self.assertEqual(set(mounts), {hd500.resolve(), spaced_drive.resolve()})
+
+        # 2. Test discovering TotK-Recomp on secondary drive even with a huge album/ subdir
+        totk_save = hd500 / "TotK-Recomp" / "save"
+        (totk_save / "slot_00").mkdir(parents=True, exist_ok=True)
+        (totk_save / "slot_00" / "progress.sav").write_bytes(b"TOTK-PROGRESS")
+        (totk_save / "slot_00" / "caption.sav").write_bytes(b"TOTK-CAPTION")
+        (totk_save / "slot_00" / "caption.jpg").write_bytes(b"JPG")
+        # Large album/ sorted before slot_00/ must NOT starve slot_00/ or drop totk_save
+        album_dir = totk_save / "album"
+        album_dir.mkdir(parents=True, exist_ok=True)
+        for idx in range(150):
+            (album_dir / f"pict_{idx:03d}.jpg").write_bytes(b"P")
+
+        # Heavy ignored directory on secondary drive should be skipped cleanly
+        steam_dir = hd500 / "SteamLibrary" / "steamapps" / "TotK"
+        steam_dir.mkdir(parents=True, exist_ok=True)
+        (steam_dir / "progress.sav").write_bytes(b"IGNORE")
+
+        remote_root = tmp / "remote"
+        totk_zip = remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        totk_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(totk_zip, "w") as zf:
+            zf.writestr("slot_00/progress.sav", b"SW-TOTK")
+            zf.writestr("slot_00/caption.sav", b"SW-CAP")
+            zf.writestr("slot_00/caption.jpg", b"SW-JPG")
+
+        class FakeBackend:
+            def list_folders(self):
+                return sorted(p.name for p in remote_root.iterdir() if p.is_dir())
+
+            def list_zips(self, jksv_folder: str):
+                folder = remote_root / jksv_folder
+                return [
+                    mod.RemoteZipEntry(name=p.name, mod_time="1", size=p.stat().st_size)
+                    for p in sorted(folder.glob("*.zip"))
+                ]
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(remote_root / jksv_folder / filename, dest)
+
+        empty_default_root = tmp / "empty_default"
+        empty_default_root.mkdir(parents=True, exist_ok=True)
+        state_dir = tmp / "state"
+
+        # With auto_scan_mounted_drives=True, discovers TotK on hd500
+        cfg_on = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(),
+            auto_discover_recomps=True,
+            auto_scan_mounted_drives=True,
+            recomp_scan_roots=(empty_default_root,),
+        )
+        discovered = mod.discover_recomp_games(
+            cfg_on,
+            FakeBackend(),
+            {"games": {}},
+            desktop_dirs=(tmp / "no_desktop",),
+            mounted_roots=mounts,
+        )
+        self.assertEqual(len(discovered), 1)
+        self.assertEqual(discovered[0].jksv_folder, "The Legend of Zelda Tears of the Kingdom")
+        self.assertEqual(discovered[0].local_dir, totk_save.resolve())
+
+        # With auto_scan_mounted_drives=False, secondary drive is not scanned
+        cfg_off = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(),
+            auto_discover_recomps=True,
+            auto_scan_mounted_drives=False,
+            recomp_scan_roots=(empty_default_root,),
+        )
+        discovered_off = mod.discover_recomp_games(
+            cfg_off,
+            FakeBackend(),
+            {"games": {}},
+            desktop_dirs=(tmp / "no_desktop",),
+            mounted_roots=mounts,
+        )
+        self.assertEqual(discovered_off, [])
+
+        # With drive explicitly listed in recomp_exclude_dirs, it is skipped
+        cfg_ex = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(),
+            auto_discover_recomps=True,
+            auto_scan_mounted_drives=True,
+            recomp_scan_roots=(empty_default_root,),
+            recomp_exclude_dirs=(str(hd500),),
+        )
+        discovered_ex = mod.discover_recomp_games(
+            cfg_ex,
+            FakeBackend(),
+            {"games": {}},
+            desktop_dirs=(tmp / "no_desktop",),
+            mounted_roots=mounts,
+        )
+        self.assertEqual(discovered_ex, [])
+
+        # Verify panel default payload and Connect page expose mounted drive & scan roots controls
+        from django.contrib.auth import get_user_model
+        from saves.services.providers import default_switch_sync_payload
+
+        self.assertTrue(default_switch_sync_payload()["auto_scan_mounted_drives"])
+        user = get_user_model().objects.create_user(username="drive_tester", password="pw")
+        self.client.force_login(user)
+        resp = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "chk-auto-scan-mounted-drives")
+        self.assertContains(resp, "switch-scan-roots-list")
+
     def test_switch_pc_sync_remote_config_refresh_and_initial_policy(self):
         import json
         import shutil
