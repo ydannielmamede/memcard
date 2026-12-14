@@ -27,6 +27,7 @@ from pathlib import Path
 import platform
 import re
 import select
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -49,7 +50,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.1.0"
+AGENT_VERSION = "1.1.1"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -1078,21 +1079,303 @@ def unwrap_lutris_game_config(game_yml: Path) -> bool:
     return True
 
 
-def wrap_pc_desktop_entry(
+_DESKTOP_STOPWORDS = frozenset(
+    {
+        "the",
+        "of",
+        "and",
+        "for",
+        "in",
+        "to",
+        "on",
+        "at",
+        "by",
+        "with",
+        "from",
+        "bros",
+        "edition",
+        "remastered",
+        "definitive",
+        "complete",
+        "collection",
+        "deluxe",
+        "ultimate",
+        "goty",
+        "game",
+        "play",
+        "linux",
+        "windows",
+        "native",
+        "recomp",
+        "port",
+        "appimage",
+        "flatpak",
+        "demo",
+        "beta",
+    }
+)
+_GENERIC_SAVE_DIR_NAMES = frozenset(
+    {
+        "save",
+        "saves",
+        "savedata",
+        "saved",
+        "savegames",
+        "profile",
+        "profiles",
+        "user",
+        "users",
+        "data",
+        "config",
+        "local",
+        "share",
+        "games",
+        "documents",
+        "home",
+        "app",
+        "var",
+        "opt",
+        "srv",
+        "bin",
+        "steam",
+        "steamapps",
+        "compatdata",
+        "pfx",
+        "drive_c",
+        "appdata",
+        "roaming",
+        "locallow",
+        "my games",
+        "default",
+        "slot",
+        "slots",
+        "storage",
+    }
+)
+_ROMAN_SEQUEL_MAP = {
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "vi": "6",
+    "vii": "7",
+    "viii": "8",
+    "ix": "9",
+    "xi": "11",
+    "xii": "12",
+}
+_DESKTOP_EXEC_WRAPPERS = frozenset(
+    {"env", "gamemoderun", "mangohud", "prime-run", "gamescope", "nohup"}
+)
+
+
+def _compact_alnum(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def _tokenize_game_words(text: str) -> list[str]:
+    """Extrai palavras significativas (minúsculas) suportando CamelCase e pontuação."""
+    if not text:
+        return []
+    # Separa CamelCase (ex.: "SuperWonders" -> "Super Wonders")
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    raw_tokens = re.findall(r"[a-z0-9]+", spaced.lower())
+    seen: list[str] = []
+    for tok in raw_tokens:
+        if len(tok) < 4 or tok in _DESKTOP_STOPWORDS or tok.isdigit():
+            continue
+        if tok not in seen:
+            seen.append(tok)
+    return seen
+
+
+def _extract_sequel_markers(text: str) -> set[str]:
+    """Extrai números e algarismos romanos de sequência para impedir troca entre sequências (ex.: 1 vs 2 vs 64)."""
+    if not text:
+        return set()
+    # Remove anos (1980-2039) e sufixos técnicos comuns (x64, win64, 32bit, 64bit)
+    cleaned = re.sub(r"\b(?:19[89]\d|20[0-3]\d)\b", " ", text.lower())
+    cleaned = re.sub(r"\b(?:x64|x86|win64|win32|64bit|32bit|3d)\b", " ", cleaned)
+    markers: set[str] = set()
+    for tok in re.findall(r"[a-z]+|\d+", cleaned):
+        if tok.isdigit():
+            val = str(int(tok))
+            if val != "0":
+                markers.add(val)
+        elif tok in _ROMAN_SEQUEL_MAP:
+            markers.add(_ROMAN_SEQUEL_MAP[tok])
+    return markers
+
+
+def _parse_desktop_main_section(text: str) -> dict[str, str]:
+    """Lê chaves relevantes apenas da seção `[Desktop Entry]`."""
+    in_main = False
+    data: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            in_main = line == "[Desktop Entry]"
+            continue
+        if not in_main or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if key in {"Type", "Name", "Exec", "Categories", "NoDisplay", "Hidden"} and key not in data:
+            data[key] = val.strip()
+    return data
+
+
+def _extract_desktop_exec_binary(exec_val: str) -> str:
+    """Extrai o executável real da linha `Exec=` pulando `env`, variáveis e wrappers como `gamemoderun`."""
+    try:
+        parts = shlex.split(exec_val)
+    except ValueError:
+        parts = exec_val.split()
+    for part in parts:
+        if "=" in part and not part.startswith(("/", ".", "~")):
+            continue
+        base = Path(part).name.lower()
+        if base in _DESKTOP_EXEC_WRAPPERS:
+            continue
+        return part
+    return ""
+
+
+def _extract_specific_save_roots(save_dirs: list[str] | tuple[str, ...]) -> tuple[list[Path], list[str]]:
+    """Retorna `(diretórios_raiz_do_app, nomes_específicos_compactos)` derivados dos `save_dirs`."""
+    roots: list[Path] = []
+    names: list[str] = []
+    home_resolved = Path.home().resolve()
+    for raw in save_dirs or ():
+        if not raw:
+            continue
+        p = _expand_path(raw)
+        for cand in (p, *p.parents):
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                resolved = cand
+            if resolved == home_resolved or resolved == resolved.parent:
+                break
+            low_name = cand.name.lower().lstrip(".")
+            if not low_name or low_name in _GENERIC_SAVE_DIR_NAMES or len(low_name) < 4:
+                continue
+            if re.fullmatch(r"[0-9a-f]{8,}", low_name):
+                continue
+            if resolved not in roots:
+                roots.append(resolved)
+            compact = _compact_alnum(low_name)
+            if len(compact) >= 5 and compact not in names:
+                names.append(compact)
+            break
+    return roots, names
+
+
+def _score_desktop_entry_for_game(
     game_name: str,
-    *,
-    sync_bin: Path,
-    desktop_dirs: tuple[Path, ...] | None = None,
-) -> bool:
-    """Envolve atalho `.desktop` local em `~/.local/share/applications/` para jogos standalone de PC."""
-    if os.name == "nt":
-        return False
+    save_dirs: list[str] | tuple[str, ...],
+    desk_path: Path,
+    desk_name: str,
+    desk_exec: str,
+    categories: str,
+) -> tuple[float, bool]:
+    """Calcula `(pontuação, is_exact)` com guardas rígidas contra falsos positivos.
+
+    Retorna `(0.0, False)` quando não há confiança segura para envolver o atalho.
+    """
     target_slug = slugify_name(game_name)
-    if not target_slug:
-        return False
+    desk_slug = slugify_name(desk_name)
+    if not target_slug or not desk_slug:
+        return 0.0, False
+
+    # Tier 1: correspondência exata de nome ou subtítulo entre parênteses específico (ex.: "(Ship of Harkinian)")
+    if desk_slug == target_slug:
+        return 100.0, True
+
+    for paren in re.findall(r"\(([^)]{5,})\)", game_name):
+        sub_slug = slugify_name(paren)
+        sub_tokens = _tokenize_game_words(paren)
+        if sub_slug and len(sub_slug) >= 6 and len(sub_tokens) >= 2 and desk_slug == sub_slug:
+            return 95.0, True
+
+    # Guarda de sequência/número: nunca cruza jogos com números conflitantes (ex.: "Mario 64" vs "Mario Wonder")
+    game_nums = _extract_sequel_markers(game_name)
+    desk_nums = _extract_sequel_markers(desk_name)
+    if game_nums != desk_nums:
+        return 0.0, False
+
+    binary = _extract_desktop_exec_binary(desk_exec)
+    bin_stem = re.sub(r"\.appimage$", "", Path(binary).name, flags=re.IGNORECASE) if binary else ""
+    desk_compact = _compact_alnum(desk_name)
+    exec_compact = _compact_alnum(f"{desk_path.stem} {bin_stem}")
+
+    # Tier 2: prova estrutural por caminho de pasta / pasta do save
+    save_roots, save_app_names = _extract_specific_save_roots(save_dirs)
+    if binary and save_roots:
+        try:
+            bin_resolved = _expand_path(binary).resolve()
+        except OSError:
+            bin_resolved = None
+        if bin_resolved is not None:
+            for root in save_roots:
+                if bin_resolved == root or root in bin_resolved.parents:
+                    return 85.0, False
+
+    for app_compact in save_app_names:
+        if app_compact == desk_compact or (bin_stem and app_compact == _compact_alnum(bin_stem)):
+            return 75.0, False
+
+    # Tier 3: match conservador para abreviações/nomes compostos (ex.: "SuperWonders" -> "Super Mario Bros. Wonder")
+    # Se Categories estiver preenchido, exige que seja um jogo (evita envolver utilitários/apps do sistema)
+    if categories:
+        cat_tokens = {c.strip().lower() for c in categories.split(";") if c.strip()}
+        if "game" not in cat_tokens:
+            return 0.0, False
+
+    game_tokens = _tokenize_game_words(game_name)
+    if len(game_tokens) < 2 or len(desk_compact) < 6:
+        return 0.0, False
+
+    matched_tokens = [tok for tok in game_tokens if tok in desk_compact]
+    if len(matched_tokens) < 2:
+        # Tenta também combinando com o nome do binário se o Name= for muito curto, mas exige >= 2 tokens
+        combined_compact = f"{desk_compact}{exec_compact}"
+        matched_tokens = [tok for tok in game_tokens if tok in combined_compact]
+        if len(matched_tokens) < 2:
+            return 0.0, False
+        target_len = max(len(desk_compact), 1)
+    else:
+        target_len = len(desk_compact)
+
+    # Precisão: os tokens do jogo precisam explicar >= 65% do Name= do .desktop
+    # ("SuperWonders" = 12 chars, "super"(5) + "wonder"(6) = 11/12 = 91.7% -> OK;
+    #  "Super Mario Odyssey" vs "Super Mario Bros. Wonder" = 10/17 = 58.8% -> REJEITADO)
+    covered_chars = sum(len(tok) for tok in matched_tokens)
+    coverage = min(covered_chars / target_len, 1.0)
+    if coverage < 0.65:
+        return 0.0, False
+
+    # Verifica também que não haja palavras extras totalmente estranhas no Name=
+    desk_words = _tokenize_game_words(desk_name)
+    if desk_words:
+        unmatched_desk_words = [
+            w for w in desk_words
+            if not any(tok in w or w in tok for tok in game_tokens)
+        ]
+        if unmatched_desk_words:
+            return 0.0, False
+
+    score = 50.0 + min(len(matched_tokens) * 5.0, 15.0) + (coverage * 10.0)
+    return score, False
+
+
+def _iter_wrappable_desktop_entries(
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> list[tuple[Path, str, dict[str, str]]]:
+    """Lista arquivos `.desktop` locais elegíveis (não envolvidos e não-launcher)."""
     dirs = desktop_dirs or (Path.home() / ".local" / "share" / "applications",)
-    safe_game = game_name.replace('"', '\\"')
-    wrapped_any = False
+    entries: list[tuple[Path, str, dict[str, str]]] = []
     for d in dirs:
         if not d.is_dir():
             continue
@@ -1105,22 +1388,150 @@ def wrap_pc_desktop_entry(
                 continue
             if WRAPPER_MARKER in text or "memcard-switch-sync" in text:
                 continue
-            m_name = re.search(r"^Name=(.+)$", text, re.MULTILINE)
-            m_exec = re.search(r"^Exec=(.+)$", text, re.MULTILINE)
-            if not m_name or not m_exec:
+            meta = _parse_desktop_main_section(text)
+            if meta.get("Type", "Application").lower() != "application":
                 continue
-            exec_val = m_exec.group(1).strip()
+            if meta.get("NoDisplay", "").lower() == "true" or meta.get("Hidden", "").lower() == "true":
+                continue
+            desk_name = meta.get("Name", "")
+            exec_val = meta.get("Exec", "")
+            if not desk_name or not exec_val:
+                continue
             # Não envolve atalhos que chamam Steam/Heroic/Lutris (eles usam wrapper nativo)
-            if any(k in exec_val.lower() for k in ("steam://", "heroic://", "lutris:")):
+            if any(k in exec_val.lower() for k in ("steam://", "heroic://", "lutris:", "com.valvesoftware.steam")):
                 continue
-            if slugify_name(m_name.group(1)) != target_slug:
-                continue
-            _backup_once(desk)
-            new_exec = f'Exec={sync_bin} --game "{safe_game}" --wrap -- {exec_val}'
-            updated = text[: m_exec.start()] + new_exec + text[m_exec.end() :]
-            desk.write_text(updated, encoding="utf-8")
-            wrapped_any = True
-    return wrapped_any
+            entries.append((desk, text, meta))
+    return entries
+
+
+def find_safe_pc_desktop_matches(
+    games: list[PcGameEntry],
+    *,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> dict[str, tuple[Path, str, str]]:
+    """Resolve correspondências seguras 1-para-1 entre jogos standalone e arquivos `.desktop`.
+
+    Rejeita empates ou conflitos entre dois jogos disputando o mesmo `.desktop`.
+    Retorna `{game.name: (desk_path, raw_text, exec_val)}`.
+    """
+    if os.name == "nt" or not games:
+        return {}
+    entries = _iter_wrappable_desktop_entries(desktop_dirs=desktop_dirs)
+    if not entries:
+        return {}
+
+    # 1) Pontua todos os pares (jogo, .desktop) para detectar conflitos globais
+    per_game_scored: dict[str, list[tuple[float, bool, Path, str, str]]] = {}
+    desktop_all_matches: dict[Path, list[tuple[str, float, bool]]] = {}
+    for g in games:
+        scored: list[tuple[float, bool, Path, str, str]] = []
+        for desk, text, meta in entries:
+            score, is_exact = _score_desktop_entry_for_game(
+                g.name,
+                g.save_dirs,
+                desk,
+                meta["Name"],
+                meta["Exec"],
+                meta.get("Categories", ""),
+            )
+            if score > 0.0:
+                scored.append((score, is_exact, desk, text, meta["Exec"]))
+                desktop_all_matches.setdefault(desk, []).append((g.name, score, is_exact))
+        if scored:
+            scored.sort(key=lambda item: item[0], reverse=True)
+            per_game_scored[g.name] = scored
+
+    # Identifica atalhos ambíguos: qualquer .desktop que pontua para 2+ jogos sem um único vencedor exato
+    ambiguous_desktops: set[Path] = set()
+    for desk, matches_for_desk in desktop_all_matches.items():
+        if len(matches_for_desk) <= 1:
+            continue
+        exact_ones = [m for m in matches_for_desk if m[2]]
+        if len(exact_ones) != 1:
+            ambiguous_desktops.add(desk)
+            logger.warning(
+                "Atalho .desktop '%s' é ambíguo entre %s — ignorando wrapper automático por segurança.",
+                desk.name,
+                ", ".join(m[0] for m in matches_for_desk),
+            )
+
+    # 2) Para cada jogo, seleciona o melhor candidato sem empate e sem ambiguidade global
+    per_game_best: dict[str, tuple[float, bool, Path, str, str]] = {}
+    for g_name, scored in per_game_scored.items():
+        top = scored[0]
+        if top[2] in ambiguous_desktops:
+            continue
+        if len(scored) > 1 and not top[1] and (top[0] - scored[1][0]) < 15.0:
+            logger.warning(
+                "Atalho .desktop ambíguo para '%s' (%s vs %s) — ignorando wrapper automático por segurança.",
+                g_name,
+                top[2].name,
+                scored[1][2].name,
+            )
+            continue
+        per_game_best[g_name] = top
+
+    # 3) Garante 1-para-1 final
+    by_desktop: dict[Path, list[tuple[str, float, bool, str, str]]] = {}
+    for g_name, (score, is_exact, desk, text, exec_val) in per_game_best.items():
+        by_desktop.setdefault(desk, []).append((g_name, score, is_exact, text, exec_val))
+
+    resolved: dict[str, tuple[Path, str, str]] = {}
+    for desk, claimants in by_desktop.items():
+        if len(claimants) == 1:
+            g_name, _score, _exact, text, exec_val = claimants[0]
+            resolved[g_name] = (desk, text, exec_val)
+            continue
+        exact_claimants = [c for c in claimants if c[2]]
+        if len(exact_claimants) == 1:
+            g_name, _score, _exact, text, exec_val = exact_claimants[0]
+            resolved[g_name] = (desk, text, exec_val)
+            continue
+    return resolved
+
+
+def _apply_wrap_to_desktop_file(desk: Path, text: str, game_name: str, sync_bin: Path) -> bool:
+    """Reescreve apenas a linha `Exec=` dentro de `[Desktop Entry]` com backup `.memcard.bak`."""
+    safe_game = game_name.replace('"', '\\"')
+    lines = text.splitlines(keepends=True)
+    in_main = False
+    replaced = False
+    out_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_main = stripped == "[Desktop Entry]"
+        elif in_main and not replaced and stripped.startswith("Exec="):
+            exec_val = stripped.split("=", 1)[1].strip()
+            eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            out_lines.append(f'Exec={sync_bin} --game "{safe_game}" --wrap -- {exec_val}{eol}')
+            replaced = True
+            continue
+        out_lines.append(line)
+    if not replaced:
+        return False
+    _backup_once(desk)
+    desk.write_text("".join(out_lines), encoding="utf-8")
+    return True
+
+
+def wrap_pc_desktop_entry(
+    game_name: str,
+    *,
+    sync_bin: Path,
+    desktop_dirs: tuple[Path, ...] | None = None,
+    save_dirs: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Envolve atalho `.desktop` local em `~/.local/share/applications/` para jogos standalone de PC."""
+    if os.name == "nt":
+        return False
+    game = PcGameEntry(name=game_name, save_dirs=list(save_dirs or ()))
+    matches = find_safe_pc_desktop_matches([game], desktop_dirs=desktop_dirs)
+    match = matches.get(game_name)
+    if not match:
+        return False
+    desk, text, _exec_val = match
+    return _apply_wrap_to_desktop_file(desk, text, game_name, sync_bin)
 
 
 def unwrap_pc_desktop_entries(desktop_dirs: tuple[Path, ...] | None = None) -> int:
@@ -1173,6 +1584,7 @@ def apply_wrappers_to_games(
     steam_pending = False
     steam_vdfs: list[Path] | None = None
     steam_running: bool | None = None
+    standalone_candidates: list[PcGameEntry] = []
 
     for g in games:
         if not g.enabled:
@@ -1217,9 +1629,15 @@ def apply_wrappers_to_games(
                 g.wrapped = True
                 changed += 1
         elif not g.wrapped:
-            if not dry_run and wrap_pc_desktop_entry(
-                g.name, sync_bin=sync_bin, desktop_dirs=desktop_dirs
-            ):
+            standalone_candidates.append(g)
+
+    if standalone_candidates and not dry_run:
+        desktop_matches = find_safe_pc_desktop_matches(
+            standalone_candidates, desktop_dirs=desktop_dirs
+        )
+        for g in standalone_candidates:
+            match = desktop_matches.get(g.name)
+            if match and _apply_wrap_to_desktop_file(match[0], match[1], g.name, sync_bin):
                 g.wrapped = True
                 changed += 1
     return changed, steam_pending

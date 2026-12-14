@@ -5745,6 +5745,110 @@ class Section6PcSteamCloudTests(TestCase):
         )
         self.assertEqual(added_again, [])
 
+    def test_pc_save_sync_safe_desktop_matching_guards(self):
+        from saves.client_scripts import pc_save_sync as mod
+
+        desk_dir = self.tmp_data / "safe-desktop"
+        desk_dir.mkdir(parents=True, exist_ok=True)
+        sync_bin = Path("/usr/local/bin/memcard-pc-sync")
+
+        # 1) Nome abreviado/composto ("SuperWonders" -> "Super Mario Bros. Wonder") deve casar com segurança
+        super_wonders = desk_dir / "superwonders.desktop"
+        super_wonders.write_text(
+            "[Desktop Entry]\nType=Application\nName=SuperWonders\n"
+            "Exec=/home/user/Games/SuperWonders/SuperWonders.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+        # 2) Sequências / jogos parecidos NÃO podem casar errado
+        mario_64 = desk_dir / "mario64.desktop"
+        mario_64.write_text(
+            "[Desktop Entry]\nType=Application\nName=Super Mario 64\n"
+            "Exec=/home/user/Games/Mario64/sm64.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+        mario_odyssey = desk_dir / "odyssey.desktop"
+        mario_odyssey.write_text(
+            "[Desktop Entry]\nType=Application\nName=Super Mario Odyssey\n"
+            "Exec=/home/user/Games/Odyssey/odyssey.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+        # 3) Utilitário com nome parecido NÃO pode ser envolvido (Categories=Utility)
+        utility_app = desk_dir / "superwonder-notes.desktop"
+        utility_app.write_text(
+            "[Desktop Entry]\nType=Application\nName=SuperWonders\n"
+            "Exec=/usr/bin/superwonder-notes\nCategories=Utility;Office;\n",
+            encoding="utf-8",
+        )
+        # 4) Subtítulo entre parênteses exato ("Ship of Harkinian") casa com segurança
+        soh_desk = desk_dir / "soh.desktop"
+        soh_desk.write_text(
+            "[Desktop Entry]\nType=Application\nName=Ship of Harkinian\n"
+            "Exec=/home/user/Games/SoH/soh.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+        # 5) Atalho ambíguo disputado por 2 jogos ("Ocarina of Time") NÃO deve ser envolvido por nenhum dos dois
+        oot_ambiguous = desk_dir / "oot.desktop"
+        oot_ambiguous.write_text(
+            "[Desktop Entry]\nType=Application\nName=Ocarina of Time\n"
+            "Exec=/home/user/Games/OoT/oot.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+
+        games = [
+            mod.PcGameEntry(name="Super Mario Bros. Wonder", launcher="ludusavi"),
+            mod.PcGameEntry(
+                name="The Legend of Zelda: Ocarina of Time (Ship of Harkinian)",
+                launcher="ludusavi",
+            ),
+            mod.PcGameEntry(
+                name="The Legend of Zelda: Ocarina of Time (Longshot)",
+                launcher="ludusavi",
+            ),
+        ]
+
+        changed, _pending = mod.apply_wrappers_to_games(
+            games,
+            sync_bin=sync_bin,
+            steam_roots=[],
+            desktop_dirs=(desk_dir,),
+            check_steam_running=False,
+        )
+        # Apenas SuperWonders e Ship of Harkinian devem ser envolvidos
+        self.assertEqual(changed, 2)
+        self.assertIn('--game "Super Mario Bros. Wonder" --wrap --', super_wonders.read_text(encoding="utf-8"))
+        self.assertIn(
+            '--game "The Legend of Zelda: Ocarina of Time (Ship of Harkinian)" --wrap --',
+            soh_desk.read_text(encoding="utf-8"),
+        )
+        # Nenhum dos falsos positivos ou ambíguos foi tocado
+        self.assertNotIn("memcard-pc-sync", mario_64.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", mario_odyssey.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", utility_app.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", oot_ambiguous.read_text(encoding="utf-8"))
+
+        # 6) Conflito entre dois jogos disputando o mesmo atalho genérico (sem match exato) bloqueia ambos
+        conflict_dir = self.tmp_data / "conflict-desktop"
+        conflict_dir.mkdir(parents=True, exist_ok=True)
+        shared_desk = conflict_dir / "oot.desktop"
+        shared_desk.write_text(
+            "[Desktop Entry]\nType=Application\nName=Ocarina of Time\n"
+            "Exec=/home/user/Games/OoT/oot.AppImage\nCategories=Game;\n",
+            encoding="utf-8",
+        )
+        conflict_games = [
+            mod.PcGameEntry(name="The Legend of Zelda: Ocarina of Time (Ship of Harkinian)"),
+            mod.PcGameEntry(name="The Legend of Zelda: Ocarina of Time (Longshot)"),
+        ]
+        changed_conflict, _ = mod.apply_wrappers_to_games(
+            conflict_games,
+            sync_bin=sync_bin,
+            steam_roots=[],
+            desktop_dirs=(conflict_dir,),
+            check_steam_running=False,
+        )
+        self.assertEqual(changed_conflict, 0)
+        self.assertNotIn("memcard-pc-sync", shared_desk.read_text(encoding="utf-8"))
+
     def test_pc_agent_publish_self_update_telemetry_and_watcher(self):
         import hashlib
         import json
