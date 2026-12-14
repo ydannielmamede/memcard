@@ -98,7 +98,11 @@ SYSTEM_MOUNT_PREFIXES = (
     "/nix/",
     "/etc/",
 )
-DEFAULT_DESKTOP_DIRS = ("~/.local/share/applications",)
+DEFAULT_DESKTOP_DIRS = (
+    "~/.local/share/applications",
+    "~/Desktop",
+    "~/Área de Trabalho",
+)
 VALID_INITIAL_POLICIES = {"ask", "newest", "prefer_switch", "prefer_pc"}
 META_FILENAMES = {".nx_save_meta.bin", ".jksv_meta"}
 DEFAULT_IGNORE_PATTERNS = [".DS_Store", "Thumbs.db", "*.tmp", "*.part", "*.bak"]
@@ -392,7 +396,7 @@ class SyncConfig:
     recomp_exclude_dirs: tuple[str, ...] = ()
     initial_conflict_policy: str = "ask"
     remote_config_sync: bool = True
-    auto_wrap_desktop: bool = False
+    auto_wrap_desktop: bool = True
     save_debounce_seconds: float = 0.0
     jksv_profile: str = ""
     game_profiles: dict[str, str] = field(default_factory=dict)
@@ -446,7 +450,7 @@ class SyncConfig:
             policy = "ask"
 
         remote_config_sync = bool(raw.get("remote_config_sync", True))
-        auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", False))
+        auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", True))
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
         config_updated_at = str(raw.get("updated_at") or "").strip()
         pc_zip_mode = str(raw.get("pc_zip_mode") or "fixed").strip().lower()
@@ -1844,15 +1848,54 @@ def find_matching_desktop_entry(
         if desktop_dirs is not None
         else tuple(_expand_path(d) for d in DEFAULT_DESKTOP_DIRS)
     )
-    # Coleta tokens do nome do jogo e do diretório principal do app (ex.: superwonders)
-    app_parts = [
-        p for p in local_dir.parts[-4:]
-        if p.lower() not in {"save", "saves", "user", "data", "share", "local", "config", "games"}
+    # Coleta apenas os diretórios específicos do app (nunca o nome do usuário/home ou ponto de montagem)
+    generic_dir_names = {
+        "save",
+        "saves",
+        "user",
+        "users",
+        "data",
+        "share",
+        "local",
+        "config",
+        "games",
+        "home",
+        "mnt",
+        "media",
+        "run",
+        "opt",
+        "var",
+        "app",
+        Path.home().name.lower(),
+    }
+    raw_app_parts = [
+        p
+        for p in local_dir.parts[-4:]
+        if p not in {"/", "\\"}
+        and not p.startswith(".")
+        and p.lower() not in generic_dir_names
         and not p.lower().startswith("save_")
     ]
+    # Mantém no máximo os 2 níveis mais próximos do save (ex.: `TotK-Recomp` sem incluir o nome do HD pai)
+    app_parts = raw_app_parts[-2:] if len(raw_app_parts) > 2 else raw_app_parts
+    # Se o penúltimo for um ponto de montagem/raiz genérica de disco (ex.: `hd500`), foca no diretório do app
+    app_dir_candidate: Path | None = None
+    for parent in (local_dir, *local_dir.parents):
+        if parent.name and parent.name.lower() not in generic_dir_names and not parent.name.lower().startswith("save_"):
+            app_dir_candidate = parent
+            break
+    if app_dir_candidate is not None:
+        app_parts = [app_dir_candidate.name]
+
     game_tokens = _tokenize_identifier(game_name)
     app_tokens = _tokenize_identifier(" ".join(app_parts))
     app_compact = [re.sub(r"[^a-z0-9]+", "", p.lower()) for p in app_parts if len(p) >= 4]
+    app_dir_resolved: Path | None = None
+    if app_dir_candidate is not None:
+        try:
+            app_dir_resolved = app_dir_candidate.resolve()
+        except OSError:
+            app_dir_resolved = app_dir_candidate
 
     best: tuple[float, Path, str, tuple[str, ...]] | None = None
     for ddir in dirs:
@@ -1884,11 +1927,25 @@ def find_matching_desktop_entry(
             if not desk_exec:
                 continue
 
-            haystack = f"{entry.stem} {desk_name} {desk_exec}".lower()
+            # Se já estiver envolvido com --wrap, extrai o executável após '--'
+            effective_exec = desk_exec
+            if "--wrap" in desk_exec and " -- " in desk_exec:
+                effective_exec = desk_exec.split(" -- ", 1)[1].strip()
+
+            binary = _extract_exec_binary(effective_exec)
+
+            haystack = f"{entry.stem} {desk_name} {effective_exec}".lower()
             haystack_compact = re.sub(r"[^a-z0-9]+", "", haystack)
             haystack_tokens = _tokenize_identifier(haystack)
 
             score = 0.0
+            if app_dir_resolved is not None and binary:
+                try:
+                    bin_path = _expand_path(binary).resolve()
+                    if bin_path == app_dir_resolved or app_dir_resolved in bin_path.parents:
+                        score += 8.0
+                except OSError:
+                    pass
             for ac in app_compact:
                 if ac in haystack_compact:
                     score += 5.0
@@ -1902,12 +1959,6 @@ def find_matching_desktop_entry(
             if score < 4.0:
                 continue
 
-            # Se já estiver envolvido com --wrap, extrai o executável após '--'
-            effective_exec = desk_exec
-            if "--wrap" in desk_exec and " -- " in desk_exec:
-                effective_exec = desk_exec.split(" -- ", 1)[1].strip()
-
-            binary = _extract_exec_binary(effective_exec)
             hints = _process_hints_from_binary(binary)
             for p in app_parts:
                 if len(p) >= 5 and p not in hints:
@@ -2232,7 +2283,7 @@ def install_desktop_wrappers(
             continue
         desk_path, current_exec, _hints = match
         if "memcard-switch-sync" in current_exec or "switch-pc-sync.py" in current_exec:
-            logger.info("[wrap] %s já está configurado em %s.", game.name, desk_path.name)
+            logger.debug("[wrap] %s já está configurado em %s.", game.name, desk_path.name)
             continue
 
         new_exec = f"{shlex.quote(str(binary))} --game {shlex.quote(game.name)} --wrap -- {current_exec}"
@@ -2354,6 +2405,10 @@ def run_watch_loop(
                         already_mapped_folders={g.jksv_folder for g in discovered_emu},
                         dry_run=dry_run,
                     )
+                    if config.auto_wrap_desktop:
+                        install_desktop_wrappers(
+                            list(config.games) + discovered_recomps, dry_run=dry_run
+                        )
                     games = list(config.games) + discovered_emu + discovered_recomps
                     recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
                     for game in games:

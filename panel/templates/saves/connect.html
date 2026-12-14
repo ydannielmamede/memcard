@@ -1918,7 +1918,7 @@
       recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
       initial_conflict_policy: "newest",
       remote_config_sync: true,
-      auto_wrap_desktop: false,
+      auto_wrap_desktop: true,
       save_debounce_seconds: 3,
       emulator_save_roots: [],
       games: [],
@@ -2022,7 +2022,7 @@
       if (chkAutoRecomps) chkAutoRecomps.checked = stateObj.auto_discover_recomps !== false;
       if (chkAutoMountedDrives) chkAutoMountedDrives.checked = stateObj.auto_scan_mounted_drives !== false;
       if (chkRemoteCfg) chkRemoteCfg.checked = stateObj.remote_config_sync !== false;
-      if (chkAutoWrap) chkAutoWrap.checked = Boolean(stateObj.auto_wrap_desktop);
+      if (chkAutoWrap) chkAutoWrap.checked = stateObj.auto_wrap_desktop !== false;
       if (selInitPolicy) selInitPolicy.value = stateObj.initial_conflict_policy || "newest";
       if (inputJksvProfile) inputJksvProfile.value = stateObj.jksv_profile || "";
       updateProfileChipStyles();

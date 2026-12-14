@@ -1794,7 +1794,42 @@ class ClientScriptsTests(TestCase):
         from django.contrib.auth import get_user_model
         from saves.services.providers import default_switch_sync_payload
 
-        self.assertTrue(default_switch_sync_payload()["auto_scan_mounted_drives"])
+        default_payload = default_switch_sync_payload()
+        self.assertTrue(default_payload["auto_scan_mounted_drives"])
+        self.assertTrue(default_payload["auto_wrap_desktop"])
+        self.assertTrue(mod.SyncConfig.from_dict({}).auto_wrap_desktop)
+
+        # Verify .desktop matching on secondary drive matches TotK and never false-matches unrelated app on same drive
+        desk_dir = tmp / "applications"
+        desk_dir.mkdir(parents=True, exist_ok=True)
+        unrelated_bin = hd500 / "OtherTool" / "OtherTool"
+        unrelated_bin.parent.mkdir(parents=True, exist_ok=True)
+        unrelated_bin.write_bytes(b"")
+        (desk_dir / "othertool.desktop").write_text(
+            f"[Desktop Entry]\nName=Other Tool\nExec={unrelated_bin}\n",
+            encoding="utf-8",
+        )
+        totk_bin = hd500 / "TotK-Recomp" / "TotK-Recomp"
+        totk_bin.write_bytes(b"")
+        totk_desk = desk_dir / "totk.desktop"
+        totk_desk.write_text(
+            f"[Desktop Entry]\nName=Zelda TotK\nExec={totk_bin}\n",
+            encoding="utf-8",
+        )
+        matched_desk = mod.find_matching_desktop_entry(
+            "The Legend of Zelda Tears of the Kingdom",
+            totk_save,
+            desktop_dirs=(desk_dir,),
+        )
+        self.assertIsNotNone(matched_desk)
+        self.assertEqual(matched_desk[0], totk_desk)
+        wrapped = mod.install_desktop_wrappers(
+            discovered, desktop_dirs=(desk_dir,), sync_bin=tmp / "memcard-switch-sync"
+        )
+        self.assertEqual(len(wrapped), 1)
+        self.assertIn("--wrap --", totk_desk.read_text(encoding="utf-8"))
+        self.assertNotIn("--wrap", (desk_dir / "othertool.desktop").read_text(encoding="utf-8"))
+
         user = get_user_model().objects.create_user(username="drive_tester", password="pw")
         self.client.force_login(user)
         resp = self.client.get(reverse("saves:connect_hub"))
