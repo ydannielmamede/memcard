@@ -3313,6 +3313,39 @@ def render_status_table(rows: list[dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
+def _restart_watch_service_if_active() -> bool:
+    """Reinicia switch-sync-watch.service (systemd --user) se estiver ativo, evitando processo antigo em memória."""
+    if os.name == "nt" or not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "try-restart", "switch-sync-watch.service"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _post_self_update_refresh(config_path: Path, target_script: Path | None = None) -> None:
+    """Após --self-update, reinicia o daemon --watch e executa um sync rápido com o binário novo."""
+    if _restart_watch_service_if_active():
+        logger.info("Serviço switch-sync-watch.service reiniciado com a nova versão.")
+    script = (target_script or Path(__file__)).resolve()
+    if config_path.is_file() and script.is_file():
+        try:
+            subprocess.run(
+                [sys.executable, str(script), "--config", str(config_path)],
+                timeout=60,
+                check=False,
+            )
+        except Exception as exc:
+            logger.debug("Não foi possível republicar status pós-update: %s", exc)
+
+
 def self_update_agent(
     update_url: str,
     *,
@@ -4341,6 +4374,8 @@ def main(argv: list[str] | None = None) -> int:
                     "ou configure switch-sync.json para atualizar via WebDAV."
                 )
             logger.info("%s", msg)
+            if _updated and not args.dry_run:
+                _post_self_update_refresh(args.config)
             return 0
         except Exception as exc:
             logger.error("Falha ao atualizar agente: %s", exc)
