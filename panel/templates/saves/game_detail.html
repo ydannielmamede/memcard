@@ -287,12 +287,24 @@
         </div>
       </form>
 
+      <form method="post" action="{% url 'saves:game_set_retention' game.pk %}" class="manage-box">
+        {% csrf_token %}
+        <strong>Retenção personalizada</strong>
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
+          Versões recentes mantidas para este jogo (padrão global: {{ default_keep_saves }} · política {{ retention_policy|upper }}). Deixe vazio para herdar o global.
+        </div>
+        <div class="input-row">
+          <input type="number" name="retention_keep_override" min="1" max="500" class="input mono" value="{{ game.retention_keep_override|default:'' }}" placeholder="Global ({{ default_keep_saves }})">
+          <button type="submit" class="btn btn-primary btn-sm">Salvar retenção</button>
+        </div>
+      </form>
+
       {% if allow_restore and active_save_paths %}
       <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" onsubmit="return confirm('Substituir o save ativo selecionado? A versão atual será arquivada no histórico antes.');">
         {% csrf_token %}
         <strong>Enviar save manual</strong>
         <div class="muted" style="font-size:0.8rem;margin-bottom:0.5rem;">
-          Arquiva o save atual automaticamente antes de gravar o novo arquivo.
+          Arquiva o save atual automaticamente e valida integridade antes de gravar.
         </div>
         <select name="target_path" class="select" style="width:100%;margin-bottom:0.45rem;" required>
           {% for path in active_save_paths %}
@@ -303,6 +315,10 @@
           <input type="file" name="save_file" class="input" required>
           <button type="submit" class="btn btn-ok btn-sm">Enviar save</button>
         </div>
+        <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;color:var(--text-muted);margin-top:0.35rem;cursor:pointer;">
+          <input type="checkbox" name="force_corrupt" value="1">
+          Ignorar bloqueio do Save Sanity Check (forçar envio)
+        </label>
       </form>
       {% endif %}
     </div>
@@ -380,9 +396,9 @@
     {% endif %}
   </div>
   {% if allow_restore and versions.0.relative_path|slice:":10" == "retroarch/" %}
-  <div class="alert alert-warning" style="margin-bottom:0.9rem;font-size:0.86rem;">
+  <div class="alert alert-info" style="margin-bottom:0.9rem;font-size:0.86rem;">
     <strong>RetroArch Cloud Sync (<span class="mono">manifest.server</span>):</strong>
-    restaurar um arquivo direto em <span class="mono">retroarch/</span> atualiza o disco no servidor, mas o RetroArch só baixa arquivos registrados no <span class="mono">manifest.server</span>. Se o aparelho não puxar a versão restaurada, baixe-a e coloque-a manualmente no aparelho principal para sincronizar.
+    ao restaurar ou enviar um arquivo em <span class="mono">retroarch/</span>, o MemCard atualiza automaticamente o hash correspondente no <span class="mono">manifest.server</span> (quando presente) para que os dispositivos baixem esta versão no próximo sync.
   </div>
   {% endif %}
   {% if zip_versions|length >= 2 %}
@@ -450,8 +466,16 @@
                   {% if ver.pinned %}
                     <span class="badge badge-ok" title="Protegido contra retenção automática">📌 Fixado</span>
                   {% endif %}
+                  {% if ver.integrity_status == 'corrupt' %}
+                    <span class="badge badge-danger" title="{{ ver.integrity_detail }}">✖ Corrompido</span>
+                  {% elif ver.integrity_status == 'warning' %}
+                    <span class="badge badge-warn" title="{{ ver.integrity_detail }}">⚠ Suspeito</span>
+                  {% endif %}
                 </div>
                 <div class="muted mono" style="font-size:0.75rem;word-break:break-all;">{{ ver.relative_path }}</div>
+                {% if ver.integrity_status != 'ok' and ver.integrity_detail %}
+                  <div style="font-size:0.76rem;color:var(--warn);margin-top:0.15rem;">{{ ver.integrity_detail }}</div>
+                {% endif %}
                 {% if ver.note %}
                   <div style="font-size:0.78rem;color:var(--text);margin-top:0.2rem;">📝 {{ ver.note }}</div>
                 {% endif %}
@@ -511,6 +535,18 @@
                   data-url="{% url 'saves:version_inspect_zip' ver.pk %}"
                   data-target="zip-inspect-{{ ver.pk }}"
                 >Inspecionar .zip</button>
+                {% endif %}
+                {% if ver.conversions %}
+                <details style="display:inline-block;">
+                  <summary class="btn btn-sm" style="list-style:none;cursor:pointer;" title="Converter formato do save para outro emulador">Converter</summary>
+                  <div style="display:flex;flex-direction:column;gap:0.25rem;margin-top:0.35rem;">
+                    {% for conv in ver.conversions %}
+                      <a class="btn btn-sm" href="{% url 'saves:version_convert_download' ver.pk %}?target={{ conv.key|urlencode }}">
+                        {{ conv.label }}
+                      </a>
+                    {% endfor %}
+                  </div>
+                </details>
                 {% endif %}
                 <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
                 {% if allow_restore %}

@@ -21,6 +21,7 @@ from saves.models import (
     TrackedFile,
 )
 from saves.services.archive import compute_sha256, store_snapshot
+from saves.services.integrity import check_save_file_integrity
 from saves.services.parser import (
     ParsedSavePath,
     get_custom_ignore_patterns,
@@ -30,7 +31,10 @@ from saves.services.parser import (
     use_cached_ignore_patterns,
 )
 from saves.services.runtime_settings import get_setting
-from saves.services.serials import resolve_serial_title
+from saves.services.serials import (
+    extract_switch_title_id_from_zip,
+    resolve_serial_title,
+)
 from saves.services.webdav_audit import load_webdav_device_hints
 
 logger = logging.getLogger(__name__)
@@ -94,7 +98,30 @@ def _get_or_create_device(device_hint: str) -> Device | None:
     return device
 
 
-def _get_or_create_game(parsed: ParsedSavePath) -> Game:
+def _get_or_create_game(
+    parsed: ParsedSavePath,
+    *,
+    switch_title_id: str | None = None,
+) -> Game:
+    # 0. Para jogos de Switch (JKSV), casa primeiro pelo Title ID extraído do `.nx_save_meta.bin`
+    # mesmo que o usuário/JKSV tenha renomeado a pasta do jogo!
+    tid_key = make_canonical_key(switch_title_id) if switch_title_id else ""
+    if tid_key:
+        tid_alias = (
+            GameAlias.objects.select_related("game")
+            .filter(canonical_key=tid_key, platform=parsed.platform)
+            .first()
+        )
+        if tid_alias:
+            # Garante que o novo nome da pasta também fique registrado como alias
+            if parsed.canonical_key != tid_alias.game.canonical_key:
+                GameAlias.objects.get_or_create(
+                    canonical_key=parsed.canonical_key,
+                    platform=parsed.platform,
+                    defaults={"game": tid_alias.game},
+                )
+            return tid_alias.game
+
     # 1. Respeita aliases criados ao renomear ou mesclar jogos no painel
     alias = (
         GameAlias.objects.select_related("game")
@@ -102,6 +129,12 @@ def _get_or_create_game(parsed: ParsedSavePath) -> Game:
         .first()
     )
     if alias:
+        if tid_key:
+            GameAlias.objects.get_or_create(
+                canonical_key=tid_key,
+                platform=parsed.platform,
+                defaults={"game": alias.game},
+            )
         return alias.game
 
     # 2. Se o caminho não trouxe o core (ex: state solto na raiz), tenta reaproveitar
@@ -134,6 +167,12 @@ def _get_or_create_game(parsed: ParsedSavePath) -> Game:
     if not created and not game.core and parsed.core:
         game.core = parsed.core
         game.save(update_fields=["core", "updated_at"])
+    if tid_key:
+        GameAlias.objects.get_or_create(
+            canonical_key=tid_key,
+            platform=parsed.platform,
+            defaults={"game": game},
+        )
     return game
 
 
@@ -483,6 +522,89 @@ def scan_saves(
         raise
 
 
+def _ingest_switch_sync_conflicts(saves_root: Path) -> int:
+    """Lê divergências publicadas pelo agente em `/jksv/.memcard-conflicts/*.json` e abre Conflicts no painel."""
+    import json
+
+    conflicts_dir = saves_root / "jksv" / ".memcard-conflicts"
+    if not conflicts_dir.is_dir():
+        return 0
+
+    opened = 0
+    for entry in sorted(conflicts_dir.glob("*.json")):
+        if entry.name.endswith(".resolved.json"):
+            continue
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        jksv_folder = str(data.get("jksv_folder") or "").strip().strip("/")
+        remote_zip = str(data.get("remote_zip") or "").strip()
+        pc_conflict_zip = str(data.get("pc_conflict_zip") or "").strip()
+        hostname = str(data.get("hostname") or data.get("device_id") or "PC").strip()
+        if not jksv_folder:
+            continue
+
+        target_rel = f"jksv/{jksv_folder}/{remote_zip}" if remote_zip else f"jksv/{jksv_folder}"
+        remote_ver = (
+            SaveVersion.objects.filter(relative_path=target_rel)
+            .order_by("-modified_at", "-id")
+            .first()
+        )
+        if remote_ver is None:
+            remote_ver = (
+                SaveVersion.objects.filter(
+                    relative_path__startswith=f"jksv/{jksv_folder}/",
+                    kind=SaveVersion.Kind.JKSV,
+                )
+                .order_by("-modified_at", "-id")
+                .first()
+            )
+        if remote_ver is None:
+            continue
+
+        candidates: list[SaveVersion] = [remote_ver]
+        if pc_conflict_zip:
+            pc_path = conflicts_dir / Path(pc_conflict_zip).name
+            if pc_path.is_file():
+                pc_sha = compute_sha256(pc_path)
+                pc_rel = f"jksv/.memcard-conflicts/{pc_path.name}"
+                pc_ver = (
+                    SaveVersion.objects.filter(relative_path=pc_rel, sha256=pc_sha)
+                    .order_by("-id")
+                    .first()
+                )
+                if pc_ver is None:
+                    stat = pc_path.stat()
+                    pc_ver = SaveVersion.objects.create(
+                        game=remote_ver.game,
+                        device=_get_or_create_device(hostname),
+                        relative_path=pc_rel,
+                        origin_path=target_rel,
+                        sha256=pc_sha,
+                        size=stat.st_size,
+                        modified_at=datetime.fromtimestamp(stat.st_mtime, tz=dt_timezone.utc),
+                        kind=SaveVersion.Kind.PC,
+                        is_deleted_copy=True,
+                        archived_path=store_snapshot(pc_path, pc_sha),
+                    )
+                candidates.append(pc_ver)
+
+        if len(candidates) >= 1:
+            _, created = _open_or_update_conflict(
+                game=remote_ver.game,
+                target_path=target_rel,
+                reason=Conflict.Reason.SWITCH_CONFLICT,
+                candidate_versions=candidates,
+            )
+            if created:
+                opened += 1
+    return opened
+
+
 def _scan_saves_locked(
     *,
     root: Path | None = None,
@@ -626,11 +748,21 @@ def _scan_saves_locked(
                         screenshot_rel = _archive_state_screenshot(
                             full_path, parsed.is_state_like
                         )
-                        game = _get_or_create_game(parsed)
+                        switch_tid = (
+                            extract_switch_title_id_from_zip(full_path)
+                            if parsed.kind == SaveVersion.Kind.JKSV
+                            and full_path.suffix.lower() == ".zip"
+                            else None
+                        )
+                        game = _get_or_create_game(parsed, switch_title_id=switch_tid)
                         device_hint = parsed.device_hint or webdav_device_hints.get(
                             rel_posix, ""
                         )
                         device = _get_or_create_device(device_hint)
+                        integrity = check_save_file_integrity(
+                            full_path,
+                            previous_size=latest.size if latest is not None else None,
+                        )
 
                         version = SaveVersion.objects.create(
                             game=game,
@@ -644,11 +776,16 @@ def _scan_saves_locked(
                             is_deleted_copy=parsed.is_deleted_copy,
                             archived_path=archived_rel,
                             screenshot_path=screenshot_rel,
+                            integrity_status=integrity.status,
+                            integrity_detail=integrity.detail[:300],
                         )
                         new_versions += 1
                         conflicts_opened += _detect_conflicts_for_version(
                             version, parsed
                         )
+
+        # Integra conflitos reportados pelo switch-pc-sync (/jksv/.memcard-conflicts/*.json)
+        conflicts_opened += _ingest_switch_sync_conflicts(saves_root)
 
         # Marca arquivos que sumiram do disco (mantendo todo o histórico de SaveVersion)
         missing_paths = [

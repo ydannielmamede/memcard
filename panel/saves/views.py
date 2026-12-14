@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import hmac
+import io
 import json
 import mimetypes
 from pathlib import Path
@@ -35,15 +36,22 @@ from .services.archive import (
     build_conflict_zip_bundle,
     build_saves_zip_bundle,
     cleanup_sync_conflict_files,
+    compress_existing_snapshots,
     compute_sha256,
     diff_zip_versions,
     inspect_zip_entries,
     is_zip_version,
-    resolve_download_path,
+    read_blob_bytes,
+    read_version_bytes,
     resolve_state_screenshot_path,
     restore_version_to_active,
     safe_resolve_under,
     upload_save_to_active,
+)
+from .services.converters import (
+    CONVERSION_SPECS,
+    convert_save_bytes,
+    suggest_conversions_for_filename,
 )
 from .services.covers import (
     apply_cover_from_url,
@@ -51,6 +59,7 @@ from .services.covers import (
     fetch_cover_for_game,
     search_cover_candidates,
 )
+from .services.integrity import check_save_bytes_integrity
 from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
 from .services.notifications import (
     get_configured_notification_channels,
@@ -72,6 +81,7 @@ from .services.providers import (
     load_saved_switch_sync_payload,
     load_switch_pc_sync_script,
     normalize_origin,
+    publish_switch_conflict_resolution,
     read_all_client_statuses,
     read_pc_sync_status,
     render_curl_test_cmd,
@@ -111,6 +121,7 @@ from .services.scanner import (
     reprocess_serial_games,
     scan_saves,
 )
+from .services.serials import import_serial_catalog
 from .services.storage import compute_storage_summary
 
 
@@ -482,6 +493,7 @@ def game_detail(request, game_id: int):
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
         ver.jksv_profile = extract_jksv_profile_from_relpath(ver.relative_path)
         ver.is_zip = is_zip_version(ver)
+        ver.conversions = suggest_conversions_for_filename(ver.filename, game.platform)
 
     zip_versions = [
         v
@@ -547,6 +559,8 @@ def game_detail(request, game_id: int):
             "jksv_sync": jksv_sync_info,
             "steam_cloud": steam_cloud,
             "zip_versions": zip_versions,
+            "default_keep_saves": get_setting("RETENTION_KEEP_SAVES", 20),
+            "retention_policy": get_setting("RETENTION_POLICY", "gfs"),
         },
     )
 
@@ -701,6 +715,32 @@ def game_upload_save(request, game_id: int):
 
     target_rel = request.POST.get("target_path", "").strip()
     uploaded = request.FILES.get("save_file")
+    force_corrupt = request.POST.get("force_corrupt") == "1"
+    if uploaded is not None:
+        raw_preview = uploaded.read(64 * 1024 * 1024 + 1)
+        if hasattr(uploaded, "seek"):
+            uploaded.seek(0)
+        prev_ver = (
+            SaveVersion.objects.filter(relative_path=target_rel.lstrip("/"))
+            .order_by("-modified_at", "-id")
+            .only("size")
+            .first()
+        )
+        sanity = check_save_bytes_integrity(
+            raw_preview,
+            filename=getattr(uploaded, "name", "") or target_rel,
+            previous_size=prev_ver.size if prev_ver else None,
+        )
+        if sanity.is_corrupt and not force_corrupt:
+            messages.error(
+                request,
+                f"Upload bloqueado pelo Save Sanity Check: {sanity.detail} "
+                "Marque a opção de forçar envio apenas se tiver certeza de que o arquivo é válido.",
+            )
+            return redirect("saves:game_detail", game_id=game.pk)
+        if sanity.status == "warning":
+            messages.warning(request, f"Aviso de integridade: {sanity.detail}")
+
     try:
         upload_save_to_active(game, target_rel, uploaded)
         scan_saves(wait_for_lock=True)
@@ -709,10 +749,10 @@ def game_upload_save(request, game_id: int):
             f"Save enviado para {target_rel}. A versão anterior foi preservada no histórico.",
         )
         if target_rel.startswith("retroarch/"):
-            messages.warning(
+            messages.info(
                 request,
-                "Atenção (RetroArch Cloud Sync): o RetroArch usa manifest.server para baixar saves. "
-                "Se o aparelho não puxar este arquivo automaticamente, sincronize a partir do aparelho principal.",
+                "RetroArch Cloud Sync: o arquivo manifest.server foi atualizado automaticamente "
+                "(quando presente) para refletir o novo hash do save.",
             )
     except (ValueError, PermissionError) as exc:
         messages.error(request, str(exc))
@@ -893,8 +933,12 @@ def version_screenshot(request, version_id: int):
     shot_path = resolve_state_screenshot_path(version)
     if not shot_path:
         raise Http404("Miniatura de save state não encontrada.")
+    try:
+        raw_shot = read_blob_bytes(shot_path)
+    except OSError as exc:
+        raise Http404("Miniatura de save state não pôde ser lida.") from exc
     response = FileResponse(
-        shot_path.open("rb"),
+        io.BytesIO(raw_shot),
         content_type="image/png",
     )
     response["Cache-Control"] = "private, max-age=3600"
@@ -944,8 +988,8 @@ def version_download(request, version_id: int):
     version = get_object_or_404(
         SaveVersion.objects.select_related("game"), pk=version_id
     )
-    file_path = resolve_download_path(version)
-    if not file_path:
+    raw_bytes = read_version_bytes(version)
+    if raw_bytes is None:
         raise Http404("Arquivo desta versão não está mais disponível para download.")
 
     original_name = Path(version.canonical_target_path).name
@@ -954,7 +998,7 @@ def version_download(request, version_id: int):
     download_name = f"{stem}_{version.short_hash}{suffix}"
 
     return FileResponse(
-        file_path.open("rb"),
+        io.BytesIO(raw_bytes),
         as_attachment=True,
         filename=download_name,
         content_type="application/octet-stream",
@@ -984,11 +1028,10 @@ def version_restore(request, version_id: int):
             "As versões anteriores continuam preservadas no histórico.",
         )
         if version.canonical_target_path.startswith("retroarch/"):
-            messages.warning(
+            messages.info(
                 request,
-                "Atenção (RetroArch Cloud Sync): o RetroArch decide o que baixar pelo arquivo "
-                "manifest.server. Se o aparelho não puxar a versão restaurada automaticamente, "
-                "baixe este arquivo pelo painel, copie-o na pasta de saves do aparelho e sincronize a partir dele.",
+                "RetroArch Cloud Sync: o arquivo manifest.server foi atualizado automaticamente "
+                "(quando presente) para que os dispositivos baixem esta versão no próximo sync.",
             )
     except Exception as exc:
         messages.error(request, f"Não foi possível restaurar a versão: {exc}")
@@ -1202,6 +1245,46 @@ def conflict_resolve(request, conflict_id: int):
     conflict.resolution_note = note
     conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
 
+    switch_res_note = ""
+    if conflict.reason == Conflict.Reason.SWITCH_CONFLICT or conflict.relative_path.startswith(
+        "jksv/"
+    ):
+        jksv_folder = resolve_game_jksv_folder(conflict.game) or conflict.game.name
+        game_slug = ""
+        cdir = Path(settings.SAVES_ROOT) / "jksv" / ".memcard-conflicts"
+        if cdir.is_dir():
+            for desc_file in sorted(cdir.glob("*.json")):
+                if desc_file.name.endswith(".resolved.json"):
+                    continue
+                try:
+                    desc = json.loads(desc_file.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(desc, dict) and (
+                    str(desc.get("jksv_folder") or "").strip().lower() == jksv_folder.lower()
+                ):
+                    game_slug = str(desc.get("slug") or desc_file.stem).strip()
+                    break
+        if not game_slug:
+            game_slug = slugify(jksv_folder or conflict.game.name) or "game"
+        chosen_side = "pc" if chosen.kind == SaveVersion.Kind.PC else "switch"
+        presets = build_webdav_presets(request_host=request.get_host())
+        origin = presets[0]["url"] if presets else None
+        published, _method = publish_switch_conflict_resolution(
+            game_slug=game_slug,
+            jksv_folder=jksv_folder,
+            chosen_side=chosen_side,
+            chosen_zip=chosen.filename,
+            conflict_id=conflict.pk,
+            origin=origin,
+            username=settings.WEBDAV_USER or DEFAULT_WEBDAV_USER,
+            password=settings.WEBDAV_PASS or None,
+        )
+        if published:
+            switch_res_note = (
+                f" Diretiva ({chosen_side.upper()}) publicada para o agente Switch Sync aplicar automaticamente."
+            )
+
     cleaned_count = 0
     if cleanup_sync and settings.ALLOW_RESTORE:
         try:
@@ -1225,20 +1308,18 @@ def conflict_resolve(request, conflict_id: int):
         messages.success(
             request,
             f"Conflito resolvido: versão {chosen.short_hash} aplicada ao caminho ativo "
-            f"e todas as outras versões foram mantidas no histórico.{cleanup_note}",
+            f"e todas as outras versões foram mantidas no histórico.{cleanup_note}{switch_res_note}",
         )
         if chosen.canonical_target_path.startswith("retroarch/"):
-            messages.warning(
+            messages.info(
                 request,
-                "Atenção (RetroArch Cloud Sync): o RetroArch decide o que baixar pelo manifest.server. "
-                "Se os aparelhos não baixarem esta versão automaticamente, baixe o arquivo escolhido, "
-                "aplique-o no aparelho principal e remova a cópia divergente dos outros antes do próximo sync.",
+                "RetroArch Cloud Sync: o arquivo manifest.server foi atualizado automaticamente "
+                "(quando presente) para refletir a versão escolhida.",
             )
     else:
         messages.success(
             request,
-            f"Conflito marcado como resolvido com a versão {chosen.short_hash}. "
-            f"Lembre-se de mover o save local divergente no outro aparelho antes do próximo sync.{cleanup_note}",
+            f"Conflito marcado como resolvido com a versão {chosen.short_hash}.{cleanup_note}{switch_res_note}",
         )
     return redirect("saves:conflict_list")
 
@@ -1858,6 +1939,10 @@ def storage_dashboard(request):
             "keep_saves": get_setting("RETENTION_KEEP_SAVES", 20),
             "keep_states": get_setting("RETENTION_KEEP_STATES", 5),
             "keep_other": get_setting("RETENTION_KEEP_OTHER", 15),
+            "retention_policy": get_setting("RETENTION_POLICY", "gfs"),
+            "gfs_daily_days": get_setting("RETENTION_GFS_DAILY_DAYS", 14),
+            "gfs_weekly_weeks": get_setting("RETENTION_GFS_WEEKLY_WEEKS", 12),
+            "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
             "prune_preview": None,
         },
     )
@@ -1895,6 +1980,10 @@ def storage_prune(request):
                 "keep_saves": keep_saves,
                 "keep_states": keep_states,
                 "keep_other": get_setting("RETENTION_KEEP_OTHER", 15),
+                "retention_policy": get_setting("RETENTION_POLICY", "gfs"),
+                "gfs_daily_days": get_setting("RETENTION_GFS_DAILY_DAYS", 14),
+                "gfs_weekly_weeks": get_setting("RETENTION_GFS_WEEKLY_WEEKS", 12),
+                "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
                 "gc_orphans": gc_orphans,
                 "prune_preview": report,
             },
@@ -1936,6 +2025,8 @@ def settings_hub(request):
 
     ctx = build_settings_context()
     ctx["notification_channels"] = get_configured_notification_channels()
+    ctx["conversion_specs"] = CONVERSION_SPECS
+    ctx["title_serial_count"] = TitleSerial.objects.count()
     return render(request, "saves/settings.html", ctx)
 
 
@@ -2419,3 +2510,176 @@ def connect_trigger_remote_scan(request):
             "detail": detail,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Seção 3 — Retenção por jogo, Conversor de formatos, Importação de seriais, Compressão
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_POST
+def game_set_retention(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    raw_val = request.POST.get("retention_keep_override", "").strip()
+    if not raw_val:
+        game.retention_keep_override = None
+        game.save(update_fields=["retention_keep_override", "updated_at"])
+        messages.success(
+            request,
+            f"Retenção de '{game.name}' voltou ao padrão global.",
+        )
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    try:
+        parsed = int(raw_val)
+    except ValueError:
+        messages.error(request, "Informe um número inteiro positivo (1 a 500) ou deixe em branco.")
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    if parsed < 1 or parsed > 500:
+        messages.error(request, "A retenção por jogo deve ficar entre 1 e 500 versões.")
+        return redirect("saves:game_detail", game_id=game.pk)
+
+    game.retention_keep_override = parsed
+    game.save(update_fields=["retention_keep_override", "updated_at"])
+    messages.success(
+        request,
+        f"Retenção personalizada de '{game.name}' definida para {parsed} versão(ões) recentes.",
+    )
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_GET
+def version_convert_download(request, version_id: int):
+    version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
+    target = request.GET.get("target", "").strip()
+    n64_type = request.GET.get("n64_type", "auto").strip() or "auto"
+    swap32 = request.GET.get("swap32") == "1"
+    strip_rtc = request.GET.get("strip_rtc", "1") != "0"
+
+    raw_bytes = read_version_bytes(version)
+    if raw_bytes is None:
+        raise Http404("Arquivo desta versão não está mais disponível.")
+
+    try:
+        out_bytes, out_name, _desc = convert_save_bytes(
+            raw_bytes,
+            source_name=version.filename,
+            conversion=target,
+            n64_type=n64_type,
+            swap32=swap32,
+            strip_rtc=strip_rtc,
+        )
+    except ValueError as exc:
+        messages.error(request, f"Erro ao converter save: {exc}")
+        return redirect("saves:game_detail", game_id=version.game_id)
+
+    return FileResponse(
+        io.BytesIO(out_bytes),
+        as_attachment=True,
+        filename=out_name,
+        content_type="application/octet-stream",
+    )
+
+
+@login_required
+@require_POST
+def tools_convert_upload(request):
+    uploaded = request.FILES.get("save_file")
+    conversion = request.POST.get("conversion", "").strip()
+    n64_type = request.POST.get("n64_type", "auto").strip() or "auto"
+    swap32 = request.POST.get("swap32") == "1"
+    strip_rtc = request.POST.get("strip_rtc", "1") != "0"
+
+    if uploaded is None:
+        messages.error(request, "Selecione um arquivo de save para converter.")
+        return redirect("saves:settings_hub")
+
+    max_bytes = 16 * 1024 * 1024
+    raw_bytes = uploaded.read(max_bytes + 1)
+    if not raw_bytes or len(raw_bytes) > max_bytes:
+        messages.error(request, "Arquivo vazio ou maior que o limite de 16 MB.")
+        return redirect("saves:settings_hub")
+
+    try:
+        out_bytes, out_name, _desc = convert_save_bytes(
+            raw_bytes,
+            source_name=uploaded.name,
+            conversion=conversion,
+            n64_type=n64_type,
+            swap32=swap32,
+            strip_rtc=strip_rtc,
+        )
+    except ValueError as exc:
+        messages.error(request, f"Não foi possível converter o arquivo: {exc}")
+        return redirect("saves:settings_hub")
+
+    return FileResponse(
+        io.BytesIO(out_bytes),
+        as_attachment=True,
+        filename=out_name,
+        content_type="application/octet-stream",
+    )
+
+
+@login_required
+@require_POST
+def title_serial_import(request):
+    platform_hint = request.POST.get("platform_hint", "").strip()[:50]
+    next_target = request.POST.get("next", "").strip()
+    redirect_to = "saves:scan_history" if next_target == "scan_history" else "saves:settings_hub"
+
+    raw_text = ""
+    uploaded = request.FILES.get("catalog_file")
+    if uploaded is not None:
+        max_bytes = 16 * 1024 * 1024
+        blob = uploaded.read(max_bytes + 1)
+        if len(blob) > max_bytes:
+            messages.error(request, "Arquivo de catálogo excede o limite de 16 MB.")
+            return redirect(redirect_to)
+        raw_text = blob.decode("utf-8", errors="replace")
+    else:
+        raw_text = request.POST.get("catalog_text", "")
+
+    if not raw_text.strip():
+        messages.error(
+            request,
+            "Envie um arquivo (GameTDB .txt, Switch TitleDB .json ou .csv) ou cole o texto do catálogo.",
+        )
+        return redirect(redirect_to)
+
+    try:
+        res = import_serial_catalog(raw_text, platform_hint=platform_hint)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect(redirect_to)
+
+    messages.success(
+        request,
+        f"Catálogo importado: {res['parsed']} entrada(s) lida(s), "
+        f"{res['created']} novo(s) serial(is) e {res['updated']} atualizado(s).",
+    )
+    return redirect(redirect_to)
+
+
+@login_required
+@require_POST
+def storage_compress_snapshots(request):
+    dry_run = request.POST.get("dry_run") == "1"
+    stats = compress_existing_snapshots(dry_run=dry_run)
+    saved_kb = stats["bytes_saved"] / 1024.0
+    if dry_run:
+        messages.info(
+            request,
+            f"Simulação: {stats['compressed']} de {stats['scanned']} snapshot(s) seriam comprimidos "
+            f"(economia estimada de {saved_kb:.1f} KB).",
+        )
+    else:
+        messages.success(
+            request,
+            f"Compressão concluída: {stats['compressed']} snapshot(s) comprimido(s), "
+            f"economizando {saved_kb:.1f} KB.",
+        )
+    return redirect("saves:storage_dashboard")

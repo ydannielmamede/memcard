@@ -189,6 +189,11 @@ STEAMGRIDDB_API_KEY = os.environ.get("STEAMGRIDDB_API_KEY", "").strip()
 RETENTION_KEEP_SAVES = int(os.environ.get("RETENTION_KEEP_SAVES", "20"))
 RETENTION_KEEP_STATES = int(os.environ.get("RETENTION_KEEP_STATES", "5"))
 RETENTION_KEEP_OTHER = int(os.environ.get("RETENTION_KEEP_OTHER", "15"))
+RETENTION_POLICY = os.environ.get("RETENTION_POLICY", "gfs").strip().lower() or "gfs"
+RETENTION_GFS_RECENT = int(os.environ.get("RETENTION_GFS_RECENT", "10"))
+RETENTION_GFS_DAILY_DAYS = int(os.environ.get("RETENTION_GFS_DAILY_DAYS", "14"))
+RETENTION_GFS_WEEKLY_WEEKS = int(os.environ.get("RETENTION_GFS_WEEKLY_WEEKS", "12"))
+SNAPSHOT_COMPRESSION = os.environ.get("SNAPSHOT_COMPRESSION", "gzip").strip().lower() or "gzip"
 
 # Alertas (Phase 9 — Telegram, Discord Webhook e ntfy)
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()

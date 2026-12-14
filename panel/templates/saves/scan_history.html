@@ -190,9 +190,9 @@
   <section class="card" style="margin-bottom:0;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.75rem;">
       <div>
-        <h2 style="margin:0;font-size:1.05rem;">Mapeamento de Seriais (PS2 / PS1 / PSP / Switch)</h2>
+        <h2 style="margin:0;font-size:1.05rem;">Mapeamento de Seriais (PS2 / PS1 / PSP / GC / Wii / 3DS / Switch)</h2>
         <div class="muted" style="font-size:0.8rem;">
-          Traduz IDs de memory card (ex.: <span class="mono">SLUS-20624</span>) para o título real do jogo.
+          Traduz IDs de memory card e Title IDs (ex.: <span class="mono">SLUS-20624</span>, <span class="mono">GALE01</span>, <span class="mono">0100...</span>) para o título real do jogo.
         </div>
       </div>
       <form method="post" action="{% url 'saves:reprocess_serials' %}">
@@ -207,6 +207,17 @@
       <input type="text" name="title" class="input" placeholder="Nome real do jogo" style="flex:2;min-width:160px;" required>
       <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
     </form>
+
+    <details style="margin-bottom:0.85rem;">
+      <summary class="muted" style="cursor:pointer;font-size:0.82rem;">Importar catálogo em lote (GameTDB .txt / Switch TitleDB .json / CSV)</summary>
+      <form method="post" action="{% url 'saves:title_serial_import' %}" enctype="multipart/form-data" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.5rem;">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="scan_history">
+        <input type="file" name="catalog_file" accept=".txt,.json,.csv" class="input" style="flex:1;min-width:180px;">
+        <input type="text" name="platform_hint" class="input" placeholder="Plataforma (opcional)" style="width:150px;">
+        <button type="submit" class="btn btn-sm btn-primary">Importar</button>
+      </form>
+    </details>
 
     {% if title_serials %}
     <div class="table-wrap">

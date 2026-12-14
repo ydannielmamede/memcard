@@ -266,9 +266,9 @@ def resolve_game_jksv_folder(game) -> str:
 
         for rel in SaveVersion.objects.filter(
             game=game, relative_path__istartswith="jksv/"
-        ).values_list("relative_path", flat=True)[:10]:
+        ).values_list("relative_path", flat=True)[:25]:
             parts = [p for p in str(rel).split("/") if p]
-            if len(parts) >= 2:
+            if len(parts) >= 2 and not parts[1].startswith("."):
                 return parts[1]
     except Exception:
         pass
@@ -518,6 +518,77 @@ def build_steam_cloud_game_map(clients: list[dict]) -> dict[str, dict]:
     return mapping
 
 
+def publish_switch_conflict_resolution(
+    *,
+    game_slug: str,
+    jksv_folder: str,
+    chosen_side: str,
+    chosen_zip: str,
+    conflict_id: int,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[bool, str]:
+    """Publica diretiva `.memcard-conflicts/<slug>.resolved.json` para o agente aplicar a resolução do painel."""
+    slug = (game_slug or "").strip()
+    if not slug:
+        return False, "invalid_slug"
+    payload = {
+        "conflict_id": conflict_id,
+        "jksv_folder": jksv_folder,
+        "chosen_side": chosen_side,  # "switch" | "pc"
+        "chosen_zip": chosen_zip,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fname = f"{slug}.resolved.json"
+
+    jksv_dir = Path(settings.SAVES_ROOT) / "jksv"
+    if jksv_dir.is_dir():
+        cdir = jksv_dir / REMOTE_CONFLICTS_DIR
+        try:
+            cdir.mkdir(parents=True, exist_ok=True)
+            (cdir / fname).write_text(serialized, encoding="utf-8")
+            # Remove o marcador pendente para não reabrir o mesmo conflito
+            pending = cdir / f"{slug}.json"
+            if pending.is_file():
+                pending.unlink(missing_ok=True)
+            return True, "filesystem"
+        except OSError:
+            pass
+
+    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+    base_url = (
+        normalize_origin(origin)
+        if origin
+        else normalize_origin(os.environ.get("WEBDAV_INTERNAL_URL", "http://webdav:8080"))
+    )
+    if base_url and webdav_user and webdav_pass:
+        try:
+            import requests
+
+            dir_url = f"{base_url}/jksv/{REMOTE_CONFLICTS_DIR}/"
+            requests.request("MKCOL", dir_url, auth=(webdav_user, webdav_pass), timeout=4)
+            resp = requests.put(
+                f"{dir_url}{fname}",
+                data=serialized.encode("utf-8"),
+                auth=(webdav_user, webdav_pass),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                timeout=5,
+            )
+            if resp.status_code in {200, 201, 204}:
+                requests.delete(
+                    f"{dir_url}{slug}.json",
+                    auth=(webdav_user, webdav_pass),
+                    timeout=4,
+                )
+                return True, "webdav"
+        except Exception:
+            pass
+    return False, "panel_only"
+
+
 def trigger_remote_switch_scan(
     *,
     origin: str | None = None,
@@ -688,6 +759,7 @@ SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
 REMOTE_SWITCH_SYNC_CONFIG_NAME = ".memcard-switch-sync.json"
 REMOTE_PC_STATUS_NAME = ".memcard-pc-status.json"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
+REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
 REMOTE_AGENT_DIR = ".memcard-agent"
 REMOTE_AGENT_SCRIPT_NAME = "switch-pc-sync.py"
 REMOTE_AGENT_VERSION_NAME = "version.json"

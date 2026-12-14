@@ -32,6 +32,7 @@ class Game(models.Model):
     cover_source_id = models.CharField(max_length=64, blank=True)
     cover_checked_at = models.DateTimeField(null=True, blank=True)
     is_favorite = models.BooleanField(default=False, db_index=True)
+    retention_keep_override = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -60,6 +61,11 @@ class SaveVersion(models.Model):
         DELETED = "deleted", "Cópia preservada (deleted/)"
         OTHER = "other", "Outro"
 
+    class IntegrityStatus(models.TextChoices):
+        OK = "ok", "Íntegro"
+        WARNING = "warning", "Suspeito"
+        CORRUPT = "corrupt", "Corrompido / Zerado"
+
     game = models.ForeignKey(
         Game, on_delete=models.CASCADE, related_name="versions"
     )
@@ -84,6 +90,13 @@ class SaveVersion(models.Model):
     screenshot_path = models.CharField(max_length=500, blank=True)
     pinned = models.BooleanField(default=False, db_index=True)
     note = models.CharField(max_length=240, blank=True)
+    integrity_status = models.CharField(
+        max_length=16,
+        choices=IntegrityStatus.choices,
+        default=IntegrityStatus.OK,
+        db_index=True,
+    )
+    integrity_detail = models.CharField(max_length=300, blank=True)
     pruned_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -142,6 +155,7 @@ class Conflict(models.Model):
         )
         DELETED_COPY = "copia_em_deleted", "Cópia preservada em deleted/"
         SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
+        SWITCH_CONFLICT = "switch_conflict", "Divergência Switch ↔ PC (JKSV)"
 
     game = models.ForeignKey(
         Game, on_delete=models.CASCADE, related_name="conflicts"

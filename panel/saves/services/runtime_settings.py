@@ -204,6 +204,31 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         min_value=1,
         max_value=500,
     ),
+    SettingSpec(
+        key="RETENTION_POLICY",
+        section="scanner",
+        label="Política de retenção (gfs ou linear)",
+        description="Use 'gfs' para janelas inteligentes (recentes + 1/dia + 1/semana + fixados) ou 'linear' (apenas últimos N).",
+        placeholder="gfs",
+    ),
+    SettingSpec(
+        key="RETENTION_GFS_DAILY_DAYS",
+        section="scanner",
+        label="GFS: manter 1 versão por dia (dias)",
+        description="Janela de dias em que 1 versão diária é preservada além das mais recentes.",
+        value_type="int",
+        min_value=0,
+        max_value=365,
+    ),
+    SettingSpec(
+        key="RETENTION_GFS_WEEKLY_WEEKS",
+        section="scanner",
+        label="GFS: manter 1 versão por semana (semanas)",
+        description="Janela de semanas em que 1 versão semanal é preservada.",
+        value_type="int",
+        min_value=0,
+        max_value=104,
+    ),
     # WebDAV e Dispositivos
     SettingSpec(
         key="WEBDAV_TAILSCALE_IP",

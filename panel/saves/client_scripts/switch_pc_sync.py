@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.2.3"
+AGENT_VERSION = "2.3.0"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -105,6 +105,7 @@ KNOWN_DEVICE_PREFIXES = ("pc - ", "android - ")
 REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
 REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
+REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
 REMOTE_AGENT_VERSION_PATH = ".memcard-agent/version.json"
 REMOTE_AGENT_SCRIPT_PATH = ".memcard-agent/switch-pc-sync.py"
 DEFAULT_WATCH_INTERVAL = 5.0
@@ -1614,6 +1615,13 @@ def sync_game(
                 remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns)
                 if not dry_run and remote_meta:
                     _cache_meta_files(config.state_dir, game.slug, remote_meta)
+        if not force_pull:
+            sanity_err = check_payload_sanity(remote_payload or {})
+            if sanity_err:
+                msg = f"Pull bloqueado (Save Sanity Check): {sanity_err}"
+                logger.error("[%s] %s", game.name, msg)
+                notify_desktop(f"MemCard — Alerta de integridade em {game.name}", msg, urgency="critical")
+                return GameSyncResult(game=game.name, action="error", detail=msg)
         if dry_run:
             return GameSyncResult(
                 game=game.name,
@@ -1647,6 +1655,14 @@ def sync_game(
             )
             logger.error("[%s] %s", game.name, msg)
             return GameSyncResult(game=game.name, action="error", detail=msg)
+
+        if not force_push:
+            sanity_err = _do_sanity_guard_for_push(game, local_payload)
+            if sanity_err:
+                msg = f"Push bloqueado (Save Sanity Check): {sanity_err}"
+                logger.error("[%s] %s", game.name, msg)
+                notify_desktop(f"MemCard — Alerta de integridade em {game.name}", msg, urgency="critical")
+                return GameSyncResult(game=game.name, action="error", detail=msg)
 
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         # Se está usando subpasta dedicada por perfil, não duplica o nome do perfil no zip
@@ -1711,6 +1727,21 @@ def sync_game(
             detail=f"Enviado '{zip_name}' para {remote_folder}/{meta_note}.",
             remote_zip=zip_name,
         )
+
+    # Verifica resolução de conflito publicada pelo painel web antes de decidir
+    if not force_pull and not force_push:
+        panel_res = _check_panel_conflict_resolution(backend, game, gstate)
+        if panel_res is not None:
+            chosen_side, resolved_at = panel_res
+            logger.info(
+                "[%s] Aplicando resolução de conflito escolhida no painel (%s).",
+                game.name,
+                chosen_side,
+            )
+            res_applied = _do_pull() if chosen_side == "switch" else _do_push()
+            if not dry_run and game.slug in games_state:
+                games_state[game.slug]["last_conflict_resolved_at"] = resolved_at
+            return res_applied
 
     # Decisão de sincronização
     if force_pull:
@@ -1809,10 +1840,129 @@ def sync_game(
     remote_label = latest_remote.name if latest_remote else "(remoto)"
     msg = (
         f"Conflito detectado em '{game.name}': Switch ('{remote_label}', hash {remote_hash[:10]}) "
-        f"e PC (hash {local_hash[:10]}) divergem. Nada foi sobrescrito — rode com --force-pull ou --force-push."
+        f"e PC (hash {local_hash[:10]}) divergem. Nada foi sobrescrito — resolva no painel web ou rode com --force-pull / --force-push."
+    )
+    _publish_switch_conflict(
+        backend,
+        game,
+        config=config,
+        local_payload=local_payload,
+        cached_meta=_load_cached_meta(config.state_dir, game.slug),
+        remote_zip=remote_label,
+        remote_hash=remote_hash,
+        local_hash=local_hash,
+        effective_profile=effective_profile,
+        dry_run=dry_run,
     )
     notify_desktop(f"MemCard — Conflito em {game.name}", msg, urgency="critical")
     return GameSyncResult(game=game.name, action="conflict", detail=msg, remote_zip=remote_label)
+
+
+def check_payload_sanity(payload: dict[str, bytes]) -> str | None:
+    """Save Sanity Check: retorna motivo de bloqueio se todos os arquivos parecerem vazios ou zerados (0x00/0xFF)."""
+    if not payload:
+        return "Nenhum arquivo de save no pacote."
+    total_bytes = sum(len(b) for b in payload.values())
+    if total_bytes == 0:
+        return "Todos os arquivos de save têm 0 bytes."
+    all_filled_null_or_ff = True
+    has_nontrivial = False
+    for data in payload.values():
+        if len(data) == 0:
+            continue
+        if len(data) >= 64:
+            has_nontrivial = True
+            first = data[0]
+            if first not in (0x00, 0xFF) or data.count(first) != len(data):
+                all_filled_null_or_ff = False
+                break
+        else:
+            all_filled_null_or_ff = False
+            break
+    if has_nontrivial and all_filled_null_or_ff:
+        return "Save preenchido apenas com bytes 0x00/0xFF (possível save zerado ou corrompido)."
+    return None
+
+
+def _publish_switch_conflict(
+    backend: RcloneBackend,
+    game: GameMapping,
+    *,
+    config: SyncConfig,
+    local_payload: dict[str, bytes],
+    cached_meta: dict[str, bytes],
+    remote_zip: str,
+    remote_hash: str,
+    local_hash: str,
+    effective_profile: str,
+    dry_run: bool = False,
+) -> None:
+    """Envia cópia de conflito do PC + descritor em `/jksv/.memcard-conflicts/<slug>.json` para o painel web."""
+    if dry_run or not hasattr(backend, "upload_root_file"):
+        return
+    device_id = get_client_device_id(config)
+    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    pc_zip_name = f"CONFLICT-{game.slug}-{device_id}-{stamp}.zip"
+    descriptor = {
+        "slug": game.slug,
+        "game": game.name,
+        "jksv_folder": game.jksv_folder,
+        "device_id": device_id,
+        "hostname": hostname,
+        "profile": effective_profile,
+        "remote_zip": remote_zip,
+        "remote_hash": remote_hash,
+        "local_hash": local_hash,
+        "pc_conflict_zip": pc_zip_name,
+        "detected_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-conflict-") as tmpdir:
+            zip_out = Path(tmpdir) / pc_zip_name
+            write_jksv_zip(zip_out, local_payload, cached_meta)
+            backend.upload_root_file(zip_out, f"{REMOTE_CONFLICTS_DIR}/{pc_zip_name}")
+
+            json_out = Path(tmpdir) / f"{game.slug}.json"
+            json_out.write_text(
+                json.dumps(descriptor, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            backend.upload_root_file(json_out, f"{REMOTE_CONFLICTS_DIR}/{game.slug}.json")
+    except Exception as exc:
+        logger.debug("[%s] Não foi possível publicar conflito no painel: %s", game.name, exc)
+
+
+def _check_panel_conflict_resolution(
+    backend: RcloneBackend,
+    game: GameMapping,
+    gstate: dict,
+) -> tuple[str, str] | None:
+    """Verifica se há resolução publicada pelo painel em `/jksv/.memcard-conflicts/<slug>.resolved.json`."""
+    if not hasattr(backend, "download_root_file"):
+        return None
+    rel = f"{REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-res-") as tmpdir:
+            tmp_file = Path(tmpdir) / "resolved.json"
+            if not backend.download_root_file(rel, tmp_file):
+                return None
+            data = json.loads(tmp_file.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    chosen_side = str(data.get("chosen_side") or "").strip().lower()
+    resolved_at = str(data.get("resolved_at") or "").strip()
+    if chosen_side not in {"switch", "pc"} or not resolved_at:
+        return None
+    if resolved_at == str(gstate.get("last_conflict_resolved_at") or ""):
+        return None
+    return chosen_side, resolved_at
+
+
+def _do_sanity_guard_for_push(game: GameMapping, local_payload: dict[str, bytes]) -> str | None:
+    return check_payload_sanity(local_payload)
 
 
 def _find_emulator_dir_for_title_id(

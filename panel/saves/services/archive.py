@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
-import shutil
 import tempfile
 import time
 import zipfile
@@ -13,6 +14,13 @@ from django.conf import settings
 from django.utils import timezone
 
 from saves.models import Conflict, Game, SaveVersion, TrackedFile
+
+try:
+    import zstandard as _zstd
+except ImportError:
+    _zstd = None
+
+SNAPSHOT_COMPRESS_MIN_BYTES = 512
 
 
 def compute_sha256(file_path: Path, chunk_size: int = 65536) -> str:
@@ -23,33 +31,256 @@ def compute_sha256(file_path: Path, chunk_size: int = 65536) -> str:
     return h.hexdigest()
 
 
-def snapshot_relpath_for_hash(sha256: str) -> str:
-    return f"{sha256[:2]}/{sha256}"
+def snapshot_relpath_for_hash(sha256: str, *, suffix: str = "") -> str:
+    return f"{sha256[:2]}/{sha256}{suffix}"
+
+
+def _active_compression_mode() -> str:
+    raw = str(getattr(settings, "SNAPSHOT_COMPRESSION", "gzip") or "gzip").strip().lower()
+    if raw == "zstd":
+        return "zstd" if _zstd is not None else "gzip"
+    if raw in {"gzip", "gz"}:
+        return "gzip"
+    return "none"
+
+
+def read_blob_bytes(path: Path) -> bytes:
+    """Lê bytes descomprimidos de um arquivo de snapshot (suporta raw, `.gz` e `.zst`)."""
+    name_low = path.name.lower()
+    if name_low.endswith(".gz"):
+        with gzip.open(path, "rb") as fh:
+            return fh.read()
+    if name_low.endswith(".zst") and _zstd is not None:
+        dctx = _zstd.ZstdDecompressor()
+        with path.open("rb") as fh:
+            return dctx.decompress(fh.read())
+    return path.read_bytes()
+
+
+def is_compressed_blob(path: Path | str) -> bool:
+    low = str(path).lower()
+    return low.endswith((".gz", ".zst"))
 
 
 def store_snapshot(source_path: Path, sha256: str) -> str:
-    """Guarda uma cópia imutável content-addressed em SNAPSHOT_ARCHIVE_DIR.
+    """Guarda uma cópia imutável content-addressed em SNAPSHOT_ARCHIVE_DIR (com compressão transparente opcional).
 
-    Isso garante que versões antigas continuem baixáveis mesmo depois que o
-    arquivo ativo em `/saves` (montado em :ro) for sobrescrito pelo WebDAV.
+    Mantém deduplicação pelo SHA-256 do conteúdo original e comprime blobs >= 512 B
+    quando a versão comprimida economiza espaço.
     """
     archive_root = Path(settings.SNAPSHOT_ARCHIVE_DIR)
-    rel = snapshot_relpath_for_hash(sha256)
-    dest = archive_root / rel
-    if dest.exists():
-        return rel
+    # Reaproveita blob já existente (seja comprimido ou cru) pelo mesmo SHA-256
+    for existing_suffix in (".zst", ".gz", ""):
+        existing_rel = snapshot_relpath_for_hash(sha256, suffix=existing_suffix)
+        if (archive_root / existing_rel).is_file():
+            return existing_rel
 
+    raw_bytes = source_path.read_bytes()
+    mode = _active_compression_mode()
+    payload = raw_bytes
+    suffix = ""
+
+    if len(raw_bytes) >= SNAPSHOT_COMPRESS_MIN_BYTES and mode != "none":
+        if mode == "zstd" and _zstd is not None:
+            compressed = _zstd.ZstdCompressor(level=6).compress(raw_bytes)
+            if len(compressed) < len(raw_bytes):
+                payload = compressed
+                suffix = ".zst"
+        elif mode == "gzip":
+            compressed = gzip.compress(raw_bytes, compresslevel=6, mtime=0)
+            if len(compressed) < len(raw_bytes):
+                payload = compressed
+                suffix = ".gz"
+
+    rel = snapshot_relpath_for_hash(sha256, suffix=suffix)
+    dest = archive_root / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".snap-", dir=dest.parent)
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "wb") as out_fh, source_path.open("rb") as in_fh:
-            shutil.copyfileobj(in_fh, out_fh, length=65536)
+        with os.fdopen(fd, "wb") as out_fh:
+            out_fh.write(payload)
         os.replace(tmp_path, dest)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
     return rel
+
+
+def read_version_bytes(version: SaveVersion) -> bytes | None:
+    """Retorna os bytes descomprimidos de uma SaveVersion (do snapshot arquivado ou arquivo ativo)."""
+    file_path = resolve_download_path(version)
+    if not file_path or not file_path.is_file():
+        return None
+    try:
+        return read_blob_bytes(file_path)
+    except OSError:
+        return None
+
+
+def update_retroarch_manifest(
+    target_rel: str,
+    file_bytes: bytes,
+    *,
+    saves_root: Path | None = None,
+) -> bool:
+    """Atualiza (ou insere) a entrada correspondente em `retroarch/manifest.server` após restauração/upload.
+
+    Suporta tanto o formato padrão do RetroArch (array JSON `[{"path": "...", "hash": "<md5>"}]`)
+    quanto o formato dicionário (`{"path": {"hash": "..."}}`).
+    """
+    norm_rel = (target_rel or "").replace("\\", "/").lstrip("/")
+    if not norm_rel.startswith("retroarch/"):
+        return False
+    inner_rel = norm_rel[len("retroarch/") :]
+    if not inner_rel or inner_rel.lower() == "manifest.server":
+        return False
+
+    root = Path(saves_root or settings.SAVES_ROOT)
+    manifest_path = safe_resolve_under(root, "retroarch/manifest.server")
+    if manifest_path is None or not manifest_path.is_file():
+        return False
+
+    try:
+        raw_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+
+    md5_hex = hashlib.md5(file_bytes).hexdigest()
+    sha256_hex = hashlib.sha256(file_bytes).hexdigest()
+    now_ts = int(time.time())
+
+    def _pick_hash(existing_hash: str | None) -> str:
+        if existing_hash and len(existing_hash.strip()) == 64:
+            return sha256_hex
+        return md5_hex
+
+    updated = False
+    if isinstance(raw_data, list):
+        sample_hash = ""
+        for entry in raw_data:
+            if isinstance(entry, dict) and entry.get("hash"):
+                sample_hash = str(entry["hash"])
+                break
+        for entry in raw_data:
+            if not isinstance(entry, dict):
+                continue
+            epath = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+            if epath == inner_rel:
+                entry["hash"] = _pick_hash(str(entry.get("hash") or sample_hash))
+                if "size" in entry:
+                    entry["size"] = len(file_bytes)
+                if "mtime" in entry:
+                    entry["mtime"] = now_ts
+                if "deleted" in entry:
+                    entry["deleted"] = False
+                updated = True
+                break
+        if not updated:
+            raw_data.append({"path": inner_rel, "hash": _pick_hash(sample_hash)})
+            updated = True
+    elif isinstance(raw_data, dict):
+        # Suporta {"files": [...]} ou mapa direto {"saves/...": {"hash": "..."}}
+        if isinstance(raw_data.get("files"), list):
+            files_list = raw_data["files"]
+            sample_hash = next(
+                (str(e["hash"]) for e in files_list if isinstance(e, dict) and e.get("hash")),
+                "",
+            )
+            for entry in files_list:
+                if not isinstance(entry, dict):
+                    continue
+                epath = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+                if epath == inner_rel:
+                    entry["hash"] = _pick_hash(str(entry.get("hash") or sample_hash))
+                    if "size" in entry:
+                        entry["size"] = len(file_bytes)
+                    if "deleted" in entry:
+                        entry["deleted"] = False
+                    updated = True
+                    break
+            if not updated:
+                files_list.append({"path": inner_rel, "hash": _pick_hash(sample_hash)})
+                updated = True
+        else:
+            existing = raw_data.get(inner_rel)
+            if isinstance(existing, dict):
+                existing["hash"] = _pick_hash(str(existing.get("hash") or ""))
+                if "size" in existing:
+                    existing["size"] = len(file_bytes)
+                if "mtime" in existing:
+                    existing["mtime"] = now_ts
+                if "deleted" in existing:
+                    existing["deleted"] = False
+            else:
+                raw_data[inner_rel] = {"hash": md5_hex, "size": len(file_bytes)}
+            updated = True
+    else:
+        return False
+
+    if not updated:
+        return False
+
+    serialized = json.dumps(raw_data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".manifest-", dir=manifest_path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(serialized)
+        os.replace(tmp_path, manifest_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def compress_existing_snapshots(*, dry_run: bool = False) -> dict[str, int]:
+    """Comprime retroativamente blobs não comprimidos em SNAPSHOT_ARCHIVE_DIR e atualiza SaveVersion.archived_path."""
+    archive_root = Path(settings.SNAPSHOT_ARCHIVE_DIR).resolve()
+    mode = _active_compression_mode()
+    stats = {"scanned": 0, "compressed": 0, "bytes_saved": 0}
+    if mode == "none" or not archive_root.is_dir():
+        return stats
+
+    ext = ".zst" if mode == "zstd" else ".gz"
+    for dirpath, _dirnames, filenames in os.walk(archive_root):
+        for fname in filenames:
+            if fname.startswith(".") or fname.endswith((".gz", ".zst")):
+                continue
+            full = Path(dirpath) / fname
+            if not full.is_file() or full.is_symlink():
+                continue
+            stats["scanned"] += 1
+            raw = full.read_bytes()
+            if len(raw) < SNAPSHOT_COMPRESS_MIN_BYTES:
+                continue
+            if mode == "zstd" and _zstd is not None:
+                comp = _zstd.ZstdCompressor(level=6).compress(raw)
+            else:
+                comp = gzip.compress(raw, compresslevel=6, mtime=0)
+            if len(comp) >= len(raw):
+                continue
+
+            old_rel = full.relative_to(archive_root).as_posix()
+            new_rel = f"{old_rel}{ext}"
+            stats["compressed"] += 1
+            stats["bytes_saved"] += len(raw) - len(comp)
+            if dry_run:
+                continue
+            dest = archive_root / new_rel
+            fd, tmp_name = tempfile.mkstemp(prefix=".snapc-", dir=dest.parent)
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as out_fh:
+                    out_fh.write(comp)
+                os.replace(tmp_path, dest)
+                SaveVersion.objects.filter(archived_path=old_rel).update(archived_path=new_rel)
+                SaveVersion.objects.filter(screenshot_path=old_rel).update(screenshot_path=new_rel)
+                full.unlink(missing_ok=True)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+    return stats
 
 
 def safe_resolve_under(root: Path, relative_path: str) -> Path | None:
@@ -102,14 +333,15 @@ def restore_version_to_active(version: SaveVersion) -> Path:
     """Copia os bytes da versão escolhida de volta para o caminho ativo em SAVES_ROOT.
 
     Requer `ALLOW_RESTORE=True` e permissão de escrita em SAVES_ROOT.
+    Atualiza automaticamente `retroarch/manifest.server` quando aplicável.
     """
     if not settings.ALLOW_RESTORE:
         raise PermissionError(
             "Restauração direta está desativada (ALLOW_RESTORE=False)."
         )
 
-    source = resolve_download_path(version)
-    if not source or not source.is_file():
+    raw_bytes = read_version_bytes(version)
+    if raw_bytes is None:
         raise FileNotFoundError(
             f"Arquivo fonte da versão {version.short_hash} não encontrado."
         )
@@ -124,8 +356,8 @@ def restore_version_to_active(version: SaveVersion) -> Path:
     fd, tmp_name = tempfile.mkstemp(prefix=".restore-", dir=target.parent)
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "wb") as out_fh, source.open("rb") as in_fh:
-            shutil.copyfileobj(in_fh, out_fh, length=65536)
+        with os.fdopen(fd, "wb") as out_fh:
+            out_fh.write(raw_bytes)
         os.replace(tmp_path, target)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -137,6 +369,7 @@ def restore_version_to_active(version: SaveVersion) -> Path:
             bumped = max(time.time(), prev_mtime + 1.0)
             os.utime(target, (bumped, bumped))
 
+    update_retroarch_manifest(target_rel, raw_bytes)
     return target
 
 
@@ -233,6 +466,7 @@ def upload_save_to_active(
             bumped = max(time.time(), prev_mtime + 1.0)
             os.utime(target, (bumped, bumped))
 
+    update_retroarch_manifest(norm_rel, data)
     return target
 
 
@@ -249,15 +483,15 @@ def build_saves_zip_bundle(
 
     with zipfile.ZipFile(spooled, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for ver in versions:
-            file_path = resolve_download_path(ver)
-            if not file_path or not file_path.is_file():
+            raw_bytes = read_version_bytes(ver)
+            if raw_bytes is None:
                 continue
             arcname = ver.relative_path.replace("\\", "/").lstrip("/")
             if arcname in used_names:
                 p = PurePosixPath(arcname)
                 arcname = str(p.with_name(f"{p.stem}_{ver.short_hash}{p.suffix}"))
             used_names.add(arcname)
-            zf.write(file_path, arcname=arcname)
+            zf.writestr(arcname, raw_bytes)
             written += 1
             manifest_items.append(
                 {
@@ -305,13 +539,13 @@ def build_conflict_zip_bundle(
 
     with zipfile.ZipFile(spooled, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, ver in enumerate(candidates, start=1):
-            file_path = resolve_download_path(ver)
-            if not file_path or not file_path.is_file():
+            raw_bytes = read_version_bytes(ver)
+            if raw_bytes is None:
                 continue
             stamp = timezone.localtime(ver.modified_at).strftime("%Y%m%d-%H%M%S")
             orig_name = Path(ver.canonical_target_path).name
             arcname = f"{idx:02d}_{stamp}_{ver.short_hash}_{orig_name}"
-            zf.write(file_path, arcname=arcname)
+            zf.writestr(arcname, raw_bytes)
             written += 1
             lines.append(
                 f"- {arcname} | modificado={ver.modified_at.isoformat()} | "
@@ -337,15 +571,17 @@ def inspect_zip_entries(
     max_entries: int = 500,
 ) -> list[dict] | None:
     """Lista os arquivos internos de uma SaveVersion `.zip` (nome, tamanho, mtime, CRC-32) sem extraí-lo."""
-    file_path = resolve_download_path(version)
-    if not file_path or not file_path.is_file():
+    raw_bytes = read_version_bytes(version)
+    if not raw_bytes:
         return None
-    if not zipfile.is_zipfile(file_path):
+    buf = io.BytesIO(raw_bytes)
+    if not zipfile.is_zipfile(buf):
         return None
+    buf.seek(0)
 
     entries: list[dict] = []
     try:
-        with zipfile.ZipFile(file_path, "r") as zf:
+        with zipfile.ZipFile(buf, "r") as zf:
             for info in zf.infolist():
                 if info.is_dir():
                     continue

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 from pathlib import Path
 import re
+import struct
+import zipfile
 
 from django.conf import settings
-from django.db import OperationalError, ProgrammingError
+from django.db import OperationalError, ProgrammingError, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +28,16 @@ PSP_SERIAL_RE = re.compile(
 
 # Nintendo Switch 16-hex Title IDs (e.g. 0100000000010000)
 SWITCH_TID_RE = re.compile(r"\b(?P<tid>0100[0-9A-F]{12})\b", re.IGNORECASE)
+
+# Nintendo 3DS 16-hex Title IDs (e.g. 0004000000055D00)
+N3DS_TID_RE = re.compile(r"\b(?P<tid>00040000[0-9A-F]{8})\b", re.IGNORECASE)
+
+# GameCube / Wii 6-character GameTDB IDs (e.g. GALE01, RMGE01, SOUE01, RSBE01)
+GC_WII_ID_RE = re.compile(
+    r"\b(?P<gid>[GRSDWZ][A-Z0-9]{2}[EJPKDFIS][A-Z0-9]{2})\b"
+)
+
+NX_META_HEADER_STRUCT = struct.Struct("<4sBQ")
 
 BUILTIN_SERIAL_MAP: dict[str, str] = {
     # PS2 (NTSC-U / PAL / NTSC-J)
@@ -121,13 +135,33 @@ BUILTIN_SERIAL_MAP: dict[str, str] = {
     "010063B012DC6000": "Pokemon Legends: Arceus",
     "0100A3D008C5C000": "Pokemon Scarlet",
     "01008F6008C5E000": "Pokemon Violet",
+    # GameCube / Wii (GameTDB)
+    "GALE01": "Super Smash Bros. Melee",
+    "GMSE01": "Super Mario Sunshine",
+    "GZLE01": "The Legend of Zelda: The Wind Waker",
+    "GZ2E01": "The Legend of Zelda: Twilight Princess",
+    "GM8E01": "Metroid Prime",
+    "RMGE01": "Super Mario Galaxy",
+    "SB4E01": "Super Mario Galaxy 2",
+    "SOUE01": "The Legend of Zelda: Skyward Sword",
+    "RSBE01": "Super Smash Bros. Brawl",
+    "RMCE01": "Mario Kart Wii",
+    # Nintendo 3DS
+    "0004000000033500": "The Legend of Zelda: Ocarina of Time 3D",
+    "0004000000055D00": "Pokemon X",
+    "0004000000055E00": "Pokemon Y",
+    "00040000000EC300": "The Legend of Zelda: A Link Between Worlds",
+    "0004000000125500": "The Legend of Zelda: Majora's Mask 3D",
+    "0004000000030800": "Mario Kart 7",
+    "0004000000054000": "Super Mario 3D Land",
+    "0004000000086300": "Animal Crossing: New Leaf",
 }
 
 _EXTERNAL_CACHE: tuple[float | None, dict[str, str]] = (None, {})
 
 
 def extract_serial(raw_text: str) -> str | None:
-    """Extrai um serial normalizado (ex.: SLUS-20624, ULUS-10336, 0100000000010000) de um nome."""
+    """Extrai um serial/Title ID normalizado (PS1/PS2, PSP, Switch, 3DS, GC/Wii) de um nome."""
     if not raw_text:
         return None
     m_ps = PS_SERIAL_RE.search(raw_text)
@@ -142,7 +176,150 @@ def extract_serial(raw_text: str) -> str | None:
     if m_sw:
         return m_sw.group("tid").upper()
 
+    m_3ds = N3DS_TID_RE.search(raw_text)
+    if m_3ds:
+        return m_3ds.group("tid").upper()
+
+    m_gc = GC_WII_ID_RE.search(raw_text)
+    if m_gc:
+        return m_gc.group("gid").upper()
+
     return None
+
+
+def extract_switch_title_id_from_nx_meta(data: bytes) -> str | None:
+    """Extrai Title ID (16 hex maiúsculos) do cabeçalho binário `.nx_save_meta.bin` do JKSV."""
+    if len(data) < NX_META_HEADER_STRUCT.size:
+        return None
+    magic, _revision, app_id = NX_META_HEADER_STRUCT.unpack_from(data, 0)
+    if magic != b"JKSV" or app_id == 0:
+        return None
+    return f"{app_id:016X}"
+
+
+def extract_switch_title_id_from_zip(zip_path: Path) -> str | None:
+    """Lê `.nx_save_meta.bin` dentro de um `.zip` do JKSV e retorna o Title ID (16 hex)."""
+    if not zip_path.is_file() or not zipfile.is_zipfile(zip_path):
+        return None
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for info in zf.infolist():
+                if Path(info.filename).name.lower() == ".nx_save_meta.bin":
+                    return extract_switch_title_id_from_nx_meta(zf.read(info))
+    except (OSError, zipfile.BadZipFile):
+        return None
+    return None
+
+
+def infer_platform_from_serial(serial: str) -> str:
+    s = (serial or "").strip().upper()
+    if s.startswith("0100") and len(s) == 16:
+        return "Switch"
+    if s.startswith("00040000") and len(s) == 16:
+        return "3DS"
+    if s.startswith(("UL", "UC", "NP")):
+        return "PSP"
+    if s.startswith(("SL", "SC", "PB", "PC")):
+        return "PS2"
+    if len(s) == 6 and s[0] in {"G", "R", "S", "D", "W", "Z"}:
+        return "GameCube" if s[0] in {"G", "D"} else "Wii"
+    return ""
+
+
+def import_serial_catalog(
+    raw_text: str,
+    *,
+    platform_hint: str = "",
+    max_entries: int = 50000,
+) -> dict[str, int]:
+    """Importa catálogos GameTDB (`ID = Title`), Switch TitleDB (JSON) ou CSV para `TitleSerial`."""
+    from saves.models import TitleSerial
+
+    text = (raw_text or "").strip()
+    if not text:
+        return {"parsed": 0, "created": 0, "updated": 0}
+
+    entries: dict[str, tuple[str, str]] = {}
+    hint = (platform_hint or "").strip()[:50]
+
+    # 1. Tenta JSON (Switch TitleDB: {"0100...": {"name": "..."}} ou {"SERIAL": "Title"})
+    if text.startswith("{"):
+        try:
+            loaded = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(f"JSON de catálogo inválido: {exc}") from exc
+        if isinstance(loaded, dict):
+            for key, val in loaded.items():
+                if len(entries) >= max_entries:
+                    break
+                serial = str(key or "").strip().upper()
+                title = ""
+                plat = hint
+                if isinstance(val, dict):
+                    serial = str(val.get("id") or serial).strip().upper()
+                    title = str(val.get("name") or val.get("title") or "").strip()
+                    plat = str(val.get("platform") or plat).strip()
+                elif isinstance(val, str):
+                    title = val.strip()
+                if serial and title and len(serial) <= 64:
+                    entries[serial] = (title[:200], (plat or infer_platform_from_serial(serial))[:50])
+    else:
+        lines = text.splitlines()
+        # 2. Formato GameTDB (`GALE01 = Super Smash Bros. Melee`)
+        eq_hits = sum(1 for ln in lines[:20] if " = " in ln)
+        if eq_hits > 0:
+            for ln in lines:
+                if len(entries) >= max_entries:
+                    break
+                if " = " not in ln:
+                    continue
+                left, right = ln.split(" = ", 1)
+                serial = left.strip().upper()
+                title = right.strip()
+                if not serial or not title or serial == "TITLES" or len(serial) > 64:
+                    continue
+                entries[serial] = (title[:200], (hint or infer_platform_from_serial(serial))[:50])
+        else:
+            # 3. CSV (`serial,title[,platform]`)
+            reader = csv.reader(io.StringIO(text))
+            for row in reader:
+                if len(entries) >= max_entries:
+                    break
+                if len(row) < 2:
+                    continue
+                serial = row[0].strip().upper()
+                title = row[1].strip()
+                plat = row[2].strip() if len(row) >= 3 else hint
+                if not serial or not title or serial in {"SERIAL", "ID"} or len(serial) > 64:
+                    continue
+                entries[serial] = (title[:200], (plat or infer_platform_from_serial(serial))[:50])
+
+    if not entries:
+        return {"parsed": 0, "created": 0, "updated": 0}
+
+    existing_map = {
+        s: (t, p)
+        for s, t, p in TitleSerial.objects.filter(serial__in=list(entries.keys())).values_list(
+            "serial", "title", "platform"
+        )
+    }
+    to_create: list[TitleSerial] = []
+    updated = 0
+    with transaction.atomic():
+        for serial, (title, plat) in entries.items():
+            if serial in existing_map:
+                old_title, old_plat = existing_map[serial]
+                if old_title != title or (plat and old_plat != plat):
+                    TitleSerial.objects.filter(serial=serial).update(
+                        title=title, platform=plat or old_plat
+                    )
+                    updated += 1
+            else:
+                to_create.append(TitleSerial(serial=serial, title=title, platform=plat))
+        if to_create:
+            TitleSerial.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
+
+    return {"parsed": len(entries), "created": len(to_create), "updated": updated}
 
 
 def _load_external_serial_map() -> dict[str, str]:

@@ -47,7 +47,12 @@
     Ao clicar em <em>Usar esta versão</em>, o arquivo escolhido será copiado para o caminho ativo como uma nova versão e todas as outras continuarão preservadas no histórico.
     {% if conflict.relative_path|slice:":10" == "retroarch/" %}
       <div style="margin-top:0.35rem;">
-        <strong>Nota sobre RetroArch Cloud Sync:</strong> o RetroArch decide o que baixar a partir do <span class="mono">manifest.server</span>. Se o cliente não puxar automaticamente a versão restaurada pelo painel, baixe-a, aplique-a no aparelho principal e deixe o próprio RetroArch sincronizar.
+        <strong>Nota sobre RetroArch Cloud Sync:</strong> ao restaurar pelo painel, o <span class="mono">manifest.server</span> é atualizado automaticamente com o novo hash para que os clientes baixem a versão escolhida.
+      </div>
+    {% endif %}
+    {% if conflict.reason == "switch_conflict" %}
+      <div style="margin-top:0.35rem;">
+        <strong>Switch ↔ PC Sync:</strong> ao escolher uma versão aqui, o painel publica automaticamente a diretiva de resolução para o agente <span class="mono">switch-pc-sync</span> aplicar no PC no próximo ciclo.
       </div>
     {% endif %}
   {% endif %}
@@ -94,6 +99,11 @@
         {% if ver.is_active_on_disk %}
           <span class="badge badge-ok">Ativo no disco agora</span>
         {% endif %}
+        {% if ver.integrity_status == 'corrupt' %}
+          <span class="badge badge-danger" title="{{ ver.integrity_detail }}">✖ Corrompido</span>
+        {% elif ver.integrity_status == 'warning' %}
+          <span class="badge badge-warn" title="{{ ver.integrity_detail }}">⚠ Suspeito</span>
+        {% endif %}
         {% if conflict.chosen_id == ver.pk %}
           <span class="badge badge-ok">Versão escolhida</span>
         {% elif ver.is_deleted_copy %}
@@ -138,6 +148,10 @@
       <dd class="mono" style="font-size:0.78rem;">{{ ver.relative_path }}</dd>
       <dt>SHA-256</dt>
       <dd class="mono" style="font-size:0.74rem;">{{ ver.sha256 }}</dd>
+      {% if ver.integrity_status != 'ok' and ver.integrity_detail %}
+      <dt>Integridade</dt>
+      <dd style="color:var(--warn);font-size:0.8rem;">{{ ver.integrity_detail }}</dd>
+      {% endif %}
     </dl>
 
     {% if ver.zip_entries %}

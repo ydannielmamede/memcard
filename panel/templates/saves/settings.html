@@ -165,6 +165,71 @@
   {% csrf_token %}
 </form>
 
+<section class="card" style="margin-top:1.35rem;" id="sec-save-converter">
+  <h2 style="margin:0 0 0.25rem;font-size:1.05rem;">Conversor de Formatos de Save (N64 / NDS / GBA)</h2>
+  <div class="muted" style="font-size:0.83rem;margin-bottom:0.85rem;">
+    Converta saves diretamente entre formatos de emuladores (Mupen64Plus-Next <span class="mono">.srm</span> ↔ raw <span class="mono">.fla/.sra/.eep/.mpk</span>, DeSmuME <span class="mono">.dsv</span> ↔ melonDS/DraStic <span class="mono">.sav</span>, GBA <span class="mono">.sav</span> ↔ <span class="mono">.srm</span>). Também disponível por versão na página de cada jogo.
+  </div>
+  <form method="post" action="{% url 'saves:tools_convert_upload' %}" enctype="multipart/form-data" style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:flex-end;">
+    {% csrf_token %}
+    <div style="flex:1;min-width:220px;">
+      <label for="id-conv-type" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Conversão</label>
+      <select id="id-conv-type" name="conversion" class="select" style="width:100%;" required>
+        {% for key, spec in conversion_specs.items %}
+          <option value="{{ key }}">{{ spec.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="id-conv-n64" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Tipo N64 (opcional)</label>
+      <select id="id-conv-n64" name="n64_type" class="select">
+        <option value="auto">Automático</option>
+        <option value="eeprom">EEPROM (.eep)</option>
+        <option value="mpk">Controller Pak (.mpk)</option>
+        <option value="sram">SRAM (.sra)</option>
+        <option value="flashram">FlashRAM (.fla)</option>
+      </select>
+    </div>
+    <div style="flex:1;min-width:200px;">
+      <label for="id-conv-file" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Arquivo de save (até 16 MB)</label>
+      <input id="id-conv-file" type="file" name="save_file" class="input" required>
+    </div>
+    <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.82rem;color:var(--text-muted);padding-bottom:0.45rem;cursor:pointer;">
+      <input type="checkbox" name="swap32" value="1">
+      Swap32 (N64)
+    </label>
+    <button type="submit" class="btn btn-primary btn-sm">Converter e baixar</button>
+  </form>
+</section>
+
+<section class="card" style="margin-top:1.15rem;" id="sec-serial-import">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+    <h2 style="margin:0;font-size:1.05rem;">Importar Catálogo de Title IDs / Seriais (GameTDB / Switch TitleDB / CSV)</h2>
+    <span class="badge">{{ title_serial_count }} customizado(s) no banco</span>
+  </div>
+  <div class="muted" style="font-size:0.83rem;margin-bottom:0.85rem;">
+    Aceita arquivos <span class="mono">wiitdb.txt</span> / GameTDB (<span class="mono">GALE01 = Super Smash Bros. Melee</span>), Switch TitleDB (<span class="mono">.json</span>) ou CSV (<span class="mono">serial,titulo,plataforma</span>). Depois de importar, use <strong>Aplicar aos jogos existentes</strong> em Varreduras.
+  </div>
+  <form method="post" action="{% url 'saves:title_serial_import' %}" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:0.65rem;">
+    {% csrf_token %}
+    <div style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:flex-end;">
+      <div style="flex:1;min-width:220px;">
+        <label for="id-cat-file" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Arquivo (.txt, .json ou .csv)</label>
+        <input id="id-cat-file" type="file" name="catalog_file" accept=".txt,.json,.csv" class="input">
+      </div>
+      <div>
+        <label for="id-cat-plat" style="display:block;font-size:0.8rem;color:var(--text-muted);margin-bottom:0.25rem;">Plataforma padrão (opcional)</label>
+        <input id="id-cat-plat" type="text" name="platform_hint" class="input" placeholder="Ex.: Switch, GameCube, 3DS" style="width:200px;">
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Importar catálogo</button>
+    </div>
+    <details>
+      <summary class="muted" style="cursor:pointer;font-size:0.8rem;">Ou colar linhas/JSON manualmente</summary>
+      <textarea name="catalog_text" rows="4" class="input mono" style="width:100%;margin-top:0.45rem;font-size:0.78rem;" placeholder="GALE01 = Super Smash Bros. Melee&#10;0100000000010000,Super Mario Odyssey,Switch"></textarea>
+    </details>
+  </form>
+</section>
+
 <section class="card" style="margin-top:1.35rem;">
   <h2 style="margin:0 0 0.25rem;font-size:1.05rem;">Variáveis de Infraestrutura / Docker (somente <span class="mono">.env</span>)</h2>
   <div class="muted" style="font-size:0.83rem;margin-bottom:0.8rem;">

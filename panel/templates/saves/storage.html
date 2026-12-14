@@ -41,9 +41,19 @@
 </section>
 
 <section class="card" style="margin-bottom:1.15rem;">
-  <h2 style="margin-top:0;font-size:1.1rem;">Política de Retenção &amp; Garbage Collection</h2>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+    <h2 style="margin:0;font-size:1.1rem;">Política de Retenção &amp; Garbage Collection</h2>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+      {% if retention_policy == "gfs" %}
+        <span class="badge badge-accent">GFS ativo ({{ gfs_daily_days }}d diários · {{ gfs_weekly_weeks }}sem semanais)</span>
+      {% else %}
+        <span class="badge">Política linear</span>
+      {% endif %}
+      <span class="badge badge-ok">Compressão: {{ snapshot_compression|upper }}</span>
+    </div>
+  </div>
   <p class="muted" style="margin-top:0;font-size:0.86rem;">
-    Nunca apaga arquivos em <span class="mono">/saves</span> nem versões ligadas a conflitos abertos. Use <strong>Simular (dry-run)</strong> antes de aplicar.
+    Nunca apaga arquivos em <span class="mono">/saves</span>, versões fixadas (📌) nem versões ligadas a conflitos abertos. Jogos com retenção personalizada respeitam seu limite próprio. Use <strong>Simular (dry-run)</strong> antes de aplicar.
   </p>
 
   <form method="post" action="{% url 'saves:storage_prune' %}" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
@@ -78,6 +88,27 @@
     </ul>
   </div>
   {% endif %}
+
+  <hr style="border:none;border-top:1px solid var(--border);margin:1rem 0;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <strong style="font-size:0.92rem;">Compressão transparente de snapshots antigos ({{ snapshot_compression|upper }})</strong>
+      <div class="muted" style="font-size:0.8rem;">
+        Novos snapshots já são comprimidos automaticamente mantendo deduplicação por SHA-256 original. Execute abaixo para comprimir blobs antigos ainda não comprimidos.
+      </div>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <form method="post" action="{% url 'saves:storage_compress_snapshots' %}">
+        {% csrf_token %}
+        <input type="hidden" name="dry_run" value="1">
+        <button type="submit" class="btn btn-sm">Simular compressão</button>
+      </form>
+      <form method="post" action="{% url 'saves:storage_compress_snapshots' %}" onsubmit="return confirm('Comprimir snapshots antigos não comprimidos agora? Downloads e restaurações continuam transparentes.');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary btn-sm">Comprimir agora</button>
+      </form>
+    </div>
+  </div>
 </section>
 
 <div class="conflict-grid">

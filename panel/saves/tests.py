@@ -4056,3 +4056,585 @@ class PanelUxCycle2Tests(TestCase):
         self.assertNotContains(dash, ">MC<")
 
 
+class Section3IntegrityConvertersGfsTests(TestCase):
+    """Cobre todos os 7 itens da Seção 3 de melhorias.md (Integridade, Conflitos e Compatibilidade)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-sec3-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-sec3-data-"))
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "retroarch").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="sec3admin", email="sec3@example.com", password="password123"
+        )
+        self.client.login(username="sec3admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            ALLOW_RESTORE=True,
+            SNAPSHOT_COMPRESSION="gzip",
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="secret123",
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def _load_agent_module(self):
+        import importlib.util
+        import sys
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "saves"
+            / "client_scripts"
+            / "switch_pc_sync.py"
+        )
+        spec = importlib.util.spec_from_file_location("switch_pc_sync_sec3", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_retroarch_manifest_server_updated_on_restore_and_upload(self):
+        import hashlib
+        import json
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from saves.services.archive import (
+            restore_version_to_active,
+            update_retroarch_manifest,
+        )
+
+        rel = "retroarch/saves/Snes9x/Chrono Trigger (USA).srm"
+        save_path = self.tmp_root / rel
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+
+        v1_bytes = b"CHRONO-V1-PROGRESS-" * 16
+        v2_bytes = b"CHRONO-V2-PROGRESS-" * 16
+        save_path.write_bytes(v1_bytes)
+        os.utime(save_path, (1700000100, 1700000100))
+        scan_saves(self.tmp_root)
+
+        save_path.write_bytes(v2_bytes)
+        os.utime(save_path, (1700005000, 1700005000))
+        scan_saves(self.tmp_root)
+
+        manifest = self.tmp_root / "retroarch" / "manifest.server"
+        manifest.write_text(
+            json.dumps(
+                [
+                    {
+                        "path": "saves/Snes9x/Chrono Trigger (USA).srm",
+                        "hash": hashlib.md5(v2_bytes).hexdigest(),
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        v1 = SaveVersion.objects.filter(relative_path=rel).order_by("modified_at").first()
+        restore_version_to_active(v1)
+        loaded = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(loaded[0]["hash"], hashlib.md5(v1_bytes).hexdigest())
+
+        # Upload via view também deve atualizar manifest.server (formato dict)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "saves/Snes9x/Chrono Trigger (USA).srm": {
+                        "hash": hashlib.md5(v1_bytes).hexdigest(),
+                        "size": len(v1_bytes),
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        v3_bytes = b"CHRONO-V3-UPLOADED-" * 20
+        up_resp = self.client.post(
+            reverse("saves:game_upload_save", args=[v1.game_id]),
+            {
+                "target_path": rel,
+                "save_file": SimpleUploadedFile("Chrono Trigger (USA).srm", v3_bytes),
+            },
+        )
+        self.assertEqual(up_resp.status_code, 302)
+        loaded_dict = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(
+            loaded_dict["saves/Snes9x/Chrono Trigger (USA).srm"]["hash"],
+            hashlib.md5(v3_bytes).hexdigest(),
+        )
+        # Arquivo fora de retroarch/ retorna False
+        self.assertFalse(update_retroarch_manifest("jksv/Game/a.zip", b"abc"))
+
+    def test_switch_sync_conflict_published_resolved_in_panel_and_applied_by_agent(self):
+        import shutil
+        import zipfile
+
+        mod = self._load_agent_module()
+        jksv_root = self.tmp_root / "jksv"
+        local_dir = self.tmp_data / "pc-zelda"
+        state_dir = self.tmp_data / "agent-state"
+
+        class LocalJksvBackend:
+            def __init__(self, root: Path):
+                self.root = root
+                self.counter = 0
+
+            def list_zips(self, jksv_folder: str):
+                folder = self.root / jksv_folder
+                if not folder.is_dir():
+                    return []
+                out = []
+                for p in sorted(folder.glob("*.zip")):
+                    st = p.stat()
+                    out.append(
+                        mod.RemoteZipEntry(
+                            name=p.name,
+                            mod_time=f"{st.st_mtime_ns}",
+                            size=st.st_size,
+                        )
+                    )
+                out.sort(key=lambda e: (e.mod_time, e.name))
+                return out
+
+            def download_file(self, jksv_folder: str, filename: str, dest: Path):
+                shutil.copy2(self.root / jksv_folder / filename, dest)
+
+            def upload_file(self, src: Path, jksv_folder: str, filename: str):
+                dest = self.root / jksv_folder / filename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                self.counter += 1
+                ts = 1700001000 + self.counter * 20
+                os.utime(dest, (ts, ts))
+
+            def upload_root_file(self, src: Path, rel_name: str):
+                dest = self.root / rel_name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+
+            def download_root_file(self, rel_name: str, dest: Path) -> bool:
+                src = self.root / rel_name
+                if not src.is_file():
+                    return False
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                return True
+
+        backend = LocalJksvBackend(jksv_root)
+        game_cfg = mod.GameMapping(
+            name="Super Mario Odyssey",
+            jksv_folder="Super Mario Odyssey",
+            local_dir=local_dir,
+            slot_map={},
+            required_files=("File1.bin",),
+        )
+        cfg = mod.SyncConfig(
+            remote="memcard:jksv",
+            state_dir=state_dir,
+            pc_prefix="PC",
+            games=(game_cfg,),
+            initial_conflict_policy="ask",
+        )
+
+        # 1. Seed baseline remote zip & initial pull to establish baseline state
+        base_zip = jksv_root / "Super Mario Odyssey" / "Daniel - 2026-12-10.zip"
+        base_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(base_zip, "w") as zf:
+            zf.writestr("File1.bin", b"BASELINE-SAVE-DATA-" * 8)
+        os.utime(base_zip, (1700000100, 1700000100))
+
+        state: dict = {}
+        r1 = mod.sync_game(game_cfg, config=cfg, backend=backend, state=state)
+        self.assertEqual(r1.action, "pulled")
+
+        # 2. Divergência simultânea: Switch gera novo zip E PC edita File1.bin
+        sw_zip = jksv_root / "Super Mario Odyssey" / "Daniel - 2026-12-14.zip"
+        with zipfile.ZipFile(sw_zip, "w") as zf:
+            zf.writestr("File1.bin", b"SWITCH-NEW-SAVE-DATA-" * 8)
+        os.utime(sw_zip, (1700005000, 1700005000))
+        (local_dir / "File1.bin").write_bytes(b"PC-NEW-SAVE-DATA-" * 8)
+
+        r2 = mod.sync_game(game_cfg, config=cfg, backend=backend, state=state)
+        self.assertEqual(r2.action, "conflict")
+        self.assertTrue((jksv_root / ".memcard-conflicts" / "super-mario-odyssey.json").is_file())
+
+        # 3. Scanner do painel ingere o conflito Switch <-> PC
+        scan_saves(self.tmp_root)
+        conflict = Conflict.objects.filter(
+            reason=Conflict.Reason.SWITCH_CONFLICT, resolved_at__isnull=True
+        ).first()
+        self.assertIsNotNone(conflict)
+        candidates = list(conflict.versions.all())
+        self.assertEqual(len(candidates), 2)
+        switch_ver = next(v for v in candidates if v.kind == SaveVersion.Kind.JKSV)
+
+        # 4. Usuário resolve no painel escolhendo o save do Switch
+        res_resp = self.client.post(
+            reverse("saves:conflict_resolve", args=[conflict.pk]),
+            {"chosen_version_id": str(switch_ver.pk), "action": "mark"},
+        )
+        self.assertEqual(res_resp.status_code, 302)
+        conflict.refresh_from_db()
+        self.assertIsNotNone(conflict.resolved_at)
+        self.assertTrue(
+            (jksv_root / ".memcard-conflicts" / "super-mario-odyssey.resolved.json").is_file()
+        )
+
+        # 5. Próximo ciclo do agente aplica automaticamente a decisão do painel (puxa Switch)
+        r3 = mod.sync_game(game_cfg, config=cfg, backend=backend, state=state)
+        self.assertEqual(r3.action, "pulled")
+        self.assertEqual((local_dir / "File1.bin").read_bytes(), b"SWITCH-NEW-SAVE-DATA-" * 8)
+
+    def test_save_sanity_check_scanner_upload_and_agent_guard(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # 1. Arquivo preenchido com zeros é marcado como corrupt no scanner
+        zero_rel = "retroarch/saves/mGBA/Zeroed Game.srm"
+        zero_path = self.tmp_root / zero_rel
+        zero_path.parent.mkdir(parents=True, exist_ok=True)
+        zero_path.write_bytes(b"\x00" * 512)
+        os.utime(zero_path, (1700000100, 1700000100))
+
+        # 2. ZIP corrompido é marcado como corrupt no scanner
+        bad_zip_rel = "jksv/Broken Game/Daniel - 2026-12-14.zip"
+        bad_zip_path = self.tmp_root / bad_zip_rel
+        bad_zip_path.parent.mkdir(parents=True, exist_ok=True)
+        bad_zip_path.write_bytes(b"NOT-A-VALID-ZIP-PAYLOAD")
+        os.utime(bad_zip_path, (1700000200, 1700000200))
+
+        # 3. Queda brusca de tamanho é marcada como warning
+        drop_rel = "retroarch/saves/Snes9x/Drop Test.srm"
+        drop_path = self.tmp_root / drop_rel
+        drop_path.parent.mkdir(parents=True, exist_ok=True)
+        drop_path.write_bytes(b"VALID-DATA-BLOCK-" * 200)
+        os.utime(drop_path, (1700000300, 1700000300))
+        scan_saves(self.tmp_root)
+
+        drop_path.write_bytes(b"TINY-VALID-BLOCK")
+        os.utime(drop_path, (1700005000, 1700005000))
+        scan_saves(self.tmp_root)
+
+        v_zero = SaveVersion.objects.get(relative_path=zero_rel)
+        self.assertEqual(v_zero.integrity_status, SaveVersion.IntegrityStatus.CORRUPT)
+        v_badzip = SaveVersion.objects.get(relative_path=bad_zip_rel)
+        self.assertEqual(v_badzip.integrity_status, SaveVersion.IntegrityStatus.CORRUPT)
+        v_drop = SaveVersion.objects.filter(relative_path=drop_rel).order_by("-modified_at").first()
+        self.assertEqual(v_drop.integrity_status, SaveVersion.IntegrityStatus.WARNING)
+
+        # Página do jogo exibe badge de integridade
+        detail_resp = self.client.get(reverse("saves:game_detail", args=[v_zero.game_id]))
+        self.assertContains(detail_resp, "Corrompido")
+
+        # Upload manual bloqueia save zerado sem force_corrupt=1
+        before_count = SaveVersion.objects.filter(relative_path=drop_rel).count()
+        blocked = self.client.post(
+            reverse("saves:game_upload_save", args=[v_drop.game_id]),
+            {
+                "target_path": drop_rel,
+                "save_file": SimpleUploadedFile("Drop Test.srm", b"\x00" * 512),
+            },
+        )
+        self.assertEqual(blocked.status_code, 302)
+        self.assertEqual(SaveVersion.objects.filter(relative_path=drop_rel).count(), before_count)
+
+        # Agente bloqueia push de payload totalmente zerado
+        mod = self._load_agent_module()
+        sanity_err = mod.check_payload_sanity({"File1.bin": b"\x00" * 256})
+        self.assertIsNotNone(sanity_err)
+        self.assertIsNone(mod.check_payload_sanity({"File1.bin": b"REAL-SAVE-CONTENT"}))
+
+    def test_save_format_converters_and_http_endpoints(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from saves.services.converters import (
+            DESMUME_FOOTER_TOTAL_LEN,
+            N64_SRM_TOTAL_SIZE,
+            convert_save_bytes,
+            gba_sav_to_srm,
+            gba_srm_to_sav,
+            n64_raw_to_srm,
+            n64_srm_to_raw,
+            nds_dsv_to_sav,
+            nds_sav_to_dsv,
+        )
+
+        # N64 EEPROM raw <-> RetroArch .srm
+        raw_eep = bytes((i % 251 for i in range(2048)))
+        srm, resolved = n64_raw_to_srm(raw_eep, source_ext=".eep")
+        self.assertEqual(resolved, "eeprom")
+        self.assertEqual(len(srm), N64_SRM_TOTAL_SIZE)
+        back_raw, back_type, back_ext = n64_srm_to_raw(srm)
+        self.assertEqual(back_type, "eeprom")
+        self.assertEqual(back_ext, ".eep")
+        self.assertEqual(back_raw, raw_eep)
+
+        # NDS .sav <-> DeSmuME .dsv
+        raw_nds = b"NDS-SAVE-BLOCK-" * 64
+        dsv = nds_sav_to_dsv(raw_nds)
+        self.assertEqual(len(dsv), len(raw_nds) + DESMUME_FOOTER_TOTAL_LEN)
+        self.assertEqual(nds_dsv_to_sav(dsv), raw_nds)
+
+        # GBA .sav com RTC (16 B) -> .srm sem RTC
+        raw_gba = b"\x12\x34" * (32768 // 2)
+        gba_with_rtc = raw_gba + b"\xaa" * 16
+        self.assertEqual(len(gba_srm_to_sav(gba_with_rtc, strip_rtc=True)), 32768)
+        self.assertEqual(len(gba_sav_to_srm(gba_with_rtc, strip_rtc=False)), 32768 + 16)
+
+        # convert_save_bytes + endpoint version_convert_download
+        out_bytes, out_name, _ = convert_save_bytes(
+            dsv, source_name="Pokemon Platinum.dsv", conversion="nds_dsv_to_sav"
+        )
+        self.assertEqual(out_name, "Pokemon Platinum.sav")
+        self.assertEqual(out_bytes, raw_nds)
+
+        rel = "retroarch/saves/DeSmuME/Pokemon Platinum.dsv"
+        p = self.tmp_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(dsv)
+        scan_saves(self.tmp_root)
+        ver = SaveVersion.objects.get(relative_path=rel)
+
+        conv_resp = self.client.get(
+            f"{reverse('saves:version_convert_download', args=[ver.pk])}?target=nds_dsv_to_sav"
+        )
+        self.assertEqual(conv_resp.status_code, 200)
+        self.assertEqual(b"".join(conv_resp.streaming_content), raw_nds)
+
+        # Endpoint tools_convert_upload
+        up_conv = self.client.post(
+            reverse("saves:tools_convert_upload"),
+            {
+                "conversion": "nds_sav_to_dsv",
+                "save_file": SimpleUploadedFile("New Super Mario Bros.sav", raw_nds),
+            },
+        )
+        self.assertEqual(up_conv.status_code, 200)
+        self.assertEqual(b"".join(up_conv.streaming_content), dsv)
+
+    def test_transparent_snapshot_compression_and_retroactive_compress(self):
+        from saves.services.archive import (
+            compress_existing_snapshots,
+            compute_sha256,
+            is_compressed_blob,
+            read_version_bytes,
+            restore_version_to_active,
+            store_snapshot,
+        )
+
+        # Save grande e altamente compressível armazenado automaticamente em .gz
+        rel = "retroarch/saves/Snes9x/EarthBound.srm"
+        p = self.tmp_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        payload = (b"EARTHBOUND-COMPRESSIBLE-BLOCK-0123456789" * 100)
+        p.write_bytes(payload)
+        scan_saves(self.tmp_root)
+
+        ver = SaveVersion.objects.get(relative_path=rel)
+        self.assertTrue(is_compressed_blob(ver.archived_path))
+        self.assertEqual(ver.sha256, compute_sha256(p))
+        self.assertEqual(read_version_bytes(ver), payload)
+
+        # Download transparente retorna os bytes descomprimidos originais
+        dl = self.client.get(reverse("saves:version_download", args=[ver.pk]))
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(b"".join(dl.streaming_content), payload)
+
+        # Restore transparente grava os bytes originais descomprimidos no disco
+        p.write_bytes(b"OVERWRITTEN-DIFFERENT")
+        restore_version_to_active(ver)
+        self.assertEqual(p.read_bytes(), payload)
+
+        # Compressão retroativa de blob legado sem compressão
+        with override_settings(SNAPSHOT_COMPRESSION="none"):
+            legacy_file = self.tmp_data / "legacy.srm"
+            legacy_payload = b"LEGACY-UNCOMPRESSED-SAVE-" * 120
+            legacy_file.write_bytes(legacy_payload)
+            legacy_sha = compute_sha256(legacy_file)
+            legacy_rel = store_snapshot(legacy_file, legacy_sha)
+            self.assertFalse(is_compressed_blob(legacy_rel))
+
+        legacy_ver = SaveVersion.objects.create(
+            game=ver.game,
+            relative_path="retroarch/saves/Snes9x/Legacy.srm",
+            sha256=legacy_sha,
+            size=len(legacy_payload),
+            modified_at=timezone.now(),
+            archived_path=legacy_rel,
+        )
+        dry = compress_existing_snapshots(dry_run=True)
+        self.assertGreaterEqual(dry["compressed"], 1)
+        self.assertGreater(dry["bytes_saved"], 0)
+
+        resp_comp = self.client.post(reverse("saves:storage_compress_snapshots"))
+        self.assertEqual(resp_comp.status_code, 302)
+        legacy_ver.refresh_from_db()
+        self.assertTrue(legacy_ver.archived_path.endswith(".gz"))
+        self.assertEqual(read_version_bytes(legacy_ver), legacy_payload)
+
+    def test_gfs_retention_policy_and_per_game_override(self):
+        from datetime import timedelta
+
+        from saves.services.retention import prune_old_versions
+
+        game = Game.objects.create(
+            name="Super Metroid",
+            canonical_key="super-metroid",
+            platform="SNES",
+        )
+        now = timezone.now()
+        # Cria versões em 3 faixas:
+        # - 2 recentes (hoje)
+        # - 2 no mesmo dia passado (há 3 dias) -> GFS mantém apenas 1 desse dia
+        # - 1 em outro dia passado (há 5 dias) -> GFS mantém 1 desse dia
+        # - 2 na mesma semana antiga (há 21 dias e 21 dias + 2h) -> GFS mantém apenas 1 dessa semana
+        # - 1 muito antiga (há 200 dias), não pinada -> GFS poda
+        # - 1 muito antiga (há 210 dias), pinada -> sempre preservada
+        offsets = [
+            timedelta(hours=1),
+            timedelta(hours=2),
+            timedelta(days=3, hours=1),
+            timedelta(days=3, hours=4),
+            timedelta(days=5, hours=1),
+            timedelta(days=21, hours=1),
+            timedelta(days=21, hours=3),
+            timedelta(days=200),
+            timedelta(days=210),
+        ]
+        from saves.services.archive import store_snapshot
+
+        created_vers = []
+        for idx, delta in enumerate(offsets):
+            sha = f"{idx + 1:064x}"
+            tmp_src = self.tmp_data / f"gfs-{idx}.srm"
+            tmp_src.write_bytes(f"GFS-VERSION-{idx:02d}".encode() * 8)
+            arch_rel = store_snapshot(tmp_src, sha)
+            v = SaveVersion.objects.create(
+                game=game,
+                relative_path="retroarch/saves/Snes9x/Super Metroid.srm",
+                sha256=sha,
+                size=tmp_src.stat().st_size,
+                modified_at=now - delta,
+                kind=SaveVersion.Kind.SRM,
+                archived_path=arch_rel,
+                pinned=(idx == len(offsets) - 1),
+            )
+            created_vers.append(v)
+
+        report = prune_old_versions(
+            keep_saves=2,
+            policy="gfs",
+            daily_days=14,
+            weekly_weeks=8,
+            dry_run=False,
+        )
+        # Devem ser podadas: duplicata do dia -3 (idx 3), duplicata da semana -21 (idx 6) e a de -200d (idx 7) = 3 podadas
+        self.assertEqual(report.versions_pruned, 3)
+        for idx, v in enumerate(created_vers):
+            v.refresh_from_db()
+            if idx in {3, 6, 7}:
+                self.assertIsNotNone(v.pruned_at, f"idx {idx} deveria ser podado")
+            else:
+                self.assertIsNone(v.pruned_at, f"idx {idx} deveria ser preservado")
+
+        # Retenção personalizada por jogo via view + respeito no prune linear
+        set_resp = self.client.post(
+            reverse("saves:game_set_retention", args=[game.pk]),
+            {"retention_keep_override": "2"},
+        )
+        self.assertEqual(set_resp.status_code, 302)
+        game.refresh_from_db()
+        self.assertEqual(game.retention_keep_override, 2)
+
+        # Mesmo com keep_saves global=50, o override=2 do jogo poda as excedentes (exceto pinada)
+        report2 = prune_old_versions(keep_saves=50, policy="linear", dry_run=False)
+        self.assertEqual(report2.versions_pruned, 3)
+        remaining_unpinned = SaveVersion.objects.filter(
+            game=game, pruned_at__isnull=True, pinned=False
+        ).count()
+        self.assertEqual(remaining_unpinned, 2)
+        self.assertTrue(created_vers[-1].pinned)
+
+    def test_serial_catalog_import_gc_wii_3ds_and_switch_nx_meta_matching(self):
+        import json
+        import struct
+        import zipfile
+
+        from saves.services.serials import (
+            extract_serial,
+            extract_switch_title_id_from_nx_meta,
+            resolve_serial_title,
+        )
+
+        # 1. Importar GameTDB + Switch TitleDB JSON via view title_serial_import
+        gametdb_txt = "TITLES = GameTDB\nGALE01 = Super Smash Bros. Melee Custom\nRMGE01 = Super Mario Galaxy\n"
+        r_txt = self.client.post(
+            reverse("saves:title_serial_import"),
+            {"catalog_text": gametdb_txt},
+        )
+        self.assertEqual(r_txt.status_code, 302)
+        self.assertEqual(extract_serial("GALE01.gci"), "GALE01")
+        self.assertEqual(
+            resolve_serial_title("GALE01"),
+            ("GALE01", "Super Smash Bros. Melee Custom"),
+        )
+
+        titledb_json = json.dumps(
+            {
+                "01007EF00011E000": {
+                    "id": "01007EF00011E000",
+                    "name": "The Legend of Zelda: Breath of the Wild",
+                },
+                "0004000000055D00": "Pokemon X",
+            }
+        )
+        r_json = self.client.post(
+            reverse("saves:title_serial_import"),
+            {"catalog_text": titledb_json},
+        )
+        self.assertEqual(r_json.status_code, 302)
+        self.assertEqual(extract_serial("0004000000055D00/main"), "0004000000055D00")
+        self.assertEqual(
+            resolve_serial_title("0004000000055D00"),
+            ("0004000000055D00", "Pokemon X"),
+        )
+
+        # 2. Dois backups JKSV com nomes de pasta diferentes mas mesmo Title ID em .nx_save_meta.bin
+        #    devem unificar automaticamente no MESMO Game!
+        tid_int = int("01007EF00011E000", 16)
+        nx_meta = struct.pack("<4sBQ", b"JKSV", 1, tid_int) + b"\x00" * 16
+        self.assertEqual(extract_switch_title_id_from_nx_meta(nx_meta), "01007EF00011E000")
+
+        z1 = self.tmp_root / "jksv" / "Zelda BOTW" / "Daniel - 2026-12-10.zip"
+        z1.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(z1, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", nx_meta)
+            zf.writestr("0/game_data.sav", b"ZELDA-SAVE-A")
+        os.utime(z1, (1700000100, 1700000100))
+
+        z2 = self.tmp_root / "jksv" / "Breath of the Wild Alt" / "Daniel - 2026-12-14.zip"
+        z2.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(z2, "w") as zf:
+            zf.writestr(".nx_save_meta.bin", nx_meta)
+            zf.writestr("0/game_data.sav", b"ZELDA-SAVE-B")
+        os.utime(z2, (1700005000, 1700005000))
+
+        scan_saves(self.tmp_root)
+        zelda_games = list(Game.objects.filter(platform="Nintendo Switch"))
+        self.assertEqual(len(zelda_games), 1)
+        self.assertEqual(zelda_games[0].versions.count(), 2)
+
+
+

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 
@@ -88,20 +89,92 @@ def gc_orphan_snapshots(*, dry_run: bool = False) -> GcReport:
     return report
 
 
+def select_versions_to_keep_gfs(
+    versions_desc: list[SaveVersion],
+    *,
+    recent_keep: int,
+    daily_days: int = 14,
+    weekly_weeks: int = 12,
+    now: datetime | None = None,
+) -> set[int]:
+    """Seleciona IDs a preservar segundo política GFS (Grandfather-Father-Son).
+
+    - Mantém as `recent_keep` versões mais recentes.
+    - Mantém 1 versão por dia nos últimos `daily_days` dias.
+    - Mantém 1 versão por semana ISO nas últimas `weekly_weeks` semanas.
+    """
+    if not versions_desc:
+        return set()
+    ref_now = now or timezone.now()
+    daily_cutoff = ref_now - timedelta(days=max(0, daily_days))
+    weekly_cutoff = ref_now - timedelta(weeks=max(0, weekly_weeks))
+
+    kept_ids: set[int] = set()
+    seen_days: set[tuple[int, int, int]] = set()
+    seen_weeks: set[tuple[int, int]] = set()
+
+    for idx, ver in enumerate(versions_desc):
+        ts = ver.modified_at or ver.detected_at or ref_now
+        day_key = (ts.year, ts.month, ts.day)
+        iso = ts.isocalendar()
+        week_key = (iso[0], iso[1])
+
+        if idx < recent_keep:
+            kept_ids.add(ver.pk)
+            seen_days.add(day_key)
+            seen_weeks.add(week_key)
+            continue
+
+        if daily_days > 0 and ts >= daily_cutoff and day_key not in seen_days:
+            kept_ids.add(ver.pk)
+            seen_days.add(day_key)
+            seen_weeks.add(week_key)
+            continue
+
+        if weekly_weeks > 0 and ts >= weekly_cutoff and week_key not in seen_weeks:
+            kept_ids.add(ver.pk)
+            seen_weeks.add(week_key)
+            continue
+
+    return kept_ids
+
+
 def prune_old_versions(
     *,
     keep_saves: int | None = None,
     keep_states: int | None = None,
     keep_other: int | None = None,
+    policy: str | None = None,
+    daily_days: int | None = None,
+    weekly_weeks: int | None = None,
     dry_run: bool = False,
     gc_orphans: bool = False,
 ) -> PruneReport:
-    """Remove snapshots antigos além do limite de retenção (Fase 9).
+    """Remove snapshots antigos além do limite de retenção (linear ou GFS + override por jogo).
 
     - Nunca apaga arquivos em `/saves` (apenas snapshots arquivados do painel).
-    - Nunca poda versões associadas a um conflito ainda aberto.
+    - Nunca poda versões fixadas (`pinned=True`) ou associadas a um conflito ainda aberto.
     - Só apaga o arquivo físico do snapshot se nenhuma outra versão ativa referenciar o mesmo SHA-256.
     """
+    active_policy = (
+        (policy or str(get_setting("RETENTION_POLICY", "gfs") or "gfs"))
+        .strip()
+        .lower()
+    )
+    if active_policy not in {"gfs", "linear"}:
+        active_policy = "gfs"
+
+    gfs_daily = (
+        daily_days
+        if daily_days is not None
+        else int(get_setting("RETENTION_GFS_DAILY_DAYS", 14))
+    )
+    gfs_weekly = (
+        weekly_weeks
+        if weekly_weeks is not None
+        else int(get_setting("RETENTION_GFS_WEEKLY_WEEKS", 12))
+    )
+
     limits = {
         SaveVersion.Kind.SRM: keep_saves
         if keep_saves is not None
@@ -134,11 +207,9 @@ def prune_old_versions(
         .distinct()
     )
 
+    now = timezone.now()
     candidate_prune: list[SaveVersion] = []
     for rel_path, kind in paths:
-        keep_n = limits.get(kind, default_keep)
-        if keep_n <= 0:
-            continue
         versions = list(
             SaveVersion.objects.filter(
                 relative_path=rel_path,
@@ -146,15 +217,40 @@ def prune_old_versions(
                 pruned_at__isnull=True,
             )
             .exclude(archived_path="")
+            .select_related("game")
             .order_by("-modified_at", "-detected_at")
         )
-        for ver in versions[keep_n:]:
-            if ver.pk in protected_ids:
-                continue
-            candidate_prune.append(ver)
+        if not versions:
+            continue
+
+        game_override = versions[0].game.retention_keep_override if versions[0].game_id else None
+        keep_n = (
+            int(game_override)
+            if game_override is not None and int(game_override) > 0
+            else limits.get(kind, default_keep)
+        )
+        if keep_n <= 0:
+            continue
+
+        if active_policy == "gfs" and kind != SaveVersion.Kind.STATE:
+            kept_ids = select_versions_to_keep_gfs(
+                versions,
+                recent_keep=keep_n,
+                daily_days=gfs_daily,
+                weekly_weeks=gfs_weekly,
+                now=now,
+            )
+            for ver in versions:
+                if ver.pk in kept_ids or ver.pk in protected_ids:
+                    continue
+                candidate_prune.append(ver)
+        else:
+            for ver in versions[keep_n:]:
+                if ver.pk in protected_ids:
+                    continue
+                candidate_prune.append(ver)
 
     if candidate_prune:
-        now = timezone.now()
         archive_root = Path(settings.SNAPSHOT_ARCHIVE_DIR).resolve()
         pruning_ids = {v.pk for v in candidate_prune}
         touched_blobs = {v.archived_path for v in candidate_prune if v.archived_path}

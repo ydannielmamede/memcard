@@ -23,6 +23,11 @@ urlpatterns = [
         name="game_toggle_favorite",
     ),
     path(
+        "games/<int:game_id>/retention/",
+        views.game_set_retention,
+        name="game_set_retention",
+    ),
+    path(
         "games/<int:game_id>/jksv-profile/",
         views.game_set_jksv_profile,
         name="game_set_jksv_profile",
@@ -100,6 +105,16 @@ urlpatterns = [
         views.version_diff_zip,
         name="version_diff_zip",
     ),
+    path(
+        "versions/<int:version_id>/convert/",
+        views.version_convert_download,
+        name="version_convert_download",
+    ),
+    path(
+        "tools/convert/",
+        views.tools_convert_upload,
+        name="tools_convert_upload",
+    ),
     path("conflicts/", views.conflict_list, name="conflict_list"),
     path(
         "conflicts/bulk-resolve/",
@@ -141,6 +156,11 @@ urlpatterns = [
     ),
     path("settings/serials/add/", views.title_serial_add, name="title_serial_add"),
     path(
+        "settings/serials/import/",
+        views.title_serial_import,
+        name="title_serial_import",
+    ),
+    path(
         "settings/serials/<int:serial_id>/delete/",
         views.title_serial_delete,
         name="title_serial_delete",
@@ -161,6 +181,11 @@ urlpatterns = [
     path("devices/<int:device_id>/delete/", views.device_delete, name="device_delete"),
     path("storage/", views.storage_dashboard, name="storage_dashboard"),
     path("storage/prune/", views.storage_prune, name="storage_prune"),
+    path(
+        "storage/compress-snapshots/",
+        views.storage_compress_snapshots,
+        name="storage_compress_snapshots",
+    ),
     path("connect/", views.connect_hub, name="connect_hub"),
     path(
         "connect/agent/switch-pc-sync.py",
