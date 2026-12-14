@@ -31,6 +31,7 @@ class Game(models.Model):
     cover = models.ImageField(upload_to="covers/", blank=True)
     cover_source_id = models.CharField(max_length=64, blank=True)
     cover_checked_at = models.DateTimeField(null=True, blank=True)
+    is_favorite = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -81,6 +82,8 @@ class SaveVersion(models.Model):
     is_deleted_copy = models.BooleanField(default=False, db_index=True)
     archived_path = models.CharField(max_length=500, blank=True)
     screenshot_path = models.CharField(max_length=500, blank=True)
+    pinned = models.BooleanField(default=False, db_index=True)
+    note = models.CharField(max_length=240, blank=True)
     pruned_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

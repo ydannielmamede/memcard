@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% load saves_extras %}
+
+{% block title %}Atividade Recente — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+  <div>
+    <h1 style="margin:0 0 0.2rem;font-size:1.5rem;">Atividade Recente e Estatísticas</h1>
+    <div class="muted" style="font-size:0.86rem;">
+      {{ total_versions }} versão(ões) sincronizada(s) · {{ pinned_versions }} fixada(s) com proteção contra retenção
+    </div>
+  </div>
+  <form method="get" class="inline-form" style="gap:0.45rem;flex-wrap:wrap;">
+    <select class="select" name="platform" onchange="this.form.submit()">
+      <option value="">Todas as plataformas</option>
+      {% for plat in platforms %}
+        <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat }}</option>
+      {% endfor %}
+    </select>
+    <select class="select" name="device" onchange="this.form.submit()">
+      <option value="">Todos os dispositivos</option>
+      {% for dev in devices %}
+        <option value="{{ dev.pk }}" {% if device_filter == dev.pk|stringformat:"s" %}selected{% endif %}>{{ dev.name }}</option>
+      {% endfor %}
+    </select>
+    {% if platform_filter or device_filter %}
+      <a class="btn btn-sm" href="{% url 'saves:activity_feed' %}">Limpar</a>
+    {% endif %}
+  </form>
+</div>
+
+<section class="manage-grid" style="margin-bottom:1rem;">
+  <div class="card" style="margin:0;">
+    <h2 style="margin:0 0 0.65rem;font-size:1rem;">Saves nos últimos 14 dias</h2>
+    <div class="daily-chart" aria-label="Gráfico de saves por dia">
+      {% for d in daily_counts %}
+      <div class="daily-col" title="{{ d.day|date:'d/m' }}: {{ d.total }} versão(ões)">
+        <div class="daily-bar" style="height:{{ d.pct }}%;"></div>
+        <span class="daily-label">{{ d.day|date:"d" }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card" style="margin:0;">
+    <h2 style="margin:0 0 0.65rem;font-size:1rem;">Por Plataforma</h2>
+    {% for row in platform_stats %}
+    <div class="bar-row">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label }}">{{ row.label }}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:{{ row.pct }}%;"></div></div>
+      <span class="muted" style="text-align:right;font-size:0.78rem;">{{ row.total }} ({{ row.total_bytes|human_bytes }})</span>
+    </div>
+    {% empty %}
+      <p class="muted" style="margin:0;">Sem dados ainda.</p>
+    {% endfor %}
+  </div>
+
+  <div class="card" style="margin:0;">
+    <h2 style="margin:0 0 0.65rem;font-size:1rem;">Por Dispositivo</h2>
+    {% for row in device_stats %}
+    <div class="bar-row">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label }}">{{ row.label }}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:{{ row.pct }}%;"></div></div>
+      <span class="muted" style="text-align:right;font-size:0.78rem;">{{ row.total }}</span>
+    </div>
+    {% empty %}
+      <p class="muted" style="margin:0;">Sem dados ainda.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2 style="margin:0 0 0.85rem;font-size:1.08rem;">Linha do tempo global</h2>
+  {% if items %}
+  <div class="table-wrap">
+    <table class="mobile-cards">
+      <thead>
+        <tr>
+          <th>Horário</th>
+          <th>Jogo</th>
+          <th>Arquivo</th>
+          <th>Dispositivo</th>
+          <th>Tamanho</th>
+          <th>Variação</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ver in items %}
+        <tr>
+          <td data-label="Horário">
+            <div>{{ ver.detected_at|date:"d/m/Y H:i" }}</div>
+            <div class="muted" style="font-size:0.74rem;">Mod. {{ ver.modified_at|date:"d/m H:i" }}</div>
+          </td>
+          <td data-label="Jogo">
+            <a href="{% url 'saves:game_detail' ver.game_id %}" style="font-weight:600;">
+              {% if ver.game.is_favorite %}★ {% endif %}{{ ver.game.name }}
+            </a>
+            <div><span class="badge badge-accent">{{ ver.game.platform }}</span></div>
+          </td>
+          <td data-label="Arquivo">
+            <div class="mono" style="font-size:0.84rem;">
+              {{ ver.filename }}
+              {% if ver.pinned %}<span class="badge badge-ok" title="{{ ver.note }}">📌 Fixado</span>{% endif %}
+            </div>
+            {% if ver.note %}
+              <div class="muted" style="font-size:0.76rem;">{{ ver.note }}</div>
+            {% endif %}
+          </td>
+          <td data-label="Dispositivo">{{ ver.device.name|default:"WebDAV" }}</td>
+          <td data-label="Tamanho">{{ ver.size|human_bytes }}</td>
+          <td data-label="Variação"><span class="badge">{{ ver.size_delta_label }}</span></td>
+          <td data-label="Ações">
+            {% if not ver.pruned_at %}
+            <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <nav class="pagination" aria-label="Paginação da atividade">
+    {% if page_obj.has_previous %}
+      <a class="btn btn-sm" href="?{% if platform_filter %}platform={{ platform_filter|urlencode }}&amp;{% endif %}{% if device_filter %}device={{ device_filter|urlencode }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>
+    {% endif %}
+    <span class="muted" style="font-size:0.86rem;">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+      <a class="btn btn-sm" href="?{% if platform_filter %}platform={{ platform_filter|urlencode }}&amp;{% endif %}{% if device_filter %}device={{ device_filter|urlencode }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Próxima →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+    <p class="muted" style="margin:0;">Nenhuma atividade registrada para os filtros selecionados.</p>
+  {% endif %}
+</section>
+{% endblock %}

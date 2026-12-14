@@ -323,3 +323,116 @@ def build_conflict_zip_bundle(
 
     spooled.seek(0)
     return spooled, written
+
+
+def is_zip_version(version: SaveVersion) -> bool:
+    """Retorna True se a versão aponta para um arquivo `.zip` (JKSV, Ludusavi, etc.)."""
+    target = (version.relative_path or "").lower()
+    return target.endswith(".zip")
+
+
+def inspect_zip_entries(
+    version: SaveVersion,
+    *,
+    max_entries: int = 500,
+) -> list[dict] | None:
+    """Lista os arquivos internos de uma SaveVersion `.zip` (nome, tamanho, mtime, CRC-32) sem extraí-lo."""
+    file_path = resolve_download_path(version)
+    if not file_path or not file_path.is_file():
+        return None
+    if not zipfile.is_zipfile(file_path):
+        return None
+
+    entries: list[dict] = []
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                if len(entries) >= max_entries:
+                    break
+                try:
+                    dt = info.date_time
+                    mtime_str = (
+                        f"{dt[0]:04d}-{dt[1]:02d}-{dt[2]:02d} "
+                        f"{dt[3]:02d}:{dt[4]:02d}:{dt[5]:02d}"
+                    )
+                except Exception:
+                    mtime_str = ""
+                entries.append(
+                    {
+                        "name": info.filename.replace("\\", "/"),
+                        "size": int(info.file_size),
+                        "compressed_size": int(info.compress_size),
+                        "crc32": f"{info.CRC:08x}",
+                        "modified_at": mtime_str,
+                    }
+                )
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+    entries.sort(key=lambda e: e["name"].lower())
+    return entries
+
+
+def diff_zip_versions(ver_a: SaveVersion, ver_b: SaveVersion) -> dict | None:
+    """Compara os arquivos internos de duas versões `.zip` (A -> B: adicionados, removidos, alterados, iguais)."""
+    entries_a = inspect_zip_entries(ver_a)
+    entries_b = inspect_zip_entries(ver_b)
+    if entries_a is None or entries_b is None:
+        return None
+
+    map_a = {e["name"]: e for e in entries_a}
+    map_b = {e["name"]: e for e in entries_b}
+    all_names = sorted(set(map_a) | set(map_b), key=str.lower)
+
+    added: list[dict] = []
+    removed: list[dict] = []
+    modified: list[dict] = []
+    unchanged: list[dict] = []
+
+    for name in all_names:
+        in_a = map_a.get(name)
+        in_b = map_b.get(name)
+        if in_a is None and in_b is not None:
+            added.append(in_b)
+        elif in_b is None and in_a is not None:
+            removed.append(in_a)
+        elif in_a is not None and in_b is not None:
+            if in_a["crc32"] != in_b["crc32"] or in_a["size"] != in_b["size"]:
+                modified.append(
+                    {
+                        "name": name,
+                        "size_before": in_a["size"],
+                        "size_after": in_b["size"],
+                        "size_delta": in_b["size"] - in_a["size"],
+                        "crc_before": in_a["crc32"],
+                        "crc_after": in_b["crc32"],
+                        "modified_before": in_a["modified_at"],
+                        "modified_after": in_b["modified_at"],
+                    }
+                )
+            else:
+                unchanged.append(in_b)
+
+    return {
+        "version_a": {
+            "id": ver_a.pk,
+            "filename": ver_a.filename,
+            "short_hash": ver_a.short_hash,
+            "modified_at": ver_a.modified_at.isoformat(),
+            "total_files": len(entries_a),
+        },
+        "version_b": {
+            "id": ver_b.pk,
+            "filename": ver_b.filename,
+            "short_hash": ver_b.short_hash,
+            "modified_at": ver_b.modified_at.isoformat(),
+            "total_files": len(entries_b),
+        },
+        "added": added,
+        "removed": removed,
+        "modified": modified,
+        "unchanged_count": len(unchanged),
+        "has_changes": bool(added or removed or modified),
+    }

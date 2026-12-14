@@ -422,6 +422,25 @@ def get_switch_pc_sync_agent_info() -> dict[str, str | int]:
     }
 
 
+CLIENT_ONLINE_THRESHOLD_SECONDS = 900  # 15 minutos
+
+
+def _format_age_label(age_seconds: float | None) -> str:
+    if age_seconds is None:
+        return "desconhecido"
+    secs = max(0, int(age_seconds))
+    if secs < 60:
+        return "agora há pouco"
+    mins = secs // 60
+    if mins < 60:
+        return f"há {mins} min"
+    hours = mins // 60
+    if hours < 48:
+        return f"há {hours} h"
+    days = hours // 24
+    return f"há {days} d"
+
+
 def _annotate_client_telemetry(client: dict, current_version: str) -> dict:
     item = dict(client)
     agent_ver = str(item.get("agent_version") or "").strip()
@@ -432,7 +451,91 @@ def _annotate_client_telemetry(client: dict, current_version: str) -> dict:
     item.setdefault("hostname", item["device_id"])
     item.setdefault("os", "linux")
     item.setdefault("wrapped_games", [])
+    item.setdefault("games", {})
+
+    age_seconds: float | None = None
+    raw_updated = str(item.get("updated_at") or "").strip()
+    if raw_updated:
+        try:
+            iso = raw_updated[:-1] + "+00:00" if raw_updated.endswith("Z") else raw_updated
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_seconds = (datetime.now(timezone.utc) - dt).total_seconds()
+        except ValueError:
+            age_seconds = None
+    item["age_seconds"] = age_seconds
+    item["is_online"] = age_seconds is not None and age_seconds <= CLIENT_ONLINE_THRESHOLD_SECONDS
+    item["last_seen_label"] = _format_age_label(age_seconds)
     return item
+
+
+def build_steam_cloud_game_map(clients: list[dict]) -> dict[str, dict]:
+    """Mapeia `jksv_folder.lower()` -> resumo de agentes conectados / Steam Cloud ativo por jogo."""
+    mapping: dict[str, dict] = {}
+    for client in clients:
+        gmap = client.get("games")
+        if not isinstance(gmap, dict):
+            continue
+        for key, entry in gmap.items():
+            if not isinstance(entry, dict):
+                continue
+            folder_key = str(entry.get("jksv_folder") or key).strip().lower()
+            if not folder_key:
+                continue
+            bucket = mapping.setdefault(
+                folder_key,
+                {
+                    "has_wrapped": False,
+                    "has_online": False,
+                    "clients": [],
+                },
+            )
+            wrapped = bool(entry.get("wrapped"))
+            is_online = bool(client.get("is_online"))
+            if wrapped:
+                bucket["has_wrapped"] = True
+            if is_online:
+                bucket["has_online"] = True
+            bucket["clients"].append(
+                {
+                    "device_id": client.get("device_id", ""),
+                    "hostname": client.get("hostname", ""),
+                    "os": client.get("os", "linux"),
+                    "agent_version": client.get("agent_version", ""),
+                    "agent_outdated": bool(client.get("agent_outdated")),
+                    "is_online": is_online,
+                    "last_seen_label": client.get("last_seen_label", ""),
+                    "wrapped": wrapped,
+                    "desktop_entry": entry.get("desktop_entry", ""),
+                    "local_dir": entry.get("local_dir", ""),
+                    "profile": entry.get("profile", ""),
+                    "action": entry.get("action", ""),
+                    "synced_at": entry.get("synced_at", ""),
+                }
+            )
+    return mapping
+
+
+def trigger_remote_switch_scan(
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[bool, str, str]:
+    """Registra `remote_scan_requested_at` em `.memcard-switch-sync.json` para os agentes rodarem `--scan`."""
+    payload = load_saved_switch_sync_payload()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload["remote_scan_requested_at"] = now_iso
+    payload["updated_at"] = now_iso
+    _, published, method = save_switch_sync_payload(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        origin=origin,
+        username=username,
+        password=password,
+        return_meta=True,
+    )
+    return published, method, now_iso
 
 
 def read_all_client_statuses(
@@ -603,6 +706,7 @@ def default_switch_sync_payload() -> dict:
             "~/Games",
             "~/.var/app",
         ],
+        "recomp_exclude_dirs": [],
         "initial_conflict_policy": "newest",
         "remote_config_sync": True,
         "auto_wrap_desktop": True,
@@ -633,6 +737,8 @@ def load_saved_switch_sync_payload() -> dict:
                     base["game_profiles"] = {}
                 if not isinstance(base.get("recomp_scan_roots"), list):
                     base["recomp_scan_roots"] = default_switch_sync_payload()["recomp_scan_roots"]
+                if not isinstance(base.get("recomp_exclude_dirs"), list):
+                    base["recomp_exclude_dirs"] = []
                 return base
     except Exception:
         pass

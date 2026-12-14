@@ -44,6 +44,23 @@
   </a>
 </section>
 
+{% if connected_clients %}
+<section class="agents-strip" aria-label="Agentes conectados">
+  {% for cli in connected_clients %}
+  <a class="agent-pill" href="{% url 'saves:connect_hub' %}#switch-pc" title="Clique para diagnóstico e atualização do agente">
+    <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
+    <strong class="mono">{{ cli.hostname }}</strong>
+    <span class="muted">({{ cli.os }})</span>
+    <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+    <span class="muted">· {{ cli.last_seen_label }}</span>
+    {% if cli.wrapped_games %}
+      <span class="badge badge-accent">☁ {{ cli.wrapped_games|length }} wrap</span>
+    {% endif %}
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+
 <form method="get" class="toolbar">
   <input
     class="input search-input"
@@ -76,11 +93,15 @@
     <option value="versions" {% if sort_by == 'versions' %}selected{% endif %}>Mais versões</option>
   </select>
   <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.88rem;color:var(--text-muted);cursor:pointer;">
+    <input type="checkbox" name="favorites" value="1" {% if only_favorites %}checked{% endif %} onchange="this.form.submit()">
+    ★ Favoritos{% if stats.favorites_count %} ({{ stats.favorites_count }}){% endif %}
+  </label>
+  <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.88rem;color:var(--text-muted);cursor:pointer;">
     <input type="checkbox" name="conflicts" value="1" {% if only_conflicts %}checked{% endif %} onchange="this.form.submit()">
     Só com conflito
   </label>
   <button type="submit" class="btn btn-primary btn-sm">Filtrar</button>
-  {% if query or platform_filter or device_filter or kind_filter or only_conflicts %}
+  {% if query or platform_filter or device_filter or kind_filter or only_conflicts or only_favorites %}
     <a class="btn btn-sm" href="{% url 'saves:dashboard' %}">Limpar</a>
   {% endif %}
   {% if stats.total_versions %}
@@ -96,9 +117,44 @@
 </form>
 
 {% if games %}
+<form method="post" action="{% url 'saves:games_bulk_action' %}" id="games-bulk-form">
+  {% csrf_token %}
+  <input type="hidden" name="bulk_action" id="games-bulk-action-input" value="">
+  <div id="games-bulk-bar" class="bulk-bar" hidden>
+    <span><strong id="games-selected-count">0</strong> jogo(s) selecionado(s)</span>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="btn btn-sm" id="btn-bulk-select-all">Selecionar página</button>
+      <button type="button" class="btn btn-sm" id="btn-bulk-clear">Limpar</button>
+      <button type="button" class="btn btn-sm js-bulk-submit" data-action="export_zip">Exportar ZIP</button>
+      <button type="button" class="btn btn-sm js-bulk-submit" data-action="fetch_covers">Buscar capas</button>
+      <button type="button" class="btn btn-sm js-bulk-submit" data-action="favorite">★ Favoritar</button>
+      <button type="button" class="btn btn-sm js-bulk-submit" data-action="merge" data-confirm="Mesclar todos os jogos selecionados dentro do primeiro jogo selecionado (em ordem alfabética)?">Mesclar duplicados</button>
+    </div>
+  </div>
+  <div id="games-bulk-hidden-ids"></div>
+</form>
+
 <section class="games-grid">
   {% for game in games %}
-  <article class="game-card">
+  <article class="game-card" style="position:relative;">
+    <div class="game-card-overlay-top">
+      <input
+        type="checkbox"
+        class="game-card-select-chk js-game-select"
+        value="{{ game.pk }}"
+        aria-label="Selecionar {{ game.name }}"
+      >
+      <form method="post" action="{% url 'saves:game_toggle_favorite' game.pk %}" class="js-fav-form" style="margin:0;">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button
+          type="submit"
+          class="fav-star-btn {% if game.is_favorite %}is-fav{% endif %}"
+          title="{% if game.is_favorite %}Remover dos favoritos{% else %}Marcar como Jogando agora (favorito){% endif %}"
+          aria-label="Favoritar {{ game.name }}"
+        >{% if game.is_favorite %}★{% else %}☆{% endif %}</button>
+      </form>
+    </div>
     <a class="game-card-link" href="{% url 'saves:game_detail' game.pk %}">
       <div class="game-cover">
         {% if game.cover %}
@@ -123,6 +179,16 @@
             <span class="badge">{{ game.core }}</span>
           {% endif %}
           <span class="badge">{{ game.version_count }} ver.</span>
+          {% if game.pinned_count %}
+            <span class="badge badge-ok" title="{{ game.pinned_count }} versão(ões) fixada(s)">📌 {{ game.pinned_count }}</span>
+          {% endif %}
+          {% if game.steam_cloud %}
+            {% if game.steam_cloud.has_wrapped %}
+              <span class="badge badge-ok" title="Steam Cloud (--wrap) ativo em {{ game.steam_cloud.clients|length }} máquina(s)">☁ Steam Cloud</span>
+            {% else %}
+              <span class="badge" title="Sincronizado pelo agente em {{ game.steam_cloud.clients|length }} máquina(s)">☁ Sync</span>
+            {% endif %}
+          {% endif %}
         </div>
         <div class="game-footer">
           <span>
@@ -285,6 +351,64 @@
           sel.disabled = false;
           syncButtonState();
         });
+    });
+  });
+
+  // Ações em lote (Bulk Actions)
+  const bulkForm = document.getElementById("games-bulk-form");
+  const bulkBar = document.getElementById("games-bulk-bar");
+  const bulkCount = document.getElementById("games-selected-count");
+  const bulkActionInput = document.getElementById("games-bulk-action-input");
+  const bulkHiddenIds = document.getElementById("games-bulk-hidden-ids");
+  const selectBoxes = Array.from(document.querySelectorAll(".js-game-select"));
+  function refreshBulkBar() {
+    const chosen = selectBoxes.filter((c) => c.checked).map((c) => c.value);
+    if (bulkCount) bulkCount.textContent = String(chosen.length);
+    if (bulkBar) bulkBar.hidden = chosen.length === 0;
+  }
+  selectBoxes.forEach((c) => c.addEventListener("change", refreshBulkBar));
+  const btnAll = document.getElementById("btn-bulk-select-all");
+  const btnClr = document.getElementById("btn-bulk-clear");
+  if (btnAll) btnAll.addEventListener("click", () => { selectBoxes.forEach((c) => { c.checked = true; }); refreshBulkBar(); });
+  if (btnClr) btnClr.addEventListener("click", () => { selectBoxes.forEach((c) => { c.checked = false; }); refreshBulkBar(); });
+  document.querySelectorAll(".js-bulk-submit").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const chosen = selectBoxes.filter((c) => c.checked).map((c) => c.value);
+      if (!chosen.length || !bulkForm || !bulkActionInput || !bulkHiddenIds) return;
+      const confirmMsg = btn.getAttribute("data-confirm");
+      if (confirmMsg && !window.confirm(confirmMsg)) return;
+      bulkActionInput.value = btn.getAttribute("data-action") || "";
+      bulkHiddenIds.innerHTML = "";
+      chosen.forEach(function (id) {
+        const inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = "game_ids";
+        inp.value = id;
+        bulkHiddenIds.appendChild(inp);
+      });
+      bulkForm.submit();
+    });
+  });
+
+  // Favoritar instantâneo via fetch
+  document.querySelectorAll(".js-fav-form").forEach(function (form) {
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      const btn = form.querySelector(".fav-star-btn");
+      fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        credentials: "same-origin",
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data && data.ok && btn) {
+            btn.classList.toggle("is-fav", Boolean(data.is_favorite));
+            btn.textContent = data.is_favorite ? "★" : "☆";
+          }
+        })
+        .catch(() => form.submit());
     });
   });
 })();

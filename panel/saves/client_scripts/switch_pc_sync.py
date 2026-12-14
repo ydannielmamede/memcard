@@ -721,6 +721,7 @@ class SyncConfig:
     jksv_profile: str = ""
     game_profiles: dict[str, str] = field(default_factory=dict)
     config_updated_at: str = ""
+    remote_scan_requested_at: str = ""
     pc_zip_mode: str = "fixed"
     cleanup_old_pc_zips: bool = True
     preserve_local_paths: bool = False
@@ -777,6 +778,7 @@ class SyncConfig:
         auto_wrap_desktop = bool(raw.get("auto_wrap_desktop", True))
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
         config_updated_at = str(raw.get("updated_at") or "").strip()
+        remote_scan_requested_at = str(raw.get("remote_scan_requested_at") or "").strip()
         pc_zip_mode = str(raw.get("pc_zip_mode") or "fixed").strip().lower()
         if pc_zip_mode not in {"fixed", "timestamped"}:
             pc_zip_mode = "fixed"
@@ -879,6 +881,7 @@ class SyncConfig:
             jksv_profile=jksv_profile,
             game_profiles=game_profiles,
             config_updated_at=config_updated_at,
+            remote_scan_requested_at=remote_scan_requested_at,
             pc_zip_mode=pc_zip_mode,
             cleanup_old_pc_zips=cleanup_old_pc_zips,
             preserve_local_paths=preserve_local_paths,
@@ -3462,6 +3465,10 @@ def run_watch_loop(
                                     )
                                 state_file = config.state_dir / "state.json"
                                 state = _load_state(state_file)
+                                remote_scan_req = config.remote_scan_requested_at
+                                force_remote_scan = bool(remote_scan_req) and (
+                                    remote_scan_req != str(state.get("last_remote_scan_at") or "")
+                                )
                                 discovered_emu = discover_emulator_games(
                                     config, backend, state, dry_run=dry_run
                                 )
@@ -3471,7 +3478,10 @@ def run_watch_loop(
                                     state,
                                     already_mapped_folders={g.jksv_folder for g in discovered_emu},
                                     dry_run=dry_run,
+                                    force_rescan=force_remote_scan,
                                 )
+                                if force_remote_scan and not dry_run:
+                                    state["last_remote_scan_at"] = remote_scan_req
                                 if config.auto_wrap_desktop:
                                     install_desktop_wrappers(
                                         list(config.games) + discovered_recomps, dry_run=dry_run

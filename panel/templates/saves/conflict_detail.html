@@ -56,6 +56,35 @@
   </div>
 </div>
 
+{% if zip_diff %}
+<section class="card" style="margin-bottom:1rem;">
+  <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">
+    Diff interno dos .zip ({{ zip_diff.version_a.short_hash }} → {{ zip_diff.version_b.short_hash }})
+  </h2>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem;font-size:0.82rem;">
+    <span class="badge diff-added">+{{ zip_diff.added|length }} adicionado(s)</span>
+    <span class="badge diff-removed">-{{ zip_diff.removed|length }} removido(s)</span>
+    <span class="badge diff-modified">~{{ zip_diff.modified|length }} alterado(s)</span>
+    <span class="badge">{{ zip_diff.unchanged_count }} inalterado(s)</span>
+  </div>
+  {% if zip_diff.has_changes %}
+  <ul style="margin:0;padding-left:1.1rem;font-size:0.8rem;">
+    {% for f in zip_diff.added %}
+      <li class="mono diff-added">+ {{ f.name }} ({{ f.size|human_bytes }})</li>
+    {% endfor %}
+    {% for f in zip_diff.removed %}
+      <li class="mono diff-removed">- {{ f.name }} ({{ f.size|human_bytes }})</li>
+    {% endfor %}
+    {% for f in zip_diff.modified %}
+      <li class="mono diff-modified">~ {{ f.name }} ({{ f.size_before|human_bytes }} → {{ f.size_after|human_bytes }})</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+    <p class="muted" style="margin:0;font-size:0.84rem;">Os arquivos internos dos dois .zip possuem conteúdo idêntico.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="conflict-grid">
   {% for ver in candidates %}
   <article class="candidate-card {% if conflict.chosen_id == ver.pk %}chosen{% endif %}">
@@ -110,6 +139,19 @@
       <dt>SHA-256</dt>
       <dd class="mono" style="font-size:0.74rem;">{{ ver.sha256 }}</dd>
     </dl>
+
+    {% if ver.zip_entries %}
+    <details style="margin:0.5rem 0;">
+      <summary class="muted" style="cursor:pointer;font-size:0.8rem;">
+        Inspecionar conteúdo do .zip ({{ ver.zip_entries|length }} arquivo(s))
+      </summary>
+      <ul style="margin:0.4rem 0 0;padding-left:1rem;font-size:0.76rem;max-height:170px;overflow:auto;">
+        {% for entry in ver.zip_entries %}
+        <li class="mono">{{ entry.name }} <span class="muted">({{ entry.size|human_bytes }} · {{ entry.modified_at }})</span></li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
 
     <div style="margin-top:auto;display:flex;flex-direction:column;gap:0.5rem;padding-top:0.5rem;border-top:1px solid var(--border);">
       <a class="btn" href="{% url 'saves:version_download' ver.pk %}">

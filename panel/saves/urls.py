@@ -6,12 +6,22 @@ app_name = "saves"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
+    path("manifest.webmanifest", views.pwa_manifest, name="pwa_manifest"),
+    path("sw.js", views.pwa_service_worker, name="pwa_service_worker"),
     path("api/scan/", views.api_trigger_scan, name="api_trigger_scan"),
+    path("api/quick-search/", views.api_quick_search, name="api_quick_search"),
     path("", views.dashboard, name="dashboard"),
+    path("activity/", views.activity_feed, name="activity_feed"),
     path("export/zip/", views.export_saves_zip, name="export_saves_zip"),
     path("scan/", views.trigger_scan, name="trigger_scan"),
     path("scans/status/", views.scan_status, name="scan_status"),
+    path("games/bulk/", views.games_bulk_action, name="games_bulk_action"),
     path("games/<int:game_id>/", views.game_detail, name="game_detail"),
+    path(
+        "games/<int:game_id>/favorite/",
+        views.game_toggle_favorite,
+        name="game_toggle_favorite",
+    ),
     path(
         "games/<int:game_id>/jksv-profile/",
         views.game_set_jksv_profile,
@@ -75,7 +85,27 @@ urlpatterns = [
         views.version_set_device,
         name="version_set_device",
     ),
+    path(
+        "versions/<int:version_id>/pin/",
+        views.version_update_pin,
+        name="version_update_pin",
+    ),
+    path(
+        "versions/<int:version_id>/inspect-zip/",
+        views.version_inspect_zip,
+        name="version_inspect_zip",
+    ),
+    path(
+        "versions/diff-zip/",
+        views.version_diff_zip,
+        name="version_diff_zip",
+    ),
     path("conflicts/", views.conflict_list, name="conflict_list"),
+    path(
+        "conflicts/bulk-resolve/",
+        views.conflicts_bulk_resolve,
+        name="conflicts_bulk_resolve",
+    ),
     path(
         "conflicts/<int:conflict_id>/",
         views.conflict_detail,
@@ -161,5 +191,10 @@ urlpatterns = [
         "connect/switch-sync/save/",
         views.connect_save_switch_sync,
         name="connect_save_switch_sync",
+    ),
+    path(
+        "connect/switch-sync/remote-scan/",
+        views.connect_trigger_remote_scan,
+        name="connect_trigger_remote_scan",
     ),
 ]

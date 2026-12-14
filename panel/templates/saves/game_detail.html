@@ -22,13 +22,28 @@
     </div>
 
     <div class="detail-info">
-      <h1>{{ game.name }}</h1>
-      <div class="game-meta" style="margin-bottom:0.9rem;">
+      <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+        <h1 style="margin:0;">{{ game.name }}</h1>
+        <form method="post" action="{% url 'saves:game_toggle_favorite' game.pk %}" style="margin:0;">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm {% if game.is_favorite %}btn-primary{% endif %}" title="Marcar/desmarcar como Jogando agora">
+            {% if game.is_favorite %}★ Jogando agora{% else %}☆ Favoritar{% endif %}
+          </button>
+        </form>
+      </div>
+      <div class="game-meta" style="margin-bottom:0.9rem;margin-top:0.45rem;">
         <span class="badge badge-accent">{{ game.platform }}</span>
         {% if game.core %}
           <span class="badge">Core: {{ game.core }}</span>
         {% endif %}
         <span class="badge">{{ total_versions }} versão(ões)</span>
+        {% if steam_cloud %}
+          {% if steam_cloud.has_wrapped %}
+            <span class="badge badge-ok">☁ Steam Cloud ativo</span>
+          {% else %}
+            <span class="badge">☁ Sync ativo</span>
+          {% endif %}
+        {% endif %}
       </div>
 
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
@@ -52,6 +67,33 @@
         </a>
         {% endif %}
       </div>
+
+      {% if steam_cloud %}
+      <div class="manage-box" style="margin-top:0.75rem;font-size:0.82rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+          <strong>☁ Agentes sincronizando este jogo</strong>
+          <a href="{% url 'saves:connect_hub' %}#switch-pc" class="muted" style="font-size:0.78rem;">Diagnóstico / Conectar →</a>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:0.35rem;">
+          {% for cli in steam_cloud.clients %}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <span>
+              <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
+              <strong class="mono">{{ cli.hostname }}</strong>
+              <span class="muted">({{ cli.os }})</span>
+              <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+              {% if cli.wrapped %}
+                <span class="badge badge-ok">--wrap ativo{% if cli.desktop_entry %}: {{ cli.desktop_entry }}{% endif %}</span>
+              {% else %}
+                <span class="badge">timer/watch</span>
+              {% endif %}
+            </span>
+            <span class="muted">{{ cli.last_seen_label }}{% if cli.local_dir %} · <span class="mono">{{ cli.local_dir }}</span>{% endif %}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
 
       {% if jksv_sync %}
       <div class="jksv-profile-box" id="game-jksv-profile-box">
@@ -343,6 +385,27 @@
     restaurar um arquivo direto em <span class="mono">retroarch/</span> atualiza o disco no servidor, mas o RetroArch só baixa arquivos registrados no <span class="mono">manifest.server</span>. Se o aparelho não puxar a versão restaurada, baixe-a e coloque-a manualmente no aparelho principal para sincronizar.
   </div>
   {% endif %}
+  {% if zip_versions|length >= 2 %}
+  <div class="manage-box" style="margin-bottom:0.85rem;">
+    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+      <strong style="font-size:0.85rem;">Comparar 2 arquivos .zip (diff interno):</strong>
+      <select id="sel-zip-diff-a" class="select" style="max-width:240px;font-size:0.8rem;">
+        {% for zv in zip_versions %}
+          <option value="{{ zv.pk }}" {% if forloop.counter == 2 %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
+        {% endfor %}
+      </select>
+      <span class="muted">→</span>
+      <select id="sel-zip-diff-b" class="select" style="max-width:240px;font-size:0.8rem;">
+        {% for zv in zip_versions %}
+          <option value="{{ zv.pk }}" {% if forloop.first %}selected{% endif %}>{{ zv.modified_at|date:"d/m H:i" }} · {{ zv.filename }} ({{ zv.short_hash }})</option>
+        {% endfor %}
+      </select>
+      <button type="button" id="btn-run-zip-diff" class="btn btn-sm btn-primary">Comparar</button>
+    </div>
+    <div id="zip-diff-output" class="zip-diff-box" hidden></div>
+  </div>
+  {% endif %}
+
   {% if versions %}
   <div class="table-wrap">
     <table class="mobile-cards">
@@ -384,8 +447,15 @@
                   {% if ver.jksv_profile %}
                     <span class="badge badge-accent">{{ ver.jksv_profile }}</span>
                   {% endif %}
+                  {% if ver.pinned %}
+                    <span class="badge badge-ok" title="Protegido contra retenção automática">📌 Fixado</span>
+                  {% endif %}
                 </div>
                 <div class="muted mono" style="font-size:0.75rem;word-break:break-all;">{{ ver.relative_path }}</div>
+                {% if ver.note %}
+                  <div style="font-size:0.78rem;color:var(--text);margin-top:0.2rem;">📝 {{ ver.note }}</div>
+                {% endif %}
+                <div id="zip-inspect-{{ ver.pk }}" class="zip-diff-box" hidden></div>
               </div>
             </div>
           </td>
@@ -414,10 +484,34 @@
             </form>
           </td>
           <td data-label="Ações">
-            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;">
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
               {% if ver.pruned_at %}
                 <span class="badge">Podado</span>
               {% else %}
+                <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" class="inline-form" style="gap:0.25rem;">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="toggle">
+                  <button type="submit" class="btn btn-sm {% if ver.pinned %}btn-ok{% endif %}" title="{% if ver.pinned %}Desfixar versão{% else %}Fixar versão (protege contra retenção){% endif %}">
+                    {% if ver.pinned %}📌{% else %}Fixar{% endif %}
+                  </button>
+                </form>
+                <details style="display:inline-block;">
+                  <summary class="btn btn-sm" style="list-style:none;cursor:pointer;" title="Adicionar ou editar nota desta versão">Nota</summary>
+                  <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" class="inline-form" style="margin-top:0.35rem;gap:0.25rem;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="note">
+                    <input type="text" name="note" class="input" value="{{ ver.note }}" placeholder="Ex.: Antes do chefe final" maxlength="240" style="width:180px;font-size:0.78rem;padding:0.22rem 0.4rem;">
+                    <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
+                  </form>
+                </details>
+                {% if ver.is_zip %}
+                <button
+                  type="button"
+                  class="btn btn-sm js-inspect-zip"
+                  data-url="{% url 'saves:version_inspect_zip' ver.pk %}"
+                  data-target="zip-inspect-{{ ver.pk }}"
+                >Inspecionar .zip</button>
+                {% endif %}
                 <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
                 {% if allow_restore %}
                 <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para {{ ver.canonical_target_path|escapejs }}?');">
@@ -458,6 +552,84 @@
   if (manageBtn && managePanel) {
     manageBtn.addEventListener("click", function () {
       managePanel.hidden = !managePanel.hidden;
+    });
+  }
+
+  function escHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function fmtBytes(n) {
+    let v = Number(n || 0);
+    const units = ["B", "KB", "MB", "GB"];
+    for (let i = 0; i < units.length; i++) {
+      if (Math.abs(v) < 1024 || i === units.length - 1) return (i === 0 ? Math.round(v) : v.toFixed(1)) + " " + units[i];
+      v /= 1024;
+    }
+    return String(n) + " B";
+  }
+
+  // Inspetor inline de .zip
+  document.querySelectorAll(".js-inspect-zip").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const box = document.getElementById(btn.getAttribute("data-target") || "");
+      if (!box) return;
+      if (!box.hidden && box.dataset.loaded === "1") {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      box.innerHTML = '<span class="muted">Lendo conteúdo do .zip...</span>';
+      fetch(btn.getAttribute("data-url"), { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data || !data.ok) {
+            box.innerHTML = '<span style="color:#ff9c9c;">' + escHtml((data && data.detail) || "Erro ao inspecionar .zip.") + '</span>';
+            return;
+          }
+          box.dataset.loaded = "1";
+          const rows = (data.entries || []).map((e) =>
+            '<li class="mono">' + escHtml(e.name) + ' <span class="muted">(' + fmtBytes(e.size) + (e.modified_at ? ' · ' + escHtml(e.modified_at) : '') + ')</span></li>'
+          ).join("");
+          box.innerHTML = '<strong>Conteúdo (' + data.total_files + ' arquivo(s)):</strong><ul style="margin:0.35rem 0 0;padding-left:1rem;max-height:180px;overflow:auto;">' + (rows || '<li class="muted">Vazio</li>') + '</ul>';
+        })
+        .catch(() => { box.innerHTML = '<span style="color:#ff9c9c;">Erro de rede ao ler .zip.</span>'; });
+    });
+  });
+
+  // Diff entre 2 versões .zip
+  const diffBtn = document.getElementById("btn-run-zip-diff");
+  const diffOut = document.getElementById("zip-diff-output");
+  const diffUrl = "{% url 'saves:version_diff_zip' %}";
+  if (diffBtn && diffOut) {
+    diffBtn.addEventListener("click", function () {
+      const a = document.getElementById("sel-zip-diff-a").value;
+      const b = document.getElementById("sel-zip-diff-b").value;
+      diffOut.hidden = false;
+      diffOut.innerHTML = '<span class="muted">Comparando arquivos internos...</span>';
+      fetch(diffUrl + "?a=" + encodeURIComponent(a) + "&b=" + encodeURIComponent(b), { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d || !d.ok) {
+            diffOut.innerHTML = '<span style="color:#ff9c9c;">' + escHtml((d && d.detail) || "Erro ao comparar.") + '</span>';
+            return;
+          }
+          let html = '<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.45rem;">'
+            + '<span class="badge diff-added">+' + d.added.length + ' adicionado(s)</span>'
+            + '<span class="badge diff-removed">-' + d.removed.length + ' removido(s)</span>'
+            + '<span class="badge diff-modified">~' + d.modified.length + ' alterado(s)</span>'
+            + '<span class="badge">' + d.unchanged_count + ' inalterado(s)</span></div>';
+          if (d.has_changes) {
+            html += '<ul style="margin:0;padding-left:1.1rem;">';
+            d.added.forEach((f) => { html += '<li class="mono diff-added">+ ' + escHtml(f.name) + ' (' + fmtBytes(f.size) + ')</li>'; });
+            d.removed.forEach((f) => { html += '<li class="mono diff-removed">- ' + escHtml(f.name) + ' (' + fmtBytes(f.size) + ')</li>'; });
+            d.modified.forEach((f) => { html += '<li class="mono diff-modified">~ ' + escHtml(f.name) + ' (' + fmtBytes(f.size_before) + ' → ' + fmtBytes(f.size_after) + ')</li>'; });
+            html += '</ul>';
+          } else {
+            html += '<span class="muted">Os arquivos internos dos dois .zip são idênticos.</span>';
+          }
+          diffOut.innerHTML = html;
+        })
+        .catch(() => { diffOut.innerHTML = '<span style="color:#ff9c9c;">Erro de rede ao comparar .zip.</span>'; });
     });
   }
 

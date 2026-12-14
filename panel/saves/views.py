@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 import hmac
 import json
 import mimetypes
@@ -9,9 +10,11 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Max, OuterRef, Q, Subquery
+from django.db.models import Count, Max, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import TruncDate
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -33,6 +36,9 @@ from .services.archive import (
     build_saves_zip_bundle,
     cleanup_sync_conflict_files,
     compute_sha256,
+    diff_zip_versions,
+    inspect_zip_entries,
+    is_zip_version,
     resolve_download_path,
     resolve_state_screenshot_path,
     restore_version_to_active,
@@ -42,6 +48,7 @@ from .services.archive import (
 from .services.covers import (
     apply_cover_from_url,
     apply_uploaded_cover,
+    fetch_cover_for_game,
     search_cover_candidates,
 )
 from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
@@ -54,6 +61,7 @@ from .services.providers import (
     DEFAULT_WEBDAV_USER,
     PASSWORD_PLACEHOLDER,
     PROVIDER_FOLDERS,
+    build_steam_cloud_game_map,
     build_webdav_presets,
     extract_jksv_profile_from_relpath,
     get_game_jksv_profile_info,
@@ -87,6 +95,7 @@ from .services.providers import (
     resolve_game_jksv_folder,
     save_switch_sync_payload,
     set_game_jksv_profile,
+    trigger_remote_switch_scan,
 )
 from .services.retention import prune_old_versions
 from .services.runtime_settings import (
@@ -110,6 +119,105 @@ def healthz(request):
     return JsonResponse({"status": "ok"})
 
 
+@require_GET
+def pwa_manifest(request):
+    """Web App Manifest para instalar o MemCard como PWA no celular, tablet e Steam Deck."""
+    payload = {
+        "name": "MemCard — Servidor de Sync de Saves",
+        "short_name": "MemCard",
+        "description": "Sincronize, versione e proteja seus saves entre PC, Steam Deck, Android, iPhone e Nintendo Switch.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0d1117",
+        "theme_color": "#0f141e",
+        "lang": "pt-BR",
+        "icons": [
+            {
+                "src": static("icons/icon-192.png"),
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": static("icons/icon-512.png"),
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": static("icons/icon.svg"),
+                "sizes": "any",
+                "type": "image/svg+xml",
+            },
+        ],
+    }
+    resp = HttpResponse(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        content_type="application/manifest+json; charset=utf-8",
+    )
+    resp["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+@require_GET
+def pwa_service_worker(request):
+    """Service worker básico para instalação PWA e cache de assets estáticos."""
+    css_url = static("css/app.css")
+    icon_192 = static("icons/icon-192.png")
+    icon_svg = static("icons/icon.svg")
+    js = f"""const CACHE_NAME = "memcard-pwa-v1";
+const STATIC_ASSETS = [{json.dumps(css_url)}, {json.dumps(icon_192)}, {json.dumps(icon_svg)}];
+
+self.addEventListener("install", (event) => {{
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => null)
+  );
+  self.skipWaiting();
+}});
+
+self.addEventListener("activate", (event) => {{
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+}});
+
+self.addEventListener("fetch", (event) => {{
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/static/")) {{
+    event.respondWith(
+      caches.match(req).then((cached) => cached || fetch(req).then((res) => {{
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => null);
+        return res;
+      }}))
+    );
+    return;
+  }}
+  if (req.mode === "navigate") {{
+    event.respondWith(
+      fetch(req).catch(() =>
+        new Response(
+          "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='color-scheme' content='dark light'><title>MemCard — Offline</title><style>:root{{--bg:#0f1219;--fg:#e9eef7;--link:#5b8cff}}@media(prefers-color-scheme:light){{:root{{--bg:#f4f6fb;--fg:#182032;--link:#2f6bff}}}}body{{font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh;margin:0;padding:1.5rem;text-align:center}}main{{max-width:420px}}a{{color:var(--link)}}</style></head><body><main><h1>MemCard offline</h1><p>Não foi possível conectar ao servidor MemCard agora. Verifique sua rede/Tailscale e tente novamente.</p><p><a href='/'>Tentar novamente</a></p></main></body></html>",
+          {{ status: 503, headers: {{ "Content-Type": "text/html; charset=utf-8" }} }}
+        )
+      )
+    );
+  }}
+}});
+"""
+    resp = HttpResponse(js, content_type="application/javascript; charset=utf-8")
+    resp["Service-Worker-Allowed"] = "/"
+    resp["Cache-Control"] = "no-cache"
+    return resp
+
+
 @login_required
 @require_GET
 def dashboard(request):
@@ -118,6 +226,7 @@ def dashboard(request):
     device_filter = request.GET.get("device", "").strip()
     kind_filter = request.GET.get("kind", "").strip()
     only_conflicts = request.GET.get("conflicts") == "1"
+    only_favorites = request.GET.get("favorites") == "1"
     sort_by = request.GET.get("sort", "recent")
 
     latest_version_qs = SaveVersion.objects.filter(game=OuterRef("pk")).order_by(
@@ -126,6 +235,7 @@ def dashboard(request):
 
     games = Game.objects.annotate(
         version_count=Count("versions", distinct=True),
+        pinned_count=Count("versions", filter=Q(versions__pinned=True), distinct=True),
         last_modified=Max("versions__modified_at"),
         last_device_name=Subquery(latest_version_qs.values("device__name")[:1]),
         last_kind=Subquery(latest_version_qs.values("kind")[:1]),
@@ -155,19 +265,31 @@ def dashboard(request):
     if only_conflicts:
         games = games.filter(open_conflicts__gt=0)
 
+    if only_favorites:
+        games = games.filter(is_favorite=True)
+
     if sort_by == "name":
-        games = games.order_by("name")
+        games = games.order_by("-is_favorite", "name")
     elif sort_by == "versions":
-        games = games.order_by("-version_count", "name")
+        games = games.order_by("-is_favorite", "-version_count", "name")
     else:
-        games = games.order_by("-last_modified", "name")
+        games = games.order_by("-is_favorite", "-last_modified", "name")
 
     paginator = Paginator(games, 24)
     page_obj = paginator.get_page(request.GET.get("page"))
 
     switch_payload = load_saved_switch_sync_payload()
+    connected_clients = read_all_client_statuses()
+    steam_cloud_map = build_steam_cloud_game_map(connected_clients)
+
     for g in page_obj.object_list:
         g.jksv_sync = get_game_jksv_profile_info(g, switch_payload)
+        sc_info = None
+        if g.jksv_sync and g.jksv_sync.get("jksv_folder"):
+            sc_info = steam_cloud_map.get(g.jksv_sync["jksv_folder"].lower())
+        if sc_info is None:
+            sc_info = steam_cloud_map.get(g.name.lower())
+        g.steam_cloud = sc_info
 
     query_params = request.GET.copy()
     query_params.pop("page", None)
@@ -185,6 +307,8 @@ def dashboard(request):
         "total_versions": SaveVersion.objects.count(),
         "open_conflicts": Conflict.objects.filter(resolved_at__isnull=True).count(),
         "total_devices": devices.count(),
+        "favorites_count": Game.objects.filter(is_favorite=True).count(),
+        "online_agents": sum(1 for c in connected_clients if c.get("is_online")),
     }
 
     return render(
@@ -203,7 +327,10 @@ def dashboard(request):
             "device_filter": device_filter,
             "kind_filter": kind_filter,
             "only_conflicts": only_conflicts,
+            "only_favorites": only_favorites,
             "sort_by": sort_by,
+            "connected_clients": connected_clients,
+            "outdated_clients": [c for c in connected_clients if c.get("agent_outdated")],
             "last_scan": ScanRun.objects.order_by("-started_at").first(),
         },
     )
@@ -354,6 +481,24 @@ def game_detail(request, game_id: int):
     for ver in versions:
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
         ver.jksv_profile = extract_jksv_profile_from_relpath(ver.relative_path)
+        ver.is_zip = is_zip_version(ver)
+
+    zip_versions = [
+        v
+        for v in game.versions.filter(pruned_at__isnull=True).order_by(
+            "-modified_at", "-detected_at"
+        )[:40]
+        if is_zip_version(v)
+    ]
+
+    jksv_sync_info = get_game_jksv_profile_info(game)
+    connected_clients = read_all_client_statuses()
+    steam_cloud_map = build_steam_cloud_game_map(connected_clients)
+    steam_cloud = None
+    if jksv_sync_info and jksv_sync_info.get("jksv_folder"):
+        steam_cloud = steam_cloud_map.get(jksv_sync_info["jksv_folder"].lower())
+    if steam_cloud is None:
+        steam_cloud = steam_cloud_map.get(game.name.lower())
 
     open_conflicts = game.conflicts.filter(resolved_at__isnull=True).prefetch_related(
         "versions"
@@ -399,7 +544,9 @@ def game_detail(request, game_id: int):
             "aliases": game.aliases.all(),
             "merge_candidates": same_platform_games + other_platform_games,
             "active_save_paths": active_save_paths,
-            "jksv_sync": get_game_jksv_profile_info(game),
+            "jksv_sync": jksv_sync_info,
+            "steam_cloud": steam_cloud,
+            "zip_versions": zip_versions,
         },
     )
 
@@ -962,6 +1109,8 @@ def conflict_detail(request, conflict_id: int):
     for ver in candidates:
         ver.has_screenshot = resolve_state_screenshot_path(ver) is not None
         ver.is_active_on_disk = bool(live_disk_sha and ver.sha256 == live_disk_sha)
+        ver.is_zip = is_zip_version(ver)
+        ver.zip_entries = inspect_zip_entries(ver) if ver.is_zip else None
         if ".sync-conflict-" in ver.relative_path.lower():
             sc_live = safe_resolve_under(Path(settings.SAVES_ROOT), ver.relative_path)
             if sc_live and sc_live.is_file():
@@ -978,6 +1127,13 @@ def conflict_detail(request, conflict_id: int):
             ver.size_delta_label = ""
             ver.time_delta_label = ""
 
+    zip_candidates = [v for v in candidates if getattr(v, "zip_entries", None) is not None]
+    zip_diff = (
+        diff_zip_versions(zip_candidates[1], zip_candidates[0])
+        if len(zip_candidates) >= 2
+        else None
+    )
+
     return render(
         request,
         "saves/conflict_detail.html",
@@ -986,6 +1142,7 @@ def conflict_detail(request, conflict_id: int):
             "candidates": candidates,
             "has_sync_conflict_files": has_sync_conflict_files,
             "live_disk_sha": live_disk_sha,
+            "zip_diff": zip_diff,
         },
     )
 
@@ -1780,3 +1937,485 @@ def settings_hub(request):
     ctx = build_settings_context()
     ctx["notification_channels"] = get_configured_notification_channels()
     return render(request, "saves/settings.html", ctx)
+
+
+# ---------------------------------------------------------------------------
+# Seção 2 — Favoritos, Pinning/Notas, Inspetor ZIP, Bulk Actions, Atividade, Busca
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_POST
+def game_toggle_favorite(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    game.is_favorite = not game.is_favorite
+    game.save(update_fields=["is_favorite", "updated_at"])
+
+    wants_json = (
+        "application/json" in (request.META.get("HTTP_ACCEPT") or "")
+        or request.META.get("HTTP_X_REQUESTED_WITH") == "XMLHttpRequest"
+    )
+    if wants_json:
+        return JsonResponse(
+            {"ok": True, "game_id": game.pk, "is_favorite": game.is_favorite}
+        )
+    label = "adicionado aos favoritos" if game.is_favorite else "removido dos favoritos"
+    messages.success(request, f"{game.name} {label}.")
+    next_url = request.POST.get("next", "")
+    if next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("saves:game_detail", game_id=game.pk)
+
+
+@login_required
+@require_POST
+def version_update_pin(request, version_id: int):
+    version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
+    action = request.POST.get("action", "toggle").strip().lower()
+    if action == "pin":
+        version.pinned = True
+    elif action == "unpin":
+        version.pinned = False
+    elif action == "note":
+        pass
+    else:
+        version.pinned = not version.pinned
+
+    if "note" in request.POST:
+        version.note = request.POST.get("note", "").strip()[:240]
+        if version.note and action == "note":
+            version.pinned = True
+
+    version.save(update_fields=["pinned", "note"])
+    wants_json = (
+        "application/json" in (request.META.get("HTTP_ACCEPT") or "")
+        or request.META.get("HTTP_X_REQUESTED_WITH") == "XMLHttpRequest"
+    )
+    if wants_json:
+        return JsonResponse(
+            {
+                "ok": True,
+                "version_id": version.pk,
+                "pinned": version.pinned,
+                "note": version.note,
+            }
+        )
+    if version.pinned:
+        messages.success(
+            request,
+            f"Versão {version.short_hash} fixada e protegida contra retenção automática.",
+        )
+    else:
+        messages.info(request, f"Versão {version.short_hash} desfixada.")
+    return redirect("saves:game_detail", game_id=version.game_id)
+
+
+@login_required
+@require_GET
+def version_inspect_zip(request, version_id: int):
+    version = get_object_or_404(SaveVersion, pk=version_id)
+    entries = inspect_zip_entries(version)
+    if entries is None:
+        return JsonResponse(
+            {"ok": False, "detail": "Arquivo não é um .zip válido ou não está disponível."},
+            status=400,
+        )
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "version_id": version.pk,
+            "filename": version.filename,
+            "short_hash": version.short_hash,
+            "total_files": len(entries),
+            "entries": entries,
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+@require_GET
+def version_diff_zip(request):
+    a_id = request.GET.get("a", "").strip()
+    b_id = request.GET.get("b", "").strip()
+    if not (a_id.isdigit() and b_id.isdigit()):
+        return JsonResponse(
+            {"ok": False, "detail": "Informe os IDs numéricos 'a' e 'b'."},
+            status=400,
+        )
+    ver_a = get_object_or_404(SaveVersion, pk=int(a_id))
+    ver_b = get_object_or_404(SaveVersion, pk=int(b_id))
+    diff = diff_zip_versions(ver_a, ver_b)
+    if diff is None:
+        return JsonResponse(
+            {"ok": False, "detail": "Ambas as versões precisam ser arquivos .zip válidos."},
+            status=400,
+        )
+    resp = JsonResponse({"ok": True, **diff})
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+@require_POST
+def games_bulk_action(request):
+    action = request.POST.get("bulk_action", "").strip().lower()
+    raw_ids = request.POST.getlist("game_ids")
+    game_ids = [int(i) for i in raw_ids if str(i).isdigit()]
+    if not game_ids:
+        messages.warning(request, "Selecione pelo menos um jogo para executar uma ação em lote.")
+        return redirect("saves:dashboard")
+
+    selected_games = list(Game.objects.filter(pk__in=game_ids).order_by("name"))
+    if not selected_games:
+        messages.warning(request, "Nenhum jogo válido selecionado.")
+        return redirect("saves:dashboard")
+
+    if action == "export_zip":
+        versions_qs = (
+            SaveVersion.objects.filter(
+                game_id__in=[g.pk for g in selected_games],
+                pruned_at__isnull=True,
+                is_deleted_copy=False,
+            )
+            .select_related("game", "device")
+            .order_by("relative_path", "-modified_at", "-detected_at")
+        )
+        seen_paths: set[str] = set()
+        latest_versions: list[SaveVersion] = []
+        for v in versions_qs:
+            if v.relative_path in seen_paths:
+                continue
+            seen_paths.add(v.relative_path)
+            latest_versions.append(v)
+        spooled, written = build_saves_zip_bundle(
+            latest_versions, bundle_title="memcard-selecionados"
+        )
+        if written == 0:
+            spooled.close()
+            messages.warning(request, "Nenhum save disponível para exportar nos jogos selecionados.")
+            return redirect("saves:dashboard")
+        stamp = timezone.localtime().strftime("%Y%m%d-%H%M%S")
+        return FileResponse(
+            spooled,
+            as_attachment=True,
+            filename=f"memcard-selecionados-{stamp}.zip",
+            content_type="application/zip",
+        )
+
+    if action == "fetch_covers":
+        fetched = 0
+        for g in selected_games:
+            try:
+                if fetch_cover_for_game(g, force=True):
+                    fetched += 1
+            except Exception:
+                continue
+        messages.success(
+            request,
+            f"Busca de capas concluída para {len(selected_games)} jogo(s): {fetched} capa(s) atualizada(s).",
+        )
+        return redirect("saves:dashboard")
+
+    if action == "merge":
+        if len(selected_games) < 2:
+            messages.warning(request, "Selecione pelo menos 2 jogos para mesclar duplicados.")
+            return redirect("saves:dashboard")
+        target_id = request.POST.get("merge_target_id", "").strip()
+        target = next(
+            (g for g in selected_games if target_id.isdigit() and g.pk == int(target_id)),
+            selected_games[0],
+        )
+        merged_count = 0
+        for g in selected_games:
+            if g.pk == target.pk:
+                continue
+            merge_games(g, target)
+            merged_count += 1
+        messages.success(
+            request,
+            f"{merged_count} jogo(s) mesclado(s) dentro de '{target.name}'.",
+        )
+        return redirect("saves:game_detail", game_id=target.pk)
+
+    if action in {"favorite", "unfavorite"}:
+        flag = action == "favorite"
+        updated = Game.objects.filter(pk__in=[g.pk for g in selected_games]).update(
+            is_favorite=flag
+        )
+        messages.success(
+            request,
+            f"{updated} jogo(s) {'favoritado(s)' if flag else 'desfavoritado(s)'}.",
+        )
+        return redirect("saves:dashboard")
+
+    messages.error(request, "Ação em lote desconhecida.")
+    return redirect("saves:dashboard")
+
+
+@login_required
+@require_POST
+def conflicts_bulk_resolve(request):
+    strategy = request.POST.get("strategy", "keep_newest").strip().lower()
+    raw_ids = request.POST.getlist("conflict_ids")
+    conflict_ids = [int(i) for i in raw_ids if str(i).isdigit()]
+    if not conflict_ids:
+        messages.warning(request, "Selecione pelo menos um conflito aberto.")
+        return redirect("saves:conflict_list")
+
+    open_conflicts = list(
+        Conflict.objects.filter(pk__in=conflict_ids, resolved_at__isnull=True)
+        .select_related("game")
+        .prefetch_related("versions")
+    )
+    resolved_count = 0
+    now = timezone.now()
+    for conflict in open_conflicts:
+        candidates = list(conflict.versions.all())
+        if not candidates:
+            continue
+        if strategy == "keep_largest":
+            chosen = max(candidates, key=lambda v: (v.size, v.modified_at))
+            note = "Resolvido em lote: mantida versão maior."
+        else:
+            chosen = max(candidates, key=lambda v: (v.modified_at, v.detected_at))
+            note = "Resolvido em lote: mantida versão mais recente."
+
+        if strategy == "keep_newest_restore" and settings.ALLOW_RESTORE:
+            try:
+                restore_version_to_active(chosen)
+                note = "Resolvido em lote: versão mais recente restaurada."
+            except Exception:
+                continue
+
+        conflict.chosen = chosen
+        conflict.resolved_at = now
+        conflict.resolution_note = note
+        conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
+        resolved_count += 1
+
+    if strategy == "keep_newest_restore" and settings.ALLOW_RESTORE and resolved_count:
+        scan_saves()
+
+    messages.success(request, f"{resolved_count} conflito(s) resolvido(s) em lote.")
+    return redirect("saves:conflict_list")
+
+
+@login_required
+@require_GET
+def activity_feed(request):
+    platform_filter = request.GET.get("platform", "").strip()
+    device_filter = request.GET.get("device", "").strip()
+
+    qs = SaveVersion.objects.select_related("game", "device").order_by(
+        "-detected_at", "-modified_at"
+    )
+    if platform_filter:
+        qs = qs.filter(game__platform=platform_filter)
+    if device_filter.isdigit():
+        qs = qs.filter(device_id=int(device_filter))
+
+    paginator = Paginator(qs, 40)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    items = list(page_obj.object_list)
+
+    # Calcula variação de tamanho em relação à versão imediatamente anterior do mesmo caminho
+    for ver in items:
+        prev = (
+            SaveVersion.objects.filter(
+                relative_path=ver.relative_path,
+                modified_at__lt=ver.modified_at,
+            )
+            .order_by("-modified_at", "-id")
+            .only("size")
+            .first()
+        )
+        ver.size_delta_label = (
+            _format_size_delta(ver.size - prev.size) if prev is not None else "1ª versão"
+        )
+
+    # Estatísticas por plataforma
+    plat_rows = list(
+        SaveVersion.objects.values("game__platform")
+        .annotate(total=Count("id"), total_bytes=Sum("size"))
+        .order_by("-total")[:12]
+    )
+    max_plat = max((r["total"] for r in plat_rows), default=1)
+    platform_stats = [
+        {
+            "label": r["game__platform"],
+            "total": r["total"],
+            "total_bytes": r["total_bytes"] or 0,
+            "pct": int(round((r["total"] / max_plat) * 100)) if max_plat else 0,
+        }
+        for r in plat_rows
+    ]
+
+    # Estatísticas por dispositivo
+    dev_rows = list(
+        SaveVersion.objects.values("device__name")
+        .annotate(total=Count("id"), total_bytes=Sum("size"))
+        .order_by("-total")[:10]
+    )
+    max_dev = max((r["total"] for r in dev_rows), default=1)
+    device_stats = [
+        {
+            "label": r["device__name"] or "WebDAV (não identificado)",
+            "total": r["total"],
+            "total_bytes": r["total_bytes"] or 0,
+            "pct": int(round((r["total"] / max_dev) * 100)) if max_dev else 0,
+        }
+        for r in dev_rows
+    ]
+
+    # Atividade diária nos últimos 14 dias
+    today = timezone.localdate()
+    start_day = today - timedelta(days=13)
+    daily_raw = (
+        SaveVersion.objects.filter(detected_at__date__gte=start_day)
+        .annotate(day=TruncDate("detected_at"))
+        .values("day")
+        .annotate(total=Count("id"))
+    )
+    daily_map = {row["day"]: row["total"] for row in daily_raw}
+    daily_counts = [
+        {"day": start_day + timedelta(days=i), "total": daily_map.get(start_day + timedelta(days=i), 0)}
+        for i in range(14)
+    ]
+    max_daily = max((d["total"] for d in daily_counts), default=1) or 1
+    for d in daily_counts:
+        d["pct"] = max(4, int(round((d["total"] / max_daily) * 100))) if d["total"] else 0
+
+    platforms = (
+        Game.objects.values_list("platform", flat=True).distinct().order_by("platform")
+    )
+    devices = Device.objects.all()
+
+    return render(
+        request,
+        "saves/activity.html",
+        {
+            "items": items,
+            "page_obj": page_obj,
+            "platform_stats": platform_stats,
+            "device_stats": device_stats,
+            "daily_counts": daily_counts,
+            "platforms": platforms,
+            "devices": devices,
+            "platform_filter": platform_filter,
+            "device_filter": device_filter,
+            "total_versions": SaveVersion.objects.count(),
+            "pinned_versions": SaveVersion.objects.filter(pinned=True).count(),
+        },
+    )
+
+
+@login_required
+@require_GET
+def api_quick_search(request):
+    q = request.GET.get("q", "").strip()
+    q_low = q.lower()
+
+    games_qs = Game.objects.all().order_by("-is_favorite", "name")
+    if q:
+        games_qs = games_qs.filter(
+            Q(name__icontains=q) | Q(platform__icontains=q) | Q(core__icontains=q)
+        )
+    games_results = [
+        {
+            "title": g.name,
+            "subtitle": f"{g.platform}" + (f" · {g.core}" if g.core else ""),
+            "url": reverse("saves:game_detail", args=[g.pk]),
+            "favorite": g.is_favorite,
+        }
+        for g in games_qs[:8]
+    ]
+
+    conflicts_qs = Conflict.objects.filter(resolved_at__isnull=True).select_related("game")
+    if q:
+        conflicts_qs = conflicts_qs.filter(
+            Q(game__name__icontains=q) | Q(relative_path__icontains=q)
+        )
+    conflicts_results = [
+        {
+            "title": f"Conflito: {c.game.name}",
+            "subtitle": c.relative_path,
+            "url": reverse("saves:conflict_detail", args=[c.pk]),
+        }
+        for c in conflicts_qs[:5]
+    ]
+
+    devices_qs = Device.objects.all()
+    if q:
+        devices_qs = devices_qs.filter(Q(name__icontains=q) | Q(notes__icontains=q))
+    devices_results = [
+        {
+            "title": d.name,
+            "subtitle": d.notes or "Dispositivo",
+            "url": f"{reverse('saves:dashboard')}?device={d.pk}",
+        }
+        for d in devices_qs[:5]
+    ]
+
+    quick_pages = [
+        {"title": "Jogos (Dashboard)", "subtitle": "Catálogo principal", "url": reverse("saves:dashboard")},
+        {"title": "Atividade Recente", "subtitle": "Feed global e estatísticas", "url": reverse("saves:activity_feed")},
+        {"title": "Conflitos de Save", "subtitle": "Revisar divergências", "url": reverse("saves:conflict_list")},
+        {"title": "Conectar Dispositivos", "subtitle": "WebDAV, Switch Sync, RetroArch", "url": reverse("saves:connect_hub")},
+        {"title": "Armazenamento e Retenção", "subtitle": "Snapshots, limpeza e GC", "url": reverse("saves:storage_dashboard")},
+        {"title": "Dispositivos", "subtitle": "Gerenciar aparelhos", "url": reverse("saves:device_list")},
+        {"title": "Varreduras", "subtitle": "Histórico do scanner", "url": reverse("saves:scan_history")},
+        {"title": "Configurações", "subtitle": "Alertas, retenção, exclusões e seriais", "url": reverse("saves:settings_hub")},
+    ]
+    if q:
+        quick_pages = [
+            p
+            for p in quick_pages
+            if q_low in p["title"].lower() or q_low in p["subtitle"].lower()
+        ]
+
+    resp = JsonResponse(
+        {
+            "q": q,
+            "games": games_results,
+            "conflicts": conflicts_results,
+            "devices": devices_results,
+            "pages": quick_pages[:6],
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+@require_POST
+def connect_trigger_remote_scan(request):
+    presets = build_webdav_presets(request_host=request.get_host())
+    origin = normalize_origin(
+        request.POST.get("origin", ""), fallback=presets[0]["url"]
+    )
+    username = (
+        request.POST.get("username", "").strip()
+        or settings.WEBDAV_USER
+        or DEFAULT_WEBDAV_USER
+    )
+    password = request.POST.get("password", "") or settings.WEBDAV_PASS or ""
+    published, method, requested_at = trigger_remote_switch_scan(
+        origin=origin, username=username, password=password or None
+    )
+    detail = (
+        "Sinal de --scan remoto publicado em /jksv/.memcard-switch-sync.json — "
+        "o agente no PC executará nova descoberta no próximo ciclo!"
+        if published
+        else "Sinal de --scan registrado no painel (WebDAV indisponível para publicação imediata)."
+    )
+    return JsonResponse(
+        {
+            "ok": True,
+            "published": published,
+            "method": method,
+            "requested_at": requested_at,
+            "detail": detail,
+        }
+    )

@@ -366,6 +366,14 @@
         <input type="checkbox" id="chk-auto-wrap-desktop">
         <span>Envolver atalhos <span class="mono">.desktop</span> automaticamente (estilo Steam Cloud: puxa ao abrir, envia ao fechar)</span>
       </label>
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-wrap-emulators">
+        <span>Também envolver atalhos <span class="mono">.desktop</span> de <strong>emuladores</strong> (Eden, Ryujinx, RetroArch)</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
+        <input type="checkbox" id="chk-notify-on-sync">
+        <span>Exibir notificações desktop discretas no pull/push bem-sucedido (<span class="mono">notify_on_sync</span>)</span>
+      </label>
       <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem;">
         <label for="sel-initial-conflict-policy" class="muted" style="font-size:0.8rem;">1º sync se Switch e PC já tiverem save:</label>
         <select id="sel-initial-conflict-policy" class="select" style="max-width:340px;">
@@ -393,6 +401,30 @@
           </div>
         </div>
       </details>
+      <details style="margin-top:0.2rem;">
+        <summary class="muted" style="cursor:pointer;font-size:0.78rem;">
+          Pastas/nomes excluídos da descoberta de recomps (<span class="mono">recomp_exclude_dirs</span>)
+        </summary>
+        <div style="margin-top:0.5rem;">
+          <div id="switch-exclude-dirs-list" style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.5rem;"></div>
+          <div class="input-row">
+            <input
+              type="text"
+              id="input-add-exclude-dir"
+              class="input mono"
+              placeholder="Ex.: /mnt/backups ou nome-da-pasta"
+              autocomplete="off"
+            >
+            <button type="button" class="btn btn-sm" id="btn-add-exclude-dir">+ Excluir pasta</button>
+          </div>
+        </div>
+      </details>
+      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.35rem;">
+        <button type="button" class="btn btn-sm" id="btn-trigger-remote-scan" data-url="{% url 'saves:connect_trigger_remote_scan' %}">
+          Disparar --scan remoto nos agentes
+        </button>
+        <span id="remote-scan-status" class="muted" style="font-size:0.78rem;"></span>
+      </div>
       <details style="margin-top:0.2rem;">
         <summary class="muted" style="cursor:pointer;font-size:0.78rem;">
           Perfil padrão global (opcional — recomendamos escolher por jogo na tela <strong>Jogos</strong>)
@@ -583,18 +615,38 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
     </div>
     {% if connected_clients %}
     <div class="manage-box" style="margin-bottom:0.4rem;">
-      <strong style="display:block;margin-bottom:0.35rem;font-size:0.84rem;">Máquinas sincronizadas (`.memcard-clients/`)</strong>
-      <div style="display:flex;flex-direction:column;gap:0.3rem;font-size:0.8rem;">
+      <strong style="display:block;margin-bottom:0.35rem;font-size:0.84rem;">Máquinas sincronizadas e jogos descobertos (<span class="mono">.memcard-clients/</span>)</strong>
+      <div style="display:flex;flex-direction:column;gap:0.45rem;font-size:0.8rem;">
         {% for cli in connected_clients %}
-        <div style="display:flex;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
-          <span>
-            <strong class="mono">{{ cli.hostname }}</strong>
-            <span class="muted">({{ cli.os }})</span>
-            <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
-          </span>
-          <span class="muted">
-            {{ cli.games|length }} jogo(s) · {{ cli.wrapped_games|length }} com --wrap · {{ cli.updated_at|slice:":19" }}
-          </span>
+        <div style="border-bottom:1px solid rgba(255,255,255,0.06);padding-bottom:0.4rem;">
+          <div style="display:flex;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+            <span>
+              <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
+              <strong class="mono">{{ cli.hostname }}</strong>
+              <span class="muted">({{ cli.os }})</span>
+              <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+            </span>
+            <span class="muted">
+              {{ cli.games|length }} jogo(s) · {{ cli.wrapped_games|length }} com --wrap · {{ cli.last_seen_label }}
+            </span>
+          </div>
+          {% if cli.games %}
+          <div style="display:flex;flex-direction:column;gap:0.25rem;margin-top:0.35rem;padding-left:0.65rem;">
+            {% for gkey, ginfo in cli.games.items %}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;font-size:0.76rem;">
+              <span>
+                <strong>{{ ginfo.game }}</strong>
+                {% if ginfo.wrapped %}<span class="badge badge-ok">☁ --wrap</span>{% endif %}
+                {% if ginfo.local_dir %}<span class="mono muted">{{ ginfo.local_dir }}</span>{% endif %}
+              </span>
+              <span style="display:inline-flex;gap:0.3rem;">
+                <button type="button" class="btn btn-sm js-remap-discovered" data-folder="{{ ginfo.jksv_folder }}" data-local-dir="{{ ginfo.local_dir|default:'' }}">Remapear</button>
+                <button type="button" class="btn btn-sm js-disable-discovered" data-folder="{{ ginfo.jksv_folder }}" data-local-dir="{{ ginfo.local_dir|default:'' }}">Desabilitar</button>
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
         </div>
         {% endfor %}
       </div>
@@ -2020,9 +2072,12 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
       auto_discover_recomps: true,
       auto_scan_mounted_drives: true,
       recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
+      recomp_exclude_dirs: [],
       initial_conflict_policy: "newest",
       remote_config_sync: true,
       auto_wrap_desktop: true,
+      wrap_emulators: false,
+      notify_on_sync: true,
       save_debounce_seconds: 3,
       emulator_save_roots: [],
       games: [],
@@ -2035,6 +2090,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
         if (!Array.isArray(stateObj.recomp_scan_roots)) {
           stateObj.recomp_scan_roots = ["~/.local/share", "~/.config", "~/Games", "~/.var/app"];
         }
+        if (!Array.isArray(stateObj.recomp_exclude_dirs)) stateObj.recomp_exclude_dirs = [];
         if (!Array.isArray(stateObj.emulator_save_roots)) stateObj.emulator_save_roots = [];
         if (!Array.isArray(stateObj.games)) stateObj.games = [];
       }
@@ -2044,12 +2100,19 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
     const chkAutoMountedDrives = document.getElementById("chk-auto-scan-mounted-drives");
     const chkRemoteCfg = document.getElementById("chk-remote-config-sync");
     const chkAutoWrap = document.getElementById("chk-auto-wrap-desktop");
+    const chkWrapEmulators = document.getElementById("chk-wrap-emulators");
+    const chkNotifyOnSync = document.getElementById("chk-notify-on-sync");
     const selInitPolicy = document.getElementById("sel-initial-conflict-policy");
     const inputJksvProfile = document.getElementById("input-jksv-profile");
     const profileChipBtns = document.querySelectorAll(".js-pick-jksv-profile");
     const scanRootsContainer = document.getElementById("switch-scan-roots-list");
     const inputAddScanRoot = document.getElementById("input-add-scan-root");
     const btnAddScanRoot = document.getElementById("btn-add-scan-root");
+    const excludeDirsContainer = document.getElementById("switch-exclude-dirs-list");
+    const inputAddExcludeDir = document.getElementById("input-add-exclude-dir");
+    const btnAddExcludeDir = document.getElementById("btn-add-exclude-dir");
+    const btnTriggerRemoteScan = document.getElementById("btn-trigger-remote-scan");
+    const remoteScanStatus = document.getElementById("remote-scan-status");
 
     function updateProfileChipStyles() {
       const current = (stateObj.jksv_profile || "").trim().toLowerCase();
@@ -2122,16 +2185,174 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
       inputAddScanRoot.focus();
     }
 
+    function renderExcludeDirs() {
+      if (!excludeDirsContainer) return;
+      excludeDirsContainer.innerHTML = "";
+      const list = Array.isArray(stateObj.recomp_exclude_dirs) ? stateObj.recomp_exclude_dirs : [];
+      if (!list.length) {
+        const empty = document.createElement("span");
+        empty.className = "muted";
+        empty.style.fontSize = "0.78rem";
+        empty.textContent = "Nenhuma exclusão extra configurada.";
+        excludeDirsContainer.appendChild(empty);
+        return;
+      }
+      list.forEach(function (exPath, idx) {
+        const chip = document.createElement("span");
+        chip.className = "badge";
+        chip.style.display = "inline-flex";
+        chip.style.alignItems = "center";
+        chip.style.gap = "0.35rem";
+        chip.style.padding = "0.2rem 0.5rem";
+
+        const text = document.createElement("span");
+        text.className = "mono";
+        text.textContent = exPath;
+        chip.appendChild(text);
+
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.title = "Remover exclusão";
+        rm.style.background = "none";
+        rm.style.border = "none";
+        rm.style.color = "inherit";
+        rm.style.cursor = "pointer";
+        rm.style.padding = "0";
+        rm.style.fontWeight = "700";
+        rm.addEventListener("click", function () {
+          stateObj.recomp_exclude_dirs.splice(idx, 1);
+          renderExcludeDirs();
+          pushStateToJson();
+        });
+        chip.appendChild(rm);
+        excludeDirsContainer.appendChild(chip);
+      });
+    }
+
+    function addExcludeDirFromInput() {
+      if (!inputAddExcludeDir) return;
+      const val = inputAddExcludeDir.value.trim();
+      if (!val) return;
+      if (!Array.isArray(stateObj.recomp_exclude_dirs)) stateObj.recomp_exclude_dirs = [];
+      if (stateObj.recomp_exclude_dirs.indexOf(val) === -1) {
+        stateObj.recomp_exclude_dirs.push(val);
+        renderExcludeDirs();
+        pushStateToJson();
+      }
+      inputAddExcludeDir.value = "";
+      inputAddExcludeDir.focus();
+    }
+
     function syncAutoControlsFromState() {
       if (chkAutoRecomps) chkAutoRecomps.checked = stateObj.auto_discover_recomps !== false;
       if (chkAutoMountedDrives) chkAutoMountedDrives.checked = stateObj.auto_scan_mounted_drives !== false;
       if (chkRemoteCfg) chkRemoteCfg.checked = stateObj.remote_config_sync !== false;
       if (chkAutoWrap) chkAutoWrap.checked = stateObj.auto_wrap_desktop !== false;
+      if (chkWrapEmulators) chkWrapEmulators.checked = Boolean(stateObj.wrap_emulators);
+      if (chkNotifyOnSync) chkNotifyOnSync.checked = stateObj.notify_on_sync !== false;
       if (selInitPolicy) selInitPolicy.value = stateObj.initial_conflict_policy || "newest";
       if (inputJksvProfile) inputJksvProfile.value = stateObj.jksv_profile || "";
       updateProfileChipStyles();
       renderScanRoots();
+      renderExcludeDirs();
     }
+    if (btnAddExcludeDir) btnAddExcludeDir.addEventListener("click", addExcludeDirFromInput);
+    if (inputAddExcludeDir) {
+      inputAddExcludeDir.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          addExcludeDirFromInput();
+        }
+      });
+    }
+    if (chkWrapEmulators) {
+      chkWrapEmulators.addEventListener("change", function () {
+        stateObj.wrap_emulators = chkWrapEmulators.checked;
+        pushStateToJson();
+      });
+    }
+    if (chkNotifyOnSync) {
+      chkNotifyOnSync.addEventListener("change", function () {
+        stateObj.notify_on_sync = chkNotifyOnSync.checked;
+        pushStateToJson();
+      });
+    }
+    if (btnTriggerRemoteScan) {
+      btnTriggerRemoteScan.addEventListener("click", function () {
+        const url = btnTriggerRemoteScan.getAttribute("data-url");
+        if (!url) return;
+        btnTriggerRemoteScan.disabled = true;
+        if (remoteScanStatus) remoteScanStatus.textContent = "Publicando sinal de --scan...";
+        const fd = new FormData();
+        const csrf = document.querySelector("input[name=csrfmiddlewaretoken]");
+        if (csrf) fd.append("csrfmiddlewaretoken", csrf.value);
+        const vals = currentValues();
+        fd.append("origin", vals.origin);
+        fd.append("username", vals.user);
+        if (vals.rawPass) fd.append("password", vals.rawPass);
+        fetch(url, { method: "POST", body: fd, credentials: "same-origin" })
+          .then((r) => r.json())
+          .then((data) => {
+            if (remoteScanStatus) remoteScanStatus.textContent = (data && data.detail) || "Sinal enviado.";
+          })
+          .catch(() => {
+            if (remoteScanStatus) remoteScanStatus.textContent = "Erro ao enviar sinal de --scan.";
+          })
+          .finally(() => {
+            btnTriggerRemoteScan.disabled = false;
+          });
+      });
+    }
+    document.querySelectorAll(".js-remap-discovered").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const folder = (btn.getAttribute("data-folder") || "").trim();
+        const ldir = (btn.getAttribute("data-local-dir") || "").trim();
+        if (!folder) return;
+        const existing = stateObj.games.find((g) => (g.jksv_folder || "").toLowerCase() === folder.toLowerCase());
+        if (existing) {
+          existing.local_dir = ldir || existing.local_dir;
+          existing.enabled = true;
+        } else {
+          stateObj.games.push({
+            name: folder,
+            jksv_folder: folder,
+            local_dir: ldir || "~/Games/" + folder,
+            process_names: [],
+            required_files: [],
+            slot_map: {},
+            enabled: true,
+          });
+        }
+        const detailsEl = document.getElementById("details-switch-manual-games");
+        if (detailsEl) detailsEl.open = true;
+        renderGames();
+        pushStateToJson();
+      });
+    });
+    document.querySelectorAll(".js-disable-discovered").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const folder = (btn.getAttribute("data-folder") || "").trim();
+        const ldir = (btn.getAttribute("data-local-dir") || "").trim();
+        if (!folder) return;
+        const existing = stateObj.games.find((g) => (g.jksv_folder || "").toLowerCase() === folder.toLowerCase());
+        if (existing) {
+          existing.enabled = false;
+        } else {
+          stateObj.games.push({
+            name: folder,
+            jksv_folder: folder,
+            local_dir: ldir || "~/Games/" + folder,
+            process_names: [],
+            required_files: [],
+            slot_map: {},
+            enabled: false,
+          });
+        }
+        renderGames();
+        pushStateToJson();
+      });
+    });
     if (btnAddScanRoot) btnAddScanRoot.addEventListener("click", addScanRootFromInput);
     if (inputAddScanRoot) {
       inputAddScanRoot.addEventListener("keydown", function (ev) {
@@ -2458,11 +2679,28 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
           pushStateToJson();
         });
 
+        const enabledLbl = document.createElement("label");
+        enabledLbl.style.display = "inline-flex";
+        enabledLbl.style.alignItems = "center";
+        enabledLbl.style.gap = "0.35rem";
+        enabledLbl.style.fontSize = "0.78rem";
+        enabledLbl.style.cursor = "pointer";
+        const enabledChk = document.createElement("input");
+        enabledChk.type = "checkbox";
+        enabledChk.checked = g.enabled !== false;
+        enabledChk.addEventListener("change", function () {
+          g.enabled = enabledChk.checked;
+          pushStateToJson();
+        });
+        enabledLbl.appendChild(enabledChk);
+        enabledLbl.appendChild(document.createTextNode("Sync habilitado"));
+
         advGrid.appendChild(procInput);
         advGrid.appendChild(reqInput);
         advGrid.appendChild(profInput);
         advGrid.appendChild(pcSlot);
         advGrid.appendChild(swSlot);
+        advGrid.appendChild(enabledLbl);
         adv.appendChild(advGrid);
         card.appendChild(adv);
 

@@ -121,6 +121,9 @@ def prune_old_versions(
             "versions__id", flat=True
         )
     )
+    protected_ids.update(
+        SaveVersion.objects.filter(pinned=True).values_list("id", flat=True)
+    )
 
     report = PruneReport()
     paths = (

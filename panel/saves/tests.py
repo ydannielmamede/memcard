@@ -3688,3 +3688,296 @@ class SwitchAgentCycle2Tests(TestCase):
         self.assertIn("com.memcard.switch-sync.plist", mac_dl.content.decode("utf-8"))
         self.assertIn("launchctl load", mac_dl.content.decode("utf-8"))
 
+
+class PanelUxCycle2Tests(TestCase):
+    """Cobre todos os 8 itens da Seção 2 de melhorias.md (Painel Web, Visibilidade e UX)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-ux2-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-ux2-data-"))
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "retroarch").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="ux2admin", email="ux2@example.com", password="password123"
+        )
+        self.client.login(username="ux2admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="secret123",
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def _create_zip_save(self, rel_path: str, files: dict[str, bytes], mtime: int):
+        import zipfile
+
+        full = self.tmp_root / rel_path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(full, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, payload in files.items():
+                zf.writestr(name, payload)
+        os.utime(full, (mtime, mtime))
+
+    def test_steam_cloud_badge_connected_agents_and_remote_scan_trigger(self):
+        import json
+        from datetime import datetime, timezone as dt_tz
+
+        self._create_zip_save(
+            "jksv/Super Mario Odyssey/Daniel - 2026-12-14.zip",
+            {"Common.bin": b"COMMON1", "File1.bin": b"SLOT1"},
+            mtime=1700000100,
+        )
+        scan_saves(self.tmp_root)
+        game = Game.objects.get(name="Super Mario Odyssey")
+
+        clients_dir = self.tmp_root / "jksv" / ".memcard-clients"
+        clients_dir.mkdir(parents=True, exist_ok=True)
+        (clients_dir / "pc-linux.json").write_text(
+            json.dumps(
+                {
+                    "device_id": "pc-linux",
+                    "hostname": "gaming-pc",
+                    "os": "linux",
+                    "agent_version": "2.1.0",
+                    "updated_at": datetime.now(dt_tz.utc).isoformat(),
+                    "wrapped_games": ["Super Mario Odyssey"],
+                    "games": {
+                        "super mario odyssey": {
+                            "game": "Super Mario Odyssey",
+                            "jksv_folder": "Super Mario Odyssey",
+                            "local_dir": "/home/u/Games/Odyssey/save",
+                            "wrapped": True,
+                            "desktop_entry": "odyssey.desktop",
+                            "synced_at": datetime.now(dt_tz.utc).isoformat(),
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        dash = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "gaming-pc")
+        self.assertContains(dash, "☁ Steam Cloud")
+
+        detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "☁ Steam Cloud ativo")
+        self.assertContains(detail, "odyssey.desktop")
+
+        # Remote --scan trigger publishes remote_scan_requested_at into /jksv/.memcard-switch-sync.json
+        rscan = self.client.post(reverse("saves:connect_trigger_remote_scan"))
+        self.assertEqual(rscan.status_code, 200)
+        data = rscan.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["published"])
+        remote_cfg = json.loads(
+            (self.tmp_root / "jksv" / ".memcard-switch-sync.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(remote_cfg["remote_scan_requested_at"], data["requested_at"])
+
+    def test_favorites_save_pinning_notes_and_retention_protection(self):
+        raw_path = self.tmp_root / "retroarch" / "saves" / "Snes9x" / "Chrono Trigger.srm"
+        raw_path.parent.mkdir(parents=True, exist_ok=True)
+        for idx in range(1, 5):
+            raw_path.write_bytes(f"SAVE-VERSION-{idx}".encode("ascii"))
+            os.utime(raw_path, (1700000000 + idx * 60, 1700000000 + idx * 60))
+            scan_saves(self.tmp_root)
+
+        game = Game.objects.get(name="Chrono Trigger")
+        versions = list(game.versions.order_by("modified_at"))
+        self.assertEqual(len(versions), 4)
+        oldest = versions[0]
+
+        # Toggle favorite
+        fav_resp = self.client.post(
+            reverse("saves:game_toggle_favorite", args=[game.pk]),
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertTrue(fav_resp.json()["is_favorite"])
+        game.refresh_from_db()
+        self.assertTrue(game.is_favorite)
+
+        # Pin oldest version with a note
+        pin_resp = self.client.post(
+            reverse("saves:version_update_pin", args=[oldest.pk]),
+            {"action": "note", "note": "Antes do chefe final"},
+        )
+        self.assertEqual(pin_resp.status_code, 302)
+        oldest.refresh_from_db()
+        self.assertTrue(oldest.pinned)
+        self.assertEqual(oldest.note, "Antes do chefe final")
+
+        # Retention with keep_saves=1 MUST protect the pinned oldest version!
+        prune_old_versions(keep_saves=1, dry_run=False)
+        oldest.refresh_from_db()
+        self.assertIsNone(oldest.pruned_at)
+        self.assertTrue(oldest.archived_path)
+
+        # Unpinned middle versions ARE pruned
+        middle = versions[1]
+        middle.refresh_from_db()
+        self.assertIsNotNone(middle.pruned_at)
+
+    def test_zip_inspector_and_diff_between_versions_and_conflict_detail(self):
+        self._create_zip_save(
+            "jksv/Metroid Dread/Daniel - 2026-12-13.zip",
+            {"common.bmssv": b"AAA", "old.bin": b"REMOVED", "same.bin": b"SAME"},
+            mtime=1700000100,
+        )
+        self._create_zip_save(
+            "jksv/Metroid Dread/Daniel - 2026-12-14.zip",
+            {"common.bmssv": b"AAAAA-MOD", "new.bin": b"ADDED", "same.bin": b"SAME"},
+            mtime=1700000200,
+        )
+        scan_saves(self.tmp_root)
+        game = Game.objects.get(name="Metroid Dread")
+        vers = list(game.versions.order_by("modified_at"))
+        self.assertEqual(len(vers), 2)
+
+        insp = self.client.get(reverse("saves:version_inspect_zip", args=[vers[0].pk]))
+        self.assertEqual(insp.status_code, 200)
+        insp_data = insp.json()
+        self.assertTrue(insp_data["ok"])
+        self.assertEqual(insp_data["total_files"], 3)
+
+        diff = self.client.get(
+            f"{reverse('saves:version_diff_zip')}?a={vers[0].pk}&b={vers[1].pk}"
+        )
+        self.assertEqual(diff.status_code, 200)
+        d = diff.json()
+        self.assertTrue(d["ok"])
+        self.assertTrue(d["has_changes"])
+        self.assertEqual([x["name"] for x in d["added"]], ["new.bin"])
+        self.assertEqual([x["name"] for x in d["removed"]], ["old.bin"])
+        self.assertEqual([x["name"] for x in d["modified"]], ["common.bmssv"])
+        self.assertEqual(d["unchanged_count"], 1)
+
+        # Conflict detail also renders inline zip diff
+        conflict = Conflict.objects.create(
+            game=game,
+            relative_path=vers[1].relative_path,
+            reason=Conflict.Reason.TWO_HASHES,
+        )
+        conflict.versions.add(vers[0], vers[1])
+        cpage = self.client.get(reverse("saves:conflict_detail", args=[conflict.pk]))
+        self.assertEqual(cpage.status_code, 200)
+        self.assertContains(cpage, "Diff interno dos .zip")
+        self.assertContains(cpage, "new.bin")
+        self.assertContains(cpage, "common.bmssv")
+
+    def test_bulk_actions_dashboard_and_conflicts_activity_quick_search_and_pwa(self):
+        import zipfile
+
+        for name, content in [
+            ("Game Alpha.srm", b"ALPHA-SAVE"),
+            ("Game Beta.srm", b"BETA-SAVE"),
+        ]:
+            p = self.tmp_root / "retroarch" / "saves" / "Snes9x" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(content)
+            os.utime(p, (1700000100, 1700000100))
+        scan_saves(self.tmp_root)
+        g_alpha = Game.objects.get(name="Game Alpha")
+        g_beta = Game.objects.get(name="Game Beta")
+
+        # Bulk export ZIP of selected games
+        zip_resp = self.client.post(
+            reverse("saves:games_bulk_action"),
+            {"bulk_action": "export_zip", "game_ids": [str(g_alpha.pk)]},
+        )
+        self.assertEqual(zip_resp.status_code, 200)
+        import io
+
+        with zipfile.ZipFile(io.BytesIO(b"".join(zip_resp.streaming_content)), "r") as zf:
+            names = zf.namelist()
+            self.assertTrue(any("Game Alpha.srm" in n for n in names))
+            self.assertFalse(any("Game Beta.srm" in n for n in names))
+
+        # Bulk favorite
+        fav_bulk = self.client.post(
+            reverse("saves:games_bulk_action"),
+            {"bulk_action": "favorite", "game_ids": [str(g_alpha.pk), str(g_beta.pk)]},
+        )
+        self.assertEqual(fav_bulk.status_code, 302)
+        self.assertEqual(Game.objects.filter(is_favorite=True).count(), 2)
+
+        # Bulk merge
+        merge_bulk = self.client.post(
+            reverse("saves:games_bulk_action"),
+            {"bulk_action": "merge", "game_ids": [str(g_alpha.pk), str(g_beta.pk)]},
+        )
+        self.assertEqual(merge_bulk.status_code, 302)
+        self.assertEqual(Game.objects.count(), 1)
+
+        # Bulk conflict resolution (keep_newest)
+        merged_game = Game.objects.first()
+        vers = list(merged_game.versions.order_by("modified_at"))
+        c1 = Conflict.objects.create(
+            game=merged_game,
+            relative_path=vers[0].relative_path,
+            reason=Conflict.Reason.TWO_HASHES,
+        )
+        c1.versions.add(*vers)
+        cbulk = self.client.post(
+            reverse("saves:conflicts_bulk_resolve"),
+            {"strategy": "keep_newest", "conflict_ids": [str(c1.pk)]},
+        )
+        self.assertEqual(cbulk.status_code, 302)
+        c1.refresh_from_db()
+        self.assertIsNotNone(c1.resolved_at)
+        self.assertEqual(c1.chosen_id, vers[-1].pk)
+
+        # Activity feed renders timeline & charts
+        act = self.client.get(reverse("saves:activity_feed"))
+        self.assertEqual(act.status_code, 200)
+        self.assertContains(act, "Saves nos últimos 14 dias")
+        self.assertContains(act, "Por Plataforma")
+
+        # Quick search API (/ or Ctrl+K)
+        qs = self.client.get(f"{reverse('saves:api_quick_search')}?q=Alpha")
+        self.assertEqual(qs.status_code, 200)
+        qs_data = qs.json()
+        self.assertEqual(len(qs_data["games"]), 1)
+        self.assertEqual(qs_data["games"][0]["title"], "Game Alpha")
+
+        # PWA manifest & Service Worker
+        man = self.client.get(reverse("saves:pwa_manifest"))
+        self.assertEqual(man.status_code, 200)
+        self.assertEqual(man["Content-Type"], "application/manifest+json; charset=utf-8")
+        self.assertEqual(man.json()["short_name"], "MemCard")
+
+        sw = self.client.get(reverse("saves:pwa_service_worker"))
+        self.assertEqual(sw.status_code, 200)
+        self.assertEqual(sw["Service-Worker-Allowed"], "/")
+        self.assertIn("memcard-pwa-v1", sw.content.decode("utf-8"))
+
+        # Icon SVG has no "MC" text and adapts to light/dark device theme
+        icon_svg = (
+            Path(__file__).resolve().parents[1] / "static" / "icons" / "icon.svg"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(">MC<", icon_svg)
+        self.assertIn("prefers-color-scheme: light", icon_svg)
+
+        dash = self.client.get(reverse("saves:dashboard"))
+        self.assertContains(dash, 'media="(prefers-color-scheme: light)"')
+        self.assertContains(dash, 'media="(prefers-color-scheme: dark)"')
+        self.assertContains(dash, 'id="btn-theme-toggle"')
+        self.assertNotContains(dash, ">MC<")
+
+

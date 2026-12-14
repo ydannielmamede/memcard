@@ -19,11 +19,35 @@
 </div>
 
 {% if conflicts %}
+<form method="post" action="{% url 'saves:conflicts_bulk_resolve' %}" id="conflicts-bulk-form">
+  {% csrf_token %}
+  {% if open_count %}
+  <div class="bulk-bar" id="conflicts-bulk-bar" hidden>
+    <span><strong id="conflicts-selected-count">0</strong> conflito(s) aberto(s) selecionado(s)</span>
+    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+      <select name="strategy" class="select" style="padding:0.28rem 0.5rem;font-size:0.82rem;">
+        <option value="keep_newest">Manter a versão mais recente (marcar resolvido)</option>
+        {% if allow_restore %}
+        <option value="keep_newest_restore">Restaurar a versão mais recente no disco e resolver</option>
+        {% endif %}
+        <option value="keep_largest">Manter a versão maior (marcar resolvido)</option>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('Resolver todos os conflitos selecionados com a estratégia escolhida?');">
+        Resolver selecionados
+      </button>
+    </div>
+  </div>
+  {% endif %}
 <section class="card">
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
+          <th style="width:32px;">
+            {% if open_count %}
+            <input type="checkbox" id="chk-select-all-conflicts" aria-label="Selecionar todos os conflitos abertos">
+            {% endif %}
+          </th>
           <th>Status</th>
           <th>Jogo</th>
           <th>Arquivo em disputa</th>
@@ -36,6 +60,11 @@
       <tbody>
         {% for conflict in conflicts %}
         <tr>
+          <td>
+            {% if conflict.is_open %}
+              <input type="checkbox" name="conflict_ids" value="{{ conflict.pk }}" class="js-conflict-chk" aria-label="Selecionar conflito {{ conflict.game.name }}">
+            {% endif %}
+          </td>
           <td>
             {% if conflict.is_open %}
               <span class="badge badge-danger">Aberto</span>
@@ -64,6 +93,27 @@
     </table>
   </div>
 </section>
+</form>
+<script>
+(function () {
+  const allChk = document.getElementById("chk-select-all-conflicts");
+  const bar = document.getElementById("conflicts-bulk-bar");
+  const countEl = document.getElementById("conflicts-selected-count");
+  const boxes = Array.from(document.querySelectorAll(".js-conflict-chk"));
+  function syncBar() {
+    const selected = boxes.filter((b) => b.checked).length;
+    if (countEl) countEl.textContent = String(selected);
+    if (bar) bar.hidden = selected === 0;
+  }
+  if (allChk) {
+    allChk.addEventListener("change", function () {
+      boxes.forEach((b) => { b.checked = allChk.checked; });
+      syncBar();
+    });
+  }
+  boxes.forEach((b) => b.addEventListener("change", syncBar));
+})();
+</script>
 {% else %}
 <div class="empty-state">
   <h3 style="margin-top:0;color:var(--text);">

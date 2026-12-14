@@ -5,7 +5,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fb">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1219">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>{% block title %}MemCard — Sincronização de Saves{% endblock %}</title>
+  <link rel="manifest" href="{% url 'saves:pwa_manifest' %}">
+  <link rel="icon" type="image/svg+xml" href="{% static 'icons/icon.svg' %}">
+  <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
+  <script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("memcard-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    } catch (e) {}
+  })();
+  </script>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
 </head>
 <body>
@@ -13,12 +30,17 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="{% url 'saves:dashboard' %}">
-        <span class="brand-mark">MC</span>
+        <span class="brand-mark" aria-hidden="true">
+          <img src="{% static 'icons/icon.svg' %}" alt="" width="28" height="28">
+        </span>
         <span>MemCard</span>
       </a>
       <nav class="nav-links" aria-label="Navegação principal">
         <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'saves:dashboard' %}">
           Jogos
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'activity_feed' %}active{% endif %}" href="{% url 'saves:activity_feed' %}">
+          Atividade
         </a>
         <a class="nav-link {% if 'conflict' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'saves:conflict_list' %}">
           Conflitos
@@ -46,6 +68,12 @@
         {% endif %}
       </nav>
       <div class="nav-actions">
+        <button type="button" id="btn-theme-toggle" class="btn btn-sm" title="Alternar tema (Automático do dispositivo / Claro / Escuro)">
+          Tema: Auto
+        </button>
+        <button type="button" id="btn-open-quick-search" class="btn btn-sm" title="Busca instantânea (/ ou Ctrl+K)">
+          Buscar <span class="kbd-hint">/</span>
+        </button>
         <form method="post" action="{% url 'saves:trigger_scan' %}">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -71,5 +99,175 @@
 
     {% block content %}{% endblock %}
   </main>
+
+  {% if user.is_authenticated %}
+  <div id="quick-search-backdrop" class="quick-search-backdrop" hidden role="dialog" aria-modal="true" aria-label="Busca rápida">
+    <div class="quick-search-modal">
+      <div class="quick-search-head">
+        <input type="search" id="quick-search-input" placeholder="Buscar jogos, conflitos, dispositivos ou páginas..." autocomplete="off">
+        <span class="kbd-hint">Esc</span>
+      </div>
+      <div id="quick-search-results" class="quick-search-results"></div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    const backdrop = document.getElementById("quick-search-backdrop");
+    const input = document.getElementById("quick-search-input");
+    const resultsEl = document.getElementById("quick-search-results");
+    const openBtn = document.getElementById("btn-open-quick-search");
+    const searchUrl = "{% url 'saves:api_quick_search' %}";
+    if (!backdrop || !input || !resultsEl) return;
+
+    let items = [];
+    let activeIdx = 0;
+    let timer = null;
+
+    function escHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function renderGroups(data) {
+      const groups = [
+        ["Jogos", data.games || []],
+        ["Conflitos abertos", data.conflicts || []],
+        ["Dispositivos", data.devices || []],
+        ["Páginas e Configurações", data.pages || []],
+      ];
+      let html = "";
+      items = [];
+      groups.forEach(function (pair) {
+        const label = pair[0];
+        const rows = pair[1];
+        if (!rows.length) return;
+        html += '<div class="quick-search-group-title">' + escHtml(label) + '</div>';
+        rows.forEach(function (row) {
+          const idx = items.length;
+          items.push(row);
+          const star = row.favorite ? "★ " : "";
+          html += '<a class="quick-search-item' + (idx === 0 ? ' active' : '') + '" data-qs-idx="' + idx + '" href="' + escHtml(row.url) + '">'
+            + '<span>' + escHtml(star + row.title) + '</span>'
+            + '<span class="muted" style="font-size:0.76rem;">' + escHtml(row.subtitle) + '</span>'
+            + '</a>';
+        });
+      });
+      resultsEl.innerHTML = html || '<div class="muted" style="padding:1rem;text-align:center;">Nenhum resultado encontrado.</div>';
+      activeIdx = 0;
+    }
+
+    function fetchResults(q) {
+      fetch(searchUrl + "?q=" + encodeURIComponent(q || ""), { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then(renderGroups)
+        .catch(() => null);
+    }
+
+    function openPalette() {
+      backdrop.hidden = false;
+      input.value = "";
+      input.focus();
+      fetchResults("");
+    }
+    function closePalette() {
+      backdrop.hidden = true;
+    }
+    function highlight(newIdx) {
+      if (!items.length) return;
+      activeIdx = (newIdx + items.length) % items.length;
+      resultsEl.querySelectorAll(".quick-search-item").forEach(function (el, i) {
+        el.classList.toggle("active", i === activeIdx);
+        if (i === activeIdx) el.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    if (openBtn) openBtn.addEventListener("click", openPalette);
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) closePalette();
+    });
+    input.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(() => fetchResults(input.value.trim()), 120);
+    });
+    input.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowDown") { ev.preventDefault(); highlight(activeIdx + 1); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); highlight(activeIdx - 1); }
+      else if (ev.key === "Enter" && items[activeIdx]) {
+        ev.preventDefault();
+        window.location.href = items[activeIdx].url;
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        closePalette();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+      const editing = tag === "input" || tag === "textarea" || tag === "select" || (ev.target && ev.target.isContentEditable);
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        if (backdrop.hidden) openPalette(); else closePalette();
+      } else if (!editing && ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        openPalette();
+      } else if (ev.key === "Escape" && !backdrop.hidden) {
+        closePalette();
+      }
+    });
+  })();
+  </script>
+  {% endif %}
+  <script>
+  (function () {
+    const btn = document.getElementById("btn-theme-toggle");
+    const root = document.documentElement;
+    const mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+    const modes = ["auto", "light", "dark"];
+    const labels = { auto: "◐ Auto", light: "☀ Claro", dark: "☾ Escuro" };
+
+    function currentMode() {
+      try {
+        const v = localStorage.getItem("memcard-theme");
+        return (v === "light" || v === "dark") ? v : "auto";
+      } catch (e) {
+        return "auto";
+      }
+    }
+
+    function applyMode(mode) {
+      if (mode === "light" || mode === "dark") {
+        root.setAttribute("data-theme", mode);
+      } else {
+        root.removeAttribute("data-theme");
+      }
+      if (btn) {
+        const eff = mode === "auto" ? ((mql && mql.matches) ? "claro" : "escuro") : (mode === "light" ? "claro" : "escuro");
+        btn.textContent = labels[mode] || "◐ Auto";
+        btn.title = "Tema: " + mode + " (ativo: " + eff + ") — clique para alternar Auto / Claro / Escuro";
+      }
+    }
+
+    applyMode(currentMode());
+    if (mql && mql.addEventListener) {
+      mql.addEventListener("change", function () {
+        if (currentMode() === "auto") applyMode("auto");
+      });
+    }
+    if (btn) {
+      btn.addEventListener("click", function () {
+        const cur = currentMode();
+        const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+        try {
+          if (next === "auto") localStorage.removeItem("memcard-theme");
+          else localStorage.setItem("memcard-theme", next);
+        } catch (e) {}
+        applyMode(next);
+      });
+    }
+  })();
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("{% url 'saves:pwa_service_worker' %}").catch(function () {});
+    });
+  }
+  </script>
 </body>
 </html>

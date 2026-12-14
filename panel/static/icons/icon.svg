@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b2640"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#eaf0ff"/>
+      <stop offset="100%" stop-color="#d5e1fb"/>
+    </linearGradient>
+    <linearGradient id="card-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5b8cff"/>
+      <stop offset="100%" stop-color="#3a66db"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .icon-bg { fill: url(#bg-dark); }
+    .card-slot { fill: #0f141e; fill-opacity: 0.88; }
+    .card-label { fill: #0f141e; fill-opacity: 0.92; }
+    .card-pin { fill: #8bb0ff; }
+    .card-line { fill: #8bb0ff; fill-opacity: 0.55; }
+    @media (prefers-color-scheme: light) {
+      .icon-bg { fill: url(#bg-light); }
+      .card-slot { fill: #ffffff; fill-opacity: 0.92; }
+      .card-label { fill: #ffffff; fill-opacity: 0.95; }
+      .card-pin { fill: #3a66db; }
+      .card-line { fill: #3a66db; fill-opacity: 0.45; }
+    }
+  </style>
+  <rect class="icon-bg" width="512" height="512" rx="112"/>
+  <path d="M136 96 h196 l56 56 v252 a24 24 0 0 1 -24 24 h-228 a24 24 0 0 1 -24 -24 v-284 a24 24 0 0 1 24 -24 z" fill="url(#card-grad)"/>
+  <rect class="card-slot" x="164" y="132" width="160" height="72" rx="12"/>
+  <rect class="card-pin" x="184" y="148" width="22" height="40" rx="4"/>
+  <rect class="card-pin" x="218" y="148" width="22" height="40" rx="4"/>
+  <rect class="card-pin" x="252" y="148" width="22" height="40" rx="4"/>
+  <rect class="card-pin" x="286" y="148" width="22" height="40" rx="4"/>
+  <rect class="card-label" x="164" y="244" width="184" height="148" rx="16"/>
+  <rect class="card-line" x="192" y="282" width="128" height="16" rx="8"/>
+  <rect class="card-line" x="192" y="314" width="96" height="16" rx="8"/>
+  <rect class="card-line" x="192" y="346" width="64" height="16" rx="8"/>
+</svg>
