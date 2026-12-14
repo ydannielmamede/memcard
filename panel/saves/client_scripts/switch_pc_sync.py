@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.2.1"
+AGENT_VERSION = "2.2.2"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -3561,6 +3561,14 @@ def run_watch_loop(
     pending_local_slugs: dict[str, float] = {}
     local_debounce = max(2.0, float(config.save_debounce_seconds or 0.0))
 
+    if os.environ.get("MEMCARD_AUTO_UPDATED") == "1":
+        # Recém-reiniciado após auto-update: registra o marker atual e libera futuras atualizações no daemon
+        try:
+            last_agent_marker = backend.stat_root_file(REMOTE_AGENT_VERSION_PATH)
+        except Exception:
+            last_agent_marker = None
+        os.environ.pop("MEMCARD_AUTO_UPDATED", None)
+
     logger.info(
         "[watch] Monitorando %s (polling adaptativo %.1fs..%.1fs | inotify local: %s)...",
         config.remote,
@@ -3577,11 +3585,7 @@ def run_watch_loop(
             if now_mono >= next_remote_check:
                 try:
                     # 1a. Verifica se há nova versão do agente publicada em /jksv/.memcard-agent/
-                    if (
-                        config.auto_update
-                        and not dry_run
-                        and os.environ.get("MEMCARD_AUTO_UPDATED") != "1"
-                    ):
+                    if config.auto_update and not dry_run:
                         agent_marker = backend.stat_root_file(REMOTE_AGENT_VERSION_PATH)
                         if agent_marker is not None and agent_marker != last_agent_marker:
                             try:
