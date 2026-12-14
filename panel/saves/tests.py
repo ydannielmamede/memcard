@@ -5869,6 +5869,33 @@ class Section6PcSteamCloudTests(TestCase):
                 finally:
                     tpath.unlink(missing_ok=True)
 
+    def test_backup_hub_view_and_partial_settings_save(self):
+        from saves.services.runtime_settings import get_setting
+
+        self.client.force_login(self.user)
+        url = reverse("saves:backup_hub")
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Destino e Retenção")
+        self.assertContains(resp, "gdrive:memcard-backup")
+
+        # Salva apenas as opções de backup sem alterar outras chaves booleanas
+        post = self.client.post(
+            url,
+            {
+                "setting_BACKUP_DEST": "gdrive:memcard-backup",
+                "setting_BACKUP_ARCHIVE_KEEP_DAYS": "45",
+                "setting_BACKUP_MAX_AGE_HOURS": "24",
+            },
+            follow=True,
+        )
+        self.assertEqual(post.status_code, 200)
+        self.assertEqual(get_setting("BACKUP_DEST", ""), "gdrive:memcard-backup")
+        self.assertEqual(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30), 45)
+        self.assertEqual(get_setting("BACKUP_MAX_AGE_HOURS", 48), 24)
+        self.assertContains(post, "gdrive:memcard-backup")
+
+
 
 
 

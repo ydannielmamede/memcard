@@ -240,6 +240,7 @@ urlpatterns = [
         views.security_reencrypt_secrets,
         name="security_reencrypt_secrets",
     ),
+    path("backup/", views.backup_hub, name="backup_hub"),
     path("storage/", views.storage_dashboard, name="storage_dashboard"),
     path("storage/prune/", views.storage_prune, name="storage_prune"),
     path(

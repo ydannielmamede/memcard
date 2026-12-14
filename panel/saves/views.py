@@ -3607,15 +3607,64 @@ def storage_verify_snapshots(request):
 
 
 @login_required
+def backup_hub(request):
+    backup_keys = {"BACKUP_DEST", "BACKUP_ARCHIVE_KEEP_DAYS", "BACKUP_MAX_AGE_HOURS"}
+    if request.method == "POST":
+        if is_user_readonly(request.user):
+            messages.error(request, "Conta em modo somente leitura não pode alterar configurações de backup.")
+            return redirect("saves:backup_hub")
+        changed, errors = save_runtime_settings(request.POST, only_keys=backup_keys)
+        if errors:
+            for err in errors:
+                messages.error(request, err)
+        elif changed:
+            record_audit(
+                request,
+                AuditEvent.Action.SETTINGS_CHANGE,
+                target="backup_settings",
+                detail=f"{changed} configuração(ões) de backup atualizada(s).",
+            )
+            messages.success(request, "Configurações de backup salvas e aplicadas imediatamente.")
+        else:
+            messages.info(request, "Nenhuma alteração detectada.")
+        return redirect("saves:backup_hub")
+
+    backup_dest = str(get_setting("BACKUP_DEST", "") or "").strip()
+    archive_keep_days = int(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30))
+    max_age_hours = int(get_setting("BACKUP_MAX_AGE_HOURS", 48))
+    backup_status = read_backup_status()
+    recent_jobs = list(
+        BackgroundJob.objects.filter(job_type=BackgroundJob.JobType.BACKUP)
+        .order_by("-created_at")[:5]
+    )
+    repo_root = str(Path(settings.BASE_DIR).parent)
+    return render(
+        request,
+        "saves/backup.html",
+        {
+            "backup_dest": backup_dest,
+            "archive_keep_days": archive_keep_days,
+            "max_age_hours": max_age_hours,
+            "backup_status": backup_status,
+            "recent_jobs": recent_jobs,
+            "repo_root": repo_root,
+            "saves_root": str(settings.SAVES_ROOT),
+        },
+    )
+
+
+@login_required
 @write_access_required
 @require_POST
 def storage_run_backup(request):
+    next_target = request.POST.get("next", "")
+    redirect_to = "saves:backup_hub" if next_target == "backup_hub" else "saves:storage_dashboard"
     if not str(get_setting("BACKUP_DEST", "") or "").strip():
         messages.error(
             request,
-            "Defina BACKUP_DEST em Configurações (ou no .env) antes de executar o backup externo.",
+            "Defina o destino de backup (ex.: gdrive:memcard-backup) antes de executar o backup externo.",
         )
-        return redirect("saves:storage_dashboard")
+        return redirect(redirect_to)
     started, msg, _job = enqueue_job(
         BackgroundJob.JobType.BACKUP,
         {},
@@ -3625,4 +3674,4 @@ def storage_run_backup(request):
         messages.success(request, msg)
     else:
         messages.warning(request, msg)
-    return redirect("saves:storage_dashboard")
+    return redirect(redirect_to)

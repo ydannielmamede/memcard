@@ -64,6 +64,11 @@
           <span>Conectar</span>
         </a>
 
+        <a class="nav-link {% if current == 'backup_hub' %}active{% endif %}" href="{% url 'saves:backup_hub' %}">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+          <span>Backup</span>
+        </a>
+
         <details
           class="sidebar-group"
           {% if current == 'activity_feed' or current == 'scan_history' or 'device' in current or 'storage' in current or current == 'settings_hub' or current == 'security_hub' %}open{% endif %}

@@ -8,6 +8,20 @@ set -euo pipefail
 #   BACKUP_DEST="remoto:memcard-backup" ./scripts/backup-server.sh
 #   ARCHIVE_KEEP_DAYS=30 SAVES_DIR="/srv/saves" PANEL_DATA_DIR="./data/panel" BACKUP_DEST="/mnt/hd/memcard" ./scripts/backup-server.sh
 
+# Carrega SAVES_DIR / PANEL_DATA_DIR do .env do repo quando não forem passados no ambiente
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ENV="${SCRIPT_DIR}/../.env"
+if [[ -f "${REPO_ENV}" ]]; then
+  if [[ -z "${SAVES_DIR:-}" ]]; then
+    _env_saves="$(grep -E '^SAVES_DIR=' "${REPO_ENV}" | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true)"
+    [[ -n "${_env_saves}" ]] && SAVES_DIR="${_env_saves}"
+  fi
+  if [[ -z "${PANEL_DATA_DIR:-}" ]]; then
+    _env_panel="$(grep -E '^PANEL_DATA_DIR=' "${REPO_ENV}" | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true)"
+    [[ -n "${_env_panel}" ]] && PANEL_DATA_DIR="${_env_panel}"
+  fi
+fi
+
 SAVES_DIR="${SAVES_DIR:-/srv/saves}"
 PANEL_DATA_DIR="${PANEL_DATA_DIR:-./data/panel}"
 BACKUP_DEST="${BACKUP_DEST:?Defina BACKUP_DEST (ex: gdrive:memcard-backup ou /mnt/hd-externo/memcard)}"

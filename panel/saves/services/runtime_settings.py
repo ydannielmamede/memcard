@@ -454,7 +454,7 @@ def get_setting(key: str, default: Any = None) -> Any:
     return env_fallback
 
 
-def save_runtime_settings(post_data) -> tuple[int, list[str]]:
+def save_runtime_settings(post_data, *, only_keys: set[str] | None = None) -> tuple[int, list[str]]:
     """Valida e salva alterações vindas do formulário da tela Configurações."""
     from saves.models import AppSetting
 
@@ -466,6 +466,8 @@ def save_runtime_settings(post_data) -> tuple[int, list[str]]:
     pending_deletes: list[str] = []
 
     for spec in SETTING_SPECS:
+        if only_keys is not None and spec.key not in only_keys:
+            continue
         reset_flag = post_data.get(f"reset_{spec.key}") == "1"
         if reset_flag:
             pending_deletes.append(spec.key)
