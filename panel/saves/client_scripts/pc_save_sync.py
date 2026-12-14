@@ -596,15 +596,151 @@ def discover_ludusavi_games(
     return discovered
 
 
+def default_ludusavi_config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        return base / "ludusavi" / "config.yaml"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "ludusavi" / "config.yaml"
+    return Path.home() / ".config" / "ludusavi" / "config.yaml"
+
+
+def ensure_ludusavi_roots(
+    *,
+    config_path: Path | None = None,
+    steam_roots: list[Path] | None = None,
+    heroic_dir: Path | None = None,
+    lutris_dir: Path | None = None,
+) -> list[tuple[str, str]]:
+    """Garante que Steam, Heroic (Epic/GOG) e Lutris detectados estejam registrados em `roots:` do Ludusavi.
+
+    Evita que jogos da Steam/Epic passem despercebidos quando o usuário nunca abriu a GUI do Ludusavi.
+    """
+    cfg_file = config_path or default_ludusavi_config_path()
+    candidates: list[tuple[str, Path]] = []
+
+    if steam_roots is not None:
+        for sr in steam_roots:
+            if sr.is_dir():
+                candidates.append(("steam", sr))
+    else:
+        for sr in (
+            Path.home() / ".local" / "share" / "Steam",
+            Path.home() / ".steam" / "steam",
+            Path.home() / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+        ):
+            if sr.is_dir():
+                candidates.append(("steam", sr))
+                # Também inclui bibliotecas Steam adicionais listadas em libraryfolders.vdf
+                vdf = sr / "steamapps" / "libraryfolders.vdf"
+                if vdf.is_file():
+                    vtext = vdf.read_text(encoding="utf-8", errors="ignore")
+                    for m in re.finditer(r'"path"\s+"([^"]+)"', vtext):
+                        lib = Path(m.group(1).replace("\\\\", "\\"))
+                        if lib.is_dir():
+                            candidates.append(("steam", lib))
+        if os.name == "nt":
+            win_steam = Path(os.environ.get("PROGRAMFILES(X86)", "C:/Program Files (x86)")) / "Steam"
+            if win_steam.is_dir():
+                candidates.append(("steam", win_steam))
+
+    if heroic_dir is not None:
+        if heroic_dir.is_dir():
+            candidates.append(("heroic", heroic_dir))
+    else:
+        for hd in (
+            Path.home() / ".config" / "heroic",
+            Path.home() / ".var" / "app" / "com.heroicgameslauncher.hgl" / "config" / "heroic",
+        ):
+            if hd.is_dir():
+                candidates.append(("heroic", hd))
+
+    if lutris_dir is not None:
+        if lutris_dir.is_dir():
+            candidates.append(("lutris", lutris_dir))
+    else:
+        for ld in (
+            Path.home() / ".local" / "share" / "lutris",
+            Path.home() / ".var" / "app" / "net.lutris.Lutris" / "data" / "lutris",
+        ):
+            if ld.is_dir():
+                candidates.append(("lutris", ld))
+
+    # Deduplica caminhos equivalentes (ex.: ~/.steam/steam symlink -> ~/.local/share/Steam)
+    unique_candidates: list[tuple[str, str]] = []
+    seen_resolved: set[str] = set()
+    for store, p in candidates:
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key in seen_resolved:
+            continue
+        seen_resolved.add(key)
+        unique_candidates.append((store, key))
+
+    if not unique_candidates:
+        return []
+
+    text = cfg_file.read_text(encoding="utf-8", errors="ignore") if cfg_file.is_file() else ""
+    existing_paths: set[str] = set()
+    for m in re.finditer(r"^\s*path:\s*['\"]?([^'\"\n]+)['\"]?\s*$", text, re.MULTILINE):
+        raw_p = m.group(1).strip()
+        try:
+            existing_paths.add(str(Path(raw_p).expanduser().resolve()))
+        except OSError:
+            existing_paths.add(raw_p)
+
+    missing = [(store, p) for store, p in unique_candidates if p not in existing_paths]
+    if not missing:
+        return []
+
+    block_lines = "".join(f"  - store: {store}\n    path: {p}\n" for store, p in missing)
+
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    if cfg_file.is_file():
+        _backup_once(cfg_file)
+
+    if not text.strip():
+        updated = f"---\nroots:\n{block_lines}"
+    elif re.search(r"^roots:\s*\[\s*\]\s*$", text, re.MULTILINE):
+        updated = re.sub(r"^roots:\s*\[\s*\]\s*$", f"roots:\n{block_lines.rstrip()}", text, count=1, flags=re.MULTILINE)
+    elif re.search(r"^roots:\s*$", text, re.MULTILINE):
+        updated = re.sub(r"^(roots:\s*\n)", rf"\1{block_lines}", text, count=1, flags=re.MULTILINE)
+    else:
+        updated = text.rstrip("\n") + f"\nroots:\n{block_lines}"
+
+    cfg_file.write_text(updated, encoding="utf-8")
+    return missing
+
+
 def scan_installed_pc_games(
     *,
     ludusavi_bin: str = "ludusavi",
     steam_roots: list[Path] | None = None,
     heroic_dir: Path | None = None,
     lutris_dir: Path | None = None,
+    ludusavi_config_path: Path | None = None,
     runner=subprocess.run,
 ) -> list[PcGameEntry]:
     """Cruza jogos descobertos pelo Ludusavi com metadados de Steam, Heroic e Lutris."""
+    if runner is subprocess.run or ludusavi_config_path is not None:
+        try:
+            added_roots = ensure_ludusavi_roots(
+                config_path=ludusavi_config_path,
+                steam_roots=steam_roots,
+                heroic_dir=heroic_dir,
+                lutris_dir=lutris_dir,
+            )
+            if added_roots:
+                logger.info(
+                    "Ludusavi: %d biblioteca(s) adicionada(s) automaticamente em config.yaml (%s).",
+                    len(added_roots),
+                    ", ".join(f"{s}:{p}" for s, p in added_roots),
+                )
+        except Exception as exc:
+            logger.debug("Não foi possível atualizar roots do Ludusavi: %s", exc)
+
     ludusavi_games = discover_ludusavi_games(ludusavi_bin, runner=runner)
     steam_list = discover_steam_installed(steam_roots=steam_roots)
     heroic_list = discover_heroic_installed(heroic_dir=heroic_dir)
@@ -1337,6 +1473,27 @@ def _check_panel_pc_resolution(backend, game: PcGameEntry, gstate: dict) -> tupl
     return side, resolved_at
 
 
+def _ludusavi_safe_dir_name(game_name: str) -> str:
+    """Nome da subpasta que o Ludusavi grava em disco (substitui caracteres inválidos como `:` por `_`)."""
+    cleaned = re.sub(r'[<>:"/\\|?*]', "_", (game_name or "").strip())
+    return cleaned.rstrip(" .") or "game"
+
+
+def _resolve_staged_game_dir(stage_root: Path, game_name: str) -> Path:
+    """Localiza a subpasta real criada pelo Ludusavi (ex.: `Shovel Knight_ Treasure Trove` para `Shovel Knight: Treasure Trove`)."""
+    direct = stage_root / game_name
+    if direct.is_dir():
+        return direct
+    safe = stage_root / _ludusavi_safe_dir_name(game_name)
+    if safe.is_dir():
+        return safe
+    if stage_root.is_dir():
+        subdirs = [p for p in sorted(stage_root.iterdir()) if p.is_dir()]
+        if len(subdirs) == 1:
+            return subdirs[0]
+    return safe
+
+
 def sync_pc_game(
     game: PcGameEntry,
     *,
@@ -1361,8 +1518,9 @@ def sync_pc_game(
             tmp_root = Path(tmpdir)
             local_stage_root = tmp_root / "local"
             remote_stage_root = tmp_root / "remote"
-            local_game_dir = local_stage_root / game.name
-            remote_game_dir = remote_stage_root / game.name
+            safe_dir_name = _ludusavi_safe_dir_name(game.name)
+            local_game_dir = local_stage_root / safe_dir_name
+            remote_game_dir = remote_stage_root / safe_dir_name
 
             # 1. Verifica resolução pendente do painel web
             panel_res = _check_panel_pc_resolution(backend, game, gstate)
@@ -1378,6 +1536,7 @@ def sync_pc_game(
             local_hash = ""
             try:
                 ludusavi.backup(game.name, local_stage_root)
+                local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
                 local_hash = hash_ludusavi_game_dir(local_game_dir)
             except Exception as exc:
                 if mode == "push":
@@ -1387,7 +1546,9 @@ def sync_pc_game(
             remote_hash = ""
             if mode != "push" or not force_push:
                 try:
-                    has_remote = backend.pull_game_dir(game.name, remote_game_dir)
+                    has_remote = backend.pull_game_dir(safe_dir_name, remote_game_dir)
+                    if not has_remote and safe_dir_name != game.name:
+                        has_remote = backend.pull_game_dir(game.name, remote_game_dir)
                     if has_remote:
                         remote_hash = hash_ludusavi_game_dir(remote_game_dir)
                 except Exception as exc:
@@ -1433,7 +1594,7 @@ def sync_pc_game(
                     return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
                 if not dry_run:
                     try:
-                        backend.push_game_dir(local_game_dir, game.name)
+                        backend.push_game_dir(local_game_dir, safe_dir_name)
                     except Exception as exc:
                         return PcSyncResult(
                             game=game.name,
@@ -1483,7 +1644,7 @@ def sync_pc_game(
                 if sanity_err:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
                 if not dry_run:
-                    backend.push_game_dir(local_game_dir, game.name)
+                    backend.push_game_dir(local_game_dir, safe_dir_name)
                 gstate["last_synced_hash"] = local_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
@@ -1505,7 +1666,7 @@ def sync_pc_game(
                 if sanity_err:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err)
                 if not dry_run:
-                    backend.push_game_dir(local_game_dir, game.name)
+                    backend.push_game_dir(local_game_dir, safe_dir_name)
                 gstate["last_synced_hash"] = local_hash
                 return PcSyncResult(game=game.name, action="pushed", detail="Conflito resolvido por política (local).")
 

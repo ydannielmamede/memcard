@@ -5719,6 +5719,29 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertNotIn("memcard-pc-sync", lutris_yml.read_text(encoding="utf-8"))
         self.assertNotIn("memcard-pc-sync", desk_file.read_text(encoding="utf-8"))
 
+        # ensure_ludusavi_roots adiciona Steam/Heroic faltantes em config.yaml (idempotente)
+        lud_cfg = self.tmp_data / "ludusavi-config.yaml"
+        lud_cfg.write_text(
+            "---\nroots:\n  - store: lutris\n    path: /tmp/lutris\n",
+            encoding="utf-8",
+        )
+        added = mod.ensure_ludusavi_roots(
+            config_path=lud_cfg,
+            steam_roots=[steam_root],
+            heroic_dir=self.tmp_data / "heroic",
+            lutris_dir=self.tmp_data / "lutris",
+        )
+        self.assertTrue(any(store == "steam" for store, _ in added))
+        self.assertIn("store: steam", lud_cfg.read_text(encoding="utf-8"))
+        # Segunda chamada é idempotente (não duplica)
+        added_again = mod.ensure_ludusavi_roots(
+            config_path=lud_cfg,
+            steam_roots=[steam_root],
+            heroic_dir=self.tmp_data / "heroic",
+            lutris_dir=self.tmp_data / "lutris",
+        )
+        self.assertEqual(added_again, [])
+
     def test_pc_agent_publish_self_update_telemetry_and_watcher(self):
         import hashlib
         import json
