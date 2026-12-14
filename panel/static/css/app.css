@@ -2220,3 +2220,296 @@ tbody tr:hover {
     align-items: flex-start;
   }
 }
+
+/* ==========================================================================
+   Smooth Motion & Fluidity System (Apple / Linear feel)
+   ========================================================================== */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root) {
+  animation: mc-vt-out 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+::view-transition-new(root) {
+  animation: mc-vt-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  interpolate-size: allow-keywords;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@keyframes mc-vt-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes mc-vt-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes mc-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mc-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mc-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mc-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mc-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mc-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--ok-bg); }
+  50% { box-shadow: 0 0 0 6px var(--ok-bg); }
+}
+
+@keyframes mc-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Smooth page & section entrance */
+.container > .page-header,
+.container > .metrics-strip,
+.container > .card,
+.container > .alert,
+.container > .messages,
+.container > .empty-state,
+.auth-card {
+  animation: mc-fade-up 340ms var(--ease-smooth) both;
+}
+
+.container > .metrics-strip { animation-delay: 35ms; }
+.container > .card { animation-delay: 60ms; }
+
+/* Silky staggered reveal for game cards */
+.games-grid .game-card {
+  animation: mc-card-in 380ms var(--ease-smooth) both;
+}
+.games-grid .game-card:nth-child(1) { animation-delay: 15ms; }
+.games-grid .game-card:nth-child(2) { animation-delay: 37ms; }
+.games-grid .game-card:nth-child(3) { animation-delay: 59ms; }
+.games-grid .game-card:nth-child(4) { animation-delay: 81ms; }
+.games-grid .game-card:nth-child(5) { animation-delay: 103ms; }
+.games-grid .game-card:nth-child(6) { animation-delay: 125ms; }
+.games-grid .game-card:nth-child(7) { animation-delay: 147ms; }
+.games-grid .game-card:nth-child(8) { animation-delay: 169ms; }
+.games-grid .game-card:nth-child(9) { animation-delay: 191ms; }
+.games-grid .game-card:nth-child(10) { animation-delay: 213ms; }
+.games-grid .game-card:nth-child(11) { animation-delay: 235ms; }
+.games-grid .game-card:nth-child(12) { animation-delay: 257ms; }
+.games-grid .game-card:nth-child(n+13) { animation-delay: 275ms; }
+
+/* Wizard steps, filters & expandable panels */
+#wizard-step-1:not([hidden]),
+#wizard-step-2:not([hidden]),
+#wizard-step-3:not([hidden]),
+#mode-server-wrap:not([hidden]),
+#mode-mypc-wrap:not([hidden]),
+.filters-drawer:not([hidden]),
+.bulk-bar:not([hidden]),
+.manage-panel:not([hidden]) {
+  animation: mc-fade-up 280ms var(--ease-smooth) both;
+}
+
+/* Smooth collapsible <details> height glide (modern browsers) */
+details.disclosure::details-content,
+details.sidebar-group::details-content {
+  transition: block-size 280ms var(--ease-smooth), opacity 240ms ease, content-visibility 280ms allow-discrete;
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+}
+
+details.disclosure[open]::details-content,
+details.sidebar-group[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+/* Buttery game card & 2:3 cover hover */
+.game-card {
+  transition:
+    transform 320ms var(--ease-smooth),
+    border-color 240ms ease,
+    box-shadow 320ms var(--ease-smooth);
+  will-change: transform;
+}
+
+.game-card:hover {
+  transform: translateY(-4px);
+}
+
+.game-cover img {
+  transition: transform 460ms var(--ease-smooth), filter 320ms ease;
+}
+
+.game-card:hover .game-cover img {
+  transform: scale(1.03);
+}
+
+.fav-star-btn,
+.game-card-select-chk {
+  transition: opacity 220ms var(--ease-smooth), transform 220ms var(--ease-smooth), color 180ms ease;
+}
+
+/* Silky sidebar, nav links, inputs & buttons */
+.sidebar {
+  transition: transform 320ms var(--ease-smooth);
+}
+
+.nav-link {
+  transition: background 200ms var(--ease-smooth), color 200ms ease, transform 200ms var(--ease-smooth);
+}
+
+.nav-link:hover {
+  transform: translateX(2px);
+}
+
+.btn,
+.tab,
+.wizard-choice,
+.wizard-step-btn,
+.agent-chip,
+.stat-card {
+  transition:
+    background 200ms var(--ease-smooth),
+    border-color 200ms var(--ease-smooth),
+    color 180ms ease,
+    transform 220ms var(--ease-smooth),
+    box-shadow 240ms var(--ease-smooth);
+}
+
+.input,
+.select {
+  transition: border-color 200ms var(--ease-smooth), box-shadow 220ms var(--ease-smooth), background 200ms ease;
+}
+
+.btn:active:not(:disabled),
+.tab:active,
+.wizard-step-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.wizard-choice:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+
+.wizard-choice:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.wizard-choice-icon {
+  transition:
+    border-color 220ms ease,
+    background 220ms ease,
+    color 220ms ease,
+    transform 280ms var(--ease-smooth);
+}
+
+.wizard-choice:hover .wizard-choice-icon {
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+  transform: scale(1.06);
+}
+
+/* Modals, Quick Search & Dropdowns */
+.modal-backdrop:not([hidden]),
+.quick-search-backdrop:not([hidden]),
+.sidebar-backdrop:not([hidden]) {
+  animation: mc-backdrop-in 200ms var(--ease-smooth) both;
+}
+
+.modal-backdrop:not([hidden]) .modal-card,
+.quick-search-backdrop:not([hidden]) .quick-search-modal {
+  animation: mc-modal-in 260ms var(--ease-smooth) both;
+}
+
+.action-menu[open] > .action-menu-panel {
+  animation: mc-menu-in 200ms var(--ease-smooth) both;
+  transform-origin: top right;
+}
+
+/* Online dot breathing pulse & active backup progress shimmer */
+.status-dot.online {
+  animation: mc-pulse 2.8s ease-in-out infinite;
+}
+
+#backup-live-bar {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-hover) 50%, var(--accent) 100%);
+  background-size: 200% 100%;
+  animation: mc-shimmer 2.2s linear infinite;
+}
+
+/* Smooth table row & progress transitions */
+tbody tr {
+  transition: background 180ms ease;
+}
+
+.bar-fill,
+.daily-bar {
+  transition: width 420ms var(--ease-smooth), height 420ms var(--ease-smooth);
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
