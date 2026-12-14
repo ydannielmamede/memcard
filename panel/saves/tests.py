@@ -1687,12 +1687,21 @@ class ClientScriptsTests(TestCase):
         mounts = mod.discover_mounted_drive_roots(fake_mounts, home_dir=fake_home)
         self.assertEqual(set(mounts), {hd500.resolve(), spaced_drive.resolve()})
 
-        # 2. Test discovering TotK-Recomp on secondary drive even with a huge album/ subdir
-        totk_save = hd500 / "TotK-Recomp" / "save"
+        # 2. Test discovering TotK-Recomp real layout on secondary drive:
+        #    profile/save/<hex-uid>/ alongside profile/save-tx/work/ (must NOT cause ambiguity!)
+        #    and huge album/ subdir (must NOT starve slot_00/)
+        totk_save = hd500 / "TotK-Recomp" / "profile" / "save" / "5f8cda5df869559936d3d5c7dc9b8b12"
         (totk_save / "slot_00").mkdir(parents=True, exist_ok=True)
         (totk_save / "slot_00" / "progress.sav").write_bytes(b"TOTK-PROGRESS")
         (totk_save / "slot_00" / "caption.sav").write_bytes(b"TOTK-CAPTION")
         (totk_save / "slot_00" / "caption.jpg").write_bytes(b"JPG")
+        (totk_save / "option.sav").write_bytes(b"OPT")
+        # Transactional staging copy save-tx/work/ must be skipped cleanly
+        totk_tx = hd500 / "TotK-Recomp" / "profile" / "save-tx" / "work"
+        (totk_tx / "slot_00").mkdir(parents=True, exist_ok=True)
+        (totk_tx / "slot_00" / "progress.sav").write_bytes(b"TOTK-PROGRESS")
+        (totk_tx / "slot_00" / "caption.sav").write_bytes(b"TOTK-CAPTION")
+        (totk_tx / "option.sav").write_bytes(b"OPT")
         # Large album/ sorted before slot_00/ must NOT starve slot_00/ or drop totk_save
         album_dir = totk_save / "album"
         album_dir.mkdir(parents=True, exist_ok=True)
@@ -1809,11 +1818,11 @@ class ClientScriptsTests(TestCase):
             f"[Desktop Entry]\nName=Other Tool\nExec={unrelated_bin}\n",
             encoding="utf-8",
         )
-        totk_bin = hd500 / "TotK-Recomp" / "TotK-Recomp"
+        totk_bin = hd500 / "TotK-Recomp" / "totk"
         totk_bin.write_bytes(b"")
-        totk_desk = desk_dir / "totk.desktop"
+        totk_desk = desk_dir / "totk-recomp.desktop"
         totk_desk.write_text(
-            f"[Desktop Entry]\nName=Zelda TotK\nExec={totk_bin}\n",
+            f"[Desktop Entry]\nName=The Legend of Zelda: Tears of the Kingdom (Recomp)\nPath={hd500 / 'TotK-Recomp'}\nExec={totk_bin}\n",
             encoding="utf-8",
         )
         matched_desk = mod.find_matching_desktop_entry(
@@ -1823,6 +1832,8 @@ class ClientScriptsTests(TestCase):
         )
         self.assertIsNotNone(matched_desk)
         self.assertEqual(matched_desk[0], totk_desk)
+        self.assertIn("totk", matched_desk[2])
+        self.assertIn("TotK-Recomp", matched_desk[2])
         wrapped = mod.install_desktop_wrappers(
             discovered, desktop_dirs=(desk_dir,), sync_bin=tmp / "memcard-switch-sync"
         )

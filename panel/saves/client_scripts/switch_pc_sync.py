@@ -193,6 +193,10 @@ RECOMP_SCAN_SKIP_DIRS = {
     "crashes",
     "backups",
     "backup",
+    "save-tx",
+    "save_tx",
+    "savetx",
+    "staging",
     "tmp",
     "temp",
     "lost+found",
@@ -333,7 +337,10 @@ def find_running_processes(process_names: tuple[str, ...]) -> list[str]:
 
         exe_name = Path(cmdline_parts[0]).name.lower() if cmdline_parts else ""
         # Ignore our own wrapper invocation mentioning the target binary in argv
-        if exe_name.startswith("python") and any("switch-pc-sync.py" in a for a in cmdline_parts):
+        if exe_name.startswith("python") and any(
+            ("switch-pc-sync.py" in a or "memcard-switch-sync" in a)
+            for a in cmdline_parts
+        ):
             continue
 
         for target in targets:
@@ -1661,6 +1668,48 @@ def _is_skipped_scan_dir(
         return True
     if "backup" in low or low.endswith(".bak"):
         return True
+    if low.endswith(
+        ("-cache", "_cache", "-tx", "_tx", "-backup", "_backup", "-tmp", "_tmp", "-temp", "_temp")
+    ):
+        return True
+    if low.startswith(("romfs-", "romfs_", "exefs-", "exefs_", "shader-", "shader_", "mesa-")):
+        return True
+    return False
+
+
+def _is_generic_or_id_dir(name: str) -> bool:
+    """Retorna True para nomes de pasta genéricos ou IDs/UIDs (ex.: `save`, `profile`, `5f8cda...`)."""
+    low = (name or "").strip().lower()
+    if not low or low in {"/", "\\"} or low.startswith("."):
+        return True
+    if low in {
+        "save",
+        "saves",
+        "user",
+        "users",
+        "profile",
+        "profiles",
+        "data",
+        "share",
+        "local",
+        "config",
+        "games",
+        "home",
+        "mnt",
+        "media",
+        "run",
+        "opt",
+        "var",
+        "app",
+        "slot",
+        "default",
+        Path.home().name.lower(),
+    }:
+        return True
+    if low.startswith(("save_", "save-", "slot_", "slot-", "user_", "profile_")):
+        return True
+    if low.isdigit() or re.fullmatch(r"[0-9a-f]{8,}", low):
+        return True
     return False
 
 
@@ -1848,44 +1897,13 @@ def find_matching_desktop_entry(
         if desktop_dirs is not None
         else tuple(_expand_path(d) for d in DEFAULT_DESKTOP_DIRS)
     )
-    # Coleta apenas os diretórios específicos do app (nunca o nome do usuário/home ou ponto de montagem)
-    generic_dir_names = {
-        "save",
-        "saves",
-        "user",
-        "users",
-        "data",
-        "share",
-        "local",
-        "config",
-        "games",
-        "home",
-        "mnt",
-        "media",
-        "run",
-        "opt",
-        "var",
-        "app",
-        Path.home().name.lower(),
-    }
-    raw_app_parts = [
-        p
-        for p in local_dir.parts[-4:]
-        if p not in {"/", "\\"}
-        and not p.startswith(".")
-        and p.lower() not in generic_dir_names
-        and not p.lower().startswith("save_")
-    ]
-    # Mantém no máximo os 2 níveis mais próximos do save (ex.: `TotK-Recomp` sem incluir o nome do HD pai)
-    app_parts = raw_app_parts[-2:] if len(raw_app_parts) > 2 else raw_app_parts
-    # Se o penúltimo for um ponto de montagem/raiz genérica de disco (ex.: `hd500`), foca no diretório do app
+    # Localiza o diretório raiz do app (pulando `save`, `profile`, UIDs hex, home/usuário)
     app_dir_candidate: Path | None = None
     for parent in (local_dir, *local_dir.parents):
-        if parent.name and parent.name.lower() not in generic_dir_names and not parent.name.lower().startswith("save_"):
+        if parent.name and not _is_generic_or_id_dir(parent.name):
             app_dir_candidate = parent
             break
-    if app_dir_candidate is not None:
-        app_parts = [app_dir_candidate.name]
+    app_parts = [app_dir_candidate.name] if app_dir_candidate is not None else []
 
     game_tokens = _tokenize_identifier(game_name)
     app_tokens = _tokenize_identifier(" ".join(app_parts))
@@ -2149,13 +2167,10 @@ def discover_recomp_games(
         )
         process_names: tuple[str, ...] = desktop_match[2] if desktop_match else ()
         if not process_names:
-            fallback_parts = [
-                p for p in best_dir.parts[-3:]
-                if len(p) >= 5 and p.lower() not in {"save", "saves", "user", "data", "share", "local"}
-                and not p.lower().startswith("save_")
-            ]
-            if fallback_parts:
-                process_names = (fallback_parts[-1],)
+            for parent in (best_dir, *best_dir.parents):
+                if parent.name and len(parent.name) >= 4 and not _is_generic_or_id_dir(parent.name):
+                    process_names = (parent.name,)
+                    break
 
         logger.info(
             "[auto:recomp] '%s' -> %s (assinatura: %s%s)",
