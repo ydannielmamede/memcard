@@ -854,6 +854,37 @@ def _is_steam_running() -> bool:
     return False
 
 
+def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
+    """Encontra `(inicio_body, fim_body)` do bloco `"<app_id>" { ... }` respeitando sub-blocos aninhados."""
+    for m in re.finditer(rf'"{re.escape(app_id)}"[ \t]*\r?\n([ \t]*)\{{', text):
+        body_start = m.end()
+        depth = 1
+        in_str = False
+        escaped = False
+        i = body_start
+        n = len(text)
+        while i < n and depth > 0:
+            ch = text[i]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return body_start, i
+            i += 1
+    return None
+
+
 def wrap_steam_launch_options(
     localconfig_vdf: Path,
     *,
@@ -861,38 +892,49 @@ def wrap_steam_launch_options(
     game_name: str,
     sync_bin: Path,
 ) -> bool:
-    """Injeta LaunchOptions do MemCard para `app_id` em `localconfig.vdf` (idempotente + backup `.memcard.bak`)."""
+    """Injeta LaunchOptions do MemCard no nível raiz de `app_id` em `localconfig.vdf` (idempotente + backup `.memcard.bak`)."""
     if not localconfig_vdf.is_file() or not app_id.isdigit():
         return False
     text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
-    # Localiza o bloco `"<app_id>"\n\t\t\t\t\t{ ... }` dentro de `apps`
-    block_re = re.compile(
-        rf'("{re.escape(app_id)}"\s*\n\s*\{{)(.*?)(\n\s*\}})',
-        re.DOTALL,
-    )
-    m = block_re.search(text)
-    if not m:
+    span = _find_vdf_app_block(text, app_id)
+    if span is None:
         return False
-    body = m.group(2)
-    if WRAPPER_MARKER in body:
+    body_start, body_end = span
+    body = text[body_start:body_end]
+
+    # Verifica se já existe LaunchOptions com memcard-pc-sync no nível raiz (antes de qualquer sub-bloco `{`)
+    top_prefix = body.split("{", 1)[0]
+    if WRAPPER_MARKER in top_prefix:
         return False
 
+    # Limpa eventual LaunchOptions antigo injetado por versão anterior dentro de sub-blocos (ex.: "cloud")
+    cleaned_body = re.sub(
+        r'\r?\n[ \t]*"LaunchOptions"[ \t]+"[^\r\n]*memcard-pc-sync[^\r\n]*"',
+        "",
+        body,
+    )
+
+    # Verifica se já existe LaunchOptions no nível raiz (fora de sub-blocos)
     launch_opt = format_launch_option(game_name, sync_bin=sync_bin).replace('"', '\\"')
-    lo_re = re.compile(r'("LaunchOptions"\s+")([^"]*)(")')
-    m_lo = lo_re.search(body)
+    # Descobre indentação das chaves filhas diretas
+    m_indent = re.search(r"\r?\n([ \t]+)\"", cleaned_body)
+    indent = m_indent.group(1) if m_indent else "\t\t\t\t\t\t"
+
+    # Procura LaunchOptions apenas no nível raiz (depth == 0 dentro do body)
+    lo_re = re.compile(r'("LaunchOptions"[ \t]+")([^"]*)(")')
+    m_lo = lo_re.search(cleaned_body)
     if m_lo:
         existing = m_lo.group(2).strip()
-        if existing:
-            new_val = f"{launch_opt} {existing}" if "%command%" not in existing else existing
-        else:
-            new_val = launch_opt
-        new_body = body[: m_lo.start(2)] + new_val + body[m_lo.end(2) :]
+        if WRAPPER_MARKER in existing:
+            return False
+        new_val = f"{launch_opt} {existing}" if (existing and "%command%" not in existing) else (existing or launch_opt)
+        new_body = cleaned_body[: m_lo.start(2)] + new_val + cleaned_body[m_lo.end(2) :]
     else:
-        indent = "\t\t\t\t\t\t"
-        new_body = body + f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"'
+        # Insere logo no topo do bloco do jogo (sempre no nível raiz, nunca dentro de "cloud" / "autocloud")
+        new_body = f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"' + cleaned_body
 
     _backup_once(localconfig_vdf)
-    updated = text[: m.start(2)] + new_body + text[m.end(2) :]
+    updated = text[:body_start] + new_body + text[body_end:]
     localconfig_vdf.write_text(updated, encoding="utf-8")
     return True
 
@@ -902,22 +944,21 @@ def unwrap_steam_launch_options(localconfig_vdf: Path, *, app_id: str) -> bool:
     if not localconfig_vdf.is_file() or not app_id.isdigit():
         return False
     text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
-    block_re = re.compile(
-        rf'("{re.escape(app_id)}"\s*\n\s*\{{)(.*?)(\n\s*\}})',
-        re.DOTALL,
-    )
-    m = block_re.search(text)
-    if not m or WRAPPER_MARKER not in m.group(2):
+    span = _find_vdf_app_block(text, app_id)
+    if span is None:
         return False
-    body = m.group(2)
+    body_start, body_end = span
+    body = text[body_start:body_end]
+    if WRAPPER_MARKER not in body:
+        return False
     new_body = re.sub(
-        r'\n?[ \t]*"LaunchOptions"\s+"[^"]*memcard-pc-sync[^"]*"',
+        r'\r?\n?[ \t]*"LaunchOptions"[ \t]+"[^\r\n]*memcard-pc-sync[^\r\n]*"',
         "",
         body,
     )
     if new_body == body:
         return False
-    updated = text[: m.start(2)] + new_body + text[m.end(2) :]
+    updated = text[:body_start] + new_body + text[body_end:]
     localconfig_vdf.write_text(updated, encoding="utf-8")
     return True
 
@@ -2096,8 +2137,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if steam_pending:
             print("  [info] Steam está aberta; wrappers da Steam serão aplicados automaticamente ao fechar a Steam.")
-        for g in found:
-            tag = " ☁" if g.wrapped else ""
+        for g in config.games:
+            tag = " ☁ Steam Cloud" if g.wrapped else ""
             print(f"  - {g.name} [{g.launcher}{':' + g.app_id if g.app_id else ''}]{tag}")
         publish_pc_client_status(backend, config, [], dry_run=args.dry_run)
         return 0

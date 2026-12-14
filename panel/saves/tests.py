@@ -5602,10 +5602,10 @@ class Section6PcSteamCloudTests(TestCase):
         mod = self._load_pc_agent()
         sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
 
-        # Steam localconfig.vdf
+        # Steam localconfig.vdf (incluindo sub-bloco aninhado "cloud" { ... })
         vdf = self.tmp_data / "localconfig.vdf"
         vdf.write_text(
-            '"apps"\n{\n\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n}\n',
+            '"apps"\n{\n\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t\t"cloud"\n\t\t{\n\t\t\t"last_sync_state"\t\t"synchronized"\n\t\t}\n\t}\n}\n',
             encoding="utf-8",
         )
         self.assertTrue(
@@ -5614,7 +5614,10 @@ class Section6PcSteamCloudTests(TestCase):
             )
         )
         self.assertTrue((self.tmp_data / "localconfig.vdf.memcard.bak").is_file())
-        self.assertIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+        vdf_after = vdf.read_text(encoding="utf-8")
+        self.assertIn("memcard-pc-sync", vdf_after)
+        # Garante que LaunchOptions foi inserido ANTES do sub-bloco "cloud" (no nível raiz de 1245620)
+        self.assertLess(vdf_after.index('"LaunchOptions"'), vdf_after.index('"cloud"'))
         # Idempotente
         self.assertFalse(
             mod.wrap_steam_launch_options(
