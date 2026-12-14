@@ -49,7 +49,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -210,6 +210,8 @@ class PcSyncConfig:
     device_id: str = ""
     agent_url: str = ""
     auto_update: bool = True
+    auto_discover: bool = True
+    auto_wrap: bool = True
     notify_on_sync: bool = True
     save_debounce_seconds: float = 5.0
     conflict_policy: str = "ask"  # ask | remote | local
@@ -229,6 +231,8 @@ class PcSyncConfig:
             "device_id": self.device_id,
             "agent_url": self.agent_url,
             "auto_update": self.auto_update,
+            "auto_discover": self.auto_discover,
+            "auto_wrap": self.auto_wrap,
             "notify_on_sync": self.notify_on_sync,
             "save_debounce_seconds": self.save_debounce_seconds,
             "conflict_policy": self.conflict_policy,
@@ -271,6 +275,8 @@ class PcSyncConfig:
             device_id=str(raw.get("device_id") or "").strip(),
             agent_url=str(raw.get("agent_url") or "").strip(),
             auto_update=bool(raw.get("auto_update", True)),
+            auto_discover=bool(raw.get("auto_discover", True)),
+            auto_wrap=bool(raw.get("auto_wrap", True)),
             notify_on_sync=bool(raw.get("notify_on_sync", True)),
             save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),
             conflict_policy=policy,
@@ -655,6 +661,63 @@ def _backup_once(path: Path) -> Path:
     return bak
 
 
+def discover_steam_localconfigs(steam_roots: list[Path] | None = None) -> list[Path]:
+    """Localiza todos os arquivos `userdata/<uid>/config/localconfig.vdf` da Steam."""
+    if steam_roots is None:
+        candidates = [
+            Path.home() / ".local" / "share" / "Steam",
+            Path.home() / ".steam" / "steam",
+            Path.home() / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+        ]
+        if os.name == "nt":
+            candidates.append(Path(os.environ.get("PROGRAMFILES(X86)", "C:/Program Files (x86)")) / "Steam")
+        steam_roots = [c for c in candidates if c.is_dir()]
+
+    found: list[Path] = []
+    seen: set[str] = set()
+    for root in steam_roots:
+        userdata = root / "userdata"
+        if not userdata.is_dir():
+            continue
+        for vdf in sorted(userdata.glob("*/config/localconfig.vdf")):
+            if not vdf.is_file():
+                continue
+            key = str(vdf.resolve())
+            if key not in seen:
+                seen.add(key)
+                found.append(vdf)
+    return found
+
+
+def _is_steam_running() -> bool:
+    """Detecta se o cliente Steam está em execução (editar localconfig.vdf com Steam aberta é sobrescrito)."""
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq steam.exe"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "steam.exe" in (proc.stdout or "").lower()
+        except Exception:
+            return False
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return False
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if comm in {"steam", "steamwebhelper"}:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def wrap_steam_launch_options(
     localconfig_vdf: Path,
     *,
@@ -728,20 +791,27 @@ def wrap_heroic_game_config(
     *,
     game_name: str,
     sync_bin: Path,
+    app_id: str = "",
 ) -> bool:
-    """Injeta wrapper MemCard em Heroic `GamesConfig/<app>.json` (idempotente + backup)."""
-    if not game_json.is_file():
-        return False
-    try:
-        data = json.loads(game_json.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict) or not data:
-        return False
-    app_key = next(iter(data.keys()))
-    cfg = data.get(app_key)
-    if not isinstance(cfg, dict):
-        return False
+    """Injeta wrapper MemCard em Heroic `GamesConfig/<app>.json` (idempotente + backup, cria se ausente)."""
+    if game_json.is_file():
+        try:
+            data = json.loads(game_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict) or not data:
+            return False
+        app_key = next(iter(data.keys()))
+        cfg = data.get(app_key)
+        if not isinstance(cfg, dict):
+            return False
+    else:
+        key = (app_id or game_json.stem).strip()
+        if not key:
+            return False
+        game_json.parent.mkdir(parents=True, exist_ok=True)
+        cfg = {}
+        data = {key: cfg}
     wrappers = cfg.get("wrapperOptions")
     if not isinstance(wrappers, list):
         wrappers = []
@@ -829,6 +899,183 @@ def unwrap_lutris_game_config(game_yml: Path) -> bool:
         return False
     game_yml.write_text(updated, encoding="utf-8")
     return True
+
+
+def wrap_pc_desktop_entry(
+    game_name: str,
+    *,
+    sync_bin: Path,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> bool:
+    """Envolve atalho `.desktop` local em `~/.local/share/applications/` para jogos standalone de PC."""
+    if os.name == "nt":
+        return False
+    target_slug = slugify_name(game_name)
+    if not target_slug:
+        return False
+    dirs = desktop_dirs or (Path.home() / ".local" / "share" / "applications",)
+    safe_game = game_name.replace('"', '\\"')
+    wrapped_any = False
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for desk in sorted(d.glob("*.desktop")):
+            if desk.name.endswith(".memcard.bak"):
+                continue
+            try:
+                text = desk.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if WRAPPER_MARKER in text or "memcard-switch-sync" in text:
+                continue
+            m_name = re.search(r"^Name=(.+)$", text, re.MULTILINE)
+            m_exec = re.search(r"^Exec=(.+)$", text, re.MULTILINE)
+            if not m_name or not m_exec:
+                continue
+            exec_val = m_exec.group(1).strip()
+            # Não envolve atalhos que chamam Steam/Heroic/Lutris (eles usam wrapper nativo)
+            if any(k in exec_val.lower() for k in ("steam://", "heroic://", "lutris:")):
+                continue
+            if slugify_name(m_name.group(1)) != target_slug:
+                continue
+            _backup_once(desk)
+            new_exec = f'Exec={sync_bin} --game "{safe_game}" --wrap -- {exec_val}'
+            updated = text[: m_exec.start()] + new_exec + text[m_exec.end() :]
+            desk.write_text(updated, encoding="utf-8")
+            wrapped_any = True
+    return wrapped_any
+
+
+def unwrap_pc_desktop_entries(desktop_dirs: tuple[Path, ...] | None = None) -> int:
+    """Reverte atalhos `.desktop` locais envolvidos pelo `memcard-pc-sync`."""
+    if os.name == "nt":
+        return 0
+    dirs = desktop_dirs or (Path.home() / ".local" / "share" / "applications",)
+    count = 0
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for desk in sorted(d.glob("*.desktop")):
+            try:
+                text = desk.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if WRAPPER_MARKER not in text:
+                continue
+            bak = desk.with_name(f"{desk.name}.memcard.bak")
+            if bak.is_file():
+                shutil.copy2(bak, desk)
+                count += 1
+                continue
+            updated = re.sub(
+                r'^(Exec=)[^\n]*memcard-pc-sync[^\n]*--\s+',
+                r"\1",
+                text,
+                flags=re.MULTILINE,
+            )
+            if updated != text:
+                desk.write_text(updated, encoding="utf-8")
+                count += 1
+    return count
+
+
+def apply_wrappers_to_games(
+    games: list[PcGameEntry],
+    *,
+    sync_bin: Path,
+    steam_roots: list[Path] | None = None,
+    desktop_dirs: tuple[Path, ...] | None = None,
+    check_steam_running: bool = True,
+    dry_run: bool = False,
+) -> tuple[int, bool]:
+    """Aplica automaticamente wrappers Steam Cloud em todos os jogos descobertos (Steam, Heroic/Epic, Lutris e .desktop).
+
+    Retorna `(quantidade_aplicada, steam_pendente_porque_esta_aberta)`.
+    """
+    changed = 0
+    steam_pending = False
+    steam_vdfs: list[Path] | None = None
+    steam_running: bool | None = None
+
+    for g in games:
+        if not g.enabled:
+            continue
+        if g.launcher == "steam" and g.app_id:
+            if steam_running is None:
+                steam_running = _is_steam_running() if check_steam_running else False
+            if steam_running:
+                if not g.wrapped:
+                    steam_pending = True
+                continue
+            if steam_vdfs is None:
+                steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
+            applied_here = False
+            already_wrapped = False
+            for vdf in steam_vdfs:
+                if dry_run:
+                    continue
+                if wrap_steam_launch_options(vdf, app_id=g.app_id, game_name=g.name, sync_bin=sync_bin):
+                    applied_here = True
+                else:
+                    try:
+                        if WRAPPER_MARKER in vdf.read_text(encoding="utf-8", errors="ignore"):
+                            already_wrapped = True
+                    except OSError:
+                        pass
+            if applied_here:
+                g.wrapped = True
+                changed += 1
+            elif already_wrapped and not g.wrapped:
+                g.wrapped = True
+        elif g.launcher == "heroic" and g.config_path:
+            if not dry_run and wrap_heroic_game_config(
+                Path(g.config_path), game_name=g.name, sync_bin=sync_bin, app_id=g.app_id
+            ):
+                g.wrapped = True
+                changed += 1
+        elif g.launcher == "lutris" and g.config_path:
+            if not dry_run and wrap_lutris_game_config(
+                Path(g.config_path), game_name=g.name, sync_bin=sync_bin
+            ):
+                g.wrapped = True
+                changed += 1
+        elif not g.wrapped:
+            if not dry_run and wrap_pc_desktop_entry(
+                g.name, sync_bin=sync_bin, desktop_dirs=desktop_dirs
+            ):
+                g.wrapped = True
+                changed += 1
+    return changed, steam_pending
+
+
+def remove_wrappers_from_games(
+    games: list[PcGameEntry],
+    *,
+    steam_roots: list[Path] | None = None,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> int:
+    """Remove wrappers MemCard de Steam, Heroic (Epic/GOG), Lutris e atalhos `.desktop`."""
+    changed = 0
+    steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
+    for g in games:
+        if g.launcher == "steam" and g.app_id:
+            removed_any = False
+            for vdf in steam_vdfs:
+                if unwrap_steam_launch_options(vdf, app_id=g.app_id):
+                    removed_any = True
+            if removed_any:
+                g.wrapped = False
+                changed += 1
+        elif g.launcher == "heroic" and g.config_path:
+            if unwrap_heroic_game_config(Path(g.config_path)):
+                g.wrapped = False
+                changed += 1
+        elif g.launcher == "lutris" and g.config_path:
+            if unwrap_lutris_game_config(Path(g.config_path)):
+                g.wrapped = False
+                changed += 1
+    changed += unwrap_pc_desktop_entries(desktop_dirs=desktop_dirs)
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -978,7 +1225,7 @@ class RclonePcBackend:
 
     def upload_root_file(self, src: Path, rel_name: str) -> None:
         proc = subprocess.run(
-            [self.rclone_bin, "copyto", str(src), self._remote_path(rel_name)],
+            [self.rclone_bin, "copyto", "--ignore-times", str(src), self._remote_path(rel_name)],
             capture_output=True,
             text=True,
             check=False,
@@ -1653,7 +1900,7 @@ def main(argv: list[str] | None = None) -> int:
         print(msg)
         return 0 if ok or "mais recente" in msg else 1
 
-    if args.scan:
+    def _merge_discovered_and_autowrap(*, sync_bin: Path, dry_run: bool = False) -> tuple[list[PcGameEntry], int, bool]:
         found = scan_installed_pc_games(ludusavi_bin=config.ludusavi_bin)
         existing_map = {g.slug: g for g in config.games}
         for entry in found:
@@ -1666,11 +1913,31 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 config.games.append(entry)
                 existing_map[entry.slug] = entry
-        if not args.dry_run:
+        wrapped_now = 0
+        steam_pending = False
+        if config.auto_wrap:
+            wrapped_now, steam_pending = apply_wrappers_to_games(
+                config.games, sync_bin=sync_bin, dry_run=dry_run
+            )
+        if not dry_run:
             config.save(cfg_path)
-        print(f"Descobertos {len(found)} jogo(s) de PC via Ludusavi (total no config: {len(config.games)}).")
+        return found, wrapped_now, steam_pending
+
+    sync_bin = Path(sys.argv[0]).resolve()
+
+    if args.scan:
+        found, wrapped_now, steam_pending = _merge_discovered_and_autowrap(
+            sync_bin=sync_bin, dry_run=args.dry_run
+        )
+        print(
+            f"Descobertos {len(found)} jogo(s) de PC via Ludusavi "
+            f"(total no config: {len(config.games)}, Steam Cloud aplicado agora: {wrapped_now})."
+        )
+        if steam_pending:
+            print("  [info] Steam está aberta; wrappers da Steam serão aplicados automaticamente ao fechar a Steam.")
         for g in found:
-            print(f"  - {g.name} [{g.launcher}{':' + g.app_id if g.app_id else ''}]")
+            tag = " ☁" if g.wrapped else ""
+            print(f"  - {g.name} [{g.launcher}{':' + g.app_id if g.app_id else ''}]{tag}")
         publish_pc_client_status(backend, config, [], dry_run=args.dry_run)
         return 0
 
@@ -1684,27 +1951,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.install_wrappers or args.unwrap:
-        sync_bin = Path(sys.argv[0]).resolve()
-        changed = 0
-        for g in config.games:
-            if g.launcher == "heroic" and g.config_path:
-                ok = (
-                    wrap_heroic_game_config(Path(g.config_path), game_name=g.name, sync_bin=sync_bin)
-                    if args.install_wrappers
-                    else unwrap_heroic_game_config(Path(g.config_path))
-                )
-                if ok:
-                    g.wrapped = bool(args.install_wrappers)
-                    changed += 1
-            elif g.launcher == "lutris" and g.config_path:
-                ok = (
-                    wrap_lutris_game_config(Path(g.config_path), game_name=g.name, sync_bin=sync_bin)
-                    if args.install_wrappers
-                    else unwrap_lutris_game_config(Path(g.config_path))
-                )
-                if ok:
-                    g.wrapped = bool(args.install_wrappers)
-                    changed += 1
+        if args.install_wrappers:
+            changed, steam_pending = apply_wrappers_to_games(
+                config.games, sync_bin=sync_bin, dry_run=args.dry_run
+            )
+            if steam_pending:
+                print("[info] Feche a Steam para aplicar os wrappers pendentes em localconfig.vdf.")
+        else:
+            changed = remove_wrappers_from_games(config.games)
         if changed and not args.dry_run:
             config.save(cfg_path)
         verb = "aplicado(s)" if args.install_wrappers else "removido(s)"
@@ -1740,6 +1994,8 @@ def main(argv: list[str] | None = None) -> int:
         watcher = LocalDirWatcher(watch_map)
         last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
         last_check = time.monotonic()
+        last_autodiscover = time.monotonic()
+        was_steam_running = _is_steam_running()
         try:
             print(f"MemCard PC Sync v{AGENT_VERSION} monitorando {len(watch_map)} jogo(s)...")
             while True:
@@ -1756,8 +2012,38 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"[{g.name}] {r.action}: {r.detail}")
                     _save_state(config.state_dir, state)
                     publish_pc_client_status(backend, config, results)
-                if config.auto_update and (time.monotonic() - last_check >= 60.0):
-                    last_check = time.monotonic()
+                now_m = time.monotonic()
+                # Se a Steam acabou de fechar, aplica wrappers Steam pendentes imediatamente
+                if config.auto_wrap and (now_m - last_check >= 15.0):
+                    steam_now = _is_steam_running()
+                    if was_steam_running and not steam_now:
+                        w_cnt, _ = apply_wrappers_to_games(config.games, sync_bin=sync_bin, check_steam_running=False)
+                        if w_cnt:
+                            config.save(cfg_path)
+                            publish_pc_client_status(backend, config, [])
+                            print(f"[auto-wrap] Steam fechada — {w_cnt} jogo(s) ativado(s) como Steam Cloud.")
+                    was_steam_running = steam_now
+                # Descoberta + auto-wrap periódicos (5 min) para jogos recém-instalados
+                if config.auto_discover and (now_m - last_autodiscover >= 300.0):
+                    last_autodiscover = now_m
+                    try:
+                        _, w_cnt, _ = _merge_discovered_and_autowrap(sync_bin=sync_bin)
+                        new_map = {
+                            g.slug: [Path(d) for d in g.save_dirs]
+                            for g in config.games
+                            if g.enabled and g.save_dirs
+                        }
+                        if new_map != watch_map:
+                            watcher.close()
+                            watch_map = new_map
+                            watcher = LocalDirWatcher(watch_map)
+                        if w_cnt:
+                            publish_pc_client_status(backend, config, [])
+                            print(f"[auto-discover] {w_cnt} novo(s) jogo(s) configurado(s) como Steam Cloud.")
+                    except Exception as exc:
+                        logger.debug("Falha no auto-discover periódico: %s", exc)
+                if config.auto_update and (now_m - last_check >= 60.0):
+                    last_check = now_m
                     marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
                     if marker and marker != last_agent_marker:
                         last_agent_marker = marker
@@ -1773,6 +2059,17 @@ def main(argv: list[str] | None = None) -> int:
             watcher.close()
 
     # Sync padrão (um jogo ou todos configurados)
+    if not args.game and (config.auto_discover or config.auto_wrap):
+        try:
+            if config.auto_discover:
+                _merge_discovered_and_autowrap(sync_bin=sync_bin, dry_run=args.dry_run)
+            elif config.auto_wrap:
+                w_cnt, _ = apply_wrappers_to_games(config.games, sync_bin=sync_bin, dry_run=args.dry_run)
+                if w_cnt and not args.dry_run:
+                    config.save(cfg_path)
+        except Exception as exc:
+            logger.debug("Auto-discover/auto-wrap ignorado neste ciclo: %s", exc)
+
     targets = (
         [
             next(

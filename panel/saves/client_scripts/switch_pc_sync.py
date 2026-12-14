@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.3.0"
+AGENT_VERSION = "2.3.1"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1076,7 +1076,7 @@ class RcloneBackend:
     def upload_file(self, src: Path, jksv_folder: str, filename: str) -> None:
         dest = self._remote_file(jksv_folder, filename)
         proc = subprocess.run(
-            [self.rclone_bin, "copyto", str(src), dest],
+            [self.rclone_bin, "copyto", "--ignore-times", str(src), dest],
             capture_output=True,
             text=True,
             check=False,
@@ -1125,7 +1125,7 @@ class RcloneBackend:
         base = self.remote.rstrip("/")
         dest = f"{base}{filename}" if base.endswith(":") else f"{base}/{filename}"
         proc = subprocess.run(
-            [self.rclone_bin, "copyto", str(src), dest],
+            [self.rclone_bin, "copyto", "--ignore-times", str(src), dest],
             capture_output=True,
             text=True,
             check=False,

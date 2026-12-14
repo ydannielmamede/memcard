@@ -5649,6 +5649,76 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertIn("--wrap", help_text)
         self.assertIn("%command%", help_text)
 
+    def test_pc_save_sync_auto_wrap_all_launchers_and_desktop(self):
+        mod = self._load_pc_agent()
+        sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
+
+        # Defaults devem ativar descoberta e auto-wrap automaticamente
+        cfg = mod.PcSyncConfig.from_dict({})
+        self.assertTrue(cfg.auto_discover)
+        self.assertTrue(cfg.auto_wrap)
+
+        # Steam userdata localconfig.vdf
+        steam_root = self.tmp_data / "Steam"
+        vdf = steam_root / "userdata" / "12345" / "config" / "localconfig.vdf"
+        vdf.parent.mkdir(parents=True, exist_ok=True)
+        vdf.write_text(
+            '"apps"\n{\n\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n}\n',
+            encoding="utf-8",
+        )
+
+        # Heroic/Epic sem arquivo prévio em GamesConfig/ (deve criar automaticamente)
+        heroic_cfg = self.tmp_data / "heroic" / "GamesConfig" / "hades-epic.json"
+
+        # Lutris YAML
+        lutris_yml = self.tmp_data / "lutris" / "celeste.yml"
+        lutris_yml.parent.mkdir(parents=True, exist_ok=True)
+        lutris_yml.write_text("name: Celeste\nsystem:\n  reset_desktop: false\n", encoding="utf-8")
+
+        # Jogo standalone de PC via atalho .desktop local
+        desk_dir = self.tmp_data / "applications"
+        desk_dir.mkdir(parents=True, exist_ok=True)
+        desk_file = desk_dir / "hollow-knight.desktop"
+        desk_file.write_text(
+            "[Desktop Entry]\nName=Hollow Knight\nExec=/opt/HollowKnight/start.sh\nType=Application\n",
+            encoding="utf-8",
+        )
+
+        games = [
+            mod.PcGameEntry(name="Elden Ring", launcher="steam", app_id="1245620"),
+            mod.PcGameEntry(name="Hades", launcher="heroic", app_id="hades-epic", config_path=str(heroic_cfg)),
+            mod.PcGameEntry(name="Celeste", launcher="lutris", app_id="celeste", config_path=str(lutris_yml)),
+            mod.PcGameEntry(name="Hollow Knight", launcher="ludusavi"),
+        ]
+
+        changed, pending = mod.apply_wrappers_to_games(
+            games,
+            sync_bin=sync_bin,
+            steam_roots=[steam_root],
+            desktop_dirs=(desk_dir,),
+            check_steam_running=False,
+        )
+        self.assertEqual(changed, 4)
+        self.assertFalse(pending)
+        self.assertTrue(all(g.wrapped for g in games))
+        self.assertIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+        self.assertTrue(heroic_cfg.is_file())
+        self.assertIn("memcard-pc-sync", heroic_cfg.read_text(encoding="utf-8"))
+        self.assertIn("memcard-pc-sync", lutris_yml.read_text(encoding="utf-8"))
+        self.assertIn("memcard-pc-sync", desk_file.read_text(encoding="utf-8"))
+
+        # Reversão completa via remove_wrappers_from_games (--unwrap)
+        removed = mod.remove_wrappers_from_games(
+            games,
+            steam_roots=[steam_root],
+            desktop_dirs=(desk_dir,),
+        )
+        self.assertEqual(removed, 4)
+        self.assertNotIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", heroic_cfg.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", lutris_yml.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", desk_file.read_text(encoding="utf-8"))
+
     def test_pc_agent_publish_self_update_telemetry_and_watcher(self):
         import hashlib
         import json
