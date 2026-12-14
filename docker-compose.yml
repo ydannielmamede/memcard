@@ -8,9 +8,9 @@ services:
     command:
       - >
         if [ -f /panel-data/webdav.htpasswd ]; then
-          exec rclone serve webdav /data --addr :8080 --htpasswd /panel-data/webdav.htpasswd;
+          exec rclone serve webdav /data --addr :8080 --htpasswd /panel-data/webdav.htpasswd --log-file /panel-data/webdav-access.log --log-file-max-size 5M --log-file-max-backups 2 --log-level INFO --use-json-log;
         else
-          exec rclone serve webdav /data --addr :8080 --user "$$WEBDAV_USER" --pass "$$WEBDAV_PASS";
+          exec rclone serve webdav /data --addr :8080 --user "$$WEBDAV_USER" --pass "$$WEBDAV_PASS" --log-file /panel-data/webdav-access.log --log-file-max-size 5M --log-file-max-backups 2 --log-level INFO --use-json-log;
         fi
     environment:
       WEBDAV_USER: "${WEBDAV_USER}"
@@ -21,7 +21,7 @@ services:
       # - "${WEBDAV_TAILSCALE_IP}:${WEBDAV_PORT:-8080}:8080"
     volumes:
       - "${SAVES_DIR:-/srv/saves}:/data"
-      - "${PANEL_DATA_DIR:-./data/panel}:/panel-data:ro"
+      - "${PANEL_DATA_DIR:-./data/panel}:/panel-data"
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
       interval: 30s

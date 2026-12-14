@@ -6,6 +6,12 @@ from typing import Any
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 
+from saves.services.crypto import (
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted_secret,
+)
+
 
 @dataclass(frozen=True)
 class SettingSpec:
@@ -291,6 +297,21 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         min_value=10,
         max_value=86400,
     ),
+    SettingSpec(
+        key="TRUSTED_PROXIES",
+        section="security",
+        label="Proxies reversos confiáveis (IP/CIDR)",
+        description="Somente proxies nesta lista (ex.: 127.0.0.1, 172.16.0.0/12, 10.0.0.0/8) têm X-Forwarded-For aceito no Rate Limiting.",
+        value_type="list",
+        placeholder="127.0.0.1, 172.16.0.0/12, 192.168.0.0/16",
+    ),
+    SettingSpec(
+        key="REQUIRE_AGENT_TOKEN",
+        section="security",
+        label="Exigir token de API no endpoint do agente",
+        description="Quando ativado, exige token (escopo 'agent' ou SCAN_WEBHOOK_TOKEN) para baixar /connect/agent/switch-pc-sync.py.",
+        value_type="bool",
+    ),
 )
 
 SPECS_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in SETTING_SPECS}
@@ -343,9 +364,12 @@ def get_setting(key: str, default: Any = None) -> Any:
 
         row = AppSetting.objects.filter(key=key).only("value").first()
         if row is not None:
+            raw_val = row.value
+            if spec is not None and spec.secret and raw_val:
+                raw_val = decrypt_secret(raw_val)
             if spec is not None:
-                return _coerce_value(spec, row.value)
-            return row.value
+                return _coerce_value(spec, raw_val)
+            return raw_val
     except (OperationalError, ProgrammingError, ValueError):
         pass
 
@@ -375,7 +399,7 @@ def save_runtime_settings(post_data) -> tuple[int, list[str]]:
             if clear_flag:
                 pending_upserts[spec.key] = ""
             elif raw:
-                pending_upserts[spec.key] = raw
+                pending_upserts[spec.key] = encrypt_secret(raw)
             # Se vazio e não marcou limpar: mantém o valor atual
             continue
 
@@ -430,6 +454,32 @@ def reset_all_runtime_settings() -> int:
 
     deleted, _ = AppSetting.objects.all().delete()
     return deleted
+
+
+def count_plaintext_secrets() -> int:
+    """Conta quantos segredos em AppSetting ainda estão armazenados em texto plano."""
+    from saves.models import AppSetting
+
+    secret_keys = [s.key for s in SETTING_SPECS if s.secret]
+    try:
+        rows = AppSetting.objects.filter(key__in=secret_keys).only("key", "value")
+    except (OperationalError, ProgrammingError):
+        return 0
+    return sum(1 for row in rows if row.value and not is_encrypted_secret(row.value))
+
+
+def reencrypt_plaintext_secrets() -> int:
+    """Criptografa retroativamente quaisquer segredos em texto plano gravados em AppSetting."""
+    from saves.models import AppSetting
+
+    secret_keys = [s.key for s in SETTING_SPECS if s.secret]
+    migrated = 0
+    for row in AppSetting.objects.filter(key__in=secret_keys):
+        if row.value and not is_encrypted_secret(row.value):
+            row.value = encrypt_secret(row.value)
+            row.save(update_fields=["value", "updated_at"])
+            migrated += 1
+    return migrated
 
 
 def build_settings_context() -> dict:

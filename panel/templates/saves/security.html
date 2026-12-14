@@ -1,0 +1,334 @@
+{% extends "base.html" %}
+
+{% block title %}Segurança & Auditoria — MemCard{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:1.1rem;">
+  <div>
+    <h1 style="margin:0;font-size:1.5rem;">Segurança &amp; Auditoria</h1>
+    <div class="muted" style="font-size:0.88rem;">
+      Autenticação em duas etapas (2FA / TOTP), Tokens de API com escopo, gerenciamento de usuários (Admin vs Somente Leitura) e histórico de auditoria.
+    </div>
+  </div>
+  {% if user_is_readonly %}
+    <span class="badge badge-warn">Conta somente leitura</span>
+  {% endif %}
+</div>
+
+<!-- 2FA / TOTP -->
+<section class="card" style="margin-bottom:1.1rem;" id="sec-totp">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+    <div>
+      <h2 style="margin:0;font-size:1.1rem;">Autenticação em Dois Fatores (2FA / TOTP)</h2>
+      <div class="muted" style="font-size:0.84rem;">
+        Compatível com Google Authenticator, Bitwarden, 1Password, Aegis e Ente Auth (RFC 6238).
+      </div>
+    </div>
+    {% if profile.totp_enabled %}
+      <span class="badge badge-ok">2FA Ativo</span>
+    {% else %}
+      <span class="badge">2FA Desativado</span>
+    {% endif %}
+  </div>
+
+  {% if fresh_recovery_codes %}
+  <div class="alert alert-warning" style="margin-bottom:0.85rem;">
+    <strong>Códigos de recuperação de uso único (salve agora — exibidos apenas uma vez):</strong>
+    <div class="mono" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.45rem;">
+      {% for rc in fresh_recovery_codes %}
+        <span class="badge">{{ rc }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if profile.totp_enabled %}
+    <p class="muted" style="font-size:0.86rem;margin:0.35rem 0 0.75rem;">
+      Ativado em {{ profile.totp_confirmed_at|date:"d/m/Y H:i"|default:"—" }}. Novos logins exigirão código TOTP ou código de recuperação.
+    </p>
+    <form method="post" action="{% url 'saves:totp_disable' %}" onsubmit="return confirm('Desativar 2FA (TOTP) na sua conta?');">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger btn-sm">Desativar 2FA</button>
+    </form>
+  {% elif pending_totp_secret %}
+    <div class="manage-box" style="margin-top:0.65rem;">
+      <div style="font-size:0.86rem;margin-bottom:0.45rem;">
+        <strong>1.</strong> Adicione a chave abaixo no seu aplicativo autenticador (TOTP, 6 dígitos, 30s):
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem;">
+        <code class="mono" style="padding:0.35rem 0.6rem;border:1px solid var(--border);border-radius:6px;font-size:0.95rem;">{{ pending_totp_secret }}</code>
+      </div>
+      <div class="muted mono" style="font-size:0.74rem;word-break:break-all;margin-bottom:0.75rem;">
+        {{ pending_totp_uri }}
+      </div>
+      <div style="font-size:0.86rem;margin-bottom:0.4rem;">
+        <strong>2.</strong> Digite o código de 6 dígitos gerado pelo aplicativo para ativar:
+      </div>
+      <form method="post" action="{% url 'saves:totp_enable' %}" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        {% csrf_token %}
+        <input type="text" name="code" class="input mono" inputmode="numeric" placeholder="123456" style="width:150px;" required>
+        <button type="submit" class="btn btn-primary btn-sm">Confirmar e ativar 2FA</button>
+      </form>
+    </div>
+  {% else %}
+    <form method="post" action="{% url 'saves:totp_setup' %}" style="margin-top:0.5rem;">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary btn-sm">Configurar 2FA (TOTP)</button>
+    </form>
+  {% endif %}
+</section>
+
+{% if not user_is_readonly %}
+<!-- Criptografia em repouso + Proxies confiáveis -->
+<section class="card" style="margin-bottom:1.1rem;" id="sec-at-rest">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">Criptografia em Repouso &amp; Proxies Confiáveis</h2>
+      <div class="muted" style="font-size:0.84rem;">
+        Segredos em <span class="mono">AppSetting</span> (Telegram, Discord, ntfy, SteamGridDB, Webhook) são criptografados com Encrypt-then-MAC (<span class="mono">enc:v1:</span>) antes de gravar no SQLite.
+      </div>
+    </div>
+    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+      {% if plaintext_secrets_count %}
+        <span class="badge badge-warn">{{ plaintext_secrets_count }} segredo(s) legado(s) em texto plano</span>
+        <form method="post" action="{% url 'saves:security_reencrypt_secrets' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary btn-sm">Criptografar agora</button>
+        </form>
+      {% else %}
+        <span class="badge badge-ok">Todos os segredos criptografados</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="muted" style="font-size:0.8rem;margin-top:0.55rem;">
+    <strong>TRUSTED_PROXIES:</strong>
+    {% if trusted_proxies %}
+      <span class="mono">{{ trusted_proxies|join:", " }}</span>
+    {% else %}
+      Nenhum proxy configurado (header <span class="mono">X-Forwarded-For</span> ignorado por segurança — configure em <a href="{% url 'saves:settings_hub' %}#sec-security">Configurações</a> se usar Nginx Proxy Manager / Caddy).
+    {% endif %}
+  </div>
+</section>
+
+<!-- Tokens de API -->
+<section class="card" style="margin-bottom:1.1rem;" id="sec-api-tokens">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+    <div>
+      <h2 style="margin:0;font-size:1.1rem;">Tokens de API com Escopo</h2>
+      <div class="muted" style="font-size:0.84rem;">
+        Use <span class="mono">Authorization: Bearer &lt;token&gt;</span> ou <span class="mono">X-MemCard-Token</span>.
+        Proteção do endpoint do agente (<span class="mono">/connect/agent/switch-pc-sync.py</span>):
+        <strong>{% if require_agent_token %}Obrigatória{% else %}Opcional (pública){% endif %}</strong>
+        (<a href="{% url 'saves:settings_hub' %}#sec-security">alterar</a>).
+      </div>
+    </div>
+  </div>
+
+  {% if fresh_api_token %}
+  <div class="alert alert-warning" style="margin-bottom:0.85rem;">
+    <strong>Novo token "{{ fresh_api_token.name }}" (escopos: {{ fresh_api_token.scopes }}) — copie agora, não será exibido novamente:</strong>
+    <div style="margin-top:0.4rem;">
+      <code class="mono" style="word-break:break-all;font-size:0.88rem;">{{ fresh_api_token.raw }}</code>
+    </div>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{% url 'saves:api_token_create' %}" style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+    {% csrf_token %}
+    <input type="text" name="name" class="input" placeholder="Ex.: Script rclone PC, Home Assistant" maxlength="80" style="flex:1;min-width:200px;" required>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;font-size:0.84rem;">
+      {% for sc in valid_scopes %}
+      <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
+        <input type="checkbox" name="scopes" value="{{ sc }}" {% if sc == "scan" %}checked{% endif %}>
+        <span class="mono">{{ sc }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <button type="submit" class="btn btn-primary btn-sm">Criar token</button>
+  </form>
+
+  {% if tokens %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Nome</th>
+          <th>Prefixo</th>
+          <th>Escopos</th>
+          <th>Último uso</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tok in tokens %}
+        <tr>
+          <td><strong>{{ tok.name }}</strong></td>
+          <td class="mono">{{ tok.prefix }}…</td>
+          <td class="mono">{{ tok.scopes }}</td>
+          <td class="muted" style="font-size:0.82rem;">{% if tok.last_used_at %}{{ tok.last_used_at|date:"d/m/Y H:i" }}{% else %}Nunca{% endif %}</td>
+          <td>
+            {% if tok.is_active %}
+              <span class="badge badge-ok">Ativo</span>
+            {% else %}
+              <span class="badge">Revogado</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if tok.is_active %}
+            <form method="post" action="{% url 'saves:api_token_revoke' tok.pk %}" onsubmit="return confirm('Revogar o token {{ tok.name|escapejs }}?');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-danger btn-sm">Revogar</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="muted" style="font-size:0.84rem;">Nenhum token de API cadastrado ainda.</div>
+  {% endif %}
+</section>
+
+<!-- Usuários do Painel (Admin vs Somente Leitura) -->
+<section class="card" style="margin-bottom:1.1rem;" id="sec-users">
+  <h2 style="margin:0 0 0.25rem;font-size:1.1rem;">Usuários do Painel (Admin vs Somente Leitura)</h2>
+  <div class="muted" style="font-size:0.84rem;margin-bottom:0.8rem;">
+    Usuários <strong>Somente leitura</strong> podem navegar no catálogo e baixar saves, mas não podem restaurar, enviar arquivos, alterar configurações nem revelar a senha WebDAV.
+  </div>
+
+  <form method="post" action="{% url 'saves:panel_user_create' %}" style="display:flex;gap:0.55rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+    {% csrf_token %}
+    <input type="text" name="username" class="input" placeholder="Novo usuário" maxlength="150" style="width:170px;" required>
+    <input type="password" name="password" class="input" placeholder="Senha (mín. 6)" minlength="6" style="width:170px;" required>
+    <select name="role" class="select">
+      <option value="readonly">Somente leitura</option>
+      <option value="admin">Administrador</option>
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Criar usuário</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Usuário</th>
+          <th>Papel</th>
+          <th>2FA</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in panel_users %}
+        <tr>
+          <td>
+            <strong>{{ entry.user.username }}</strong>
+            {% if entry.user.is_superuser %}<span class="badge badge-accent">Superusuário</span>{% endif %}
+            {% if entry.user.pk == user.pk %}<span class="badge">Você</span>{% endif %}
+          </td>
+          <td>
+            {% if entry.role == "readonly" %}
+              <span class="badge badge-warn">Somente leitura</span>
+            {% else %}
+              <span class="badge badge-ok">Administrador</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if entry.totp_enabled %}<span class="badge badge-ok">Ativo</span>{% else %}<span class="muted">Off</span>{% endif %}
+          </td>
+          <td>
+            {% if not entry.user.is_superuser and entry.user.pk != user.pk %}
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              <form method="post" action="{% url 'saves:panel_user_set_role' entry.user.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="role" value="{% if entry.role == 'readonly' %}admin{% else %}readonly{% endif %}">
+                <button type="submit" class="btn btn-sm">
+                  {% if entry.role == "readonly" %}Promover a Admin{% else %}Tornar Somente leitura{% endif %}
+                </button>
+              </form>
+              <form method="post" action="{% url 'saves:panel_user_delete' entry.user.pk %}" onsubmit="return confirm('Remover o usuário {{ entry.user.username|escapejs }}?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger btn-sm">Remover</button>
+              </form>
+            </div>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Log de Auditoria -->
+<section class="card" id="sec-audit">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+    <div>
+      <h2 style="margin:0;font-size:1.1rem;">Log de Auditoria</h2>
+      <div class="muted" style="font-size:0.84rem;">
+        Histórico consultável de restaurações, uploads, conflitos, revelação de senha, alterações de configuração e segurança.
+      </div>
+    </div>
+    <form method="get" action="{% url 'saves:security_hub' %}" style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+      <select name="action" class="select" style="font-size:0.82rem;">
+        <option value="">Todas as ações</option>
+        {% for val, label in audit_action_choices %}
+          <option value="{{ val }}" {% if action_filter == val %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <input type="search" name="actor" value="{{ actor_filter }}" class="input" placeholder="Usuário..." style="width:140px;font-size:0.82rem;">
+      <button type="submit" class="btn btn-sm">Filtrar</button>
+    </form>
+  </div>
+
+  {% if audit_page and audit_page.object_list %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Quando</th>
+          <th>Usuário</th>
+          <th>Ação</th>
+          <th>Alvo / Detalhes</th>
+          <th>IP</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in audit_page.object_list %}
+        <tr>
+          <td class="muted" style="font-size:0.8rem;white-space:nowrap;">{{ ev.created_at|date:"d/m/Y H:i:s" }}</td>
+          <td><strong>{{ ev.actor_username|default:"sistema" }}</strong></td>
+          <td><span class="badge">{{ ev.get_action_display }}</span></td>
+          <td style="font-size:0.82rem;">
+            {% if ev.target %}<span class="mono">{{ ev.target }}</span>{% endif %}
+            {% if ev.detail %}<div class="muted" style="font-size:0.78rem;">{{ ev.detail }}</div>{% endif %}
+          </td>
+          <td class="mono muted" style="font-size:0.78rem;">{{ ev.ip_address|default:"—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if audit_page.paginator.num_pages > 1 %}
+  <nav class="pagination" aria-label="Paginação de auditoria">
+    {% if audit_page.has_previous %}
+      <a class="btn btn-sm" href="?action={{ action_filter|urlencode }}&amp;actor={{ actor_filter|urlencode }}&amp;page={{ audit_page.previous_page_number }}">← Anterior</a>
+    {% endif %}
+    <span class="muted" style="font-size:0.84rem;">
+      Página {{ audit_page.number }} de {{ audit_page.paginator.num_pages }}
+    </span>
+    {% if audit_page.has_next %}
+      <a class="btn btn-sm" href="?action={{ action_filter|urlencode }}&amp;actor={{ actor_filter|urlencode }}&amp;page={{ audit_page.next_page_number }}">Próxima →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+    <p class="muted" style="margin:0;font-size:0.86rem;">Nenhum evento de auditoria registrado para este filtro.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

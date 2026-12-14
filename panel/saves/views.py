@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import wraps
 import hmac
 import io
 import json
@@ -9,7 +10,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.paginator import Paginator
 from django.db.models import Count, Max, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
@@ -23,7 +26,10 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 import requests
 
+from .middleware import TOTP_SESSION_KEY
 from .models import (
+    ApiToken,
+    AuditEvent,
     Conflict,
     Device,
     Game,
@@ -31,6 +37,7 @@ from .models import (
     SaveVersion,
     ScanRun,
     TitleSerial,
+    UserAccessProfile,
 )
 from .services.archive import (
     build_conflict_zip_bundle,
@@ -48,6 +55,13 @@ from .services.archive import (
     safe_resolve_under,
     upload_save_to_active,
 )
+from .services.audit import (
+    authenticate_api_token,
+    create_api_token,
+    get_or_create_access_profile,
+    is_user_readonly,
+    record_audit,
+)
 from .services.converters import (
     CONVERSION_SPECS,
     convert_save_bytes,
@@ -58,6 +72,21 @@ from .services.covers import (
     apply_uploaded_cover,
     fetch_cover_for_game,
     search_cover_candidates,
+)
+from .services.crypto import (
+    build_otpauth_uri,
+    decrypt_secret,
+    encrypt_secret,
+    generate_recovery_codes,
+    generate_totp_secret,
+    verify_totp_code,
+)
+from .services.htpasswd import (
+    delete_htpasswd_user,
+    get_htpasswd_path,
+    htpasswd_file_active,
+    list_htpasswd_users,
+    upsert_htpasswd_user,
 )
 from .services.integrity import check_save_bytes_integrity
 from .services.jobs import enqueue_cover_fetch, enqueue_scan, is_scan_active
@@ -110,7 +139,9 @@ from .services.providers import (
 from .services.retention import prune_old_versions
 from .services.runtime_settings import (
     build_settings_context,
+    count_plaintext_secrets,
     get_setting,
+    reencrypt_plaintext_secrets,
     reset_all_runtime_settings,
     save_runtime_settings,
 )
@@ -123,6 +154,34 @@ from .services.scanner import (
 )
 from .services.serials import import_serial_catalog
 from .services.storage import compute_storage_summary
+
+
+def write_access_required(view_func):
+    """Bloqueia ações mutáveis/sensíveis para usuários marcados como somente leitura."""
+
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if is_user_readonly(getattr(request, "user", None)):
+            wants_json = (
+                "application/json" in (request.META.get("HTTP_ACCEPT") or "")
+                or request.META.get("HTTP_X_REQUESTED_WITH") == "XMLHttpRequest"
+            )
+            if wants_json:
+                return JsonResponse(
+                    {
+                        "ok": False,
+                        "detail": "Acesso negado: sua conta está em modo somente leitura.",
+                    },
+                    status=403,
+                )
+            return HttpResponse(
+                "Acesso negado: sua conta está em modo somente leitura.",
+                status=403,
+                content_type="text/plain; charset=utf-8",
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped
 
 
 @require_GET
@@ -348,6 +407,7 @@ def dashboard(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def trigger_scan(request):
     full = request.POST.get("full") == "1"
@@ -414,17 +474,27 @@ def _parse_bool_flag(raw, default: bool = False) -> bool:
 @require_POST
 def api_trigger_scan(request):
     expected = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
-    if not expected:
+    has_scoped_tokens = ApiToken.objects.filter(
+        revoked_at__isnull=True, scopes__icontains="scan"
+    ).exists()
+    if not expected and not has_scoped_tokens:
         return JsonResponse(
             {
                 "status": "disabled",
-                "detail": "Webhook desativado: defina SCAN_WEBHOOK_TOKEN no .env.",
+                "detail": "Webhook desativado: crie um Token de API (escopo scan) ou defina SCAN_WEBHOOK_TOKEN.",
             },
             status=503,
         )
 
     provided = _extract_bearer_token(request)
-    if not provided or not hmac.compare_digest(provided, expected):
+    authorized = False
+    if provided:
+        if expected and hmac.compare_digest(provided, expected):
+            authorized = True
+        elif authenticate_api_token(provided, "scan") is not None:
+            authorized = True
+
+    if not authorized:
         return JsonResponse(
             {"status": "unauthorized", "detail": "Token inválido ou ausente."},
             status=401,
@@ -566,6 +636,7 @@ def game_detail(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_set_jksv_profile(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -703,6 +774,7 @@ def game_jksv_profile_status(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_upload_save(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -744,6 +816,12 @@ def game_upload_save(request, game_id: int):
     try:
         upload_save_to_active(game, target_rel, uploaded)
         scan_saves(wait_for_lock=True)
+        record_audit(
+            request,
+            AuditEvent.Action.SAVE_UPLOAD,
+            target=target_rel,
+            detail=f"Jogo: {game.name}",
+        )
         messages.success(
             request,
             f"Save enviado para {target_rel}. A versão anterior foi preservada no histórico.",
@@ -840,12 +918,20 @@ def export_saves_zip(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_rename(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
+    old_name = game.name
     new_name = request.POST.get("name", "").strip()
     try:
         rename_game(game, new_name)
+        record_audit(
+            request,
+            AuditEvent.Action.GAME_RENAME,
+            target=game.name,
+            detail=f"{old_name} → {game.name}",
+        )
         messages.success(
             request,
             f"Jogo renomeado para '{game.name}'. O nome antigo foi salvo como alias para futuras varreduras.",
@@ -856,6 +942,7 @@ def game_rename(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_merge(request, game_id: int):
     source = get_object_or_404(Game, pk=game_id)
@@ -868,6 +955,12 @@ def game_merge(request, game_id: int):
     source_name = source.name
     try:
         result = merge_games(source, target)
+        record_audit(
+            request,
+            AuditEvent.Action.GAME_MERGE,
+            target=target.name,
+            detail=f"Origem: {source_name} ({result['versions_moved']} versões)",
+        )
         messages.success(
             request,
             f"'{source_name}' foi mesclado em '{target.name}' "
@@ -897,6 +990,7 @@ def game_cover_search(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_cover_select(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -914,6 +1008,7 @@ def game_cover_select(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_cover_upload(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -964,6 +1059,7 @@ def game_cover(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_fetch_cover(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -1006,6 +1102,7 @@ def version_download(request, version_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def version_restore(request, version_id: int):
     version = get_object_or_404(
@@ -1022,6 +1119,12 @@ def version_restore(request, version_id: int):
     try:
         restore_version_to_active(version)
         scan_saves()
+        record_audit(
+            request,
+            AuditEvent.Action.SAVE_RESTORE,
+            target=version.canonical_target_path,
+            detail=f"Jogo: {version.game.name} · versão {version.short_hash}",
+        )
         messages.success(
             request,
             f"Versão {version.short_hash} restaurada para {version.canonical_target_path}. "
@@ -1040,6 +1143,7 @@ def version_restore(request, version_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def version_set_device(request, version_id: int):
     version = get_object_or_404(SaveVersion, pk=version_id)
@@ -1214,6 +1318,7 @@ def conflict_download_bundle(request, conflict_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def conflict_resolve(request, conflict_id: int):
     conflict = get_object_or_404(
@@ -1244,6 +1349,12 @@ def conflict_resolve(request, conflict_id: int):
     conflict.resolved_at = timezone.now()
     conflict.resolution_note = note
     conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
+    record_audit(
+        request,
+        AuditEvent.Action.CONFLICT_RESOLVE,
+        target=conflict.relative_path,
+        detail=f"Conflito #{conflict.pk} ({conflict.game.name}) · versão {chosen.short_hash} · ação={action}",
+    )
 
     switch_res_note = ""
     if conflict.reason == Conflict.Reason.SWITCH_CONFLICT or conflict.relative_path.startswith(
@@ -1346,6 +1457,7 @@ def scan_history(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def test_notification(request):
     channels = get_configured_notification_channels()
@@ -1377,6 +1489,7 @@ def test_notification(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def ignore_rule_add(request):
     pattern = request.POST.get("pattern", "").strip()
@@ -1399,6 +1512,7 @@ def ignore_rule_add(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def ignore_rule_toggle(request, rule_id: int):
     rule = get_object_or_404(IgnoreRule, pk=rule_id)
@@ -1410,6 +1524,7 @@ def ignore_rule_toggle(request, rule_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def ignore_rule_delete(request, rule_id: int):
     rule = get_object_or_404(IgnoreRule, pk=rule_id)
@@ -1420,6 +1535,7 @@ def ignore_rule_delete(request, rule_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def cleanup_ignored(request):
     summary = cleanup_ignored_records()
@@ -1434,6 +1550,7 @@ def cleanup_ignored(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def title_serial_add(request):
     serial = request.POST.get("serial", "").strip().upper()
@@ -1451,6 +1568,7 @@ def title_serial_add(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def title_serial_delete(request, serial_id: int):
     obj = get_object_or_404(TitleSerial, pk=serial_id)
@@ -1461,6 +1579,7 @@ def title_serial_delete(request, serial_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def reprocess_serials(request):
     res = reprocess_serial_games()
@@ -1476,7 +1595,21 @@ def reprocess_serials(request):
 def connect_hub(request):
     presets = build_webdav_presets(request_host=request.get_host())
     default_origin = presets[0]["url"]
-    webdav_user = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    devices_with_webdav = list(
+        Device.objects.exclude(webdav_username="").order_by("name")
+    )
+    selected_device = None
+    sel_dev_id = request.GET.get("device", "").strip()
+    if sel_dev_id.isdigit():
+        selected_device = next(
+            (d for d in devices_with_webdav if d.pk == int(sel_dev_id)),
+            None,
+        )
+    webdav_user = (
+        selected_device.webdav_username
+        if selected_device and selected_device.webdav_username
+        else (settings.WEBDAV_USER or DEFAULT_WEBDAV_USER)
+    )
     folder_status = get_provider_folder_status()
     missing_folders = [
         name for name, info in folder_status.items() if not info["exists"]
@@ -1488,6 +1621,9 @@ def connect_hub(request):
         "presets": presets,
         "default_origin": default_origin,
         "webdav_user": webdav_user,
+        "devices_with_webdav": devices_with_webdav,
+        "selected_device": selected_device,
+        "htpasswd_active": htpasswd_file_active(),
         "password_placeholder": PASSWORD_PLACEHOLDER,
         "has_webdav_pass": bool(settings.WEBDAV_PASS),
         "default_emulator": DEFAULT_EMULATOR_FOLDER,
@@ -1548,7 +1684,33 @@ def connect_hub(request):
 
 @require_GET
 def connect_switch_sync_agent(request):
-    """Serve o script cliente público `switch-pc-sync.py` (com headers de versão e SHA-256) para instalação/auto-update."""
+    """Serve o script cliente `switch-pc-sync.py` (com headers de versão/SHA-256 e proteção opcional por token)."""
+    if bool(get_setting("REQUIRE_AGENT_TOKEN", False)):
+        user_ok = bool(
+            getattr(request, "user", None) and request.user.is_authenticated
+        )
+        if not user_ok:
+            provided = (
+                _extract_bearer_token(request)
+                or request.GET.get("token", "").strip()
+            )
+            legacy_expected = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
+            token_ok = bool(
+                provided
+                and (
+                    authenticate_api_token(provided, "agent") is not None
+                    or (legacy_expected and hmac.compare_digest(provided, legacy_expected))
+                )
+            )
+            if not token_ok:
+                return JsonResponse(
+                    {
+                        "status": "unauthorized",
+                        "detail": "Token de API (escopo 'agent') obrigatório para baixar o agente.",
+                    },
+                    status=401,
+                )
+
     info = get_switch_pc_sync_agent_info()
     if request.GET.get("meta") == "1" or request.GET.get("format") == "json":
         resp = JsonResponse(info)
@@ -1564,8 +1726,15 @@ def connect_switch_sync_agent(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def connect_reveal_password(request):
+    record_audit(
+        request,
+        AuditEvent.Action.REVEAL_PASSWORD,
+        target="WEBDAV_PASS",
+        detail="Senha WebDAV revelada na aba Conectar.",
+    )
     if not settings.WEBDAV_PASS:
         response = JsonResponse(
             {"configured": False, "password": ""}, status=200
@@ -1743,6 +1912,7 @@ def connect_download(request, artifact: str):
 
 
 @login_required
+@write_access_required
 @require_POST
 def connect_save_switch_sync(request):
     raw_json = request.POST.get("config_json", "").strip()
@@ -1843,6 +2013,7 @@ def connect_test_webdav(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def connect_create_folders(request):
     saves_root = Path(settings.SAVES_ROOT)
@@ -1871,14 +2042,32 @@ def connect_create_folders(request):
 @login_required
 @require_GET
 def device_list(request):
-    devices = Device.objects.annotate(
-        version_count=Count("versions", distinct=True),
-        last_seen=Max("versions__modified_at"),
-    ).order_by("name")
-    return render(request, "saves/devices.html", {"devices": devices})
+    devices = list(
+        Device.objects.annotate(
+            version_count=Count("versions", distinct=True),
+            last_seen=Max("versions__modified_at"),
+        ).order_by("name")
+    )
+    ht_users = list_htpasswd_users()
+    ht_map = {u["username"].lower(): u for u in ht_users}
+    for dev in devices:
+        info = ht_map.get((dev.webdav_username or "").lower())
+        dev.has_htpasswd = info is not None
+        dev.htpasswd_scheme = info["scheme"] if info else ""
+    return render(
+        request,
+        "saves/devices.html",
+        {
+            "devices": devices,
+            "htpasswd_users": ht_users,
+            "htpasswd_active": htpasswd_file_active(),
+            "htpasswd_path": str(get_htpasswd_path()),
+        },
+    )
 
 
 @login_required
+@write_access_required
 @require_POST
 def device_create(request):
     name = request.POST.get("name", "").strip()[:50]
@@ -1895,6 +2084,7 @@ def device_create(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def device_update(request, device_id: int):
     device = get_object_or_404(Device, pk=device_id)
@@ -1915,6 +2105,7 @@ def device_update(request, device_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def device_delete(request, device_id: int):
     device = get_object_or_404(Device, pk=device_id)
@@ -1949,6 +2140,7 @@ def storage_dashboard(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def storage_prune(request):
     def _parse_int(key: str, default: int) -> int:
@@ -2000,10 +2192,17 @@ def storage_prune(request):
 
 
 @login_required
+@write_access_required
 def settings_hub(request):
     if request.method == "POST":
         if request.POST.get("action") == "reset_all":
             removed = reset_all_runtime_settings()
+            record_audit(
+                request,
+                AuditEvent.Action.SETTINGS_CHANGE,
+                target="reset_all",
+                detail=f"{removed} sobrescrita(s) removida(s).",
+            )
             messages.success(
                 request,
                 f"{removed} sobrescrita(s) removida(s). Todas as configurações voltaram para os valores do .env.",
@@ -2015,6 +2214,12 @@ def settings_hub(request):
             for err in errors:
                 messages.error(request, err)
         elif changed:
+            record_audit(
+                request,
+                AuditEvent.Action.SETTINGS_CHANGE,
+                target="runtime_settings",
+                detail=f"{changed} alteração(ões) salva(s) no painel.",
+            )
             messages.success(
                 request,
                 f"Configurações salvas ({changed} alteração(ões) aplicada(s) imediatamente).",
@@ -2027,6 +2232,7 @@ def settings_hub(request):
     ctx["notification_channels"] = get_configured_notification_channels()
     ctx["conversion_specs"] = CONVERSION_SPECS
     ctx["title_serial_count"] = TitleSerial.objects.count()
+    ctx["plaintext_secrets_count"] = count_plaintext_secrets()
     return render(request, "saves/settings.html", ctx)
 
 
@@ -2036,6 +2242,7 @@ def settings_hub(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_toggle_favorite(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -2059,6 +2266,7 @@ def game_toggle_favorite(request, game_id: int):
 
 
 @login_required
+@write_access_required
 @require_POST
 def version_update_pin(request, version_id: int):
     version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
@@ -2149,6 +2357,7 @@ def version_diff_zip(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def games_bulk_action(request):
     action = request.POST.get("bulk_action", "").strip().lower()
@@ -2246,6 +2455,7 @@ def games_bulk_action(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def conflicts_bulk_resolve(request):
     strategy = request.POST.get("strategy", "keep_newest").strip().lower()
@@ -2289,6 +2499,13 @@ def conflicts_bulk_resolve(request):
     if strategy == "keep_newest_restore" and settings.ALLOW_RESTORE and resolved_count:
         scan_saves()
 
+    if resolved_count:
+        record_audit(
+            request,
+            AuditEvent.Action.CONFLICT_RESOLVE,
+            target=f"bulk:{resolved_count}",
+            detail=f"Resolução em lote ({strategy}): {resolved_count} conflito(s).",
+        )
     messages.success(request, f"{resolved_count} conflito(s) resolvido(s) em lote.")
     return redirect("saves:conflict_list")
 
@@ -2458,6 +2675,7 @@ def api_quick_search(request):
         {"title": "Dispositivos", "subtitle": "Gerenciar aparelhos", "url": reverse("saves:device_list")},
         {"title": "Varreduras", "subtitle": "Histórico do scanner", "url": reverse("saves:scan_history")},
         {"title": "Configurações", "subtitle": "Alertas, retenção, exclusões e seriais", "url": reverse("saves:settings_hub")},
+        {"title": "Segurança & Auditoria", "subtitle": "2FA, Tokens de API, Usuários e Auditoria", "url": reverse("saves:security_hub")},
     ]
     if q:
         quick_pages = [
@@ -2480,6 +2698,7 @@ def api_quick_search(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def connect_trigger_remote_scan(request):
     presets = build_webdav_presets(request_host=request.get_host())
@@ -2518,6 +2737,7 @@ def connect_trigger_remote_scan(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def game_set_retention(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
@@ -2625,6 +2845,7 @@ def tools_convert_upload(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def title_serial_import(request):
     platform_hint = request.POST.get("platform_hint", "").strip()[:50]
@@ -2665,6 +2886,7 @@ def title_serial_import(request):
 
 
 @login_required
+@write_access_required
 @require_POST
 def storage_compress_snapshots(request):
     dry_run = request.POST.get("dry_run") == "1"
@@ -2683,3 +2905,472 @@ def storage_compress_snapshots(request):
             f"economizando {saved_kb:.1f} KB.",
         )
     return redirect("saves:storage_dashboard")
+
+
+# ---------------------------------------------------------------------------
+# Seção 4 — WebDAV htpasswd, Tokens de API, 2FA (TOTP), Multi-usuário e Auditoria
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@write_access_required
+@require_POST
+def device_webdav_upsert(request, device_id: int):
+    device = get_object_or_404(Device, pk=device_id)
+    username = (
+        request.POST.get("webdav_username", "").strip()
+        or device.webdav_username
+        or device.slug
+        or slugify(device.name)
+    )
+    password = request.POST.get("webdav_password", "")
+    try:
+        res = upsert_htpasswd_user(username, password, seed_default=True)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("saves:device_list")
+
+    if device.webdav_username != res["username"]:
+        device.webdav_username = str(res["username"])
+        device.save(update_fields=["webdav_username"])
+
+    record_audit(
+        request,
+        AuditEvent.Action.WEBDAV_USER,
+        target=str(res["username"]),
+        detail=f"Dispositivo: {device.name} · esquema={res['scheme']} · criado={res['created']}",
+    )
+    extra = (
+        " O usuário padrão do .env também foi preservado no webdav.htpasswd."
+        if res.get("seeded_default")
+        else ""
+    )
+    messages.success(
+        request,
+        f"Credencial WebDAV '{res['username']}' salva para '{device.name}' ({res['scheme']}).{extra}",
+    )
+    return redirect("saves:device_list")
+
+
+@login_required
+@write_access_required
+@require_POST
+def device_webdav_revoke(request, device_id: int):
+    device = get_object_or_404(Device, pk=device_id)
+    username = (device.webdav_username or "").strip()
+    if not username:
+        messages.info(request, f"O dispositivo '{device.name}' não possui credencial WebDAV vinculada.")
+        return redirect("saves:device_list")
+    removed = delete_htpasswd_user(username)
+    device.webdav_username = ""
+    device.save(update_fields=["webdav_username"])
+    record_audit(
+        request,
+        AuditEvent.Action.WEBDAV_USER,
+        target=username,
+        detail=f"Credencial revogada do dispositivo {device.name} (removida_do_arquivo={removed})",
+    )
+    messages.success(request, f"Credencial WebDAV '{username}' revogada de '{device.name}'.")
+    return redirect("saves:device_list")
+
+
+@login_required
+@write_access_required
+@require_POST
+def webdav_user_upsert(request):
+    username = request.POST.get("username", "").strip()
+    password = request.POST.get("password", "")
+    try:
+        res = upsert_htpasswd_user(username, password, seed_default=True)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("saves:device_list")
+    record_audit(
+        request,
+        AuditEvent.Action.WEBDAV_USER,
+        target=str(res["username"]),
+        detail=f"Usuário avulso em webdav.htpasswd ({res['scheme']})",
+    )
+    messages.success(request, f"Usuário WebDAV '{res['username']}' salvo em webdav.htpasswd.")
+    return redirect("saves:device_list")
+
+
+@login_required
+@write_access_required
+@require_POST
+def webdav_user_delete(request):
+    username = request.POST.get("username", "").strip()
+    if delete_htpasswd_user(username):
+        Device.objects.filter(webdav_username__iexact=username).update(webdav_username="")
+        record_audit(
+            request,
+            AuditEvent.Action.WEBDAV_USER,
+            target=username,
+            detail="Usuário removido de webdav.htpasswd",
+        )
+        messages.success(request, f"Usuário WebDAV '{username}' removido.")
+    else:
+        messages.warning(request, f"Usuário WebDAV '{username}' não encontrado.")
+    return redirect("saves:device_list")
+
+
+@login_required
+@require_GET
+def security_hub(request):
+    profile = get_or_create_access_profile(request.user)
+    readonly_me = is_user_readonly(request.user)
+
+    pending_secret = request.session.get("pending_totp_secret", "")
+    pending_uri = (
+        build_otpauth_uri(pending_secret, request.user.username)
+        if pending_secret
+        else ""
+    )
+    fresh_recovery_codes = request.session.pop("fresh_recovery_codes", None)
+    fresh_api_token = request.session.pop("fresh_api_token", None)
+
+    action_filter = request.GET.get("action", "").strip()
+    actor_filter = request.GET.get("actor", "").strip()
+
+    tokens = []
+    panel_users = []
+    audit_page = None
+    if not readonly_me:
+        tokens = list(ApiToken.objects.select_related("created_by").all()[:50])
+        User = get_user_model()
+        users_qs = User.objects.all().order_by("username")
+        profiles_map = {
+            p.user_id: p for p in UserAccessProfile.objects.all()
+        }
+        for u in users_qs:
+            prof = profiles_map.get(u.pk)
+            panel_users.append(
+                {
+                    "user": u,
+                    "role": (
+                        UserAccessProfile.Role.ADMIN
+                        if u.is_superuser
+                        else (prof.role if prof else UserAccessProfile.Role.ADMIN)
+                    ),
+                    "totp_enabled": bool(prof and prof.totp_enabled),
+                }
+            )
+
+        audit_qs = AuditEvent.objects.all()
+        if action_filter:
+            audit_qs = audit_qs.filter(action=action_filter)
+        if actor_filter:
+            audit_qs = audit_qs.filter(actor_username__icontains=actor_filter)
+        audit_page = Paginator(audit_qs, 30).get_page(request.GET.get("page"))
+
+    return render(
+        request,
+        "saves/security.html",
+        {
+            "profile": profile,
+            "pending_totp_secret": pending_secret,
+            "pending_totp_uri": pending_uri,
+            "fresh_recovery_codes": fresh_recovery_codes,
+            "fresh_api_token": fresh_api_token,
+            "tokens": tokens,
+            "valid_scopes": ApiToken.VALID_SCOPES,
+            "require_agent_token": bool(get_setting("REQUIRE_AGENT_TOKEN", False)),
+            "panel_users": panel_users,
+            "audit_page": audit_page,
+            "audit_action_choices": AuditEvent.Action.choices,
+            "action_filter": action_filter,
+            "actor_filter": actor_filter,
+            "plaintext_secrets_count": count_plaintext_secrets(),
+            "trusted_proxies": get_setting("TRUSTED_PROXIES", []),
+        },
+    )
+
+
+@login_required
+@require_POST
+def totp_setup(request):
+    secret = generate_totp_secret()
+    request.session["pending_totp_secret"] = secret
+    messages.info(
+        request,
+        "Segredo 2FA gerado! Cadastre-o no seu aplicativo autenticador e confirme com o código de 6 dígitos.",
+    )
+    return redirect("saves:security_hub")
+
+
+@login_required
+@require_POST
+def totp_enable(request):
+    secret = request.session.get("pending_totp_secret", "").strip()
+    code = request.POST.get("code", "").strip()
+    if not secret:
+        messages.error(request, "Inicie a configuração do 2FA antes de confirmar o código.")
+        return redirect("saves:security_hub")
+    step = verify_totp_code(secret, code)
+    if step is None:
+        messages.error(request, "Código TOTP inválido. Confira o relógio do aparelho e tente novamente.")
+        return redirect("saves:security_hub")
+
+    recovery_plain = generate_recovery_codes(8)
+    recovery_hashed = [make_password(c) for c in recovery_plain]
+
+    profile = get_or_create_access_profile(request.user)
+    profile.totp_secret_encrypted = encrypt_secret(secret)
+    profile.totp_enabled = True
+    profile.totp_confirmed_at = timezone.now()
+    profile.totp_last_used_step = step
+    profile.recovery_codes_json = json.dumps(recovery_hashed)
+    profile.save()
+
+    request.session.pop("pending_totp_secret", None)
+    request.session[TOTP_SESSION_KEY] = request.user.pk
+    request.session["fresh_recovery_codes"] = recovery_plain
+    record_audit(
+        request,
+        AuditEvent.Action.TOTP_CHANGE,
+        target=request.user.username,
+        detail="2FA (TOTP) ativado.",
+    )
+    messages.success(
+        request,
+        "2FA (TOTP) ativado! Guarde os códigos de recuperação exibidos abaixo em local seguro.",
+    )
+    return redirect("saves:security_hub")
+
+
+@login_required
+@require_POST
+def totp_disable(request):
+    profile = get_or_create_access_profile(request.user)
+    profile.totp_enabled = False
+    profile.totp_secret_encrypted = ""
+    profile.totp_confirmed_at = None
+    profile.totp_last_used_step = None
+    profile.recovery_codes_json = ""
+    profile.save()
+    request.session.pop("pending_totp_secret", None)
+    request.session.pop(TOTP_SESSION_KEY, None)
+    record_audit(
+        request,
+        AuditEvent.Action.TOTP_CHANGE,
+        target=request.user.username,
+        detail="2FA (TOTP) desativado.",
+    )
+    messages.success(request, "2FA (TOTP) desativado para sua conta.")
+    return redirect("saves:security_hub")
+
+
+@login_required
+def totp_verify(request):
+    profile = get_or_create_access_profile(request.user)
+    next_url = request.GET.get("next") or request.POST.get("next") or ""
+    if not next_url.startswith("/"):
+        next_url = reverse("saves:dashboard")
+
+    if not profile.totp_enabled:
+        request.session[TOTP_SESSION_KEY] = request.user.pk
+        return redirect(next_url)
+
+    if request.method == "POST":
+        raw_code = request.POST.get("code", "").strip()
+        secret = decrypt_secret(profile.totp_secret_encrypted)
+        matched_step = verify_totp_code(
+            secret,
+            raw_code,
+            last_used_step=profile.totp_last_used_step,
+        )
+        if matched_step is not None:
+            profile.totp_last_used_step = matched_step
+            profile.save(update_fields=["totp_last_used_step", "updated_at"])
+            request.session[TOTP_SESSION_KEY] = request.user.pk
+            record_audit(
+                request,
+                AuditEvent.Action.LOGIN_2FA,
+                target=request.user.username,
+                detail="Código TOTP validado.",
+            )
+            return redirect(next_url)
+
+        # Tenta código de recuperação de uso único
+        normalized_rec = raw_code.upper().strip()
+        try:
+            hashed_list = json.loads(profile.recovery_codes_json or "[]")
+        except ValueError:
+            hashed_list = []
+        matched_idx = None
+        for idx, h in enumerate(hashed_list):
+            if check_password(normalized_rec, h):
+                matched_idx = idx
+                break
+        if matched_idx is not None:
+            hashed_list.pop(matched_idx)
+            profile.recovery_codes_json = json.dumps(hashed_list)
+            profile.save(update_fields=["recovery_codes_json", "updated_at"])
+            request.session[TOTP_SESSION_KEY] = request.user.pk
+            record_audit(
+                request,
+                AuditEvent.Action.LOGIN_2FA,
+                target=request.user.username,
+                detail=f"Código de recuperação usado (restam {len(hashed_list)}).",
+            )
+            messages.warning(
+                request,
+                f"Login confirmado via código de recuperação (restam {len(hashed_list)}).",
+            )
+            return redirect(next_url)
+
+        messages.error(request, "Código TOTP ou de recuperação inválido.")
+
+    return render(request, "registration/totp_verify.html", {"next": next_url})
+
+
+@login_required
+@write_access_required
+@require_POST
+def api_token_create(request):
+    name = request.POST.get("name", "").strip()
+    scopes = request.POST.getlist("scopes")
+    try:
+        token_obj, raw_token = create_api_token(
+            name=name, scopes=scopes, created_by=request.user
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("saves:security_hub")
+
+    request.session["fresh_api_token"] = {
+        "name": token_obj.name,
+        "scopes": token_obj.scopes,
+        "raw": raw_token,
+    }
+    record_audit(
+        request,
+        AuditEvent.Action.API_TOKEN,
+        target=f"{token_obj.name} ({token_obj.prefix}…)",
+        detail=f"Escopos: {token_obj.scopes}",
+    )
+    messages.success(
+        request,
+        f"Token '{token_obj.name}' criado! Copie o valor exibido abaixo — ele não será mostrado novamente.",
+    )
+    return redirect("saves:security_hub")
+
+
+@login_required
+@write_access_required
+@require_POST
+def api_token_revoke(request, token_id: int):
+    token_obj = get_object_or_404(ApiToken, pk=token_id)
+    if token_obj.revoked_at is None:
+        token_obj.revoked_at = timezone.now()
+        token_obj.save(update_fields=["revoked_at"])
+        record_audit(
+            request,
+            AuditEvent.Action.API_TOKEN,
+            target=f"{token_obj.name} ({token_obj.prefix}…)",
+            detail="Token revogado.",
+        )
+        messages.success(request, f"Token '{token_obj.name}' revogado.")
+    return redirect("saves:security_hub")
+
+
+@login_required
+@write_access_required
+@require_POST
+def panel_user_create(request):
+    User = get_user_model()
+    username = request.POST.get("username", "").strip()[:150]
+    password = request.POST.get("password", "")
+    role = request.POST.get("role", UserAccessProfile.Role.READONLY).strip().lower()
+    if role not in {UserAccessProfile.Role.ADMIN, UserAccessProfile.Role.READONLY}:
+        role = UserAccessProfile.Role.READONLY
+
+    if not username or len(password) < 6:
+        messages.error(request, "Informe usuário e senha com pelo menos 6 caracteres.")
+        return redirect("saves:security_hub")
+    if User.objects.filter(username__iexact=username).exists():
+        messages.error(request, f"Já existe um usuário chamado '{username}'.")
+        return redirect("saves:security_hub")
+
+    new_user = User.objects.create_user(
+        username=username,
+        password=password,
+        is_staff=(role == UserAccessProfile.Role.ADMIN),
+    )
+    UserAccessProfile.objects.create(user=new_user, role=role)
+    record_audit(
+        request,
+        AuditEvent.Action.USER_ROLE,
+        target=new_user.username,
+        detail=f"Usuário criado com papel={role}",
+    )
+    messages.success(request, f"Usuário '{new_user.username}' criado ({role}).")
+    return redirect("saves:security_hub")
+
+
+@login_required
+@write_access_required
+@require_POST
+def panel_user_set_role(request, user_id: int):
+    User = get_user_model()
+    target_user = get_object_or_404(User, pk=user_id)
+    if target_user.is_superuser:
+        messages.warning(request, "Superusuários mantêm sempre acesso de Administrador.")
+        return redirect("saves:security_hub")
+    if target_user.pk == request.user.pk:
+        messages.warning(request, "Você não pode alterar seu próprio papel.")
+        return redirect("saves:security_hub")
+
+    role = request.POST.get("role", UserAccessProfile.Role.READONLY).strip().lower()
+    if role not in {UserAccessProfile.Role.ADMIN, UserAccessProfile.Role.READONLY}:
+        role = UserAccessProfile.Role.READONLY
+    profile = get_or_create_access_profile(target_user)
+    profile.role = role
+    profile.save(update_fields=["role", "updated_at"])
+    record_audit(
+        request,
+        AuditEvent.Action.USER_ROLE,
+        target=target_user.username,
+        detail=f"Papel alterado para {role}",
+    )
+    messages.success(request, f"Papel de '{target_user.username}' atualizado para {profile.get_role_display()}.")
+    return redirect("saves:security_hub")
+
+
+@login_required
+@write_access_required
+@require_POST
+def panel_user_delete(request, user_id: int):
+    User = get_user_model()
+    target_user = get_object_or_404(User, pk=user_id)
+    if target_user.pk == request.user.pk or target_user.is_superuser:
+        messages.error(request, "Não é permitido remover sua própria conta ou um superusuário.")
+        return redirect("saves:security_hub")
+    uname = target_user.username
+    target_user.delete()
+    record_audit(
+        request,
+        AuditEvent.Action.USER_ROLE,
+        target=uname,
+        detail="Usuário removido do painel.",
+    )
+    messages.success(request, f"Usuário '{uname}' removido.")
+    return redirect("saves:security_hub")
+
+
+@login_required
+@write_access_required
+@require_POST
+def security_reencrypt_secrets(request):
+    migrated = reencrypt_plaintext_secrets()
+    record_audit(
+        request,
+        AuditEvent.Action.SETTINGS_CHANGE,
+        target="AppSetting",
+        detail=f"Re-criptografia em repouso: {migrated} segredo(s) migrado(s).",
+    )
+    messages.success(
+        request,
+        f"{migrated} segredo(s) em texto plano foram criptografados em repouso no banco.",
+    )
+    return redirect("saves:security_hub")

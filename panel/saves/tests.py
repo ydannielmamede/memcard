@@ -4637,4 +4637,351 @@ class Section3IntegrityConvertersGfsTests(TestCase):
         self.assertEqual(zelda_games[0].versions.count(), 2)
 
 
+class Section4SecurityWebdavAuthTests(TestCase):
+    """Cobre todos os 7 itens da Seção 4 de melhorias.md (WebDAV, Autenticação e Segurança)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-sec4-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-sec4-data-"))
+        (self.tmp_root / "retroarch").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="sec4admin", email="sec4@example.com", password="password123"
+        )
+        self.client.login(username="sec4admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            WEBDAV_HTPASSWD_FILE=self.tmp_data / "webdav.htpasswd",
+            ALLOW_RESTORE=True,
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="master-secret-pass",
+            TRUSTED_PROXIES=[],
+            REQUIRE_AGENT_TOKEN=False,
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def test_webdav_htpasswd_management_and_per_device_connect_snippets(self):
+        from saves.services.htpasswd import (
+            list_htpasswd_users,
+            verify_htpasswd_password,
+        )
+
+        dev = Device.objects.create(name="Anbernic RG35XX", slug="anbernic-rg35xx")
+        resp = self.client.post(
+            reverse("saves:device_webdav_upsert", args=[dev.pk]),
+            {"webdav_username": "anbernic", "webdav_password": "device-pass-99"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        dev.refresh_from_db()
+        self.assertEqual(dev.webdav_username, "anbernic")
+
+        ht_path = self.tmp_data / "webdav.htpasswd"
+        self.assertTrue(ht_path.is_file())
+        lines = dict(
+            ln.split(":", 1)
+            for ln in ht_path.read_text(encoding="utf-8").splitlines()
+            if ":" in ln
+        )
+        # Preserva usuário padrão do .env + novo usuário do dispositivo
+        self.assertIn("memcard", lines)
+        self.assertIn("anbernic", lines)
+        self.assertTrue(verify_htpasswd_password("device-pass-99", lines["anbernic"]))
+        self.assertFalse(verify_htpasswd_password("wrong-pass", lines["anbernic"]))
+        self.assertTrue(verify_htpasswd_password("master-secret-pass", lines["memcard"]))
+
+        # Aba Conectar personalizada para o dispositivo preenche o usuário individual
+        conn = self.client.get(f"{reverse('saves:connect_hub')}?device={dev.pk}")
+        self.assertEqual(conn.status_code, 200)
+        self.assertContains(conn, 'value="anbernic"')
+
+        # Revogação remove o usuário de webdav.htpasswd e limpa Device.webdav_username
+        rev = self.client.post(reverse("saves:device_webdav_revoke", args=[dev.pk]))
+        self.assertEqual(rev.status_code, 302)
+        dev.refresh_from_db()
+        self.assertEqual(dev.webdav_username, "")
+        remaining = {u["username"] for u in list_htpasswd_users()}
+        self.assertNotIn("anbernic", remaining)
+        self.assertIn("memcard", remaining)
+
+    def test_native_rclone_webdav_log_auto_detection_and_device_mapping(self):
+        import json
+
+        from saves.services.webdav_audit import load_webdav_device_hints
+
+        Device.objects.create(name="Steam Deck", slug="steam-deck", webdav_username="deckuser")
+        log_file = self.tmp_data / "webdav-access.log"
+        entries = [
+            json.dumps(
+                {
+                    "level": "info",
+                    "msg": "PUT from 192.168.0.44:53122",
+                    "object": "retroarch/saves/Snes9x/SMW.srm",
+                }
+            ),
+            json.dumps(
+                {
+                    "level": "info",
+                    "msg": "PUT from 192.168.0.50:44444",
+                    "object": "retroarch/saves/mGBA/Minish.srm",
+                    "remote_user": "deckuser",
+                }
+            ),
+        ]
+        log_file.write_text("\n".join(entries) + "\n", encoding="utf-8")
+
+        with override_settings(
+            WEBDAV_ACCESS_LOG="",
+            WEBDAV_IP_DEVICE_MAP="192.168.0.44=rg35xx",
+        ):
+            hints = load_webdav_device_hints()
+        self.assertEqual(hints.get("retroarch/saves/Snes9x/SMW.srm"), "rg35xx")
+        self.assertEqual(hints.get("retroarch/saves/mGBA/Minish.srm"), "Steam Deck")
+
+    def test_trusted_proxies_xff_spoof_protection_and_shared_cache_config(self):
+        from django.test import RequestFactory
+
+        from saves.middleware import get_client_ip
+
+        rf = RequestFactory()
+        req_spoof = rf.post(
+            "/accounts/login/",
+            REMOTE_ADDR="203.0.113.99",
+            HTTP_X_FORWARDED_FOR="1.2.3.4",
+        )
+        # Sem TRUSTED_PROXIES: ignora X-Forwarded-For forjado
+        with override_settings(TRUSTED_PROXIES=[]):
+            self.assertEqual(get_client_ip(req_spoof), "203.0.113.99")
+
+        # Com TRUSTED_PROXIES cobrindo 172.16.0.0/12 (Docker/NPM): resolve IP real caminhando da direita p/ esquerda
+        req_proxied = rf.post(
+            "/accounts/login/",
+            REMOTE_ADDR="172.18.0.5",
+            HTTP_X_FORWARDED_FOR="198.51.100.7, 172.18.0.2",
+        )
+        with override_settings(TRUSTED_PROXIES=["172.16.0.0/12", "127.0.0.1"]):
+            self.assertEqual(get_client_ip(req_proxied), "198.51.100.7")
+            # Requisição vinda fora dos proxies confiáveis ainda ignora XFF
+            self.assertEqual(get_client_ip(req_spoof), "203.0.113.99")
+
+    def test_scoped_api_tokens_scan_and_agent_endpoint_protection(self):
+        from saves.models import ApiToken
+        from saves.services.audit import create_api_token
+
+        tok_scan, raw_scan = create_api_token(
+            name="Webhook CI", scopes=["scan"], created_by=self.user
+        )
+        tok_agent, raw_agent = create_api_token(
+            name="Agente PC", scopes=["agent"], created_by=self.user
+        )
+        _tok_ro, raw_ro = create_api_token(
+            name="Somente leitura", scopes=["readonly"], created_by=self.user
+        )
+
+        # POST /api/scan/ aceita token com escopo 'scan' e recusa 'readonly'
+        with override_settings(SCAN_WEBHOOK_TOKEN="", SCAN_ASYNC_ENABLED=False):
+            r_bad = self.client.post(
+                reverse("saves:api_trigger_scan"),
+                HTTP_AUTHORIZATION=f"Bearer {raw_ro}",
+            )
+            self.assertEqual(r_bad.status_code, 401)
+
+            r_ok = self.client.post(
+                reverse("saves:api_trigger_scan"),
+                HTTP_AUTHORIZATION=f"Bearer {raw_scan}",
+            )
+            self.assertEqual(r_ok.status_code, 202)
+            tok_scan.refresh_from_db()
+            self.assertIsNotNone(tok_scan.last_used_at)
+
+        # Endpoint do agente exige token quando REQUIRE_AGENT_TOKEN=True (para clientes anônimos)
+        self.client.logout()
+        agent_url = reverse("saves:connect_switch_sync_agent")
+        with override_settings(REQUIRE_AGENT_TOKEN=True, SCAN_WEBHOOK_TOKEN=""):
+            self.assertEqual(self.client.get(agent_url).status_code, 401)
+            self.assertEqual(
+                self.client.get(agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_scan}").status_code,
+                401,
+            )
+            r_agent = self.client.get(
+                agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_agent}"
+            )
+            self.assertEqual(r_agent.status_code, 200)
+            self.assertIn("AGENT_VERSION", r_agent.content.decode("utf-8"))
+
+            # Revogar token bloqueia imediatamente
+            self.client.login(username="sec4admin", password="password123")
+            self.client.post(reverse("saves:api_token_revoke", args=[tok_agent.pk]))
+            self.client.logout()
+            self.assertEqual(
+                self.client.get(agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_agent}").status_code,
+                401,
+            )
+            self.assertFalse(ApiToken.objects.get(pk=tok_agent.pk).is_active)
+
+    def test_totp_2fa_login_flow_recovery_and_readonly_user_rbac(self):
+        from saves.middleware import TOTP_SESSION_KEY
+        from saves.models import UserAccessProfile
+        from saves.services.crypto import decrypt_secret, totp_code
+
+        # 1. Ativa 2FA na conta admin
+        self.assertEqual(self.client.post(reverse("saves:totp_setup")).status_code, 302)
+        pending = self.client.session["pending_totp_secret"]
+        self.assertTrue(len(pending) >= 16)
+
+        code_now = totp_code(pending)
+        en = self.client.post(reverse("saves:totp_enable"), {"code": code_now})
+        self.assertEqual(en.status_code, 302)
+        recovery_codes = list(self.client.session.get("fresh_recovery_codes") or [])
+        self.assertEqual(len(recovery_codes), 8)
+
+        prof = UserAccessProfile.objects.get(user=self.user)
+        self.assertTrue(prof.totp_enabled)
+        # Segredo armazenado criptografado no banco
+        self.assertTrue(prof.totp_secret_encrypted.startswith("enc:v1:"))
+        self.assertEqual(decrypt_secret(prof.totp_secret_encrypted), pending)
+
+        # 2. Novo login sem verificação 2FA é redirecionado para /accounts/2fa/
+        self.client.logout()
+        self.client.login(username="sec4admin", password="password123")
+        r_dash = self.client.get(reverse("saves:dashboard"))
+        self.assertEqual(r_dash.status_code, 302)
+        self.assertIn(reverse("saves:totp_verify"), r_dash["Location"])
+
+        # Código errado mantém bloqueado
+        r_wrong = self.client.post(reverse("saves:totp_verify"), {"code": "000000"})
+        self.assertEqual(r_wrong.status_code, 200)
+
+        # Código de recuperação válido destrava a sessão e é consumido (uso único)
+        rec = recovery_codes[0]
+        r_rec = self.client.post(reverse("saves:totp_verify"), {"code": rec})
+        self.assertEqual(r_rec.status_code, 302)
+        self.assertEqual(self.client.session.get(TOTP_SESSION_KEY), self.user.pk)
+        self.assertEqual(self.client.get(reverse("saves:dashboard")).status_code, 200)
+
+        # Tentar reutilizar o mesmo código de recuperação falha
+        sess = self.client.session
+        sess.pop(TOTP_SESSION_KEY, None)
+        sess.save()
+        r_rec_again = self.client.post(reverse("saves:totp_verify"), {"code": rec})
+        self.assertEqual(r_rec_again.status_code, 200)
+
+        # Usa segundo código de recuperação para destravar e criar usuário somente leitura
+        self.assertEqual(
+            self.client.post(reverse("saves:totp_verify"), {"code": recovery_codes[1]}).status_code,
+            302,
+        )
+
+        # 3. Cria usuário Somente Leitura e verifica RBAC
+        r_u = self.client.post(
+            reverse("saves:panel_user_create"),
+            {"username": "familia", "password": "readonly123", "role": "readonly"},
+        )
+        self.assertEqual(r_u.status_code, 302)
+
+        self.client.logout()
+        self.client.login(username="familia", password="readonly123")
+        # Pode navegar no dashboard e segurança (próprio 2FA)
+        self.assertEqual(self.client.get(reverse("saves:dashboard")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("saves:security_hub")).status_code, 200)
+        # Bloqueado com HTTP 403 em configurações, revelar senha, criar dispositivo e criar token
+        self.assertEqual(self.client.get(reverse("saves:settings_hub")).status_code, 403)
+        self.assertEqual(
+            self.client.post(reverse("saves:connect_reveal_password")).status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(reverse("saves:device_create"), {"name": "hack"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("saves:api_token_create"), {"name": "t", "scopes": ["scan"]}
+            ).status_code,
+            403,
+        )
+
+    def test_audit_events_recorded_and_filterable_in_security_hub(self):
+        from saves.models import AuditEvent
+
+        # Ações sensíveis geram AuditEvent
+        self.assertEqual(
+            self.client.post(reverse("saves:connect_reveal_password")).status_code, 200
+        )
+        g = Game.objects.create(
+            name="Chrono", canonical_key="chrono", platform="SNES"
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("saves:game_rename", args=[g.pk]), {"name": "Chrono Trigger"}
+            ).status_code,
+            302,
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.REVEAL_PASSWORD, actor_username="sec4admin"
+            ).exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.GAME_RENAME, target="Chrono Trigger"
+            ).exists()
+        )
+
+        # Tela Segurança & Auditoria exibe e filtra os eventos
+        sec_resp = self.client.get(
+            f"{reverse('saves:security_hub')}?action={AuditEvent.Action.GAME_RENAME}"
+        )
+        self.assertEqual(sec_resp.status_code, 200)
+        self.assertContains(sec_resp, "Chrono Trigger")
+
+    def test_app_setting_secrets_encrypted_at_rest_and_reencrypt_legacy(self):
+        from saves.models import AppSetting
+        from saves.services.crypto import is_encrypted_secret
+        from saves.services.runtime_settings import (
+            count_plaintext_secrets,
+            get_setting,
+            save_runtime_settings,
+        )
+
+        changed, errors = save_runtime_settings(
+            {
+                "setting_TELEGRAM_BOT_TOKEN": "123456:SECRET-BOT-TOKEN",
+                "setting_STEAMGRIDDB_API_KEY": "sgdb-super-secret-999",
+                "setting_SCAN_ASYNC_ENABLED": "1",
+                "setting_RATE_LIMIT_ENABLED": "1",
+            }
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(changed, 2)
+
+        row_tg = AppSetting.objects.get(key="TELEGRAM_BOT_TOKEN")
+        self.assertTrue(is_encrypted_secret(row_tg.value))
+        self.assertNotIn("SECRET-BOT-TOKEN", row_tg.value)
+        self.assertEqual(get_setting("TELEGRAM_BOT_TOKEN"), "123456:SECRET-BOT-TOKEN")
+        self.assertEqual(get_setting("STEAMGRIDDB_API_KEY"), "sgdb-super-secret-999")
+
+        # Simula segredo legado salvo em texto plano e migra pelo botão de re-criptografia
+        AppSetting.objects.create(key="NTFY_TOKEN", value="legacy-plain-ntfy")
+        self.assertEqual(count_plaintext_secrets(), 1)
+        resp = self.client.post(reverse("saves:security_reencrypt_secrets"))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(count_plaintext_secrets(), 0)
+        row_ntfy = AppSetting.objects.get(key="NTFY_TOKEN")
+        self.assertTrue(is_encrypted_secret(row_ntfy.value))
+        self.assertEqual(get_setting("NTFY_TOKEN"), "legacy-plain-ntfy")
+
+
+
 

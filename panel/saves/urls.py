@@ -6,6 +6,7 @@ app_name = "saves"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
+    path("accounts/2fa/", views.totp_verify, name="totp_verify"),
     path("manifest.webmanifest", views.pwa_manifest, name="pwa_manifest"),
     path("sw.js", views.pwa_service_worker, name="pwa_service_worker"),
     path("api/scan/", views.api_trigger_scan, name="api_trigger_scan"),
@@ -179,6 +180,52 @@ urlpatterns = [
     path("devices/create/", views.device_create, name="device_create"),
     path("devices/<int:device_id>/update/", views.device_update, name="device_update"),
     path("devices/<int:device_id>/delete/", views.device_delete, name="device_delete"),
+    path(
+        "devices/<int:device_id>/webdav/",
+        views.device_webdav_upsert,
+        name="device_webdav_upsert",
+    ),
+    path(
+        "devices/<int:device_id>/webdav/revoke/",
+        views.device_webdav_revoke,
+        name="device_webdav_revoke",
+    ),
+    path(
+        "devices/webdav/upsert/",
+        views.webdav_user_upsert,
+        name="webdav_user_upsert",
+    ),
+    path(
+        "devices/webdav/delete/",
+        views.webdav_user_delete,
+        name="webdav_user_delete",
+    ),
+    path("security/", views.security_hub, name="security_hub"),
+    path("security/totp/setup/", views.totp_setup, name="totp_setup"),
+    path("security/totp/enable/", views.totp_enable, name="totp_enable"),
+    path("security/totp/disable/", views.totp_disable, name="totp_disable"),
+    path("security/tokens/create/", views.api_token_create, name="api_token_create"),
+    path(
+        "security/tokens/<int:token_id>/revoke/",
+        views.api_token_revoke,
+        name="api_token_revoke",
+    ),
+    path("security/users/create/", views.panel_user_create, name="panel_user_create"),
+    path(
+        "security/users/<int:user_id>/role/",
+        views.panel_user_set_role,
+        name="panel_user_set_role",
+    ),
+    path(
+        "security/users/<int:user_id>/delete/",
+        views.panel_user_delete,
+        name="panel_user_delete",
+    ),
+    path(
+        "security/reencrypt-secrets/",
+        views.security_reencrypt_secrets,
+        name="security_reencrypt_secrets",
+    ),
     path("storage/", views.storage_dashboard, name="storage_dashboard"),
     path("storage/prune/", views.storage_prune, name="storage_prune"),
     path(

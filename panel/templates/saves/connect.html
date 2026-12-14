@@ -33,6 +33,23 @@
     {% endif %}
   </div>
 
+  {% if devices_with_webdav %}
+  <div class="connect-presets" style="margin-bottom:0.55rem;">
+    <span class="muted" style="font-size:0.82rem;">Personalizar por aparelho (<span class="mono">htpasswd</span>):</span>
+    <a href="{% url 'saves:connect_hub' %}" class="btn btn-sm {% if not selected_device %}btn-primary{% endif %}">
+      Padrão
+    </a>
+    {% for dev in devices_with_webdav %}
+      <a
+        href="{% url 'saves:connect_hub' %}?device={{ dev.pk }}"
+        class="btn btn-sm {% if selected_device and selected_device.pk == dev.pk %}btn-primary{% endif %}"
+      >
+        {{ dev.name }} (<span class="mono">{{ dev.webdav_username }}</span>)
+      </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   {% if presets|length > 1 %}
   <div class="connect-presets">
     <span class="muted" style="font-size:0.82rem;">Endereço rápido:</span>

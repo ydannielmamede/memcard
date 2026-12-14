@@ -78,6 +78,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "saves.middleware.RateLimitMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "saves.middleware.TwoFactorAuthMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -114,6 +115,25 @@ DATABASES = {
             "timeout": 30,
         },
     }
+}
+
+# Cache compartilhado entre workers do Gunicorn (FileBasedCache em produção)
+CACHE_DIR = Path(os.environ.get("CACHE_DIR", DATA_DIR / "cache"))
+if not _RUNNING_TESTS:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHES = {
+    "default": (
+        {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "memcard-test-cache",
+        }
+        if _RUNNING_TESTS
+        else {
+            "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+            "LOCATION": str(CACHE_DIR),
+            "OPTIONS": {"MAX_ENTRIES": 5000},
+        }
+    )
 }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -207,7 +227,7 @@ DISK_LOW_FREE_GB = float(os.environ.get("DISK_LOW_FREE_GB", "2.0"))
 DISK_ALERT_COOLDOWN_HOURS = int(os.environ.get("DISK_ALERT_COOLDOWN_HOURS", "24"))
 SCAN_ERROR_COOLDOWN_MINUTES = int(os.environ.get("SCAN_ERROR_COOLDOWN_MINUTES", "60"))
 
-# Rate limiting (proteção contra força bruta)
+# Rate limiting & Segurança (proteção contra força bruta / proxies / segredos)
 RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", default=True)
 LOGIN_RATE_LIMIT_MAX = int(os.environ.get("LOGIN_RATE_LIMIT_MAX", "10"))
 LOGIN_RATE_LIMIT_WINDOW = int(os.environ.get("LOGIN_RATE_LIMIT_WINDOW", "300"))
@@ -215,6 +235,12 @@ SENSITIVE_RATE_LIMIT_MAX = int(os.environ.get("SENSITIVE_RATE_LIMIT_MAX", "15"))
 SENSITIVE_RATE_LIMIT_WINDOW = int(os.environ.get("SENSITIVE_RATE_LIMIT_WINDOW", "300"))
 API_SCAN_RATE_LIMIT_MAX = int(os.environ.get("API_SCAN_RATE_LIMIT_MAX", "30"))
 API_SCAN_RATE_LIMIT_WINDOW = int(os.environ.get("API_SCAN_RATE_LIMIT_WINDOW", "60"))
+TRUSTED_PROXIES = _env_list("TRUSTED_PROXIES", "")
+REQUIRE_AGENT_TOKEN = _env_bool("REQUIRE_AGENT_TOKEN", default=False)
+SETTINGS_ENCRYPTION_KEY = os.environ.get("SETTINGS_ENCRYPTION_KEY", "").strip()
+WEBDAV_HTPASSWD_FILE = Path(
+    os.environ.get("WEBDAV_HTPASSWD_FILE", DATA_DIR / "webdav.htpasswd")
+)
 
 # WebDAV connection helper (used by the "Conectar" tab)
 WEBDAV_USER = os.environ.get("WEBDAV_USER", "").strip()

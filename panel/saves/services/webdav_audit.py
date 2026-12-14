@@ -19,6 +19,19 @@ COMBINED_LOG_RE = re.compile(
     r'^(?P<ip>\S+)\s+\S+\s+(?P<user>\S+)\s+\[[^\]]+\]\s+"(?P<method>[A-Z]+)\s+(?P<uri>\S+)\s+HTTP/[^"]+"\s+(?P<status>\d{3})'
 )
 
+# rclone serve webdav text log:
+# 2026/12/14 12:00:05 INFO  : retroarch/saves/Snes9x/SMW.srm: PUT from 192.168.0.25:54321
+RCLONE_TEXT_LOG_RE = re.compile(
+    r"INFO\s*:\s*(?P<uri>.+?):\s+(?P<method>PUT|POST|MOVE|PATCH)\s+from\s+(?P<ip>[^\s:]+)(?::\d+)?(?:\s+user=(?P<user>\S+))?",
+    re.IGNORECASE,
+)
+
+# rclone JSON log msg: "PUT from 192.168.0.25:54321"
+RCLONE_MSG_RE = re.compile(
+    r"^(?P<method>PUT|POST|MOVE|PATCH)\s+from\s+(?P<ip>[^\s:]+)(?::\d+)?",
+    re.IGNORECASE,
+)
+
 WRITE_METHODS = {"PUT", "POST", "MOVE", "PATCH"}
 MAX_AUDIT_TAIL_BYTES = 512 * 1024
 
@@ -138,19 +151,33 @@ def parse_webdav_access_log(
                 or req.get("remote_ip")
                 or ""
             )
+            if not method or not ip:
+                msg_str = str(obj.get("msg") or "")
+                m_rc = RCLONE_MSG_RE.match(msg_str)
+                if m_rc:
+                    method = method or m_rc.group("method").upper()
+                    ip = ip or m_rc.group("ip")
             try:
                 status = int(obj.get("status") or 200)
             except (TypeError, ValueError):
                 status = 200
         else:
             m = COMBINED_LOG_RE.match(line)
-            if not m:
-                continue
-            ip = m.group("ip")
-            user = m.group("user")
-            method = m.group("method").upper()
-            uri = m.group("uri")
-            status = int(m.group("status"))
+            if m:
+                ip = m.group("ip")
+                user = m.group("user")
+                method = m.group("method").upper()
+                uri = m.group("uri")
+                status = int(m.group("status"))
+            else:
+                m_rc_txt = RCLONE_TEXT_LOG_RE.search(line)
+                if not m_rc_txt:
+                    continue
+                ip = m_rc_txt.group("ip")
+                user = m_rc_txt.group("user") or ""
+                method = m_rc_txt.group("method").upper()
+                uri = m_rc_txt.group("uri").strip()
+                status = 200
 
         if method not in WRITE_METHODS or status >= 400:
             continue
@@ -167,12 +194,30 @@ def parse_webdav_access_log(
 
 
 def load_webdav_device_hints() -> dict[str, str]:
-    """Carrega hints `relative_path -> device_name` a partir de WEBDAV_ACCESS_LOG configurado."""
-    raw_log = str(get_setting("WEBDAV_ACCESS_LOG", "") or "")
-    if not raw_log:
-        return {}
-    log_path = Path(os.path.expandvars(raw_log)).expanduser()
+    """Carrega hints `relative_path -> device_name` a partir de WEBDAV_ACCESS_LOG (ou DATA_DIR/webdav-access.log)."""
+    raw_log = str(get_setting("WEBDAV_ACCESS_LOG", "") or "").strip()
+    if raw_log:
+        log_path = Path(os.path.expandvars(raw_log)).expanduser()
+    else:
+        default_log = Path(settings.DATA_DIR) / "webdav-access.log"
+        if not default_log.is_file():
+            return {}
+        log_path = default_log
+
     user_map = _parse_kv_map(str(get_setting("WEBDAV_USER_DEVICE_MAP", "") or ""))
+    # Mescla mapeamentos configurados diretamente em Device.webdav_username
+    try:
+        from saves.models import Device
+
+        for webdav_user, dev_name in Device.objects.exclude(webdav_username="").values_list(
+            "webdav_username", "name"
+        ):
+            u_low = (webdav_user or "").strip().lower()
+            if u_low and u_low not in user_map:
+                user_map[u_low] = dev_name
+    except Exception:
+        pass
+
     ip_map = _parse_kv_map(str(get_setting("WEBDAV_IP_DEVICE_MAP", "") or ""))
     generic_user = getattr(settings, "WEBDAV_USER", "")
     return parse_webdav_access_log(

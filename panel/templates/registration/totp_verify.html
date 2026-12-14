@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Verificação 2FA — MemCard{% endblock %}
+{% block main_class %}auth-wrap{% endblock %}
+
+{% block content %}
+<div class="auth-card">
+  <div style="display:flex;align-items:center;gap:0.65rem;margin-bottom:1.15rem;">
+    <span class="brand-mark" aria-hidden="true">
+      <img src="{% static 'icons/icon.svg' %}" alt="" width="28" height="28">
+    </span>
+    <div>
+      <div style="font-weight:700;font-size:1.15rem;">Verificação em duas etapas</div>
+      <div class="muted" style="font-size:0.84rem;">Conta: <strong>{{ user.username }}</strong></div>
+    </div>
+  </div>
+
+  <p class="muted" style="font-size:0.86rem;margin-top:0;">
+    Digite o código de 6 dígitos do seu aplicativo autenticador (ou um código de recuperação).
+  </p>
+
+  <form method="post" action="{% url 'saves:totp_verify' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="form-field">
+      <label for="id_code">Código 2FA</label>
+      <input
+        class="input mono"
+        type="text"
+        name="code"
+        id="id_code"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        placeholder="123456 ou ABCD-EF12"
+        autofocus
+        required
+      >
+    </div>
+    <button type="submit" class="btn btn-primary" style="width:100%;">Confirmar e entrar</button>
+  </form>
+
+  <form method="post" action="{% url 'logout' %}" style="margin-top:0.75rem;">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-sm" style="width:100%;">Sair desta conta</button>
+  </form>
+</div>
+{% endblock %}

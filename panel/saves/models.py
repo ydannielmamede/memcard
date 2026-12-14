@@ -1,4 +1,5 @@
 from pathlib import Path
+from django.conf import settings as django_settings
 from django.db import models
 from django.utils.text import slugify
 
@@ -7,6 +8,7 @@ class Device(models.Model):
     name = models.CharField(max_length=50, unique=True)
     slug = models.SlugField(max_length=60, unique=True, blank=True)
     notes = models.CharField(max_length=200, blank=True)
+    webdav_username = models.CharField(max_length=64, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -308,3 +310,125 @@ class AppSetting(models.Model):
 
     def __str__(self) -> str:
         return self.key
+
+
+class ApiToken(models.Model):
+    """Token de API com escopos (scan, agent, readonly) armazenado apenas como hash SHA-256."""
+
+    VALID_SCOPES = ("scan", "agent", "readonly")
+
+    name = models.CharField(max_length=80)
+    prefix = models.CharField(max_length=16, db_index=True)
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    scopes = models.CharField(max_length=120, default="scan")
+    created_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="api_tokens",
+    )
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Token de API"
+        verbose_name_plural = "Tokens de API"
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None
+
+    @property
+    def scope_list(self) -> list[str]:
+        return [s.strip().lower() for s in (self.scopes or "").split(",") if s.strip()]
+
+    def has_scope(self, scope: str) -> bool:
+        return self.is_active and scope.strip().lower() in self.scope_list
+
+    def __str__(self) -> str:
+        state = "ativo" if self.is_active else "revogado"
+        return f"{self.name} ({self.prefix}… · {state})"
+
+
+class UserAccessProfile(models.Model):
+    """Perfil de segurança por usuário: papel (Admin vs Somente Leitura) e 2FA (TOTP)."""
+
+    class Role(models.TextChoices):
+        ADMIN = "admin", "Administrador"
+        READONLY = "readonly", "Somente leitura"
+
+    user = models.OneToOneField(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="access_profile",
+    )
+    role = models.CharField(
+        max_length=16,
+        choices=Role.choices,
+        default=Role.ADMIN,
+        db_index=True,
+    )
+    totp_secret_encrypted = models.TextField(blank=True)
+    totp_enabled = models.BooleanField(default=False, db_index=True)
+    totp_confirmed_at = models.DateTimeField(null=True, blank=True)
+    totp_last_used_step = models.BigIntegerField(null=True, blank=True)
+    recovery_codes_json = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["user__username"]
+        verbose_name = "Perfil de Acesso"
+        verbose_name_plural = "Perfis de Acesso"
+
+    @property
+    def is_readonly(self) -> bool:
+        if getattr(self.user, "is_superuser", False):
+            return False
+        return self.role == self.Role.READONLY
+
+    def __str__(self) -> str:
+        return f"{self.user.username} ({self.get_role_display()})"
+
+
+class AuditEvent(models.Model):
+    """Registro auditável de ações sensíveis realizadas no painel web."""
+
+    class Action(models.TextChoices):
+        SAVE_RESTORE = "save_restore", "Restauração de save"
+        SAVE_UPLOAD = "save_upload", "Upload manual de save"
+        CONFLICT_RESOLVE = "conflict_resolve", "Resolução de conflito"
+        REVEAL_PASSWORD = "reveal_password", "Revelação de senha WebDAV"
+        SETTINGS_CHANGE = "settings_change", "Alteração de configurações"
+        GAME_RENAME = "game_rename", "Renomeação de jogo"
+        GAME_MERGE = "game_merge", "Mesclagem de jogos"
+        WEBDAV_USER = "webdav_user", "Credencial WebDAV"
+        API_TOKEN = "api_token", "Token de API"
+        USER_ROLE = "user_role", "Usuário / Permissão"
+        TOTP_CHANGE = "totp_change", "2FA (TOTP)"
+        LOGIN_2FA = "login_2fa", "Verificação 2FA"
+
+    actor = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_events",
+    )
+    actor_username = models.CharField(max_length=150, blank=True, db_index=True)
+    action = models.CharField(max_length=40, choices=Action.choices, db_index=True)
+    target = models.CharField(max_length=255, blank=True)
+    detail = models.TextField(blank=True)
+    ip_address = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Evento de Auditoria"
+        verbose_name_plural = "Eventos de Auditoria"
+
+    def __str__(self) -> str:
+        who = self.actor_username or "sistema"
+        return f"[{self.action}] {who}: {self.target}"

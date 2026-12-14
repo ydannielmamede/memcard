@@ -1,27 +1,68 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import OperationalError, ProgrammingError
 from django.http import HttpResponse, JsonResponse
+from django.shortcuts import redirect
+from django.urls import reverse
 
 from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
 
+TOTP_SESSION_KEY = "memcard_totp_verified_user_id"
+
+
+def _parse_trusted_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw = get_setting("TRUSTED_PROXIES", getattr(settings, "TRUSTED_PROXIES", []))
+    items = raw if isinstance(raw, (list, tuple)) else [s.strip() for s in str(raw or "").split(",")]
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in items:
+        clean = str(entry or "").strip()
+        if not clean:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(clean, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _is_trusted_proxy(ip_str: str, nets: list) -> bool:
+    if not ip_str or not nets:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    return any(addr in net for net in nets)
+
 
 def get_client_ip(request) -> str:
-    if not settings.DEBUG:
-        xff = request.META.get("HTTP_X_FORWARDED_FOR", "").strip()
+    """Resolve o IP real do cliente respeitando `TRUSTED_PROXIES` (nunca confia cegamente em XFF)."""
+    remote_addr = (request.META.get("REMOTE_ADDR") or "").strip()
+    trusted_nets = _parse_trusted_networks()
+    if trusted_nets and _is_trusted_proxy(remote_addr, trusted_nets):
+        xff = (request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
         if xff:
-            return xff.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "unknown").strip() or "unknown"
+            chain = [part.strip() for part in xff.split(",") if part.strip()]
+            # Caminha da direita para a esquerda descartando proxies confiáveis
+            for hop in reversed(chain):
+                if not _is_trusted_proxy(hop, trusted_nets):
+                    return hop
+            if chain:
+                return chain[0]
+    return remote_addr or "unknown"
 
 
 class RateLimitMiddleware:
-    """Proteção leve contra força bruta no login e endpoints sensíveis usando Django cache."""
+    """Proteção contra força bruta no login, 2FA e endpoints sensíveis usando Django cache compartilhado."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -30,9 +71,10 @@ class RateLimitMiddleware:
         if request.method != "POST":
             return None
         path = request.path
-        if path == "/accounts/login/":
+        if path in {"/accounts/login/", "/accounts/2fa/"}:
+            bucket = "totp" if path == "/accounts/2fa/" else "login"
             return (
-                "login",
+                bucket,
                 int(get_setting("LOGIN_RATE_LIMIT_MAX", 10)),
                 int(get_setting("LOGIN_RATE_LIMIT_WINDOW", 300)),
                 False,
@@ -92,7 +134,7 @@ class RateLimitMiddleware:
                 )
             else:
                 resp = HttpResponse(
-                    f"Muitas tentativas de login. Aguarde {retry_after} segundos e tente novamente.",
+                    f"Muitas tentativas de autenticação. Aguarde {retry_after} segundos e tente novamente.",
                     status=429,
                     content_type="text/plain; charset=utf-8",
                 )
@@ -101,8 +143,8 @@ class RateLimitMiddleware:
 
         response = self.get_response(request)
 
-        # No login, sucesso (redirect 302) limpa o contador; falha (200) incrementa
-        if bucket == "login" and response.status_code == 302:
+        # No login/2FA, sucesso (redirect 302) limpa o contador; falha (200) incrementa
+        if bucket in {"login", "totp"} and response.status_code == 302:
             cache.delete(cache_key)
         else:
             entry["count"] += 1
@@ -110,3 +152,52 @@ class RateLimitMiddleware:
             cache.set(cache_key, entry, timeout=ttl)
 
         return response
+
+
+class TwoFactorAuthMiddleware:
+    """Exige verificação TOTP em sessão para usuários com 2FA ativado."""
+
+    EXEMPT_PREFIXES = (
+        "/accounts/2fa/",
+        "/accounts/logout/",
+        "/accounts/login/",
+        "/healthz/",
+        "/static/",
+        "/api/scan/",
+        "/connect/agent/",
+        "/manifest.webmanifest",
+        "/sw.js",
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return self.get_response(request)
+
+        path = request.path or "/"
+        if any(path.startswith(prefix) for prefix in self.EXEMPT_PREFIXES):
+            return self.get_response(request)
+
+        if request.session.get(TOTP_SESSION_KEY) == user.pk:
+            return self.get_response(request)
+
+        try:
+            from saves.models import UserAccessProfile
+
+            has_totp = UserAccessProfile.objects.filter(
+                user=user, totp_enabled=True
+            ).exists()
+        except (OperationalError, ProgrammingError):
+            has_totp = False
+
+        if not has_totp:
+            return self.get_response(request)
+
+        verify_url = reverse("saves:totp_verify")
+        next_param = request.get_full_path()
+        if next_param and next_param != "/":
+            return redirect(f"{verify_url}?{urlencode({'next': next_param})}")
+        return redirect(verify_url)

@@ -53,19 +53,27 @@
         <a class="nav-link {% if request.resolver_match.url_name == 'settings_hub' %}active{% endif %}" href="{% url 'saves:settings_hub' %}">
           Configurações
         </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'security_hub' %}active{% endif %}" href="{% url 'saves:security_hub' %}">
+          Segurança
+        </a>
         {% if user.is_staff %}
         <a class="nav-link" href="{% url 'admin:index' %}">Admin</a>
         {% endif %}
       </nav>
       <div class="nav-actions">
+        {% if user_is_readonly %}
+          <span class="badge badge-warn" title="Conta em modo somente leitura">Leitura</span>
+        {% endif %}
         <button type="button" id="btn-open-quick-search" class="btn btn-sm" title="Busca instantânea (/ ou Ctrl+K)">
           Buscar <span class="kbd-hint">/</span>
         </button>
+        {% if not user_is_readonly %}
         <form method="post" action="{% url 'saves:trigger_scan' %}">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
           <button type="submit" class="btn btn-primary btn-sm">Varrer agora</button>
         </form>
+        {% endif %}
         <form method="post" action="{% url 'logout' %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-sm">Sair</button>
