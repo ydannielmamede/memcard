@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.2.2"
+AGENT_VERSION = "2.2.3"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -3250,9 +3250,15 @@ def _parse_semver_tuple(raw: str) -> tuple[int, ...] | None:
 
 
 def _is_running_from_git_checkout(target: Path) -> bool:
-    """Retorna True se o arquivo estiver dentro de um repositório Git local (nunca sobrescreve o código-fonte)."""
+    """Retorna True apenas se o arquivo for o código-fonte dentro do repositório Git do MemCard.
+
+    Não bloqueia instalações em `~/.local/bin/memcard-switch-sync` gerenciadas por GNU Stow / dotfiles.
+    """
     for parent in list(target.parents)[:5]:
-        if (parent / ".git").exists():
+        if (parent / ".git").exists() and (
+            (parent / "panel" / "saves" / "client_scripts" / "switch_pc_sync.py").exists()
+            or (parent / "docker-compose.yml").exists()
+        ):
             return True
     return False
 

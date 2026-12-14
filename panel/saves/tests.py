@@ -3749,8 +3749,14 @@ class SwitchAgentCycle2Tests(TestCase):
                 backend, target_path=fake_installed, force=True
             )
 
-        # Guard: running from inside a git checkout must never overwrite repo source
+        # Guard: running from inside MemCard git checkout must never overwrite repo source,
+        # while installed copies under a user's dotfiles/.git (GNU Stow) ARE allowed to auto-update
         self.assertTrue(mod._is_running_from_git_checkout(Path(__file__).resolve()))
+        fake_dotfiles_bin = self.tmp_data / "dotfiles" / "scripts" / ".local" / "bin" / "memcard-switch-sync"
+        (self.tmp_data / "dotfiles" / ".git").mkdir(parents=True, exist_ok=True)
+        fake_dotfiles_bin.parent.mkdir(parents=True, exist_ok=True)
+        fake_dotfiles_bin.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        self.assertFalse(mod._is_running_from_git_checkout(fake_dotfiles_bin))
 
         # Argparse help strings must build cleanly (including Python 3.14 _check_help)
         parser = mod.build_arg_parser()
