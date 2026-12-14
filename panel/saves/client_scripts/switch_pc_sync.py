@@ -18,39 +18,103 @@ Exemplos:
 from __future__ import annotations
 
 import argparse
+import base64
+import contextlib
+import csv
+import ctypes
+import ctypes.util
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fnmatch
 import hashlib
+import io
 import json
 import logging
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import re
+import select
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 
 logger = logging.getLogger("memcard.switch_sync")
 
-DEFAULT_CONFIG_PATH = Path.home() / ".config" / "memcard" / "switch-sync.json"
-DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "memcard" / "switch-sync"
+AGENT_VERSION = "2.1.0"
+
+if sys.platform == "win32":
+    DEFAULT_CONFIG_PATH = (
+        Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+        / "memcard"
+        / "switch-sync.json"
+    )
+    DEFAULT_STATE_DIR = (
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        / "memcard"
+        / "switch-sync"
+    )
+    DEFAULT_RECOMP_SCAN_ROOTS: tuple[str, ...] = (
+        "%APPDATA%",
+        "%LOCALAPPDATA%",
+        "~/Documents",
+        "~/Games",
+    )
+elif sys.platform == "darwin":
+    DEFAULT_CONFIG_PATH = Path.home() / ".config" / "memcard" / "switch-sync.json"
+    DEFAULT_STATE_DIR = (
+        Path.home() / "Library" / "Application Support" / "memcard" / "switch-sync"
+    )
+    DEFAULT_RECOMP_SCAN_ROOTS = (
+        "~/Library/Application Support",
+        "~/.local/share",
+        "~/.config",
+        "~/Games",
+    )
+else:
+    DEFAULT_CONFIG_PATH = Path.home() / ".config" / "memcard" / "switch-sync.json"
+    DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "memcard" / "switch-sync"
+    DEFAULT_RECOMP_SCAN_ROOTS = (
+        "~/.local/share",
+        "~/.config",
+        "~/Games",
+        "~/.var/app",
+    )
+
 DEFAULT_REMOTE = "memcard-jksv:"
 DEFAULT_PC_PREFIX = "PC - "
 KNOWN_DEVICE_PREFIXES = ("pc - ", "android - ")
 REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
 REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
-DEFAULT_RECOMP_SCAN_ROOTS = (
-    "~/.local/share",
-    "~/.config",
-    "~/Games",
-    "~/.var/app",
-)
+REMOTE_CLIENTS_DIR = ".memcard-clients"
+DEFAULT_WATCH_INTERVAL = 5.0
+MAX_WATCH_INTERVAL = 30.0
+EMULATOR_DESKTOP_HINTS: dict[str, tuple[str, ...]] = {
+    "eden": ("eden",),
+    "ryujinx": ("ryujinx",),
+    "sudachi": ("sudachi",),
+    "citron": ("citron",),
+    "yuzu": ("yuzu",),
+    "retroarch": ("retroarch",),
+}
 MOUNTED_DRIVE_FSTYPES = {
     "ext2",
     "ext3",
@@ -285,8 +349,151 @@ def _safe_zip_member(name: str) -> str | None:
     return "/".join(parts)
 
 
-def notify_desktop(title: str, body: str, *, urgency: str = "normal") -> None:
-    """Envia notificação desktop via notify-send se disponível (melhor esforço)."""
+class SyncLockBusyError(RuntimeError):
+    """Levantada quando outra instância do agente já detém o lock local."""
+
+
+@contextlib.contextmanager
+def acquire_local_lock(
+    state_dir: Path,
+    *,
+    blocking: bool = True,
+    timeout: float | None = 30.0,
+    poll_interval: float = 0.1,
+):
+    """Lock exclusivo entre processos locais (timer, --watch e --wrap) protegendo state.json e syncs."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = state_dir / ".sync.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    deadline = (time.monotonic() + timeout) if (blocking and timeout is not None) else None
+
+    try:
+        while True:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                if msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                acquired = True
+                break
+            except (BlockingIOError, OSError) as exc:
+                if not blocking:
+                    raise SyncLockBusyError(
+                        f"Outra instância do switch-pc-sync já está ativa ({lock_path})."
+                    ) from exc
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise SyncLockBusyError(
+                        f"Tempo esgotado aguardando lock local ({lock_path})."
+                    ) from exc
+                time.sleep(max(0.02, poll_interval))
+
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        yield lock_path
+    finally:
+        if acquired:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def detect_os_tag() -> str:
+    """Retorna identificador curto do SO atual (`linux`, `android`, `windows`, `macos`)."""
+    if os.environ.get("TERMUX_VERSION") or Path("/data/data/com.termux").is_dir():
+        return "android"
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def get_client_device_id(config: "SyncConfig | None" = None) -> str:
+    """Retorna um device_id estável por máquina para telemetria em `.memcard-clients/<id>.json`."""
+    if config is not None and config.device_id:
+        return slugify_name(config.device_id)
+    host = (socket.gethostname() or platform.node() or "device").strip()
+    os_tag = detect_os_tag()
+    return slugify_name(f"{host}-{os_tag}")
+
+
+def notify_desktop(
+    title: str,
+    body: str,
+    *,
+    urgency: str = "normal",
+    enabled: bool = True,
+) -> None:
+    """Envia notificação desktop (Linux notify-send, macOS osascript, Windows toast) em melhor esforço."""
+    if not enabled:
+        return
+    if sys.platform == "darwin":
+        osascript = shutil.which("osascript")
+        if not osascript:
+            return
+        safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
+        safe_body = body.replace("\\", "\\\\").replace('"', '\\"')
+        try:
+            subprocess.run(
+                [
+                    osascript,
+                    "-e",
+                    f'display notification "{safe_body}" with title "{safe_title}"',
+                ],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except Exception:
+            pass
+        return
+
+    if sys.platform == "win32":
+        ps = shutil.which("powershell") or shutil.which("pwsh")
+        if not ps:
+            return
+        safe_title = title.replace("'", "''")
+        safe_body = body.replace("'", "''")
+        script = (
+            "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');"
+            "$n=New-Object System.Windows.Forms.NotifyIcon;"
+            "$n.Icon=[System.Drawing.SystemIcons]::Information;"
+            "$n.Visible=$true;"
+            f"$n.ShowBalloonTip(3000,'{safe_title}','{safe_body}',[System.Windows.Forms.ToolTipIcon]::Info);"
+            "Start-Sleep -Milliseconds 3500;$n.Dispose()"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            subprocess.Popen(
+                [ps, "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+            )
+        except Exception:
+            pass
+        return
+
     binary = shutil.which("notify-send")
     if not binary:
         return
@@ -302,18 +509,9 @@ def notify_desktop(title: str, body: str, *, urgency: str = "normal") -> None:
         pass
 
 
-def find_running_processes(process_names: tuple[str, ...]) -> list[str]:
-    """Verifica em /proc (Linux) se algum processo listado está em execução."""
-    if not process_names:
-        return []
-    targets = [p.strip().lower() for p in process_names if p.strip()]
-    if not targets:
-        return []
-
-    proc_root = Path("/proc")
+def _find_running_processes_linux(targets: list[str], proc_root: Path = Path("/proc")) -> list[str]:
     if not proc_root.is_dir():
         return []
-
     my_pid = str(os.getpid())
     found: set[str] = set()
     for entry in proc_root.iterdir():
@@ -336,7 +534,6 @@ def find_running_processes(process_names: tuple[str, ...]) -> list[str]:
             pass
 
         exe_name = Path(cmdline_parts[0]).name.lower() if cmdline_parts else ""
-        # Ignore our own wrapper invocation mentioning the target binary in argv
         if exe_name.startswith("python") and any(
             ("switch-pc-sync.py" in a or "memcard-switch-sync" in a)
             for a in cmdline_parts
@@ -344,10 +541,126 @@ def find_running_processes(process_names: tuple[str, ...]) -> list[str]:
             continue
 
         for target in targets:
-            if target == comm or target == exe_name or (comm and target in comm) or (exe_name and target in exe_name):
+            if (
+                target == comm
+                or target == exe_name
+                or (comm and target in comm)
+                or (exe_name and target in exe_name)
+            ):
                 found.add(target)
 
     return sorted(found)
+
+
+def _parse_windows_tasklist_csv(output: str, targets: list[str], my_pid: int | None = None) -> list[str]:
+    """Extrai processos correspondentes da saída CSV de `tasklist /FO CSV /NH`."""
+    found: set[str] = set()
+    pid_str = str(my_pid if my_pid is not None else os.getpid())
+    reader = csv.reader(io.StringIO(output or ""))
+    for row in reader:
+        if len(row) < 2:
+            continue
+        image_name = row[0].strip().lower()
+        proc_pid = row[1].strip()
+        if not image_name or proc_pid == pid_str:
+            continue
+        stem = image_name[:-4] if image_name.endswith(".exe") else image_name
+        for target in targets:
+            t_stem = target[:-4] if target.endswith(".exe") else target
+            if (
+                target == image_name
+                or t_stem == stem
+                or target in image_name
+                or (t_stem and t_stem in stem)
+            ):
+                found.add(target)
+    return sorted(found)
+
+
+def _find_running_processes_windows(targets: list[str]) -> list[str]:
+    tasklist_bin = shutil.which("tasklist") or "tasklist"
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(
+            [tasklist_bin, "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+            creationflags=creationflags,
+        )
+    except Exception:
+        return []
+    if proc.returncode != 0:
+        return []
+    return _parse_windows_tasklist_csv(proc.stdout, targets)
+
+
+def _parse_posix_ps_output(output: str, targets: list[str], my_pid: int | None = None) -> list[str]:
+    """Extrai processos correspondentes da saída de `ps -ax -o pid=,comm=,args=` (macOS/BSD)."""
+    found: set[str] = set()
+    pid_str = str(my_pid if my_pid is not None else os.getpid())
+    for raw_line in (output or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 2)
+        if len(parts) < 2:
+            continue
+        proc_pid = parts[0].strip()
+        if proc_pid == pid_str:
+            continue
+        comm = Path(parts[1].strip()).name.lower()
+        args_str = parts[2].strip() if len(parts) >= 3 else ""
+        args_low = args_str.lower()
+        if comm.startswith("python") and (
+            "switch-pc-sync.py" in args_low or "memcard-switch-sync" in args_low
+        ):
+            continue
+        exe_token = Path(args_str.split()[0]).name.lower() if args_str else ""
+        for target in targets:
+            if (
+                target == comm
+                or target == exe_token
+                or (comm and target in comm)
+                or (exe_token and target in exe_token)
+            ):
+                found.add(target)
+    return sorted(found)
+
+
+def _find_running_processes_posix_ps(targets: list[str]) -> list[str]:
+    ps_bin = shutil.which("ps")
+    if not ps_bin:
+        return []
+    try:
+        proc = subprocess.run(
+            [ps_bin, "-ax", "-o", "pid=,comm=,args="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except Exception:
+        return []
+    if proc.returncode != 0:
+        return []
+    return _parse_posix_ps_output(proc.stdout, targets)
+
+
+def find_running_processes(process_names: tuple[str, ...]) -> list[str]:
+    """Verifica de forma cross-platform (Linux /proc, Windows tasklist, macOS ps) se algum processo está ativo."""
+    if not process_names:
+        return []
+    targets = [p.strip().lower() for p in process_names if p.strip()]
+    if not targets:
+        return []
+
+    if sys.platform == "win32":
+        return _find_running_processes_windows(targets)
+    if Path("/proc").is_dir():
+        return _find_running_processes_linux(targets)
+    return _find_running_processes_posix_ps(targets)
 
 
 @dataclass(frozen=True)
@@ -411,6 +724,10 @@ class SyncConfig:
     pc_zip_mode: str = "fixed"
     cleanup_old_pc_zips: bool = True
     preserve_local_paths: bool = False
+    notify_on_sync: bool = True
+    device_id: str = ""
+    agent_url: str = ""
+    wrap_emulators: bool = False
 
     def profile_for_folder(self, jksv_folder: str) -> str:
         """Retorna o perfil JKSV configurado para uma pasta específica (ou o perfil global)."""
@@ -465,6 +782,10 @@ class SyncConfig:
             pc_zip_mode = "fixed"
         cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", True))
         preserve_local_paths = bool(raw.get("preserve_local_paths", False))
+        notify_on_sync = bool(raw.get("notify_on_sync", True))
+        device_id = str(raw.get("device_id") or "").strip()
+        agent_url = str(raw.get("agent_url") or "").strip()
+        wrap_emulators = bool(raw.get("wrap_emulators", False))
         raw_game_profiles = raw.get("game_profiles") or {}
         game_profiles: dict[str, str] = {}
         if isinstance(raw_game_profiles, dict):
@@ -561,6 +882,10 @@ class SyncConfig:
             pc_zip_mode=pc_zip_mode,
             cleanup_old_pc_zips=cleanup_old_pc_zips,
             preserve_local_paths=preserve_local_paths,
+            notify_on_sync=notify_on_sync,
+            device_id=device_id,
+            agent_url=agent_url,
+            wrap_emulators=wrap_emulators,
         )
 
     @classmethod
@@ -582,6 +907,79 @@ class RcloneBackend:
     def __init__(self, remote: str, rclone_bin: str = "rclone"):
         self.remote = remote
         self.rclone_bin = rclone_bin
+        self._http_probe_loaded = False
+        self._http_base_url: str | None = None
+        self._http_auth_header: str | None = None
+
+    def _init_http_probe(self) -> None:
+        """Resolve URL/credenciais WebDAV do remote rclone 1 vez para probes HTTP HEAD (ETag) leves no --watch."""
+        if self._http_probe_loaded:
+            return
+        self._http_probe_loaded = True
+        remote_name, _, subpath = self.remote.partition(":")
+        if not remote_name:
+            return
+        try:
+            proc = subprocess.run(
+                [self.rclone_bin, "config", "dump"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+            if proc.returncode != 0:
+                return
+            dump = json.loads(proc.stdout or "{}")
+            cfg = dump.get(remote_name) if isinstance(dump, dict) else None
+            if not isinstance(cfg, dict) or str(cfg.get("type") or "").lower() != "webdav":
+                return
+            url = str(cfg.get("url") or "").strip().rstrip("/")
+            if not url:
+                return
+            if subpath.strip("/"):
+                url = f"{url}/{subpath.strip('/')}"
+            user = str(cfg.get("user") or "").strip()
+            obscured_pass = str(cfg.get("pass") or "").strip()
+            raw_pass = ""
+            if obscured_pass:
+                rev = subprocess.run(
+                    [self.rclone_bin, "reveal", obscured_pass],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                if rev.returncode == 0:
+                    raw_pass = rev.stdout.rstrip("\r\n")
+            self._http_base_url = url
+            if user and raw_pass:
+                token = base64.b64encode(f"{user}:{raw_pass}".encode("utf-8")).decode("ascii")
+                self._http_auth_header = f"Basic {token}"
+        except Exception:
+            self._http_base_url = None
+            self._http_auth_header = None
+
+    def _stat_root_file_http(self, filename: str) -> str | None:
+        self._init_http_probe()
+        if not self._http_base_url:
+            return None
+        url = f"{self._http_base_url}/{filename.lstrip('/')}"
+        req = urllib.request.Request(url, method="HEAD")
+        if self._http_auth_header:
+            req.add_header("Authorization", self._http_auth_header)
+        try:
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                etag = (resp.headers.get("ETag") or "").strip()
+                last_mod = (resp.headers.get("Last-Modified") or "").strip()
+                length = (resp.headers.get("Content-Length") or "").strip()
+                marker = f"{etag}|{last_mod}|{length}"
+                return marker if marker != "||" else None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return ""
+            return None
+        except Exception:
+            return None
 
     def _remote_folder(self, jksv_folder: str) -> str:
         base = self.remote.rstrip("/")
@@ -615,7 +1013,9 @@ class RcloneBackend:
         return sorted(
             str(item.get("Name") or "").strip("/")
             for item in items
-            if item.get("IsDir") and str(item.get("Name") or "").strip("/")
+            if item.get("IsDir")
+            and str(item.get("Name") or "").strip("/")
+            and not str(item.get("Name") or "").strip("/").startswith(".")
         )
 
     def list_zips(self, jksv_folder: str) -> list[RemoteZipEntry]:
@@ -727,7 +1127,11 @@ class RcloneBackend:
             )
 
     def stat_root_file(self, filename: str) -> str | None:
-        """Retorna um token de versão (ModTime|Size) de um arquivo na raiz de `/jksv/`, ou None."""
+        """Retorna um token de versão (ETag/Last-Modified via HTTP HEAD ou ModTime|Size via rclone), ou None."""
+        http_marker = self._stat_root_file_http(filename)
+        if http_marker is not None:
+            return http_marker or None
+
         base = self.remote.rstrip("/")
         target = f"{base}{filename}" if base.endswith(":") else f"{base}/{filename}"
         proc = subprocess.run(
@@ -2240,19 +2644,20 @@ def refresh_config_from_remote(
                 "pc_zip_mode",
                 "cleanup_old_pc_zips",
                 "initial_conflict_policy",
+                "agent_url",
                 "updated_at",
             ):
-                if shared_key in remote_raw:
+                if shared_key in remote_raw and remote_raw[shared_key]:
                     merged[shared_key] = remote_raw[shared_key]
         else:
             merged = dict(remote_raw)
-            # Preserva remote/state_dir específicos desta máquina se já configurados localmente
-            if local_raw.get("remote"):
-                merged["remote"] = local_raw["remote"]
-            if local_raw.get("state_dir"):
-                merged["state_dir"] = local_raw["state_dir"]
-            if "remote_config_sync" in local_raw:
-                merged["remote_config_sync"] = local_raw["remote_config_sync"]
+            # Preserva remote/state_dir/device_id/notify_on_sync específicos desta máquina se já configurados localmente
+            for local_keep in ("remote", "state_dir", "device_id", "agent_url"):
+                if local_raw.get(local_keep):
+                    merged[local_keep] = local_raw[local_keep]
+            for local_bool in ("remote_config_sync", "notify_on_sync", "wrap_emulators"):
+                if local_bool in local_raw:
+                    merged[local_bool] = local_raw[local_bool]
 
         try:
             updated_cfg = SyncConfig.from_dict(merged)
@@ -2279,6 +2684,71 @@ def refresh_config_from_remote(
         return updated_cfg
 
 
+DESKTOP_EXEC_RESERVED_CHARS = set(" \t\n\"'\\><~|&;$*?()#`")
+
+
+def quote_desktop_exec_arg(arg: str) -> str:
+    """Formata um argumento da linha `Exec=` conforme a especificação Freedesktop `.desktop`.
+
+    - Escapa `%` como `%%` para não ser interpretado como field code.
+    - Quando o argumento está vazio ou contém caracteres reservados (incluindo espaço e `'`),
+      envolve em aspas duplas `\"...\"` escapando `\\`, `\"`, `` ` `` e `$` com barra dupla
+      para sobreviver ao unescaping de string do parser `.desktop`.
+    """
+    text = str(arg).replace("%", "%%")
+    if text and not any(ch in DESKTOP_EXEC_RESERVED_CHARS for ch in text):
+        return text
+    escaped = (
+        text.replace("\\", "\\\\\\\\")
+        .replace('"', '\\\\"')
+        .replace("`", "\\\\`")
+        .replace("$", "\\\\$")
+    )
+    return f'"{escaped}"'
+
+
+def _replace_desktop_exec_line(
+    desk_path: Path,
+    new_exec: str,
+    *,
+    dry_run: bool = False,
+) -> str | None:
+    if dry_run:
+        msg = f"[dry-run] Envolveria {desk_path} -> Exec={new_exec}"
+        logger.info("[wrap] %s", msg)
+        return msg
+
+    lines = desk_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    out_lines: list[str] = []
+    in_main = False
+    replaced = False
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped.startswith("["):
+            in_main = stripped == "[Desktop Entry]"
+        elif in_main and not replaced and stripped.startswith("Exec="):
+            eol = "\n" if raw_line.endswith("\n") else ""
+            out_lines.append(f"Exec={new_exec}{eol}")
+            replaced = True
+            continue
+        out_lines.append(raw_line)
+
+    if not replaced:
+        return None
+
+    backup_path = desk_path.with_suffix(desk_path.suffix + ".memcard.bak")
+    if not backup_path.exists():
+        shutil.copy2(desk_path, backup_path)
+    desk_path.write_text("".join(out_lines), encoding="utf-8")
+    msg = f"Atalho atualizado: {desk_path} (backup em {backup_path.name})"
+    logger.info("[wrap] %s", msg)
+    return msg
+
+
+def _is_desktop_exec_wrapped(exec_line: str) -> bool:
+    return "memcard-switch-sync" in exec_line or "switch-pc-sync.py" in exec_line
+
+
 def install_desktop_wrappers(
     games: list[GameMapping],
     *,
@@ -2297,44 +2767,246 @@ def install_desktop_wrappers(
         if match is None:
             continue
         desk_path, current_exec, _hints = match
-        if "memcard-switch-sync" in current_exec or "switch-pc-sync.py" in current_exec:
+        if _is_desktop_exec_wrapped(current_exec):
             logger.debug("[wrap] %s já está configurado em %s.", game.name, desk_path.name)
             continue
 
-        new_exec = f"{shlex.quote(str(binary))} --game {shlex.quote(game.name)} --wrap -- {current_exec}"
-        if dry_run:
-            msg = f"[dry-run] Envolveria {desk_path} -> Exec={new_exec}"
-            logger.info("[wrap] %s", msg)
-            wrapped_reports.append(msg)
-            continue
-
-        lines = desk_path.read_text(encoding="utf-8").splitlines(keepends=True)
-        out_lines: list[str] = []
-        in_main = False
-        replaced = False
-        for raw_line in lines:
-            stripped = raw_line.strip()
-            if stripped.startswith("["):
-                in_main = stripped == "[Desktop Entry]"
-            elif in_main and not replaced and stripped.startswith("Exec="):
-                eol = "\n" if raw_line.endswith("\n") else ""
-                out_lines.append(f"Exec={new_exec}{eol}")
-                replaced = True
-                continue
-            out_lines.append(raw_line)
-
-        if not replaced:
-            continue
-
-        backup_path = desk_path.with_suffix(desk_path.suffix + ".memcard.bak")
-        if not backup_path.exists():
-            shutil.copy2(desk_path, backup_path)
-        desk_path.write_text("".join(out_lines), encoding="utf-8")
-        msg = f"Atalho atualizado: {desk_path} (backup em {backup_path.name})"
-        logger.info("[wrap] %s", msg)
-        wrapped_reports.append(msg)
+        new_exec = (
+            f"{quote_desktop_exec_arg(str(binary))} "
+            f"--game {quote_desktop_exec_arg(game.name)} "
+            f"--wrap -- {current_exec}"
+        )
+        report = _replace_desktop_exec_line(desk_path, new_exec, dry_run=dry_run)
+        if report:
+            wrapped_reports.append(report)
 
     return wrapped_reports
+
+
+def find_emulator_desktop_entries(
+    emulator_names: list[str] | tuple[str, ...] | None = None,
+    *,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> list[tuple[str, Path, str]]:
+    """Localiza atalhos `.desktop` de emuladores (Eden, Ryujinx, Sudachi, Citron, Yuzu, RetroArch)."""
+    dirs = (
+        desktop_dirs
+        if desktop_dirs is not None
+        else tuple(_expand_path(d) for d in DEFAULT_DESKTOP_DIRS)
+    )
+    wanted_keys: list[tuple[str, tuple[str, ...]]] = []
+    if emulator_names:
+        for raw_name in emulator_names:
+            cleaned = raw_name.strip()
+            if not cleaned:
+                continue
+            low = cleaned.lower()
+            tokens = EMULATOR_DESKTOP_HINTS.get(low) or (low.split()[0],)
+            wanted_keys.append((cleaned, tokens))
+    else:
+        for key, tokens in EMULATOR_DESKTOP_HINTS.items():
+            wanted_keys.append((key.capitalize(), tokens))
+
+    found: list[tuple[str, Path, str]] = []
+    seen_paths: set[Path] = set()
+    for ddir in dirs:
+        if not ddir.is_dir():
+            continue
+        for entry in sorted(ddir.glob("*.desktop")):
+            if entry in seen_paths:
+                continue
+            try:
+                lines = entry.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            in_main = False
+            desk_name = ""
+            desk_exec = ""
+            for raw_line in lines:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("["):
+                    in_main = line == "[Desktop Entry]"
+                    continue
+                if not in_main:
+                    continue
+                if line.startswith("Name=") and not desk_name:
+                    desk_name = line.split("=", 1)[1].strip()
+                elif line.startswith("Exec=") and not desk_exec:
+                    desk_exec = line.split("=", 1)[1].strip()
+            if not desk_exec:
+                continue
+            haystack = f"{entry.stem} {desk_name} {desk_exec}".lower()
+            for label, tokens in wanted_keys:
+                if any(tok in haystack for tok in tokens):
+                    found.append((label, entry, desk_exec))
+                    seen_paths.add(entry)
+                    break
+    return found
+
+
+def install_emulator_desktop_wrappers(
+    emulator_roots: tuple[EmulatorSaveRoot, ...] = (),
+    *,
+    extra_emulators: list[str] | tuple[str, ...] = (),
+    desktop_dirs: tuple[Path, ...] | None = None,
+    sync_bin: Path | None = None,
+    dry_run: bool = False,
+) -> list[str]:
+    """Envolve atalhos `.desktop` de emuladores (Eden, Ryujinx, RetroArch, etc.) com `--wrap`."""
+    binary = sync_bin or (Path.home() / ".local" / "bin" / "memcard-switch-sync")
+    target_names: list[str] = []
+    for root in emulator_roots:
+        if root.enabled and root.name:
+            target_names.append(root.name)
+    for name in extra_emulators:
+        if name.strip():
+            target_names.append(name.strip())
+    entries = find_emulator_desktop_entries(
+        target_names or None, desktop_dirs=desktop_dirs
+    )
+    reports: list[str] = []
+    for label, desk_path, current_exec in entries:
+        if _is_desktop_exec_wrapped(current_exec):
+            logger.debug("[wrap:emu] %s já está configurado em %s.", label, desk_path.name)
+            continue
+        new_exec = (
+            f"{quote_desktop_exec_arg(str(binary))} "
+            f"--emulator {quote_desktop_exec_arg(label)} "
+            f"--wrap -- {current_exec}"
+        )
+        report = _replace_desktop_exec_line(desk_path, new_exec, dry_run=dry_run)
+        if report:
+            reports.append(report)
+    return reports
+
+
+def unwrap_desktop_entries(
+    *,
+    game_filter: str | None = None,
+    desktop_dirs: tuple[Path, ...] | None = None,
+    dry_run: bool = False,
+) -> list[str]:
+    """Restaura atalhos `.desktop` a partir dos `.desktop.memcard.bak` (ou remove o prefixo `--wrap`)."""
+    dirs = (
+        desktop_dirs
+        if desktop_dirs is not None
+        else tuple(_expand_path(d) for d in DEFAULT_DESKTOP_DIRS)
+    )
+    wanted = (game_filter or "").strip().lower()
+    reports: list[str] = []
+    handled: set[Path] = set()
+
+    for ddir in dirs:
+        if not ddir.is_dir():
+            continue
+        # 1. Restaura backups .desktop.memcard.bak
+        for bak_path in sorted(ddir.glob("*.desktop.memcard.bak")):
+            orig_name = bak_path.name[: -len(".memcard.bak")]
+            desk_path = ddir / orig_name
+            try:
+                current_text = desk_path.read_text(encoding="utf-8", errors="ignore") if desk_path.is_file() else ""
+            except OSError:
+                current_text = ""
+            if wanted and wanted not in orig_name.lower() and wanted not in current_text.lower():
+                continue
+            handled.add(desk_path)
+            if dry_run:
+                msg = f"[dry-run] Restauraria {desk_path} a partir de {bak_path.name}"
+                logger.info("[unwrap] %s", msg)
+                reports.append(msg)
+                continue
+            shutil.copy2(bak_path, desk_path)
+            bak_path.unlink(missing_ok=True)
+            msg = f"Atalho restaurado: {desk_path} (backup {bak_path.name} removido)"
+            logger.info("[unwrap] %s", msg)
+            reports.append(msg)
+
+        # 2. Fallback: .desktop envolvido sem arquivo .bak
+        for desk_path in sorted(ddir.glob("*.desktop")):
+            if desk_path in handled:
+                continue
+            try:
+                lines = desk_path.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+            except OSError:
+                continue
+            full_lower = "".join(lines).lower()
+            if not _is_desktop_exec_wrapped(full_lower):
+                continue
+            if wanted and wanted not in desk_path.name.lower() and wanted not in full_lower:
+                continue
+
+            out_lines: list[str] = []
+            in_main = False
+            unwrapped = False
+            for raw_line in lines:
+                stripped = raw_line.strip()
+                if stripped.startswith("["):
+                    in_main = stripped == "[Desktop Entry]"
+                elif in_main and not unwrapped and stripped.startswith("Exec="):
+                    exec_val = stripped.split("=", 1)[1].strip()
+                    if _is_desktop_exec_wrapped(exec_val) and " -- " in exec_val:
+                        orig_exec = exec_val.split(" -- ", 1)[1].strip()
+                        eol = "\n" if raw_line.endswith("\n") else ""
+                        out_lines.append(f"Exec={orig_exec}{eol}")
+                        unwrapped = True
+                        continue
+                out_lines.append(raw_line)
+            if not unwrapped:
+                continue
+            if dry_run:
+                msg = f"[dry-run] Removeria --wrap de {desk_path}"
+                logger.info("[unwrap] %s", msg)
+                reports.append(msg)
+                continue
+            desk_path.write_text("".join(out_lines), encoding="utf-8")
+            msg = f"Wrapper removido de {desk_path}"
+            logger.info("[unwrap] %s", msg)
+            reports.append(msg)
+
+    return reports
+
+
+def format_launch_options(
+    game_name: str,
+    *,
+    sync_bin: Path | None = None,
+    is_appimage: bool = False,
+) -> dict[str, str]:
+    """Gera opções de inicialização prontas para Steam / Steam Deck, Lutris e Heroic."""
+    binary = str(sync_bin or (Path.home() / ".local" / "bin" / "memcard-switch-sync"))
+    quoted_bin = quote_desktop_exec_arg(binary)
+    quoted_game = quote_desktop_exec_arg(game_name)
+    env_prefix = "APPIMAGE_EXTRACT_AND_RUN=1 " if is_appimage else ""
+    steam_cmd = f"{env_prefix}{quoted_bin} --game {quoted_game} --wrap -- %command%"
+    steam_appimage_cmd = (
+        f"APPIMAGE_EXTRACT_AND_RUN=1 {quoted_bin} --game {quoted_game} --wrap -- %command%"
+    )
+    lutris_prefix = f"{quoted_bin} --game {quoted_game} --wrap --"
+    heroic_args = f"--game {quoted_game} --wrap --"
+    return {
+        "steam": steam_cmd,
+        "steam_deck_appimage": steam_appimage_cmd,
+        "lutris_command_prefix": lutris_prefix,
+        "heroic_wrapper_bin": binary,
+        "heroic_wrapper_args": heroic_args,
+    }
+
+
+def _check_game_wrapped(
+    game: GameMapping,
+    *,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> tuple[bool, str]:
+    """Retorna `(is_wrapped, desktop_filename)` para um jogo."""
+    match = find_matching_desktop_entry(
+        game.name, game.local_dir, desktop_dirs=desktop_dirs
+    )
+    if match is None:
+        return False, ""
+    desk_path, current_exec, _hints = match
+    return _is_desktop_exec_wrapped(current_exec), desk_path.name
 
 
 def publish_pc_sync_status(
@@ -2343,138 +3015,609 @@ def publish_pc_sync_status(
     *,
     config: SyncConfig,
     dry_run: bool = False,
+    desktop_dirs: tuple[Path, ...] | None = None,
 ) -> None:
-    """Publica recibo `.memcard-pc-status.json` em `/jksv/` para o painel confirmar a troca de perfil ao vivo."""
+    """Publica telemetria multi-cliente em `.memcard-clients/<device-id>.json` e recibo legado `.memcard-pc-status.json`."""
     if dry_run or not hasattr(backend, "upload_root_file"):
         return
     now_iso = datetime.now(timezone.utc).isoformat()
+    device_id = get_client_device_id(config)
+    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    os_tag = detect_os_tag()
+
     games_map: dict[str, dict] = {}
+    wrapped_games: list[str] = []
     for game, res, eff_profile in results:
+        is_wrapped, desktop_name = (
+            _check_game_wrapped(game, desktop_dirs=desktop_dirs)
+            if os_tag == "linux"
+            else (False, "")
+        )
+        if is_wrapped:
+            wrapped_games.append(game.name)
         games_map[game.jksv_folder.lower()] = {
             "game": game.name,
             "jksv_folder": game.jksv_folder,
+            "local_dir": str(game.local_dir),
             "profile": eff_profile,
             "action": res.action,
             "remote_zip": res.remote_zip,
             "detail": res.detail,
+            "wrapped": is_wrapped,
+            "desktop_entry": desktop_name,
             "synced_at": now_iso,
             "config_updated_at": config.config_updated_at,
         }
-    payload = {
+
+    client_payload = {
+        "device_id": device_id,
+        "hostname": hostname,
+        "os": os_tag,
+        "platform_detail": platform.platform(),
+        "agent_version": AGENT_VERSION,
+        "pc_prefix": config.pc_prefix,
         "updated_at": now_iso,
         "config_updated_at": config.config_updated_at,
+        "wrapped_games": sorted(set(wrapped_games)),
         "games": games_map,
     }
+    serialized = json.dumps(client_payload, indent=2, ensure_ascii=False) + "\n"
+    with tempfile.TemporaryDirectory(prefix="memcard-status-") as tmpdir:
+        client_rel = f"{REMOTE_CLIENTS_DIR}/{device_id}.json"
+        client_out = Path(tmpdir) / f"{device_id}.json"
+        client_out.write_text(serialized, encoding="utf-8")
+        try:
+            backend.upload_root_file(client_out, client_rel)
+        except Exception as exc:
+            logger.debug("Não foi possível publicar %s: %s", client_rel, exc)
+
+        # Mantém também o arquivo legado para compatibilidade com painéis/backends anteriores
+        legacy_out = Path(tmpdir) / REMOTE_STATUS_FILENAME
+        legacy_out.write_text(serialized, encoding="utf-8")
+        try:
+            backend.upload_root_file(legacy_out, REMOTE_STATUS_FILENAME)
+        except Exception as exc:
+            logger.debug("Não foi possível publicar %s: %s", REMOTE_STATUS_FILENAME, exc)
+
+
+def collect_status_rows(
+    games: list[tuple[GameMapping, str]],
+    *,
+    config: SyncConfig,
+    state: dict,
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> list[dict[str, str]]:
+    """Monta linhas de diagnóstico para `--status`."""
+    games_state = state.get("games") if isinstance(state.get("games"), dict) else {}
+    rows: list[dict[str, str]] = []
+    for game, source in games:
+        gstate = games_state.get(game.slug) if isinstance(games_state, dict) else None
+        gstate = gstate if isinstance(gstate, dict) else {}
+        eff_prof = (
+            game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
+        ).strip() or "Todos"
+        is_wrapped, desk_name = _check_game_wrapped(game, desktop_dirs=desktop_dirs)
+        if is_wrapped:
+            wrap_label = f"ativo ({desk_name})"
+        elif desk_name:
+            wrap_label = f"sem wrap ({desk_name})"
+        else:
+            wrap_label = "-"
+        last_sync = str(gstate.get("last_sync_at") or "-")
+        if "T" in last_sync:
+            last_sync = last_sync.split(".", 1)[0].replace("T", " ")
+        rows.append(
+            {
+                "game": game.name,
+                "jksv_folder": game.jksv_folder,
+                "source": source,
+                "profile": eff_prof,
+                "wrap": wrap_label,
+                "wrapped": "true" if is_wrapped else "false",
+                "last_sync": last_sync,
+                "last_remote_zip": str(gstate.get("last_remote_zip") or "-"),
+                "local_dir": str(game.local_dir),
+                "exists": "sim" if game.local_dir.is_dir() else "nao",
+            }
+        )
+    return rows
+
+
+def render_status_table(rows: list[dict[str, str]]) -> str:
+    """Formata uma tabela legível para `memcard-switch-sync --status`."""
+    if not rows:
+        return "Nenhum jogo mapeado ou descoberto ainda."
+    headers = [
+        ("Jogo", "game"),
+        ("Origem", "source"),
+        ("Perfil", "profile"),
+        ("Wrapper .desktop", "wrap"),
+        ("Último sync", "last_sync"),
+        ("Pasta local", "local_dir"),
+    ]
+    widths: list[int] = []
+    for title, key in headers:
+        max_len = max([len(title)] + [len(str(r.get(key, ""))) for r in rows])
+        widths.append(min(max_len, 48))
+
+    def _fmt_cell(val: str, width: int) -> str:
+        if len(val) > width:
+            return val[: max(1, width - 1)] + "…"
+        return val.ljust(width)
+
+    header_line = " | ".join(_fmt_cell(t, w) for (t, _), w in zip(headers, widths))
+    sep_line = "-+-".join("-" * w for w in widths)
+    lines = [header_line, sep_line]
+    for r in rows:
+        lines.append(
+            " | ".join(_fmt_cell(str(r.get(k, "")), w) for (_, k), w in zip(headers, widths))
+        )
+    return "\n".join(lines)
+
+
+def self_update_agent(
+    update_url: str,
+    *,
+    target_path: Path | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+    timeout: float = 15.0,
+) -> tuple[bool, str]:
+    """Baixa a versão mais recente do agente do painel, valida SHA-256 e substitui atomicamente."""
+    url = (update_url or "").strip()
+    if not url:
+        raise ValueError(
+            "URL do agente ausente. Passe --update-url http://<IP>:8000/connect/agent/switch-pc-sync.py "
+            "ou configure 'agent_url' em switch-sync.json."
+        )
+    if not url.endswith("/switch-pc-sync.py") and "/connect/agent/" not in url:
+        url = url.rstrip("/") + "/connect/agent/switch-pc-sync.py"
+
+    target = (target_path or Path(__file__)).resolve()
+    current_sha = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
+
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": f"memcard-switch-sync/{AGENT_VERSION}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+        remote_version = (resp.headers.get("X-MemCard-Agent-Version") or "").strip()
+        expected_sha = (resp.headers.get("X-MemCard-Agent-SHA256") or "").strip().lower()
+
+    if not data:
+        raise RuntimeError("Resposta vazia ao baixar atualização do agente.")
+
+    actual_sha = hashlib.sha256(data).hexdigest().lower()
+    if expected_sha and actual_sha != expected_sha:
+        raise RuntimeError(
+            f"SHA-256 divergente na atualização do agente (esperado {expected_sha[:12]}, obtido {actual_sha[:12]})."
+        )
+
+    source_text = data.decode("utf-8")
+    if not remote_version:
+        m_ver = re.search(r'^AGENT_VERSION\s*=\s*["\']([^"\']+)["\']', source_text, re.M)
+        remote_version = m_ver.group(1) if m_ver else "desconhecida"
+
+    # Valida sintaxe Python antes de tocar no binário instalado
+    compile(source_text, str(target), "exec")
+
+    if not force and current_sha and actual_sha == current_sha:
+        return False, f"Agente já está atualizado (versão {AGENT_VERSION}, sha256 {actual_sha[:12]})."
+
+    if dry_run:
+        return (
+            True,
+            f"[dry-run] Atualizaria {target} da versão {AGENT_VERSION} para {remote_version} (sha256 {actual_sha[:12]}).",
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".agent-update-", dir=target.parent)
+    tmp_path = Path(tmp_name)
     try:
-        with tempfile.TemporaryDirectory(prefix="memcard-status-") as tmpdir:
-            out_path = Path(tmpdir) / REMOTE_STATUS_FILENAME
-            out_path.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
-            backend.upload_root_file(out_path, REMOTE_STATUS_FILENAME)
-    except Exception as exc:
-        logger.debug("Não foi possível publicar %s: %s", REMOTE_STATUS_FILENAME, exc)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if os.name != "nt":
+            try:
+                mode = target.stat().st_mode if target.exists() else 0o755
+                os.chmod(tmp_path, mode | 0o111)
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return (
+        True,
+        f"Agente atualizado com sucesso: {AGENT_VERSION} -> {remote_version} (sha256 {actual_sha[:12]}).",
+    )
+
+
+_IN_CLOSE_WRITE = 0x00000008
+_IN_MOVED_TO = 0x00000080
+_IN_CREATE = 0x00000100
+_IN_DELETE = 0x00000200
+_IN_NONBLOCK = 0o0004000
+_IN_CLOEXEC = 0o2000000
+_INOTIFY_EVENT_STRUCT = struct.Struct("iIII")
+
+
+class LocalSaveWatcher:
+    """Monitora pastas locais de saves via `inotify` nativo (Linux ctypes) com fallback leve por mtime."""
+
+    def __init__(self, games: list[GameMapping], *, enable_inotify: bool = True):
+        self._fd: int | None = None
+        self._libc = None
+        self._wd_to_slug: dict[int, str] = {}
+        self._watched_dirs: dict[Path, str] = {}
+        self._mtime_cache: dict[str, tuple[int, float]] = {}
+        self._games_by_slug: dict[str, GameMapping] = {}
+        self._enable_inotify = enable_inotify and sys.platform.startswith("linux")
+        self._init_inotify()
+        self.update_games(games)
+
+    @property
+    def using_inotify(self) -> bool:
+        return self._fd is not None
+
+    def _init_inotify(self) -> None:
+        if not self._enable_inotify:
+            return
+        try:
+            libc_name = ctypes.util.find_library("c") or "libc.so.6"
+            libc = ctypes.CDLL(libc_name, use_errno=True)
+            libc.inotify_init1.argtypes = [ctypes.c_int]
+            libc.inotify_init1.restype = ctypes.c_int
+            libc.inotify_add_watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+            libc.inotify_add_watch.restype = ctypes.c_int
+            fd = libc.inotify_init1(_IN_NONBLOCK | _IN_CLOEXEC)
+            if fd >= 0:
+                self._libc = libc
+                self._fd = fd
+        except Exception:
+            self._fd = None
+            self._libc = None
+
+    def _snapshot_game_dir(self, game: GameMapping) -> tuple[int, float]:
+        if not game.local_dir.is_dir():
+            return 0, 0.0
+        count = 0
+        newest = 0.0
+        for root, dirnames, filenames in os.walk(game.local_dir):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fname in filenames:
+                if fname.startswith("."):
+                    continue
+                full = Path(root) / fname
+                try:
+                    st = full.stat()
+                except OSError:
+                    continue
+                count += 1
+                if st.st_mtime > newest:
+                    newest = st.st_mtime
+        return count, newest
+
+    def _add_watch_dir(self, path: Path, slug: str) -> None:
+        if self._fd is None or self._libc is None or not path.is_dir():
+            return
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved in self._watched_dirs:
+            return
+        mask = _IN_CLOSE_WRITE | _IN_MOVED_TO | _IN_CREATE | _IN_DELETE
+        wd = self._libc.inotify_add_watch(self._fd, os.fsencode(str(resolved)), mask)
+        if wd >= 0:
+            self._wd_to_slug[wd] = slug
+            self._watched_dirs[resolved] = slug
+
+    def update_games(self, games: list[GameMapping]) -> None:
+        self._games_by_slug = {g.slug: g for g in games}
+        for game in games:
+            if game.slug not in self._mtime_cache:
+                self._mtime_cache[game.slug] = self._snapshot_game_dir(game)
+            if self._fd is not None and game.local_dir.is_dir():
+                self._add_watch_dir(game.local_dir, game.slug)
+                try:
+                    for sub in game.local_dir.iterdir():
+                        if sub.is_dir() and not sub.name.startswith("."):
+                            self._add_watch_dir(sub, game.slug)
+                except OSError:
+                    pass
+
+    def wait_for_changes(self, timeout: float) -> set[str]:
+        """Aguarda até `timeout` segundos por eventos locais e retorna slugs de jogos alterados."""
+        changed: set[str] = set()
+        wait_sec = max(0.0, float(timeout))
+        if self._fd is not None:
+            try:
+                ready, _, _ = select.select([self._fd], [], [], wait_sec)
+            except (OSError, ValueError):
+                ready = []
+            if ready:
+                try:
+                    raw = os.read(self._fd, 65536)
+                except BlockingIOError:
+                    raw = b""
+                except OSError:
+                    raw = b""
+                offset = 0
+                hdr_size = _INOTIFY_EVENT_STRUCT.size
+                while offset + hdr_size <= len(raw):
+                    wd, _mask, _cookie, name_len = _INOTIFY_EVENT_STRUCT.unpack_from(raw, offset)
+                    offset += hdr_size
+                    ev_name = raw[offset : offset + name_len].rstrip(b"\x00").decode(
+                        "utf-8", errors="ignore"
+                    )
+                    offset += name_len
+                    if ev_name.startswith("."):
+                        continue
+                    slug = self._wd_to_slug.get(wd)
+                    if slug:
+                        changed.add(slug)
+            return changed
+
+        # Fallback cross-platform (Windows/macOS/sem inotify)
+        if wait_sec > 0:
+            time.sleep(wait_sec)
+        for slug, game in self._games_by_slug.items():
+            snap = self._snapshot_game_dir(game)
+            prev = self._mtime_cache.get(slug)
+            if prev is not None and snap != prev:
+                changed.add(slug)
+            self._mtime_cache[slug] = snap
+        return changed
+
+    def refresh_snapshots(self, slugs: set[str] | None = None) -> None:
+        targets = slugs if slugs is not None else set(self._games_by_slug)
+        for slug in targets:
+            game = self._games_by_slug.get(slug)
+            if game is not None:
+                self._mtime_cache[slug] = self._snapshot_game_dir(game)
+
+    def close(self) -> None:
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+            self._wd_to_slug.clear()
+            self._watched_dirs.clear()
 
 
 def run_watch_loop(
     config_path: Path,
     *,
-    interval_seconds: float = 3.0,
+    interval_seconds: float = DEFAULT_WATCH_INTERVAL,
+    max_interval_seconds: float = MAX_WATCH_INTERVAL,
     no_remote_config: bool = False,
     dry_run: bool = False,
     ignore_running: bool = False,
+    enable_inotify: bool = True,
+    notify_enabled: bool = True,
     max_iterations: int | None = None,
 ) -> int:
-    """Monitora mudanças de `.memcard-switch-sync.json` no WebDAV e aplica trocas de perfil imediatamente."""
+    """Monitora mudanças do painel (polling adaptativo + ETag) e alterações locais de saves (`inotify`)."""
     config = SyncConfig.from_file(config_path)
     backend = RcloneBackend(config.remote)
     last_marker: str | None = None
     iterations = 0
-    interval = max(1.0, float(interval_seconds))
+    base_interval = max(1.0, float(interval_seconds))
+    max_interval = max(base_interval, float(max_interval_seconds))
+    current_remote_interval = base_interval
+    next_remote_check = 0.0
+
+    state_file = config.state_dir / "state.json"
+    state = _load_state(state_file)
+    games: list[GameMapping] = list(config.games)
+    # Pré-carrega recomps do cache local para o watcher começar monitorando imediatamente
+    recomp_cache = state.get("discovered_recomps") or {}
+    if isinstance(recomp_cache, dict):
+        known_folders = {g.jksv_folder.lower() for g in games}
+        for folder, info in recomp_cache.items():
+            if folder.lower() in known_folders or not isinstance(info, dict):
+                continue
+            cdir = Path(str(info.get("local_dir") or ""))
+            if cdir.is_dir():
+                games.append(
+                    GameMapping(
+                        name=folder,
+                        jksv_folder=folder,
+                        local_dir=cdir,
+                        process_names=tuple(str(p) for p in (info.get("process_names") or [])),
+                    )
+                )
+
+    watcher = LocalSaveWatcher(games, enable_inotify=enable_inotify)
+    pending_local_slugs: dict[str, float] = {}
+    local_debounce = max(2.0, float(config.save_debounce_seconds or 0.0))
+
     logger.info(
-        "[watch] Monitorando alterações do painel em %s (a cada %.1fs)...",
+        "[watch] Monitorando %s (polling adaptativo %.1fs..%.1fs | inotify local: %s)...",
         config.remote,
-        interval,
+        base_interval,
+        max_interval,
+        "ativo" if watcher.using_inotify else "fallback mtime",
     )
     try:
         while max_iterations is None or iterations < max_iterations:
             iterations += 1
-            try:
-                marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
-                if marker is not None and marker != last_marker:
-                    logger.info("[watch] Nova configuração detectada no painel; sincronizando agora...")
-                    if not no_remote_config:
-                        config = refresh_config_from_remote(
-                            config, config_path, backend, dry_run=dry_run
-                        )
-                    state_file = config.state_dir / "state.json"
-                    state = _load_state(state_file)
-                    discovered_emu = discover_emulator_games(
-                        config, backend, state, dry_run=dry_run
-                    )
-                    discovered_recomps = discover_recomp_games(
-                        config,
-                        backend,
-                        state,
-                        already_mapped_folders={g.jksv_folder for g in discovered_emu},
-                        dry_run=dry_run,
-                    )
-                    if config.auto_wrap_desktop:
-                        install_desktop_wrappers(
-                            list(config.games) + discovered_recomps, dry_run=dry_run
-                        )
-                    games = list(config.games) + discovered_emu + discovered_recomps
-                    recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
-                    for game in games:
-                        eff_prof = (
-                            game.jksv_profile
-                            or config.profile_for_folder(game.jksv_folder)
-                            or ""
-                        ).strip()
+            now_mono = time.monotonic()
+
+            # 1. Verifica mudanças remotas (polling adaptativo com ETag/HTTP HEAD)
+            if now_mono >= next_remote_check:
+                try:
+                    marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
+                    if marker is not None and marker != last_marker:
+                        logger.info("[watch] Nova configuração detectada no painel; sincronizando agora...")
                         try:
-                            res = sync_game(
-                                game,
-                                config=config,
-                                backend=backend,
-                                state=state,
-                                mode="sync",
-                                dry_run=dry_run,
-                                ignore_running=ignore_running,
-                            )
-                            logger.info("[watch:%s] %s: %s", res.game, res.action, res.detail)
-                            recorded.append((game, res, eff_prof))
-                        except Exception as exc:
-                            logger.error("[watch:%s] Falha: %s", game.name, exc)
-                            recorded.append(
-                                (
-                                    game,
-                                    GameSyncResult(
-                                        game=game.name, action="error", detail=str(exc)
-                                    ),
-                                    eff_prof,
+                            with acquire_local_lock(config.state_dir, blocking=False):
+                                if not no_remote_config:
+                                    config = refresh_config_from_remote(
+                                        config, config_path, backend, dry_run=dry_run
+                                    )
+                                state_file = config.state_dir / "state.json"
+                                state = _load_state(state_file)
+                                discovered_emu = discover_emulator_games(
+                                    config, backend, state, dry_run=dry_run
                                 )
+                                discovered_recomps = discover_recomp_games(
+                                    config,
+                                    backend,
+                                    state,
+                                    already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                                    dry_run=dry_run,
+                                )
+                                if config.auto_wrap_desktop:
+                                    install_desktop_wrappers(
+                                        list(config.games) + discovered_recomps, dry_run=dry_run
+                                    )
+                                if config.wrap_emulators:
+                                    install_emulator_desktop_wrappers(
+                                        config.emulator_save_roots, dry_run=dry_run
+                                    )
+                                games = list(config.games) + discovered_emu + discovered_recomps
+                                watcher.update_games(games)
+                                recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
+                                for game in games:
+                                    eff_prof = (
+                                        game.jksv_profile
+                                        or config.profile_for_folder(game.jksv_folder)
+                                        or ""
+                                    ).strip()
+                                    try:
+                                        res = sync_game(
+                                            game,
+                                            config=config,
+                                            backend=backend,
+                                            state=state,
+                                            mode="sync",
+                                            dry_run=dry_run,
+                                            ignore_running=ignore_running,
+                                        )
+                                        logger.info("[watch:%s] %s: %s", res.game, res.action, res.detail)
+                                        recorded.append((game, res, eff_prof))
+                                    except Exception as exc:
+                                        logger.error("[watch:%s] Falha: %s", game.name, exc)
+                                        recorded.append(
+                                            (
+                                                game,
+                                                GameSyncResult(
+                                                    game=game.name, action="error", detail=str(exc)
+                                                ),
+                                                eff_prof,
+                                            )
+                                        )
+                                if not dry_run:
+                                    _save_state(state_file, state)
+                                watcher.refresh_snapshots()
+                                publish_pc_sync_status(
+                                    backend, recorded, config=config, dry_run=dry_run
+                                )
+                                last_marker = marker
+                                current_remote_interval = base_interval
+                        except SyncLockBusyError:
+                            logger.debug("[watch] Lock local ocupado; tentando novamente no próximo ciclo.")
+                    else:
+                        # Sem mudanças: aplica backoff adaptativo para economizar CPU/rede
+                        current_remote_interval = min(
+                            max_interval, current_remote_interval * 1.5
+                        )
+                except Exception as exc:
+                    logger.warning("[watch] Erro temporário ao consultar servidor: %s", exc)
+                    current_remote_interval = min(max_interval, current_remote_interval * 1.5)
+                next_remote_check = time.monotonic() + current_remote_interval
+
+            # 2. Sincroniza jogos alterados localmente assim que o debounce expirar
+            ready_slugs = [
+                slug
+                for slug, ts in list(pending_local_slugs.items())
+                if (time.monotonic() - ts) >= local_debounce
+            ]
+            if ready_slugs:
+                games_by_slug = {g.slug: g for g in games}
+                try:
+                    with acquire_local_lock(config.state_dir, blocking=False):
+                        state = _load_state(state_file)
+                        recorded_local: list[tuple[GameMapping, GameSyncResult, str]] = []
+                        for slug in ready_slugs:
+                            game = games_by_slug.get(slug)
+                            if game is None:
+                                pending_local_slugs.pop(slug, None)
+                                continue
+                            eff_prof = (
+                                game.jksv_profile
+                                or config.profile_for_folder(game.jksv_folder)
+                                or ""
+                            ).strip()
+                            try:
+                                res = sync_game(
+                                    game,
+                                    config=config,
+                                    backend=backend,
+                                    state=state,
+                                    mode="sync",
+                                    dry_run=dry_run,
+                                    ignore_running=ignore_running,
+                                )
+                                logger.info("[watch:local:%s] %s: %s", res.game, res.action, res.detail)
+                                if res.action == "skipped_running":
+                                    # Processo ainda rodando: reagenda debounce
+                                    pending_local_slugs[slug] = time.monotonic()
+                                else:
+                                    pending_local_slugs.pop(slug, None)
+                                    recorded_local.append((game, res, eff_prof))
+                                    if (
+                                        not dry_run
+                                        and res.action == "pushed"
+                                        and notify_enabled
+                                        and config.notify_on_sync
+                                    ):
+                                        notify_desktop(
+                                            f"MemCard — {game.name}",
+                                            f"Save enviado para a nuvem ({res.remote_zip}).",
+                                        )
+                            except Exception as exc:
+                                logger.warning("[watch:local:%s] Falha ao sincronizar: %s", game.name, exc)
+                                pending_local_slugs.pop(slug, None)
+                        if not dry_run and recorded_local:
+                            _save_state(state_file, state)
+                            watcher.refresh_snapshots({g.slug for g, _, _ in recorded_local})
+                            publish_pc_sync_status(
+                                backend, recorded_local, config=config, dry_run=dry_run
                             )
-                    if not dry_run:
-                        _save_state(state_file, state)
-                    publish_pc_sync_status(
-                        backend, recorded, config=config, dry_run=dry_run
-                    )
-                    last_marker = marker
-            except Exception as exc:
-                logger.warning("[watch] Erro temporário ao consultar servidor: %s", exc)
+                            current_remote_interval = base_interval
+                except SyncLockBusyError:
+                    logger.debug("[watch:local] Lock ocupado; adiando envio local.")
 
             if max_iterations is not None and iterations >= max_iterations:
                 break
-            time.sleep(interval)
+
+            sleep_budget = max(0.25, min(1.0, next_remote_check - time.monotonic()))
+            local_hits = watcher.wait_for_changes(sleep_budget)
+            if local_hits:
+                hit_ts = time.monotonic()
+                for slug in local_hits:
+                    pending_local_slugs[slug] = hit_ts
     except KeyboardInterrupt:
         logger.info("[watch] Encerrado pelo usuário.")
+    finally:
+        watcher.close()
     return 0
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Ponte bidirecional JKSV (WebDAV) <-> PC para recomps e emuladores de Switch."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"memcard-switch-sync {AGENT_VERSION}",
     )
     parser.add_argument(
         "--config",
@@ -2487,6 +3630,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Sincroniza apenas o jogo com este nome ou pasta JKSV.",
+    )
+    parser.add_argument(
+        "--emulator",
+        type=str,
+        default=None,
+        help="Alvo de emulador para --wrap (ex.: Eden, Ryujinx, RetroArch), sincronizando todos os jogos dele.",
     )
     parser.add_argument(
         "--profile",
@@ -2508,7 +3657,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode_group.add_argument(
         "--wrap",
         action="store_true",
-        help="Wrapper estilo Steam Cloud: faz --pull, executa o comando após '--' e faz --push ao encerrar.",
+        help="Wrapper estilo Steam Cloud: faz --pull (com fallback offline), executa o comando após '--' e faz --push ao encerrar.",
     )
     force_group = parser.add_mutually_exclusive_group()
     force_group.add_argument(
@@ -2532,9 +3681,50 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Lista todos os jogos configurados e auto-descobertos (emuladores + recomps por assinatura) sem sincronizar.",
     )
     parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Exibe tabela de diagnóstico com jogos mapeados/descobertos, perfil ativo, último sync e status de --wrap.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Saída em JSON (compatível com --status e --launch-options).",
+    )
+    parser.add_argument(
         "--install-wrappers",
         action="store_true",
         help="Envolve automaticamente os atalhos .desktop dos recomps descobertos com --wrap (estilo Steam Cloud).",
+    )
+    parser.add_argument(
+        "--wrap-emulators",
+        action="store_true",
+        help="Também envolve atalhos .desktop de emuladores (Eden, Ryujinx, Sudachi, Citron, Yuzu, RetroArch).",
+    )
+    parser.add_argument(
+        "--unwrap",
+        action="store_true",
+        help="Restaura os atalhos .desktop originais a partir dos arquivos .desktop.memcard.bak.",
+    )
+    parser.add_argument(
+        "--launch-options",
+        action="store_true",
+        help="Imprime opções de inicialização prontas para Steam / Steam Deck (%command%), Lutris e Heroic.",
+    )
+    parser.add_argument(
+        "--self-update",
+        action="store_true",
+        help="Atualiza este agente diretamente pelo endpoint /connect/agent/switch-pc-sync.py do painel (validando SHA-256).",
+    )
+    parser.add_argument(
+        "--update-url",
+        type=str,
+        default=None,
+        help="URL do painel ou endpoint /connect/agent/switch-pc-sync.py usada com --self-update.",
+    )
+    parser.add_argument(
+        "--force-update",
+        action="store_true",
+        help="Força reescrever o agente mesmo se o SHA-256 já for igual.",
     )
     parser.add_argument(
         "--no-remote-config",
@@ -2544,13 +3734,29 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--watch",
         action="store_true",
-        help="Modo daemon leve: monitora mudanças no painel e aplica trocas de perfil imediatamente.",
+        help="Modo daemon leve: monitora mudanças no painel (adaptativo/ETag) e pastas locais via inotify.",
     )
     parser.add_argument(
         "--watch-interval",
         type=float,
-        default=2.0,
-        help="Intervalo em segundos do modo --watch (padrão: 2.0).",
+        default=DEFAULT_WATCH_INTERVAL,
+        help=f"Intervalo base em segundos do modo --watch (padrão: {DEFAULT_WATCH_INTERVAL:.1f}).",
+    )
+    parser.add_argument(
+        "--watch-max-interval",
+        type=float,
+        default=MAX_WATCH_INTERVAL,
+        help=f"Intervalo máximo do backoff adaptativo do --watch (padrão: {MAX_WATCH_INTERVAL:.1f}).",
+    )
+    parser.add_argument(
+        "--no-inotify",
+        action="store_true",
+        help="Desativa monitoramento local via inotify no modo --watch (usa fallback por mtime).",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="Suprime notificações desktop de pull/push nesta execução.",
     )
     parser.add_argument(
         "--ignore-running",
@@ -2571,6 +3777,215 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_cached_games_offline(config: SyncConfig, state: dict) -> list[tuple[GameMapping, str]]:
+    """Reconstrói jogos configurados + recomps já em cache sem exigir conexão com o servidor."""
+    tagged: list[tuple[GameMapping, str]] = [(g, "manual") for g in config.games]
+    known = {g.jksv_folder.lower() for g in config.games}
+
+    # Emuladores a partir do title_ids cacheado localmente
+    tid_cache = state.get("title_ids") if isinstance(state.get("title_ids"), dict) else {}
+    enabled_roots = [e for e in config.emulator_save_roots if e.enabled]
+    for folder, tid in sorted(tid_cache.items()):
+        if folder.lower() in known or not tid:
+            continue
+        for emu in enabled_roots:
+            matched_dir = _find_emulator_dir_for_title_id(emu, str(tid))
+            if matched_dir is not None:
+                tagged.append(
+                    (
+                        GameMapping(
+                            name=folder,
+                            jksv_folder=folder,
+                            local_dir=matched_dir,
+                            process_names=emu.process_names,
+                        ),
+                        f"emulador:{emu.name}",
+                    )
+                )
+                known.add(folder.lower())
+                break
+
+    # Recomps a partir do discovered_recomps cacheado localmente
+    recomp_cache = (
+        state.get("discovered_recomps")
+        if isinstance(state.get("discovered_recomps"), dict)
+        else {}
+    )
+    for folder, info in sorted(recomp_cache.items()):
+        if folder.lower() in known or not isinstance(info, dict):
+            continue
+        local_raw = str(info.get("local_dir") or "").strip()
+        if not local_raw:
+            continue
+        cdir = Path(local_raw)
+        if cdir.is_dir():
+            tagged.append(
+                (
+                    GameMapping(
+                        name=folder,
+                        jksv_folder=folder,
+                        local_dir=cdir,
+                        process_names=tuple(str(p) for p in (info.get("process_names") or [])),
+                    ),
+                    "recomp",
+                )
+            )
+            known.add(folder.lower())
+    return tagged
+
+
+def _run_wrap_mode(
+    *,
+    target_games: list[GameMapping],
+    wrap_cmd: list[str],
+    config: SyncConfig,
+    backend: RcloneBackend,
+    state_file: Path,
+    args: argparse.Namespace,
+    label: str,
+) -> int:
+    """Executa modo --wrap estilo Steam Cloud com notificações e resiliência offline."""
+    notify_ok = (not args.no_notify) and config.notify_on_sync
+    offline_pull = False
+    pulled_games: list[GameSyncResult] = []
+
+    try:
+        with acquire_local_lock(config.state_dir, blocking=True, timeout=30.0):
+            state = _load_state(state_file)
+            for target_game in target_games:
+                try:
+                    pull_res = sync_game(
+                        target_game,
+                        config=config,
+                        backend=backend,
+                        state=state,
+                        mode="pull",
+                        force_pull=args.force_pull,
+                        dry_run=args.dry_run,
+                        ignore_running=args.ignore_running,
+                        profile_override=args.profile,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[%s] Servidor indisponível no pull (%s) — abrindo em modo offline com save local.",
+                        target_game.name,
+                        exc,
+                    )
+                    offline_pull = True
+                    continue
+
+                logger.info("[%s] pull -> %s: %s", pull_res.game, pull_res.action, pull_res.detail)
+                if pull_res.action == "conflict":
+                    if not args.dry_run:
+                        _save_state(state_file, state)
+                    return 1
+                if pull_res.action == "error":
+                    logger.warning(
+                        "[%s] Erro no pull (%s) — abrindo em modo offline com save local.",
+                        target_game.name,
+                        pull_res.detail,
+                    )
+                    offline_pull = True
+                    continue
+                if pull_res.action == "pulled":
+                    pulled_games.append(pull_res)
+            if not args.dry_run:
+                _save_state(state_file, state)
+    except SyncLockBusyError as exc:
+        logger.warning("[%s] Lock local ocupado no pull (%s) — abrindo com save local.", label, exc)
+        offline_pull = True
+
+    if not args.dry_run:
+        if offline_pull:
+            notify_desktop(
+                f"MemCard — {label}",
+                "Modo offline — save local usado.",
+                urgency="low",
+                enabled=not args.no_notify,
+            )
+        elif pulled_games and notify_ok:
+            if len(pulled_games) == 1:
+                body = f"Save baixado da nuvem ({pulled_games[0].remote_zip})."
+            else:
+                body = f"{len(pulled_games)} save(s) baixado(s) da nuvem."
+            notify_desktop(f"MemCard — {label}", body, urgency="low", enabled=True)
+
+    # Lock liberado antes de abrir o jogo para não bloquear outros timers/jogos enquanto joga
+    logger.info("[%s] Executando: %s", label, " ".join(wrap_cmd))
+    game_proc = subprocess.run(wrap_cmd, check=False)
+
+    # Fase de push ao fechar o jogo (também resiliente offline)
+    offline_push = False
+    pushed_games: list[GameSyncResult] = []
+    recorded_results: list[tuple[GameMapping, GameSyncResult, str]] = []
+    try:
+        with acquire_local_lock(config.state_dir, blocking=True, timeout=30.0):
+            state = _load_state(state_file)
+            for target_game in target_games:
+                eff_prof = (
+                    args.profile.strip()
+                    if args.profile is not None
+                    else (
+                        target_game.jksv_profile
+                        or config.profile_for_folder(target_game.jksv_folder)
+                        or ""
+                    ).strip()
+                )
+                try:
+                    push_res = sync_game(
+                        target_game,
+                        config=config,
+                        backend=backend,
+                        state=state,
+                        mode="push",
+                        force_push=args.force_push,
+                        dry_run=args.dry_run,
+                        ignore_running=args.ignore_running,
+                        profile_override=args.profile,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[%s] Servidor indisponível no push (%s) — save preservado localmente.",
+                        target_game.name,
+                        exc,
+                    )
+                    offline_push = True
+                    continue
+
+                logger.info("[%s] push -> %s: %s", push_res.game, push_res.action, push_res.detail)
+                recorded_results.append((target_game, push_res, eff_prof))
+                if push_res.action == "pushed":
+                    pushed_games.append(push_res)
+                elif push_res.action == "error":
+                    offline_push = True
+            if not args.dry_run:
+                _save_state(state_file, state)
+                if recorded_results:
+                    publish_pc_sync_status(
+                        backend, recorded_results, config=config, dry_run=False
+                    )
+    except SyncLockBusyError as exc:
+        logger.warning("[%s] Lock ocupado no push (%s) — próximo timer enviará o save.", label, exc)
+        offline_push = True
+
+    if not args.dry_run:
+        if offline_push:
+            notify_desktop(
+                f"MemCard — {label}",
+                "Modo offline — save salvo localmente (será enviado quando o servidor voltar).",
+                urgency="low",
+                enabled=not args.no_notify,
+            )
+        elif pushed_games and notify_ok:
+            if len(pushed_games) == 1:
+                body = f"Save enviado para a nuvem ({pushed_games[0].remote_zip})."
+            else:
+                body = f"{len(pushed_games)} save(s) enviado(s) para a nuvem."
+            notify_desktop(f"MemCard — {label}", body, urgency="low", enabled=True)
+
+    return game_proc.returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
@@ -2579,6 +3994,35 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="[%(levelname)s] %(message)s",
     )
+
+    if args.self_update:
+        update_url = (args.update_url or "").strip()
+        if not update_url and args.config.is_file():
+            try:
+                cfg_tmp = SyncConfig.from_file(args.config)
+                update_url = cfg_tmp.agent_url
+            except Exception:
+                pass
+        try:
+            _updated, msg = self_update_agent(
+                update_url,
+                dry_run=args.dry_run,
+                force=args.force_update,
+            )
+            logger.info("%s", msg)
+            return 0
+        except Exception as exc:
+            logger.error("Falha ao atualizar agente: %s", exc)
+            return 1
+
+    if args.unwrap:
+        reports = unwrap_desktop_entries(
+            game_filter=args.game,
+            dry_run=args.dry_run,
+        )
+        if not reports:
+            logger.info("Nenhum atalho .desktop envolvido pelo MemCard foi encontrado.")
+        return 0
 
     if not args.config.is_file():
         logger.error("Arquivo de configuração não encontrado: %s", args.config)
@@ -2594,74 +4038,16 @@ def main(argv: list[str] | None = None) -> int:
         return run_watch_loop(
             args.config,
             interval_seconds=args.watch_interval,
+            max_interval_seconds=args.watch_max_interval,
             no_remote_config=args.no_remote_config,
             dry_run=args.dry_run,
             ignore_running=args.ignore_running,
+            enable_inotify=not args.no_inotify,
+            notify_enabled=not args.no_notify,
         )
 
     backend = RcloneBackend(config.remote)
-    if not args.no_remote_config:
-        config = refresh_config_from_remote(
-            config, args.config, backend, dry_run=args.dry_run
-        )
-
     state_file = config.state_dir / "state.json"
-    state = _load_state(state_file)
-
-    discovered_emu = discover_emulator_games(
-        config, backend, state, dry_run=args.dry_run
-    )
-    discovered_recomps = discover_recomp_games(
-        config,
-        backend,
-        state,
-        already_mapped_folders={g.jksv_folder for g in discovered_emu},
-        dry_run=args.dry_run,
-        force_rescan=args.scan,
-    )
-    games = list(config.games) + discovered_emu + discovered_recomps
-
-    if args.scan:
-        if config.auto_discover_recomps:
-            all_roots, extra_drives = resolve_recomp_scan_roots(config)
-            logger.info(
-                "Raízes de descoberta (%d): %s",
-                len(all_roots),
-                ", ".join(str(p) for p in all_roots),
-            )
-            if extra_drives:
-                logger.info(
-                    "Discos extras detectados automaticamente (%d): %s",
-                    len(extra_drives),
-                    ", ".join(str(p) for p in extra_drives),
-                )
-        logger.info("Total de jogos prontos para sync: %d", len(games))
-        for g in games:
-            desk = find_matching_desktop_entry(g.name, g.local_dir)
-            desk_note = f" | .desktop: {desk[0].name}" if desk else ""
-            proc_note = f" | processos: {', '.join(g.process_names)}" if g.process_names else ""
-            logger.info("  - %s -> %s%s%s", g.name, g.local_dir, proc_note, desk_note)
-        if not args.dry_run:
-            _save_state(state_file, state)
-        return 0
-
-    if args.install_wrappers or (config.auto_wrap_desktop and not args.wrap):
-        wrap_targets = list(config.games) + discovered_recomps
-        install_desktop_wrappers(wrap_targets, dry_run=args.dry_run)
-        if args.install_wrappers:
-            if not args.dry_run:
-                _save_state(state_file, state)
-            return 0
-    if args.game:
-        wanted = args.game.strip().lower()
-        games = [
-            g
-            for g in games
-            if g.name.lower() == wanted or g.jksv_folder.lower() == wanted
-        ]
-        if not games:
-            logger.error("Jogo '%s' não encontrado em %s.", args.game, args.config)
-            return 2
 
     if args.wrap:
         wrap_cmd = list(args.wrap_cmd)
@@ -2670,87 +4056,289 @@ def main(argv: list[str] | None = None) -> int:
         if not wrap_cmd:
             logger.error("--wrap exige um comando após '--'.")
             return 2
-        if len(games) != 1:
-            logger.error("--wrap exige exatamente 1 jogo (passe --game '<Nome>').")
-            return 2
 
-        target_game = games[0]
-        pull_res = sync_game(
-            target_game,
-            config=config,
-            backend=backend,
-            state=state,
-            mode="pull",
-            force_pull=args.force_pull,
-            dry_run=args.dry_run,
-            ignore_running=args.ignore_running,
-            profile_override=args.profile,
-        )
-        logger.info("[%s] pull -> %s: %s", pull_res.game, pull_res.action, pull_res.detail)
-        if not args.dry_run:
-            _save_state(state_file, state)
-        if pull_res.action in {"conflict", "error"}:
-            return 1
+        # Em --wrap, falhas de rede no refresh/descoberta NÃO podem impedir o jogo de abrir!
+        if not args.no_remote_config:
+            try:
+                config = refresh_config_from_remote(
+                    config, args.config, backend, dry_run=args.dry_run
+                )
+            except Exception as exc:
+                logger.warning("[wrap] Refresh remoto ignorado (offline): %s", exc)
 
-        logger.info("[%s] Executando: %s", target_game.name, " ".join(wrap_cmd))
-        game_proc = subprocess.run(wrap_cmd, check=False)
-
-        push_res = sync_game(
-            target_game,
-            config=config,
-            backend=backend,
-            state=state,
-            mode="push",
-            force_push=args.force_push,
-            dry_run=args.dry_run,
-            ignore_running=args.ignore_running,
-            profile_override=args.profile,
-        )
-        logger.info("[%s] push -> %s: %s", push_res.game, push_res.action, push_res.detail)
-        if not args.dry_run:
-            _save_state(state_file, state)
-        if push_res.action in {"conflict", "error"}:
-            return 1
-        return game_proc.returncode
-
-    mode = "pull" if args.pull else ("push" if args.push else "sync")
-    exit_code = 0
-    recorded_results: list[tuple[GameMapping, GameSyncResult, str]] = []
-    for game in games:
-        eff_prof = (
-            args.profile.strip()
-            if args.profile is not None
-            else (game.jksv_profile or config.profile_for_folder(game.jksv_folder) or "").strip()
-        )
+        state = _load_state(state_file)
+        offline_tagged = _load_cached_games_offline(config, state)
         try:
-            res = sync_game(
-                game,
-                config=config,
-                backend=backend,
-                state=state,
-                mode=mode,
-                force_pull=args.force_pull,
-                force_push=args.force_push,
+            discovered_emu = discover_emulator_games(
+                config, backend, state, dry_run=args.dry_run
+            )
+            discovered_recomps = discover_recomp_games(
+                config,
+                backend,
+                state,
+                already_mapped_folders={g.jksv_folder for g in discovered_emu},
                 dry_run=args.dry_run,
-                ignore_running=args.ignore_running,
-                profile_override=args.profile,
             )
-            logger.info("[%s] %s: %s", res.game, res.action, res.detail)
-            recorded_results.append((game, res, eff_prof))
-            if res.action in {"conflict", "error"}:
-                exit_code = 1
+            games = list(config.games) + discovered_emu + discovered_recomps
         except Exception as exc:
-            logger.error("[%s] Falha inesperada: %s", game.name, exc)
-            recorded_results.append(
-                (game, GameSyncResult(game=game.name, action="error", detail=str(exc)), eff_prof)
-            )
-            exit_code = 1
+            logger.warning("[wrap] Descoberta remota ignorada (offline): %s", exc)
+            games = [g for g, _ in offline_tagged]
 
-    if not args.dry_run:
-        _save_state(state_file, state)
-        if recorded_results:
-            publish_pc_sync_status(backend, recorded_results, config=config, dry_run=False)
-    return exit_code
+        if not games and offline_tagged:
+            games = [g for g, _ in offline_tagged]
+
+        if args.game:
+            wanted = args.game.strip().lower()
+            games = [
+                g
+                for g in games
+                if g.name.lower() == wanted or g.jksv_folder.lower() == wanted
+            ]
+            if not games:
+                # Mesmo sem achar no cache, se estivermos offline não travamos o jogo se wrap_cmd existir
+                logger.warning(
+                    "Jogo '%s' não encontrado em %s — abrindo comando diretamente.",
+                    args.game,
+                    args.config,
+                )
+                return subprocess.run(wrap_cmd, check=False).returncode
+            label = games[0].name
+        elif args.emulator:
+            label = args.emulator.strip()
+            if not games:
+                logger.info("[%s] Nenhum jogo de emulador mapeado ainda; abrindo diretamente.", label)
+                return subprocess.run(wrap_cmd, check=False).returncode
+        else:
+            if len(games) == 1:
+                label = games[0].name
+            elif games:
+                label = "MemCard"
+            else:
+                logger.error("--wrap exige --game '<Nome>' ou --emulator '<Emulador>'.")
+                return 2
+
+        return _run_wrap_mode(
+            target_games=games,
+            wrap_cmd=wrap_cmd,
+            config=config,
+            backend=backend,
+            state_file=state_file,
+            args=args,
+            label=label,
+        )
+
+    if args.status or args.launch_options:
+        state = _load_state(state_file)
+        tagged_games: list[tuple[GameMapping, str]] = []
+        if not args.no_remote_config:
+            try:
+                config = refresh_config_from_remote(
+                    config, args.config, backend, dry_run=True
+                )
+            except Exception:
+                pass
+        try:
+            discovered_emu = discover_emulator_games(config, backend, state, dry_run=True)
+            discovered_recomps = discover_recomp_games(
+                config,
+                backend,
+                state,
+                already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                dry_run=True,
+            )
+            tagged_games = (
+                [(g, "manual") for g in config.games]
+                + [(g, "emulador") for g in discovered_emu]
+                + [(g, "recomp") for g in discovered_recomps]
+            )
+        except Exception:
+            tagged_games = _load_cached_games_offline(config, state)
+        if not tagged_games:
+            tagged_games = _load_cached_games_offline(config, state)
+
+        if args.game:
+            wanted = args.game.strip().lower()
+            tagged_games = [
+                (g, src)
+                for g, src in tagged_games
+                if g.name.lower() == wanted or g.jksv_folder.lower() == wanted
+            ]
+
+        if args.launch_options:
+            targets = [g.name for g, _ in tagged_games] or (
+                [args.game] if args.game else ["Super Mario Odyssey"]
+            )
+            options_out = {name: format_launch_options(name) for name in targets}
+            if args.json:
+                print(json.dumps(options_out, indent=2, ensure_ascii=False))
+            else:
+                for name, opts in options_out.items():
+                    print(f"=== {name} ===")
+                    print(f"Steam / Big Picture : {opts['steam']}")
+                    print(f"Steam Deck AppImage : {opts['steam_deck_appimage']}")
+                    print(f"Lutris (Prefix)     : {opts['lutris_command_prefix']}")
+                    print(
+                        f"Heroic (Wrapper)    : {opts['heroic_wrapper_bin']}  |  Args: {opts['heroic_wrapper_args']}"
+                    )
+                    print()
+            return 0
+
+        rows = collect_status_rows(tagged_games, config=config, state=state)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "agent_version": AGENT_VERSION,
+                        "device_id": get_client_device_id(config),
+                        "os": detect_os_tag(),
+                        "remote": config.remote,
+                        "games": rows,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(
+                f"MemCard Switch Sync v{AGENT_VERSION} | device={get_client_device_id(config)} | os={detect_os_tag()} | remote={config.remote}"
+            )
+            print(render_status_table(rows))
+        return 0
+
+    try:
+        lock_ctx = acquire_local_lock(
+            config.state_dir,
+            blocking=not args.scan,
+            timeout=30.0,
+        )
+    except Exception:
+        lock_ctx = contextlib.nullcontext()
+
+    try:
+        with lock_ctx:
+            if not args.no_remote_config:
+                config = refresh_config_from_remote(
+                    config, args.config, backend, dry_run=args.dry_run
+                )
+
+            state = _load_state(state_file)
+
+            discovered_emu = discover_emulator_games(
+                config, backend, state, dry_run=args.dry_run
+            )
+            discovered_recomps = discover_recomp_games(
+                config,
+                backend,
+                state,
+                already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                dry_run=args.dry_run,
+                force_rescan=args.scan,
+            )
+            games = list(config.games) + discovered_emu + discovered_recomps
+
+            if args.scan:
+                if config.auto_discover_recomps:
+                    all_roots, extra_drives = resolve_recomp_scan_roots(config)
+                    logger.info(
+                        "Raízes de descoberta (%d): %s",
+                        len(all_roots),
+                        ", ".join(str(p) for p in all_roots),
+                    )
+                    if extra_drives:
+                        logger.info(
+                            "Discos extras detectados automaticamente (%d): %s",
+                            len(extra_drives),
+                            ", ".join(str(p) for p in extra_drives),
+                        )
+                logger.info("Total de jogos prontos para sync: %d", len(games))
+                for g in games:
+                    desk = find_matching_desktop_entry(g.name, g.local_dir)
+                    desk_note = f" | .desktop: {desk[0].name}" if desk else ""
+                    proc_note = (
+                        f" | processos: {', '.join(g.process_names)}"
+                        if g.process_names
+                        else ""
+                    )
+                    logger.info("  - %s -> %s%s%s", g.name, g.local_dir, proc_note, desk_note)
+                if not args.dry_run:
+                    _save_state(state_file, state)
+                return 0
+
+            if args.install_wrappers or args.wrap_emulators or config.auto_wrap_desktop:
+                wrap_targets = list(config.games) + discovered_recomps
+                if args.install_wrappers or config.auto_wrap_desktop:
+                    install_desktop_wrappers(wrap_targets, dry_run=args.dry_run)
+                if args.wrap_emulators or config.wrap_emulators:
+                    install_emulator_desktop_wrappers(
+                        config.emulator_save_roots, dry_run=args.dry_run
+                    )
+                if args.install_wrappers or args.wrap_emulators:
+                    if not args.dry_run:
+                        _save_state(state_file, state)
+                    return 0
+
+            if args.game:
+                wanted = args.game.strip().lower()
+                games = [
+                    g
+                    for g in games
+                    if g.name.lower() == wanted or g.jksv_folder.lower() == wanted
+                ]
+                if not games:
+                    logger.error("Jogo '%s' não encontrado em %s.", args.game, args.config)
+                    return 2
+
+            mode = "pull" if args.pull else ("push" if args.push else "sync")
+            exit_code = 0
+            recorded_results: list[tuple[GameMapping, GameSyncResult, str]] = []
+            for game in games:
+                eff_prof = (
+                    args.profile.strip()
+                    if args.profile is not None
+                    else (
+                        game.jksv_profile
+                        or config.profile_for_folder(game.jksv_folder)
+                        or ""
+                    ).strip()
+                )
+                try:
+                    res = sync_game(
+                        game,
+                        config=config,
+                        backend=backend,
+                        state=state,
+                        mode=mode,
+                        force_pull=args.force_pull,
+                        force_push=args.force_push,
+                        dry_run=args.dry_run,
+                        ignore_running=args.ignore_running,
+                        profile_override=args.profile,
+                    )
+                    logger.info("[%s] %s: %s", res.game, res.action, res.detail)
+                    recorded_results.append((game, res, eff_prof))
+                    if res.action in {"conflict", "error"}:
+                        exit_code = 1
+                except Exception as exc:
+                    logger.error("[%s] Falha inesperada: %s", game.name, exc)
+                    recorded_results.append(
+                        (
+                            game,
+                            GameSyncResult(game=game.name, action="error", detail=str(exc)),
+                            eff_prof,
+                        )
+                    )
+                    exit_code = 1
+
+            if not args.dry_run:
+                _save_state(state_file, state)
+                if recorded_results:
+                    publish_pc_sync_status(
+                        backend, recorded_results, config=config, dry_run=False
+                    )
+            return exit_code
+    except SyncLockBusyError as exc:
+        logger.warning("%s", exc)
+        return 0
 
 
 if __name__ == "__main__":

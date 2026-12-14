@@ -24,6 +24,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r panel/requirements.txt ruff
 
+      - name: Check switch-pc-sync parity
+        run: cmp -s scripts/switch-pc-sync.py panel/saves/client_scripts/switch_pc_sync.py
+
       - name: Lint Python with ruff
         run: ruff check panel scripts
 

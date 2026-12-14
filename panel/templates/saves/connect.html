@@ -246,7 +246,7 @@
       1. No Switch (JKSV)
     </button>
     <button type="button" class="tab" data-jksv-subtab="pc" role="tab" aria-selected="false">
-      2. No PC (Linux)
+      2. No PC (Linux / Win / macOS)
     </button>
     <button type="button" class="tab" data-jksv-subtab="android" role="tab" aria-selected="false">
       3. No Celular (Android)
@@ -449,9 +449,12 @@
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
       <div style="flex:1 1 320px;">
-        <strong style="display:block;margin-bottom:0.2rem;">3. Salvar e instalar no PC (apenas 1 vez)</strong>
+        <strong style="display:block;margin-bottom:0.2rem;">
+          3. Salvar e instalar no PC (apenas 1 vez)
+          <span class="badge badge-ok" style="margin-left:0.35rem;">Agente v{{ switch_agent_info.version }}</span>
+        </strong>
         <div class="muted" style="font-size:0.83rem;">
-          Faz <strong>tudo automaticamente</strong> sem passos extras: instala o agente no <span class="mono">PATH</span>, configura e testa o <span class="mono">rclone</span>, ativa o timer (5 min) + monitor instantâneo (2s) e já executa a 1ª sincronização. Rode: <span class="mono">bash ~/Downloads/instalar-switch-sync.sh</span>
+          Faz <strong>tudo automaticamente</strong>: instala o agente no <span class="mono">PATH</span>, configura o <span class="mono">rclone</span>, ativa o agendamento + monitor local (<span class="mono">inotify</span> + ETag) e executa a 1ª sincronização.
         </div>
         <div id="switch-sync-save-status" class="muted" style="font-size:0.8rem;margin-top:0.3rem;"></div>
       </div>
@@ -467,11 +470,40 @@
           <input type="hidden" name="use_env_password" value="0">
           <input type="hidden" name="config_json" id="all-in-one-config-json" value="">
           <button type="submit" class="btn btn-primary">
-            Baixar instalador automático (.sh)
+            Linux (.sh)
+          </button>
+        </form>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-windows' %}" class="download-config-form">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <button type="submit" class="btn btn-sm">
+            Windows (.ps1)
+          </button>
+        </form>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-macos' %}" class="download-config-form">
+          {% csrf_token %}
+          <input type="hidden" name="origin" value="{{ default_origin }}">
+          <input type="hidden" name="username" value="{{ webdav_user }}">
+          <input type="hidden" name="password" value="">
+          <input type="hidden" name="use_env_password" value="0">
+          <button type="submit" class="btn btn-sm">
+            macOS (LaunchAgent)
           </button>
         </form>
       </div>
     </div>
+    {% if outdated_clients %}
+    <div style="padding:0.5rem 0.7rem;border-radius:8px;border:1px solid rgba(255,193,7,0.45);background:rgba(255,193,7,0.08);font-size:0.8rem;">
+      <strong>Agente desatualizado detectado:</strong>
+      {% for cli in outdated_clients %}
+        <span class="mono">{{ cli.hostname }}</span> ({{ cli.os }}, v{{ cli.agent_version }} → v{{ switch_agent_info.version }}){% if not forloop.last %}, {% endif %}
+      {% endfor %}.
+      Atualize com: <span class="mono">memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</span>
+    </div>
+    {% endif %}
   </div>
 
   <!-- Comando completo copiável para colar direto no terminal (PC) -->
@@ -497,6 +529,78 @@
       <span>Copie e cole direto no terminal do PC: instala <span class="mono">rclone</span>/<span class="mono">memcard-switch-sync</span>, grava config + serviços <span class="mono">systemd</span> e já sincroniza.</span>
     </div>
   </div>
+
+  <!-- Steam / Steam Deck, Lutris, Heroic e comandos úteis de diagnóstico/manutenção -->
+  <details style="margin-bottom:0.65rem;">
+    <summary class="muted" style="cursor:pointer;font-size:0.86rem;margin-bottom:0.55rem;">
+      Steam / Steam Deck (<span class="mono">%command%</span>), Lutris, Heroic e comandos de manutenção (<span class="mono">--status</span>, <span class="mono">--unwrap</span>, <span class="mono">--self-update</span>)
+    </summary>
+    <div class="code-block" style="margin-bottom:0.65rem;">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">Launch Options — Steam / Steam Deck, Lutris e Heroic</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-launch-options">Copiar</button>
+        </div>
+      </div>
+      <textarea
+        id="code-switch-launch-options"
+        class="code-editor"
+        rows="12"
+        readonly
+        spellcheck="false"
+        aria-label="Opções de inicialização para Steam, Steam Deck, Lutris e Heroic"
+      >{{ snippets.switch_sync_launch_options }}</textarea>
+    </div>
+    <div class="code-block" style="margin-bottom:0.5rem;">
+      <div class="code-block-header">
+        <div class="code-block-title">
+          <span class="mono">Diagnóstico, Reversão e Auto-Atualização do Agente (v{{ switch_agent_info.version }})</span>
+        </div>
+        <div class="inline-form">
+          <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-maintenance">Copiar</button>
+        </div>
+      </div>
+      <textarea
+        id="code-switch-maintenance"
+        class="code-editor"
+        rows="7"
+        readonly
+        spellcheck="false"
+        aria-label="Comandos de diagnóstico e manutenção do agente"
+      ># Ver tabela de jogos, perfis, último sync e atalhos envolvidos (--wrap)
+memcard-switch-sync --status
+
+# Envolver também atalhos .desktop de emuladores (Eden, Ryujinx, RetroArch)
+memcard-switch-sync --wrap-emulators
+
+# Reverter todos os atalhos .desktop para o original (.memcard.bak)
+memcard-switch-sync --unwrap
+
+# Atualizar o agente no PC/Termux com verificação SHA-256
+memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
+    </div>
+    {% if connected_clients %}
+    <div class="manage-box" style="margin-bottom:0.4rem;">
+      <strong style="display:block;margin-bottom:0.35rem;font-size:0.84rem;">Máquinas sincronizadas (`.memcard-clients/`)</strong>
+      <div style="display:flex;flex-direction:column;gap:0.3rem;font-size:0.8rem;">
+        {% for cli in connected_clients %}
+        <div style="display:flex;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+          <span>
+            <strong class="mono">{{ cli.hostname }}</strong>
+            <span class="muted">({{ cli.os }})</span>
+            <span class="badge {% if cli.agent_outdated %}badge-warn{% else %}badge-ok{% endif %}">v{{ cli.agent_version }}</span>
+          </span>
+          <span class="muted">
+            {{ cli.games|length }} jogo(s) · {{ cli.wrapped_games|length }} com --wrap · {{ cli.updated_at|slice:":19" }}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </details>
 
   <!-- Opcional: Regras manuais de jogos / Recomps (recolhido por padrão) -->
   <details id="details-switch-manual-games" style="margin-bottom:0.65rem;">
@@ -1478,7 +1582,7 @@
         "",
         "[Service]",
         "Type=simple",
-        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 2",
+        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 5",
         "Restart=on-failure",
         "RestartSec=5",
         "",

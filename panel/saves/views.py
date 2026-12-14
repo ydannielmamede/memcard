@@ -58,11 +58,13 @@ from .services.providers import (
     extract_jksv_profile_from_relpath,
     get_game_jksv_profile_info,
     get_provider_folder_status,
+    get_switch_pc_sync_agent_info,
     list_jksv_game_folders,
     list_jksv_profiles,
     load_saved_switch_sync_payload,
     load_switch_pc_sync_script,
     normalize_origin,
+    read_all_client_statuses,
     read_pc_sync_status,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
@@ -76,9 +78,12 @@ from .services.providers import (
     render_switch_sync_all_in_one_installer,
     render_switch_sync_android_installer,
     render_switch_sync_json,
+    render_switch_sync_launch_options,
+    render_switch_sync_macos_installer,
     render_switch_sync_systemd_install_cmd,
     render_switch_sync_systemd_service,
     render_switch_sync_systemd_timer,
+    render_switch_sync_windows_installer,
     resolve_game_jksv_folder,
     save_switch_sync_payload,
     set_game_jksv_profile,
@@ -1257,6 +1262,12 @@ def connect_hub(request):
         "switch_agent_url": request.build_absolute_uri(
             reverse("saves:connect_switch_sync_agent")
         ),
+        "switch_agent_info": get_switch_pc_sync_agent_info(),
+        "connected_clients": read_all_client_statuses(
+            origin=default_origin,
+            username=webdav_user,
+            password=settings.WEBDAV_PASS or None,
+        ),
         "snippets": {
             "retroarch": render_retroarch_cfg(
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
@@ -1268,6 +1279,9 @@ def connect_hub(request):
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER
             ),
             "switch_sync_json": render_switch_sync_json(jksv_folders),
+            "switch_sync_launch_options": render_switch_sync_launch_options(
+                jksv_folders[0] if jksv_folders else "Super Mario Odyssey"
+            ),
             "switch_sync_service": render_switch_sync_systemd_service(),
             "switch_sync_timer": render_switch_sync_systemd_timer(),
             "switch_sync_install": render_switch_sync_systemd_install_cmd(),
@@ -1288,15 +1302,25 @@ def connect_hub(request):
             ),
         },
     }
+    context["outdated_clients"] = [
+        c for c in context["connected_clients"] if c.get("agent_outdated")
+    ]
     return render(request, "saves/connect.html", context)
 
 
 @require_GET
 def connect_switch_sync_agent(request):
-    """Serve o script cliente público `switch-pc-sync.py` para instalação direta via `curl` no PC/Termux."""
+    """Serve o script cliente público `switch-pc-sync.py` (com headers de versão e SHA-256) para instalação/auto-update."""
+    info = get_switch_pc_sync_agent_info()
+    if request.GET.get("meta") == "1" or request.GET.get("format") == "json":
+        resp = JsonResponse(info)
+        resp["Cache-Control"] = "no-store"
+        return resp
     script_src = load_switch_pc_sync_script()
     resp = HttpResponse(script_src, content_type="text/x-python; charset=utf-8")
     resp["Content-Disposition"] = 'inline; filename="switch-pc-sync.py"'
+    resp["X-MemCard-Agent-Version"] = str(info["version"])
+    resp["X-MemCard-Agent-SHA256"] = str(info["sha256"])
     resp["X-Content-Type-Options"] = "nosniff"
     return resp
 
@@ -1324,6 +1348,8 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "switch-sync-timer": ("switch-sync.timer", "text/plain; charset=utf-8"),
     "switch-sync-install": ("install-switch-sync-timer.sh", "text/x-shellscript; charset=utf-8"),
     "switch-sync-all-in-one": ("instalar-switch-sync.sh", "text/x-shellscript; charset=utf-8"),
+    "switch-sync-windows": ("instalar-switch-sync.ps1", "text/plain; charset=utf-8"),
+    "switch-sync-macos": ("instalar-switch-sync-macos.sh", "text/x-shellscript; charset=utf-8"),
     "switch-sync-android": ("instalar-switch-sync-android.sh", "text/x-shellscript; charset=utf-8"),
     "retroarch": ("retroarch.cfg.snippet", "text/plain; charset=utf-8"),
     "ludusavi-rclone": ("ludusavi-rclone.sh", "text/x-shellscript; charset=utf-8"),
@@ -1403,11 +1429,39 @@ def connect_download(request, artifact: str):
                     )
                 except ValueError:
                     return HttpResponse("JSON de configuração inválido.", status=400)
+            agent_url = request.build_absolute_uri(
+                reverse("saves:connect_switch_sync_agent")
+            )
             content = render_switch_sync_all_in_one_installer(
                 origin,
                 username,
                 password,
                 config_json=cfg_override or None,
+                agent_url=agent_url,
+            )
+        elif artifact == "switch-sync-windows":
+            agent_url = request.build_absolute_uri(
+                reverse("saves:connect_switch_sync_agent")
+            )
+            cfg_override = request.POST.get("config_json", "").strip()
+            content = render_switch_sync_windows_installer(
+                origin,
+                username,
+                password,
+                config_json=cfg_override or None,
+                agent_url=agent_url,
+            )
+        elif artifact == "switch-sync-macos":
+            agent_url = request.build_absolute_uri(
+                reverse("saves:connect_switch_sync_agent")
+            )
+            cfg_override = request.POST.get("config_json", "").strip()
+            content = render_switch_sync_macos_installer(
+                origin,
+                username,
+                password,
+                config_json=cfg_override or None,
+                agent_url=agent_url,
             )
         elif artifact == "switch-sync-android":
             emu_name = request.POST.get("android_emu_name", "").strip() or "Eden Android"
@@ -1416,6 +1470,9 @@ def connect_download(request, artifact: str):
                 or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
             )
             create_missing = request.POST.get("android_create_missing", "1") == "1"
+            agent_url = request.build_absolute_uri(
+                reverse("saves:connect_switch_sync_agent")
+            )
             content = render_switch_sync_android_installer(
                 origin,
                 username,
@@ -1423,6 +1480,7 @@ def connect_download(request, artifact: str):
                 emu_name=emu_name,
                 emu_root_dir=emu_dir,
                 create_missing=create_missing,
+                agent_url=agent_url,
             )
         elif artifact == "retroarch":
             content = render_retroarch_cfg(origin, username, password)

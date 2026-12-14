@@ -404,41 +404,151 @@ def set_game_jksv_profile(
     return published, method, requested_at
 
 
+def _parse_agent_version(script_src: str) -> str:
+    match = re.search(r'^AGENT_VERSION\s*=\s*["\']([^"\']+)["\']', script_src, re.M)
+    return match.group(1).strip() if match else "0.0.0"
+
+
+def get_switch_pc_sync_agent_info() -> dict[str, str | int]:
+    """Retorna versão, SHA-256 e tamanho em bytes do agente `switch-pc-sync.py` atual."""
+    import hashlib
+
+    script_src = load_switch_pc_sync_script()
+    raw_bytes = script_src.encode("utf-8")
+    return {
+        "version": _parse_agent_version(script_src),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "size": len(raw_bytes),
+    }
+
+
+def _annotate_client_telemetry(client: dict, current_version: str) -> dict:
+    item = dict(client)
+    agent_ver = str(item.get("agent_version") or "").strip()
+    item["agent_version"] = agent_ver or "desconhecida"
+    item["latest_agent_version"] = current_version
+    item["agent_outdated"] = bool(current_version) and (agent_ver != current_version)
+    item.setdefault("device_id", str(item.get("hostname") or "pc"))
+    item.setdefault("hostname", item["device_id"])
+    item.setdefault("os", "linux")
+    item.setdefault("wrapped_games", [])
+    return item
+
+
+def read_all_client_statuses(
+    *,
+    origin: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> list[dict]:
+    """Lê telemetria multi-cliente em `/jksv/.memcard-clients/*.json` (com fallback legado)."""
+    try:
+        current_version = str(get_switch_pc_sync_agent_info().get("version") or "")
+    except Exception:
+        current_version = ""
+
+    clients_by_id: dict[str, dict] = {}
+    clients_dir = Path(settings.SAVES_ROOT) / "jksv" / REMOTE_CLIENTS_DIR
+    if clients_dir.is_dir():
+        for entry in sorted(clients_dir.glob("*.json")):
+            try:
+                data = json.loads(entry.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            cid = str(data.get("device_id") or entry.stem).strip() or entry.stem
+            data["device_id"] = cid
+            clients_by_id[cid] = _annotate_client_telemetry(data, current_version)
+
+    # Fallback legado se nenhum cliente multi-máquina existir ainda
+    if not clients_by_id:
+        legacy_path = Path(settings.SAVES_ROOT) / "jksv" / REMOTE_PC_STATUS_NAME
+        legacy_data = None
+        if legacy_path.is_file():
+            try:
+                parsed = json.loads(legacy_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    legacy_data = parsed
+            except Exception:
+                pass
+        if legacy_data is None:
+            webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
+            webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
+            if origin and webdav_user and webdav_pass:
+                try:
+                    import requests
+
+                    get_url = f"{normalize_origin(origin)}/jksv/{REMOTE_PC_STATUS_NAME}"
+                    resp = requests.get(
+                        get_url,
+                        auth=(webdav_user, webdav_pass),
+                        timeout=4,
+                    )
+                    if resp.status_code == 200:
+                        parsed = resp.json()
+                        if isinstance(parsed, dict):
+                            legacy_data = parsed
+                except Exception:
+                    pass
+        if isinstance(legacy_data, dict):
+            cid = str(legacy_data.get("device_id") or legacy_data.get("hostname") or "pc")
+            legacy_data["device_id"] = cid
+            clients_by_id[cid] = _annotate_client_telemetry(legacy_data, current_version)
+
+    return sorted(
+        clients_by_id.values(),
+        key=lambda c: str(c.get("updated_at") or ""),
+        reverse=True,
+    )
+
+
 def read_pc_sync_status(
     *,
     origin: str | None = None,
     username: str | None = None,
     password: str | None = None,
 ) -> dict | None:
-    """Lê `/jksv/.memcard-pc-status.json` publicado pelo agente no PC (disco local ou fallback WebDAV)."""
-    status_path = Path(settings.SAVES_ROOT) / "jksv" / REMOTE_PC_STATUS_NAME
-    if status_path.is_file():
-        try:
-            data = json.loads(status_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
+    """Agrega telemetria de todos os clientes (`.memcard-clients/*.json` e `.memcard-pc-status.json`)."""
+    clients = read_all_client_statuses(
+        origin=origin, username=username, password=password
+    )
+    if not clients:
+        return None
 
-    webdav_user = (username or getattr(settings, "WEBDAV_USER", "") or "").strip()
-    webdav_pass = password or getattr(settings, "WEBDAV_PASS", "") or ""
-    if origin and webdav_user and webdav_pass:
-        try:
-            import requests
+    merged_games: dict[str, dict] = {}
+    newest_updated = ""
+    newest_cfg_updated = ""
+    for client in clients:
+        c_upd = str(client.get("updated_at") or "")
+        c_cfg = str(client.get("config_updated_at") or "")
+        if c_upd > newest_updated:
+            newest_updated = c_upd
+        if c_cfg > newest_cfg_updated:
+            newest_cfg_updated = c_cfg
+        gmap = client.get("games")
+        if not isinstance(gmap, dict):
+            continue
+        for key, entry in gmap.items():
+            if not isinstance(entry, dict):
+                continue
+            prev = merged_games.get(key)
+            if prev is None or str(entry.get("synced_at") or "") >= str(
+                prev.get("synced_at") or ""
+            ):
+                enriched = dict(entry)
+                enriched.setdefault("device_id", client.get("device_id", ""))
+                enriched.setdefault("hostname", client.get("hostname", ""))
+                enriched.setdefault("os", client.get("os", ""))
+                merged_games[key] = enriched
 
-            get_url = f"{normalize_origin(origin)}/jksv/{REMOTE_PC_STATUS_NAME}"
-            resp = requests.get(
-                get_url,
-                auth=(webdav_user, webdav_pass),
-                timeout=4,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                if isinstance(data, dict):
-                    return data
-        except Exception:
-            pass
-    return None
+    return {
+        "updated_at": newest_updated,
+        "config_updated_at": newest_cfg_updated,
+        "games": merged_games,
+        "clients": clients,
+        "outdated_clients": [c for c in clients if c.get("agent_outdated")],
+    }
 
 
 def load_switch_pc_sync_script() -> str:
@@ -473,6 +583,7 @@ def render_jksv_pc_rclone_cmd(origin: str, username: str, password: str) -> str:
 SWITCH_SYNC_SETTING_KEY = "SWITCH_SYNC_CONFIG"
 REMOTE_SWITCH_SYNC_CONFIG_NAME = ".memcard-switch-sync.json"
 REMOTE_PC_STATUS_NAME = ".memcard-pc-status.json"
+REMOTE_CLIENTS_DIR = ".memcard-clients"
 
 
 def default_switch_sync_payload() -> dict:
@@ -495,6 +606,8 @@ def default_switch_sync_payload() -> dict:
         "initial_conflict_policy": "newest",
         "remote_config_sync": True,
         "auto_wrap_desktop": True,
+        "wrap_emulators": False,
+        "notify_on_sync": True,
         "save_debounce_seconds": 3,
         "emulator_save_roots": [],
         "games": [],
@@ -628,16 +741,35 @@ def render_switch_sync_systemd_timer() -> str:
 def render_switch_sync_watch_service() -> str:
     return (
         "[Unit]\n"
-        "Description=Monitor instantâneo de trocas de perfil Switch <-> PC (MemCard)\n"
+        "Description=Monitor instantâneo de trocas de perfil e saves locais Switch <-> PC (MemCard)\n"
         "After=network-online.target\n"
         "Wants=network-online.target\n\n"
         "[Service]\n"
         "Type=simple\n"
-        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 2\n"
+        "ExecStart=%h/.local/bin/memcard-switch-sync --watch --watch-interval 5\n"
         "Restart=on-failure\n"
         "RestartSec=5\n\n"
         "[Install]\n"
         "WantedBy=default.target\n"
+    )
+
+
+def render_switch_sync_launch_options(game_name: str = "Super Mario Odyssey") -> str:
+    """Gera opções de inicialização prontas para Steam / Steam Deck (%command%), Lutris e Heroic."""
+    safe_name = (game_name or "Super Mario Odyssey").strip() or "Super Mario Odyssey"
+    escaped = safe_name.replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        f"# Steam / Steam Deck (Big Picture -> Propriedades -> Opções de inicialização)\n"
+        f"~/.local/bin/memcard-switch-sync --game \"{escaped}\" --wrap -- %command%\n\n"
+        f"# Steam Deck com AppImage (ex.: recomps/emuladores em AppImage)\n"
+        f"APPIMAGE_EXTRACT_AND_RUN=1 ~/.local/bin/memcard-switch-sync --game \"{escaped}\" --wrap -- %command%\n\n"
+        f"# Emulador inteiro na Steam (Eden / Ryujinx / RetroArch)\n"
+        f"~/.local/bin/memcard-switch-sync --emulator \"Eden\" --wrap -- %command%\n\n"
+        f"# Lutris (Configurar -> Opções de sistema -> Prefixo de comando / Command prefix)\n"
+        f"~/.local/bin/memcard-switch-sync --game \"{escaped}\" --wrap --\n\n"
+        f"# Heroic Games Launcher (Configurações -> Avançado -> Wrapper)\n"
+        f"# Wrapper: ~/.local/bin/memcard-switch-sync\n"
+        f"# Argumentos: --game \"{escaped}\" --wrap --\n"
     )
 
 
@@ -670,6 +802,20 @@ def render_switch_sync_systemd_install_cmd(
     )
 
 
+def _inject_agent_url_into_json(raw_json: str, agent_url: str) -> str:
+    url = (agent_url or "").strip()
+    if not url:
+        return raw_json
+    try:
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict) and not parsed.get("agent_url"):
+            parsed["agent_url"] = url
+            return json.dumps(parsed, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+    return raw_json
+
+
 def render_switch_sync_all_in_one_installer(
     origin: str,
     username: str,
@@ -678,6 +824,7 @@ def render_switch_sync_all_in_one_installer(
     config_json: str | None = None,
     service_content: str | None = None,
     timer_content: str | None = None,
+    agent_url: str = "",
 ) -> str:
     """Gera um único script .sh auto-contido que instala e ativa todo o sync Switch <-> PC sem precisar clonar o repositório."""
     base = normalize_origin(origin)
@@ -687,6 +834,7 @@ def render_switch_sync_all_in_one_installer(
         if config_json and config_json.strip()
         else render_switch_sync_json().strip()
     )
+    cfg_src = _inject_agent_url_into_json(cfg_src, agent_url)
     svc_src = (
         service_content
         if service_content is not None
@@ -793,6 +941,7 @@ def render_switch_sync_android_installer(
     emu_name: str = "Eden Android",
     emu_root_dir: str = "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
     create_missing: bool = True,
+    agent_url: str = "",
 ) -> str:
     """Gera instalador auto-contido para Termux (Android) sincronizar Switch <-> Android <-> PC via /jksv/."""
     base = normalize_origin(origin)
@@ -814,6 +963,8 @@ def render_switch_sync_android_installer(
         "remote_config_sync": True,
         "auto_discover_recomps": False,
         "auto_wrap_desktop": False,
+        "notify_on_sync": True,
+        "agent_url": (agent_url or "").strip(),
         "initial_conflict_policy": saved_panel.get("initial_conflict_policy") or "newest",
         "jksv_profile": saved_panel.get("jksv_profile") or "",
         "game_profiles": saved_panel.get("game_profiles") or {},
@@ -904,6 +1055,209 @@ def render_switch_sync_android_installer(
         "echo ''\n"
         "echo 'Tudo pronto e sincronizado no Android! Nenhum passo extra necessário.'\n"
         "echo 'Use o widget Sync Switch (MemCard) na tela inicial sempre que quiser sincronizar com 1 toque.'\n"
+    )
+
+
+def _ps_single_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def render_switch_sync_windows_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    config_json: str | None = None,
+    agent_url: str = "",
+) -> str:
+    """Gera instalador PowerShell (.ps1) para Windows com Tarefa Agendada (5 min) e wrapper `.cmd`."""
+    base = normalize_origin(origin)
+    saved_panel = load_saved_switch_sync_payload()
+    if config_json and config_json.strip():
+        cfg_src = _inject_agent_url_into_json(config_json.strip(), agent_url)
+    else:
+        win_cfg = dict(saved_panel)
+        win_cfg["state_dir"] = "%LOCALAPPDATA%\\memcard\\switch-sync"
+        win_cfg["recomp_scan_roots"] = [
+            "%APPDATA%",
+            "%LOCALAPPDATA%",
+            "~/Documents",
+            "~/Games",
+        ]
+        win_cfg["auto_wrap_desktop"] = False
+        win_cfg["preserve_local_paths"] = True
+        if agent_url:
+            win_cfg["agent_url"] = agent_url.strip()
+        cfg_src = json.dumps(win_cfg, indent=2, ensure_ascii=False)
+
+    script_src = load_switch_pc_sync_script().rstrip("\n")
+    import base64 as _b64
+
+    script_b64 = _b64.b64encode(script_src.encode("utf-8")).decode("ascii")
+    cfg_b64 = _b64.b64encode((cfg_src + "\n").encode("utf-8")).decode("ascii")
+
+    return (
+        "# MemCard — Instalador Automático Switch (JKSV) <-> Windows (PowerShell)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "Write-Host '=== MemCard — Instalador Switch (JKSV) <-> Windows ===' -ForegroundColor Cyan\n\n"
+        "$installDir = Join-Path $env:LOCALAPPDATA 'MemCard'\n"
+        "$configDir = Join-Path $env:APPDATA 'memcard'\n"
+        "$agentPy = Join-Path $installDir 'switch-pc-sync.py'\n"
+        "$agentCmd = Join-Path $installDir 'memcard-switch-sync.cmd'\n"
+        "$configPath = Join-Path $configDir 'switch-sync.json'\n"
+        "New-Item -ItemType Directory -Force -Path $installDir, $configDir | Out-Null\n\n"
+        "if (-not (Get-Command python -ErrorAction SilentlyContinue) -and -not (Get-Command py -ErrorAction SilentlyContinue)) {\n"
+        "  if (Get-Command winget -ErrorAction SilentlyContinue) {\n"
+        "    Write-Host '[0/5] Instalando Python 3 via winget ...'\n"
+        "    winget install -e --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements\n"
+        "  } else {\n"
+        "    throw 'Instale Python 3 (python.org) e rode este script novamente.'\n"
+        "  }\n"
+        "}\n"
+        "if (-not (Get-Command rclone -ErrorAction SilentlyContinue)) {\n"
+        "  if (Get-Command winget -ErrorAction SilentlyContinue) {\n"
+        "    Write-Host '[0/5] Instalando rclone via winget ...'\n"
+        "    winget install -e --id Rclone.Rclone --silent --accept-package-agreements --accept-source-agreements\n"
+        "  } else {\n"
+        "    throw 'Instale rclone (rclone.org) e rode este script novamente.'\n"
+        "  }\n"
+        "}\n\n"
+        "Write-Host '[1/5] Instalando agente em ' $agentPy\n"
+        f"$scriptBytes = [Convert]::FromBase64String('{script_b64}')\n"
+        "[IO.File]::WriteAllBytes($agentPy, $scriptBytes)\n"
+        "$cmdWrapper = \"@echo off`r`npython `\"%~dp0switch-pc-sync.py`\" %*`r`n\"\n"
+        "[IO.File]::WriteAllText($agentCmd, $cmdWrapper, [Text.Encoding]::ASCII)\n"
+        "$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')\n"
+        "if ($userPath -notlike \"*$installDir*\") {\n"
+        "  [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $installDir), 'User')\n"
+        "}\n\n"
+        "Write-Host '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        f"$webdavPass = {_ps_single_quote(password)}\n"
+        f"if ([string]::IsNullOrWhiteSpace($webdavPass) -or $webdavPass -eq {_ps_single_quote(PASSWORD_PLACEHOLDER)}) {{\n"
+        "  $sec = Read-Host 'Digite a senha do WebDAV (WEBDAV_PASS)' -AsSecureString\n"
+        "  $webdavPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))\n"
+        "}\n"
+        f"& rclone config create memcard-jksv webdav url={_ps_single_quote(base + '/jksv/')} vendor=other user={_ps_single_quote(username)} pass=$webdavPass | Out-Null\n"
+        "& rclone lsd memcard-jksv: | Out-Null\n\n"
+        "Write-Host '[3/5] Gravando configuração em ' $configPath\n"
+        f"$cfgBytes = [Convert]::FromBase64String('{cfg_b64}')\n"
+        "[IO.File]::WriteAllBytes($configPath, $cfgBytes)\n\n"
+        "Write-Host '[4/5] Registrando Tarefa Agendada (MemCardSwitchSync a cada 5 minutos) ...'\n"
+        "$action = New-ScheduledTaskAction -Execute $agentCmd\n"
+        "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)\n"
+        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
+        "Register-ScheduledTask -TaskName 'MemCardSwitchSync' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null\n\n"
+        "Write-Host '[5/5] Executando descoberta e 1ª sincronização ...'\n"
+        "& $agentCmd --scan\n"
+        "& $agentCmd\n"
+        "Write-Host ''\n"
+        "Write-Host 'Tudo pronto no Windows! Use `memcard-switch-sync --status` para diagnóstico.' -ForegroundColor Green\n"
+        "Write-Host 'Wrapper para atalhos (.bat/.lnk): memcard-switch-sync --game \"Nome do Jogo\" --wrap -- \"C:\\caminho\\jogo.exe\"'\n"
+    )
+
+
+def render_switch_sync_macos_installer(
+    origin: str,
+    username: str,
+    password: str,
+    *,
+    config_json: str | None = None,
+    agent_url: str = "",
+) -> str:
+    """Gera instalador auto-contido para macOS com `LaunchAgent` (timer 5 min + monitor `--watch`)."""
+    base = normalize_origin(origin)
+    saved_panel = load_saved_switch_sync_payload()
+    if config_json and config_json.strip():
+        cfg_src = _inject_agent_url_into_json(config_json.strip(), agent_url)
+    else:
+        mac_cfg = dict(saved_panel)
+        mac_cfg["state_dir"] = "~/Library/Application Support/memcard/switch-sync"
+        mac_cfg["recomp_scan_roots"] = [
+            "~/Library/Application Support",
+            "~/.local/share",
+            "~/.config",
+            "~/Games",
+        ]
+        mac_cfg["auto_wrap_desktop"] = False
+        mac_cfg["preserve_local_paths"] = True
+        if agent_url:
+            mac_cfg["agent_url"] = agent_url.strip()
+        cfg_src = json.dumps(mac_cfg, indent=2, ensure_ascii=False)
+
+    script_src = load_switch_pc_sync_script().rstrip("\n")
+    py_delim = _heredoc_delimiter(script_src, "MEMCARD_PY_EOF")
+    cfg_delim = _heredoc_delimiter(cfg_src, "MEMCARD_CFG_EOF")
+
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n\n"
+        "echo '=== MemCard — Instalador Automático Switch (JKSV) <-> macOS (LaunchAgent) ==='\n\n"
+        "if ! command -v python3 >/dev/null 2>&1 || ! command -v rclone >/dev/null 2>&1; then\n"
+        "  if command -v brew >/dev/null 2>&1; then\n"
+        "    echo '[0/5] Instalando python3 e rclone via Homebrew ...'\n"
+        "    brew install python rclone\n"
+        "  else\n"
+        "    echo 'Erro: instale Homebrew (brew.sh) ou python3 + rclone manualmente.' >&2\n"
+        "    exit 1\n"
+        "  fi\n"
+        "fi\n\n"
+        "echo '[1/5] Instalando agente em ~/.local/bin/memcard-switch-sync ...'\n"
+        "mkdir -p ~/.local/bin ~/.config/memcard ~/Library/LaunchAgents\n"
+        f"cat <<'{py_delim}' > ~/.local/bin/memcard-switch-sync\n"
+        f"{script_src}\n"
+        f"{py_delim}\n"
+        "chmod +x ~/.local/bin/memcard-switch-sync\n"
+        "for rc in \"$HOME/.zshrc\" \"$HOME/.bash_profile\"; do\n"
+        "  if [ -f \"$rc\" ] && ! grep -q '.local/bin' \"$rc\"; then\n"
+        "    echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> \"$rc\"\n"
+        "  fi\n"
+        "done\n\n"
+        "echo '[2/5] Configurando remote WebDAV memcard-jksv no rclone ...'\n"
+        f"WEBDAV_PASS={_shell_single_quote(password)}\n"
+        f"if [ \"$WEBDAV_PASS\" = {_shell_single_quote(PASSWORD_PLACEHOLDER)} ] || [ -z \"$WEBDAV_PASS\" ]; then\n"
+        "  if [ -t 0 ]; then\n"
+        "    read -rsp 'Digite a senha do WebDAV (WEBDAV_PASS): ' WEBDAV_PASS\n"
+        "    echo ''\n"
+        "  fi\n"
+        "fi\n"
+        f"rclone config create memcard-jksv webdav url={_shell_single_quote(base + '/jksv/')} vendor=other user={_shell_single_quote(username)} pass=\"$WEBDAV_PASS\" >/dev/null\n"
+        "rclone lsd memcard-jksv: >/dev/null\n\n"
+        "echo '[3/5] Gravando configuração em ~/.config/memcard/switch-sync.json ...'\n"
+        f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
+        f"{cfg_src}\n"
+        f"{cfg_delim}\n\n"
+        "echo '[4/5] Criando LaunchAgents em ~/Library/LaunchAgents/ ...'\n"
+        "cat <<PLIST_EOF > \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\"\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\"><dict>\n"
+        "  <key>Label</key><string>com.memcard.switch-sync</string>\n"
+        "  <key>ProgramArguments</key><array><string>$HOME/.local/bin/memcard-switch-sync</string></array>\n"
+        "  <key>StartInterval</key><integer>300</integer>\n"
+        "  <key>RunAtLoad</key><true/>\n"
+        "</dict></plist>\n"
+        "PLIST_EOF\n\n"
+        "cat <<WATCH_PLIST_EOF > \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\"\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\"><dict>\n"
+        "  <key>Label</key><string>com.memcard.switch-sync-watch</string>\n"
+        "  <key>ProgramArguments</key><array>\n"
+        "    <string>$HOME/.local/bin/memcard-switch-sync</string>\n"
+        "    <string>--watch</string><string>--watch-interval</string><string>5</string>\n"
+        "  </array>\n"
+        "  <key>KeepAlive</key><true/>\n"
+        "  <key>RunAtLoad</key><true/>\n"
+        "</dict></plist>\n"
+        "WATCH_PLIST_EOF\n\n"
+        "launchctl unload \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\" 2>/dev/null || true\n"
+        "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\"\n"
+        "launchctl unload \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\" 2>/dev/null || true\n"
+        "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\"\n\n"
+        "echo '[5/5] Descobrindo jogos e executando a 1ª sincronização ...'\n"
+        "~/.local/bin/memcard-switch-sync --scan || true\n"
+        "~/.local/bin/memcard-switch-sync || true\n"
+        "echo 'Tudo pronto no macOS!'\n"
     )
 
 

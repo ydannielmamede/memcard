@@ -1636,7 +1636,10 @@ class ClientScriptsTests(TestCase):
         self.assertEqual(len(wrapped), 1)
         self.assertTrue((desktop_dir / "superwonders.desktop.memcard.bak").is_file())
         content = wonder_desktop.read_text(encoding="utf-8")
-        self.assertIn("--game 'Super Mario Bros. Wonder' --wrap -- /home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage", content)
+        self.assertIn(
+            '--game "Super Mario Bros. Wonder" --wrap -- /home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage',
+            content,
+        )
         self.assertIn(
             "\nExec=/home/user/Applications/SuperWonders-v1.2.0-Linux-x64.AppImage --config\n",
             content,
@@ -3263,3 +3266,425 @@ class SecurityNotificationsAndOpsTests(TestCase):
         self.client.post(url, {"action": "reset_all"})
         self.assertEqual(AppSetting.objects.count(), 0)
         self.assertEqual(get_setting("CONFLICT_WINDOW_MINUTES"), 30)
+
+
+class SwitchAgentCycle2Tests(TestCase):
+    """Cobre todos os 10 itens da Seção 1 de melhorias.md (Steam Cloud & switch-pc-sync)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-c2-saves-"))
+        self.tmp_data = Path(tempfile.mkdtemp(prefix="memcard-c2-data-"))
+        (self.tmp_root / "jksv").mkdir(parents=True, exist_ok=True)
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="c2admin", email="c2@example.com", password="password123"
+        )
+        self.client.login(username="c2admin", password="password123")
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            DATA_DIR=self.tmp_data,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_data / "snapshots",
+            SCAN_LOCK_FILE=self.tmp_data / ".scan.lock",
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="secret123",
+        )
+        self.override.enable()
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+        shutil.rmtree(self.tmp_data, ignore_errors=True)
+
+    def _load_agent(self):
+        import importlib.util
+        import sys
+
+        repo_root = Path(__file__).resolve().parents[2]
+        script_path = repo_root / "scripts" / "switch-pc-sync.py"
+        spec = importlib.util.spec_from_file_location("switch_pc_sync_c2", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_single_source_of_truth_parity(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        canonical = repo_root / "panel" / "saves" / "client_scripts" / "switch_pc_sync.py"
+        script_link = repo_root / "scripts" / "switch-pc-sync.py"
+        self.assertTrue(canonical.is_file())
+        self.assertTrue(script_link.exists())
+        self.assertEqual(canonical.read_bytes(), script_link.read_bytes())
+        self.assertEqual(script_link.resolve(), canonical.resolve())
+
+    def test_desktop_exec_quoting_freedesktop_spec_and_unwrap(self):
+        import shutil as _shutil
+        import subprocess
+
+        mod = self._load_agent()
+        desktop_dir = self.tmp_data / "apps"
+        desktop_dir.mkdir(parents=True, exist_ok=True)
+        game_dir = self.tmp_data / "LinksAwakeningRecomp" / "save"
+        game_dir.mkdir(parents=True, exist_ok=True)
+
+        desk = desktop_dir / "zelda-la.desktop"
+        orig_content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=The Legend of Zelda Link's Awakening\n"
+            "Exec=/opt/LinksAwakeningRecomp/LinksAwakeningRecomp\n"
+        )
+        desk.write_text(orig_content, encoding="utf-8")
+
+        game_name = "The Legend of Zelda Link's Awakening"
+        mapping = mod.GameMapping(
+            name=game_name,
+            jksv_folder=game_name,
+            local_dir=game_dir,
+        )
+        fake_bin = self.tmp_data / "bin with space" / "memcard-switch-sync"
+        reports = mod.install_desktop_wrappers(
+            [mapping], desktop_dirs=(desktop_dir,), sync_bin=fake_bin
+        )
+        self.assertEqual(len(reports), 1)
+        wrapped_text = desk.read_text(encoding="utf-8")
+        # Must use double quotes, NOT POSIX single-quote escaping
+        self.assertIn(f'--game "{game_name}" --wrap -- ', wrapped_text)
+        self.assertNotIn("'\"'\"'", wrapped_text)
+
+        # Validate with real desktop-file-validate if installed on host
+        validator = _shutil.which("desktop-file-validate")
+        if validator:
+            proc = subprocess.run([validator, str(desk)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, f"desktop-file-validate failed: {proc.stdout} {proc.stderr}")
+
+        # Verify quote_desktop_exec_arg escapes special characters cleanly
+        quoted_special = mod.quote_desktop_exec_arg('Game "HD" 100% $1')
+        self.assertEqual(quoted_special, '"Game \\\\"HD\\\\" 100%% \\\\$1"')
+
+        # Test --unwrap restores exact original content and deletes .memcard.bak
+        bak = desktop_dir / "zelda-la.desktop.memcard.bak"
+        self.assertTrue(bak.is_file())
+        unwrapped = mod.unwrap_desktop_entries(desktop_dirs=(desktop_dir,))
+        self.assertEqual(len(unwrapped), 1)
+        self.assertFalse(bak.exists())
+        self.assertEqual(desk.read_text(encoding="utf-8"), orig_content)
+
+    def test_wrap_offline_resilience_and_notifications(self):
+        import sys
+        import types
+
+        mod = self._load_agent()
+        save_dir = self.tmp_data / "odyssey-save"
+        save_dir.mkdir(parents=True, exist_ok=True)
+        (save_dir / "File1.bin").write_bytes(b"LOCAL-SAVE")
+        state_dir = self.tmp_data / "state"
+        state_file = state_dir / "state.json"
+
+        mapping = mod.GameMapping(
+            name="Super Mario Odyssey",
+            jksv_folder="Super Mario Odyssey",
+            local_dir=save_dir,
+        )
+        config = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=state_dir,
+            pc_prefix="PC - ",
+            games=(mapping,),
+            notify_on_sync=True,
+        )
+
+        class OfflineBackend:
+            def list_zips(self, jksv_folder: str):
+                raise RuntimeError("connection refused")
+
+        notifications: list[tuple[str, str, str, bool]] = []
+
+        def fake_notify(title, body, *, urgency="normal", enabled=True):
+            notifications.append((title, body, urgency, enabled))
+
+        args = types.SimpleNamespace(
+            force_pull=False,
+            force_push=False,
+            dry_run=False,
+            ignore_running=True,
+            profile=None,
+            no_notify=False,
+        )
+
+        with patch.object(mod, "notify_desktop", side_effect=fake_notify):
+            rc = mod._run_wrap_mode(
+                target_games=[mapping],
+                wrap_cmd=[sys.executable, "-c", "import sys; sys.exit(0)"],
+                config=config,
+                backend=OfflineBackend(),
+                state_file=state_file,
+                args=args,
+                label=mapping.name,
+            )
+
+        # Even completely offline, game MUST launch and return exit code 0!
+        self.assertEqual(rc, 0)
+        bodies = [b for _, b, _, _ in notifications]
+        self.assertTrue(any("Modo offline" in b and "save local" in b for b in bodies))
+        self.assertTrue(any("Modo offline" in b and "salvo localmente" in b for b in bodies))
+
+    def test_status_table_and_emulator_wrappers_and_launch_options(self):
+        mod = self._load_agent()
+        desktop_dir = self.tmp_data / "emu-apps"
+        desktop_dir.mkdir(parents=True, exist_ok=True)
+        eden_desk = desktop_dir / "eden.desktop"
+        eden_desk.write_text(
+            "[Desktop Entry]\nType=Application\nName=Eden\nExec=/usr/bin/eden %f\n",
+            encoding="utf-8",
+        )
+        emu_root = mod.EmulatorSaveRoot(name="Eden", root_dir=self.tmp_data / "eden-saves")
+        wrapped = mod.install_emulator_desktop_wrappers(
+            (emu_root,),
+            desktop_dirs=(desktop_dir,),
+            sync_bin=Path("/usr/local/bin/memcard-switch-sync"),
+        )
+        self.assertEqual(len(wrapped), 1)
+        self.assertIn(
+            '--emulator Eden --wrap -- /usr/bin/eden %f',
+            eden_desk.read_text(encoding="utf-8"),
+        )
+
+        # Launch options for Steam / Steam Deck / Lutris / Heroic
+        opts = mod.format_launch_options("Super Mario Odyssey", is_appimage=True)
+        self.assertIn("%command%", opts["steam"])
+        self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", opts["steam_deck_appimage"])
+        self.assertIn("--wrap --", opts["lutris_command_prefix"])
+        self.assertIn("--wrap --", opts["heroic_wrapper_args"])
+
+        # Status table
+        g = mod.GameMapping(
+            name="Super Mario Odyssey",
+            jksv_folder="Super Mario Odyssey",
+            local_dir=self.tmp_data / "smo",
+        )
+        cfg = mod.SyncConfig(
+            remote="memcard-jksv:",
+            state_dir=self.tmp_data / "st",
+            pc_prefix="PC - ",
+            games=(g,),
+            jksv_profile="Daniel",
+        )
+        rows = mod.collect_status_rows(
+            [(g, "manual")],
+            config=cfg,
+            state={"games": {g.slug: {"last_sync_at": "2026-12-14T10:00:00+00:00"}}},
+            desktop_dirs=(desktop_dir,),
+        )
+        table = mod.render_status_table(rows)
+        self.assertIn("Super Mario Odyssey", table)
+        self.assertIn("Daniel", table)
+        self.assertIn("2026-12-14 10:00:00", table)
+
+    def test_local_lock_prevents_concurrent_access(self):
+        mod = self._load_agent()
+        lock_dir = self.tmp_data / "lock-state"
+        with mod.acquire_local_lock(lock_dir, blocking=False):
+            with self.assertRaises(mod.SyncLockBusyError):
+                with mod.acquire_local_lock(lock_dir, blocking=False):
+                    pass
+
+    def test_local_save_watcher_inotify_and_mtime_fallback(self):
+        mod = self._load_agent()
+        gdir = self.tmp_data / "watch-game"
+        gdir.mkdir(parents=True, exist_ok=True)
+        g = mod.GameMapping(name="Metroid Dread", jksv_folder="Metroid Dread", local_dir=gdir)
+
+        # inotify watcher (Linux)
+        watcher = mod.LocalSaveWatcher([g], enable_inotify=True)
+        try:
+            (gdir / "save0.bin").write_bytes(b"NEW-SAVE")
+            changed = watcher.wait_for_changes(0.2)
+            self.assertIn(g.slug, changed)
+        finally:
+            watcher.close()
+
+        # Fallback mtime watcher
+        fb = mod.LocalSaveWatcher([g], enable_inotify=False)
+        try:
+            (gdir / "save1.bin").write_bytes(b"SECOND-SAVE")
+            changed_fb = fb.wait_for_changes(0.01)
+            self.assertIn(g.slug, changed_fb)
+        finally:
+            fb.close()
+
+    def test_cross_platform_process_parsers(self):
+        mod = self._load_agent()
+        win_csv = (
+            '"System Idle Process","0","Services","0","8 K"\n'
+            '"OdysseyRecomp.exe","4120","Console","1","250,000 K"\n'
+            '"python.exe","9999","Console","1","20,000 K"\n'
+        )
+        self.assertEqual(
+            mod._parse_windows_tasklist_csv(win_csv, ["odysseyrecomp", "ryujinx"], my_pid=9999),
+            ["odysseyrecomp"],
+        )
+
+        mac_ps = (
+            "  501 Ryujinx /Applications/Ryujinx.app/Contents/MacOS/Ryujinx\n"
+            "  502 python3 python3 /Users/u/.local/bin/memcard-switch-sync --game Odyssey --wrap -- Ryujinx\n"
+        )
+        self.assertEqual(
+            mod._parse_posix_ps_output(mac_ps, ["ryujinx", "eden"], my_pid=1),
+            ["ryujinx"],
+        )
+
+    def test_agent_endpoint_headers_meta_self_update_and_multi_client_telemetry(self):
+        import hashlib
+        import json
+        import shutil
+        from saves.services.providers import read_all_client_statuses, read_pc_sync_status
+
+        mod = self._load_agent()
+
+        # 1. Agent endpoint exposes version + SHA-256 headers and ?meta=1 JSON
+        agent_url = reverse("saves:connect_switch_sync_agent")
+        resp = self.client.get(agent_url)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content
+        expected_sha = hashlib.sha256(body).hexdigest()
+        self.assertEqual(resp["X-MemCard-Agent-Version"], mod.AGENT_VERSION)
+        self.assertEqual(resp["X-MemCard-Agent-SHA256"], expected_sha)
+
+        meta_resp = self.client.get(f"{agent_url}?meta=1")
+        self.assertEqual(meta_resp.status_code, 200)
+        meta = meta_resp.json()
+        self.assertEqual(meta["version"], mod.AGENT_VERSION)
+        self.assertEqual(meta["sha256"], expected_sha)
+
+        # 2. self_update_agent verifies SHA-256 and replaces atomically
+        fake_installed = self.tmp_data / "installed-agent.py"
+        fake_installed.write_text("# old\nAGENT_VERSION = '1.0.0'\n", encoding="utf-8")
+        new_src = b"#!/usr/bin/env python3\nAGENT_VERSION = '2.9.9'\n"
+        new_sha = hashlib.sha256(new_src).hexdigest()
+
+        class _FakeHTTPResp:
+            def __init__(self, payload: bytes, sha: str, ver: str):
+                self._payload = payload
+                self.headers = {
+                    "X-MemCard-Agent-Version": ver,
+                    "X-MemCard-Agent-SHA256": sha,
+                }
+
+            def read(self):
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        # Reject mismatched SHA-256
+        with patch.object(
+            mod.urllib.request,
+            "urlopen",
+            return_value=_FakeHTTPResp(new_src, "0" * 64, "2.9.9"),
+        ):
+            with self.assertRaises(RuntimeError):
+                mod.self_update_agent(
+                    "http://127.0.0.1:8000/connect/agent/switch-pc-sync.py",
+                    target_path=fake_installed,
+                )
+
+        # Accept valid SHA-256
+        with patch.object(
+            mod.urllib.request,
+            "urlopen",
+            return_value=_FakeHTTPResp(new_src, new_sha, "2.9.9"),
+        ):
+            updated, msg = mod.self_update_agent(
+                "http://127.0.0.1:8000/connect/agent/switch-pc-sync.py",
+                target_path=fake_installed,
+            )
+            self.assertTrue(updated)
+            self.assertIn("2.9.9", msg)
+            self.assertEqual(fake_installed.read_bytes(), new_src)
+
+        # 3. Multi-client telemetry (.memcard-clients/<device-id>.json) without collision
+        class MultiClientBackend:
+            def __init__(self, jksv_root: Path):
+                self.jksv_root = jksv_root
+
+            def upload_root_file(self, src: Path, filename: str):
+                dest = self.jksv_root / filename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+
+        backend = MultiClientBackend(self.tmp_root / "jksv")
+        g = mod.GameMapping(
+            name="Super Mario Odyssey",
+            jksv_folder="Super Mario Odyssey",
+            local_dir=self.tmp_data / "smo",
+        )
+        res_ok = mod.GameSyncResult(
+            game=g.name, action="pulled", detail="ok", remote_zip="Daniel.zip"
+        )
+        mod.publish_pc_sync_status(
+            backend,
+            [(g, res_ok, "Daniel")],
+            config=mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=self.tmp_data / "st1",
+                pc_prefix="PC - ",
+                games=(),
+                device_id="desktop-linux",
+            ),
+        )
+        mod.publish_pc_sync_status(
+            backend,
+            [(g, res_ok, "Daniel")],
+            config=mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=self.tmp_data / "st2",
+                pc_prefix="Android - ",
+                games=(),
+                device_id="pixel-android",
+            ),
+        )
+
+        # Simulate an older client version on pixel-android to test outdated detection
+        old_cli_path = self.tmp_root / "jksv" / ".memcard-clients" / "pixel-android.json"
+        old_data = json.loads(old_cli_path.read_text(encoding="utf-8"))
+        old_data["agent_version"] = "1.0.0"
+        old_cli_path.write_text(json.dumps(old_data), encoding="utf-8")
+
+        clients = read_all_client_statuses()
+        self.assertEqual({c["device_id"] for c in clients}, {"desktop-linux", "pixel-android"})
+        agg = read_pc_sync_status()
+        self.assertEqual(len(agg["clients"]), 2)
+        self.assertEqual(len(agg["outdated_clients"]), 1)
+        self.assertEqual(agg["outdated_clients"][0]["device_id"], "pixel-android")
+
+        # Connect page shows agent version, outdated alert, and Windows/macOS installers work
+        connect_page = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(connect_page.status_code, 200)
+        self.assertContains(connect_page, f"Agente v{mod.AGENT_VERSION}")
+        self.assertContains(connect_page, "Agente desatualizado detectado")
+        self.assertContains(connect_page, "APPIMAGE_EXTRACT_AND_RUN=1")
+
+        win_dl = self.client.post(
+            reverse("saves:connect_download", kwargs={"artifact": "switch-sync-windows"}),
+            {"origin": "http://192.168.0.10:8080", "username": "memcard", "use_env_password": "1"},
+        )
+        self.assertEqual(win_dl.status_code, 200)
+        self.assertIn("Register-ScheduledTask", win_dl.content.decode("utf-8"))
+        self.assertIn("memcard-switch-sync.cmd", win_dl.content.decode("utf-8"))
+
+        mac_dl = self.client.post(
+            reverse("saves:connect_download", kwargs={"artifact": "switch-sync-macos"}),
+            {"origin": "http://192.168.0.10:8080", "username": "memcard", "use_env_password": "1"},
+        )
+        self.assertEqual(mac_dl.status_code, 200)
+        self.assertIn("com.memcard.switch-sync.plist", mac_dl.content.decode("utf-8"))
+        self.assertIn("launchctl load", mac_dl.content.decode("utf-8"))
+
