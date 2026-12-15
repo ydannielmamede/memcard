@@ -2,13 +2,16 @@
 name = "memcard-desktop"
 version = "1.0.0"
 edition = "2021"
-description = "MemCard Desktop App (Tauri 2 + System Tray + CLI --wrap)"
+description = "MemCard Desktop App (Tauri 2 + System Tray + Watcher + CLI --wrap)"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+keyring = "3"
 memcard-core = { path = "../../memcard-core" }
+notify = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.32"
@@ -16,3 +19,5 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

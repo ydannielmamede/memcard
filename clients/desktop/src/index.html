@@ -11,35 +11,85 @@
       <header class="header">
         <div>
           <h1 class="title">MemCard Desktop</h1>
-          <div class="muted">Steam Cloud próprio · Switch ↔ PC ↔ Android</div>
+          <div class="muted" id="header-subtitle">Steam Cloud próprio · Switch ↔ PC ↔ Android</div>
         </div>
         <span class="badge-ok" id="status-badge">● Pronto</span>
       </header>
 
-      <section class="card" id="section-pairing">
-        <h2 style="margin-top:0;font-size:1rem;">Parear com o servidor MemCard</h2>
-        <div class="field">
-          <label for="panel-url">Endereço do painel</label>
-          <input id="panel-url" class="input mono" value="http://192.168.0.10:8000" />
+      <nav class="row" style="margin-bottom:16px;" aria-label="Abas">
+        <button type="button" class="btn btn-primary js-tab" data-tab="games">Jogos &amp; Sync</button>
+        <button type="button" class="btn js-tab" data-tab="pair">Parear &amp; Migrar</button>
+        <button type="button" class="btn js-tab" data-tab="diag">Diagnóstico</button>
+      </nav>
+
+      <!-- ABA 1: JOGOS & SYNC -->
+      <section data-panel="games">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <strong id="connected-server">Servidor não pareado</strong>
+              <div class="muted" id="connected-meta">Vá em Parear &amp; Migrar para conectar.</div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-primary" id="btn-sync-now">Sincronizar tudo agora</button>
+              <button type="button" class="btn" id="btn-toggle-pause">Pausar sync</button>
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <label for="pair-code">Código efêmero (mc_pair_...)</label>
-          <input id="pair-code" class="input mono" placeholder="Cole o código gerado em Conectar → Parear App" />
+
+        <div class="card">
+          <h2 style="margin-top:0;font-size:1rem;">Jogos vinculados</h2>
+          <div id="games-list" class="muted">Nenhum jogo vinculado ainda.</div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+          <h3 style="margin:0 0 8px 0;font-size:0.9rem;">Vincular jogo / recomp manualmente</h3>
+          <div class="field">
+            <label for="link-game-name">Nome da pasta no Switch (JKSV)</label>
+            <input id="link-game-name" class="input" placeholder="Ex.: Super Mario Odyssey" />
+          </div>
+          <div class="field">
+            <label for="link-game-dir">Pasta local de saves</label>
+            <div class="row">
+              <input id="link-game-dir" class="input mono" style="flex:1;" placeholder="~/Games/SuperOdysseyRecomp/save" />
+              <button type="button" class="btn" id="btn-pick-folder">Escolher pasta</button>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-link-game">Salvar vínculo</button>
         </div>
-        <div class="row">
-          <button type="button" class="btn btn-primary" id="btn-pair">Parear agora</button>
-          <button type="button" class="btn" id="btn-import-legacy">Importar switch-sync.json existente</button>
-        </div>
-        <p id="pair-feedback" class="muted" style="margin-bottom:0;"></p>
       </section>
 
-      <section class="card">
-        <h2 style="margin-top:0;font-size:1rem;">Ações rápidas</h2>
-        <div class="row">
-          <button type="button" class="btn btn-primary" id="btn-sync-now">Sincronizar tudo agora</button>
-          <button type="button" class="btn" id="btn-scan-now">Descobrir emuladores e recomps</button>
+      <!-- ABA 2: PAREAR & MIGRAR -->
+      <section data-panel="pair" hidden>
+        <div class="card">
+          <h2 style="margin-top:0;font-size:1rem;">Parear com o servidor MemCard</h2>
+          <div class="field">
+            <label for="panel-url">Endereço do painel</label>
+            <input id="panel-url" class="input mono" value="http://192.168.0.10:8000" />
+          </div>
+          <div class="field">
+            <label for="pair-code">Código efêmero (mc_pair_...) ou JSON do QR Code</label>
+            <textarea id="pair-code" class="input mono" rows="3" placeholder="Cole o código ou JSON gerado em Conectar → Parear App"></textarea>
+          </div>
+          <div class="row">
+            <button type="button" class="btn btn-primary" id="btn-pair">Parear agora</button>
+            <button type="button" class="btn" id="btn-import-legacy">Importar switch-sync.json + state.json</button>
+          </div>
+          <p id="pair-feedback" class="muted" style="margin-bottom:0;"></p>
         </div>
-        <pre id="diag-log" class="mono muted" style="margin-top:12px;white-space:pre-wrap;"></pre>
+      </section>
+
+      <!-- ABA 3: DIAGNÓSTICO -->
+      <section data-panel="diag" hidden>
+        <div class="card">
+          <h2 style="margin-top:0;font-size:1rem;">Diagnóstico &amp; Logs</h2>
+          <div class="row" style="margin-bottom:10px;">
+            <button type="button" class="btn btn-primary" id="btn-probe-routes">Testar rotas (LAN / Tailscale / HTTPS)</button>
+            <button type="button" class="btn" id="btn-copy-logs">Copiar logs (redigidos)</button>
+          </div>
+          <div class="muted" style="margin-bottom:8px;font-size:0.8rem;">
+            Wrapper Steam Cloud (CLI): <code class="mono">memcard wrap --game "Nome do Jogo" -- %command%</code>
+          </div>
+          <pre id="diag-log" class="mono muted" style="margin:0;white-space:pre-wrap;max-height:260px;overflow:auto;"></pre>
+        </div>
       </section>
     </main>
     <script src="main.js"></script>
