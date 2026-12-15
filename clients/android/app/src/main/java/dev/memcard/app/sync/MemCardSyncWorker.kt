@@ -1,6 +1,7 @@
 package dev.memcard.app.sync
 
 import android.content.Context
+import androidx.glance.appwidget.updateAll
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -10,6 +11,11 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.memcard.app.data.SecureStore
+import dev.memcard.app.data.SyncHistoryEntry
+import dev.memcard.app.widget.MemCardSyncWidget
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,12 +28,22 @@ class MemCardSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val account = SecureStore(applicationContext).loadPairedAccount()
-            ?: return Result.success()
-        if (account.webdavUrls.isEmpty()) {
-            return Result.success()
-        }
-        // Integração com memcard-core via UniFFI (libmemcard_core.so)
+        val store = SecureStore(applicationContext)
+        val account = store.loadPairedAccount() ?: return Result.success()
+        if (account.webdavUrls.isEmpty()) return Result.success()
+
+        val games = store.loadLinkedGames()
+        val result = MemCardCoreBridge.syncAll(applicationContext, account, games)
+        val stamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        store.appendSyncHistory(
+            SyncHistoryEntry(
+                timestamp = stamp,
+                summary = result.summary,
+                origin = result.activeOrigin,
+                ok = result.ok,
+            )
+        )
+        runCatching { MemCardSyncWidget().updateAll(applicationContext) }
         return Result.success()
     }
 

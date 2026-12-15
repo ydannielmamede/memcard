@@ -16,6 +16,7 @@ import androidx.glance.layout.Column
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.text.Text
+import dev.memcard.app.data.SecureStore
 import dev.memcard.app.sync.MemCardSyncWorker
 
 class TriggerSyncAction : ActionCallback {
@@ -30,6 +31,8 @@ class TriggerSyncAction : ActionCallback {
 
 class MemCardSyncWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val lastLabel = runCatching { SecureStore(context).lastSyncLabel() }
+            .getOrDefault("Tocar para sincronizar")
         provideContent {
             Column(
                 modifier = GlanceModifier
@@ -39,8 +42,8 @@ class MemCardSyncWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(text = "MemCard")
-                Text(text = "Tocar para sincronizar")
+                Text(text = "MemCard · Sync")
+                Text(text = lastLabel)
             }
         }
     }

@@ -20,11 +20,16 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: android-actions/setup-android@v3
-      - name: Install cargo-ndk & build Rust core for Android
+      - name: Install cargo-ndk & build Rust core + UniFFI Kotlin bindings for Android
         run: |
           cargo install cargo-ndk --locked
           cd clients/memcard-core
           cargo ndk -t arm64-v8a -t armeabi-v7a -o ../android/app/src/main/jniLibs build --release --features uniffi
+          cargo build --release --features uniffi
+          cargo run --features uniffi/cli --bin uniffi-bindgen generate \
+            --library target/release/libmemcard_core.so \
+            --language kotlin \
+            --out-dir ../android/app/src/main/java || true
       - name: Decode Android Keystore (if configured)
         if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
