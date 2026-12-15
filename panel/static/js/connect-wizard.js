@@ -393,7 +393,7 @@
           enabled: true,
         });
       }
-      if (selectedEmus.length === 0) {
+      if (selectedEmus.length === 0 && !autoRecomps) {
         selectedEmus.push({
           name: customEmuName,
           root_dir: customEmuDir || "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
@@ -1529,9 +1529,21 @@
     const hidAndTasker = document.getElementById("hid-android-enable-tasker");
     const hidAndBoot = document.getElementById("hid-android-enable-boot");
 
+    const andNoneBtn = document.getElementById("btn-android-emu-none");
+
+    function updateAndroidNoneState() {
+      const hasPreset = document.querySelectorAll(".js-android-emu-preset.btn-primary").length > 0;
+      const hasCustom = Boolean(andDir && andDir.value.trim());
+      const isNone = !hasPreset && !hasCustom;
+      if (andNoneBtn) {
+        andNoneBtn.classList.toggle("btn-primary", isNone);
+        andNoneBtn.setAttribute("aria-pressed", isNone ? "true" : "false");
+      }
+    }
+
     function syncAndroidHidden() {
       const createMissing = andCreate ? Boolean(andCreate.checked) : true;
-      if (hidAndName && andName) hidAndName.value = andName.value.trim() || "Eden Android";
+      if (hidAndName && andName) hidAndName.value = andName.value.trim();
       if (hidAndDir && andDir) hidAndDir.value = andDir.value.trim();
       if (hidAndCreate && andCreate) hidAndCreate.value = createMissing ? "1" : "0";
       if (hidAndAutoRecomps && andAutoRecomps) {
@@ -1558,12 +1570,13 @@
           }
         });
         const customDir = andDir ? andDir.value.trim() : "";
-        const customName = (andName ? andName.value.trim() : "") || "Eden Android";
+        const customName = (andName ? andName.value.trim() : "") || "Emulador Android";
         if (customDir && !seen.has(customDir)) {
           list.unshift({ name: customName, root_dir: customDir, create_missing: createMissing });
         }
         hidAndEmus.value = JSON.stringify(list);
       }
+      updateAndroidNoneState();
       updateInstallerPreviews();
     }
     if (andName) andName.addEventListener("input", syncAndroidHidden);
@@ -1573,6 +1586,18 @@
     if (andRecompRoots) andRecompRoots.addEventListener("input", syncAndroidHidden);
     if (andEnableTasker) andEnableTasker.addEventListener("change", syncAndroidHidden);
     if (andEnableBoot) andEnableBoot.addEventListener("change", syncAndroidHidden);
+    if (andNoneBtn) {
+      andNoneBtn.addEventListener("click", () => {
+        document.querySelectorAll(".js-android-emu-preset").forEach((b) => {
+          b.classList.remove("btn-primary");
+          b.setAttribute("aria-pressed", "false");
+        });
+        if (andName) andName.value = "";
+        if (andDir) andDir.value = "";
+        if (andAutoRecomps) andAutoRecomps.checked = true;
+        syncAndroidHidden();
+      });
+    }
     document.querySelectorAll(".js-android-emu-preset").forEach((btn) => {
       btn.addEventListener("click", () => {
         const isActive = btn.classList.toggle("btn-primary");
@@ -1584,6 +1609,9 @@
           const primary = isActive ? btn : activeBtns[0];
           if (andName) andName.value = primary.getAttribute("data-emu-name") || "";
           if (andDir) andDir.value = primary.getAttribute("data-emu-dir") || "";
+        } else {
+          if (andName) andName.value = "";
+          if (andDir) andDir.value = "";
         }
         syncAndroidHidden();
       });

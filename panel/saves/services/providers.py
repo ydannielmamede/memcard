@@ -1305,10 +1305,11 @@ def _normalize_android_emulator_roots(
     emu_root_dir: str,
     emulator_roots: list[dict] | None,
     create_missing: bool,
+    allow_empty: bool = False,
 ) -> list[dict]:
     normalized: list[dict] = []
     seen_dirs: set[str] = set()
-    if emulator_roots:
+    if emulator_roots is not None:
         for entry in emulator_roots:
             if not isinstance(entry, dict):
                 continue
@@ -1326,7 +1327,9 @@ def _normalize_android_emulator_roots(
                     "enabled": bool(entry.get("enabled", True)),
                 }
             )
-    if not normalized:
+        if normalized or allow_empty:
+            return normalized
+    if not normalized and not (allow_empty and not (emu_root_dir or "").strip()):
         clean_emu_name = (emu_name or "Eden Android").strip() or "Eden Android"
         clean_emu_dir = (
             emu_root_dir or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
@@ -1368,6 +1371,7 @@ def render_switch_sync_android_installer(
         emu_root_dir=emu_root_dir,
         emulator_roots=emulator_roots,
         create_missing=create_missing,
+        allow_empty=bool(auto_discover_recomps),
     )
     resolved_recomp_roots = _normalize_android_recomp_roots(recomp_scan_roots)
 

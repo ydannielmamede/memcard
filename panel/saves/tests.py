@@ -1083,6 +1083,24 @@ class WebViewsTests(TestCase):
         self.assertIn(".termux/boot/memcard-watch.sh", body_custom)
         self.assertNotIn(".termux/tasker/memcard-sync.sh", body_custom)
 
+        # 3. Recomps-only mode (no emulators selected -> emulator_save_roots: [])
+        resp_recomps_only = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-android"]),
+            {
+                "origin": "http://10.0.0.5:8080",
+                "username": "memcard",
+                "password": "secret",
+                "android_emulators": "[]",
+                "android_emu_name": "",
+                "android_emu_dir": "",
+                "android_auto_discover_recomps": "1",
+            },
+        )
+        self.assertEqual(resp_recomps_only.status_code, 200)
+        body_recomps = resp_recomps_only.content.decode("utf-8")
+        self.assertIn('"emulator_save_roots": []', body_recomps)
+        self.assertIn('"auto_discover_recomps": true', body_recomps)
+
     def test_catalog_and_game_detail_per_game_jksv_profile_selector(self):
         import json
 
