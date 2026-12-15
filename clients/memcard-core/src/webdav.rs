@@ -91,7 +91,7 @@ impl WebDavClient {
         let trimmed = rel_path.trim_start_matches('/');
         let encoded: String = trimmed
             .split('/')
-            .map(|seg| url::form_urlencoded::byte_serialize(seg.as_bytes()).collect::<String>())
+            .map(percent_encode_segment)
             .collect::<Vec<_>>()
             .join("/");
         format!("{}/{}", self.active_origin, encoded)
@@ -314,6 +314,22 @@ fn build_entry_from_href(
         size,
         mod_time: mod_time.trim().to_string(),
     })
+}
+
+fn percent_encode_segment(seg: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(seg.len());
+    for &b in seg.as_bytes() {
+        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+        if unreserved {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
 
 fn percent_decode(input: &str) -> String {
