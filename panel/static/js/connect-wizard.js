@@ -356,6 +356,68 @@
       const emuNameEl = document.getElementById("input-android-emu-name");
       const emuDirEl = document.getElementById("input-android-emu-dir");
       const emuCreateEl = document.getElementById("chk-android-create-missing");
+      const autoRecompsEl = document.getElementById("chk-android-auto-recomps");
+      const recompRootsEl = document.getElementById("input-android-recomp-roots");
+      const enableTaskerEl = document.getElementById("chk-android-enable-tasker");
+      const enableBootEl = document.getElementById("chk-android-enable-boot");
+      const createMissing = emuCreateEl ? Boolean(emuCreateEl.checked) : true;
+      const autoRecomps = autoRecompsEl ? Boolean(autoRecompsEl.checked) : true;
+      const enableTasker = enableTaskerEl ? Boolean(enableTaskerEl.checked) : true;
+      const enableBoot = enableBootEl ? Boolean(enableBootEl.checked) : false;
+
+      const selectedEmus = [];
+      const seenEmuDirs = new Set();
+      document.querySelectorAll(".js-android-emu-preset.btn-primary").forEach((btn) => {
+        const rname = (btn.getAttribute("data-emu-name") || "").trim();
+        const rdir = (btn.getAttribute("data-emu-dir") || "").trim();
+        if (rdir && !seenEmuDirs.has(rdir)) {
+          seenEmuDirs.add(rdir);
+          selectedEmus.push({
+            name: rname || "Emulador Android",
+            root_dir: rdir,
+            process_names: [],
+            create_missing: createMissing,
+            enabled: true,
+          });
+        }
+      });
+      const customEmuDir = emuDirEl ? emuDirEl.value.trim() : "";
+      const customEmuName = (emuNameEl ? emuNameEl.value.trim() : "") || "Eden Android";
+      if (customEmuDir && !seenEmuDirs.has(customEmuDir)) {
+        seenEmuDirs.add(customEmuDir);
+        selectedEmus.unshift({
+          name: customEmuName,
+          root_dir: customEmuDir,
+          process_names: [],
+          create_missing: createMissing,
+          enabled: true,
+        });
+      }
+      if (selectedEmus.length === 0) {
+        selectedEmus.push({
+          name: customEmuName,
+          root_dir: customEmuDir || "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+          process_names: [],
+          create_missing: createMissing,
+          enabled: true,
+        });
+      }
+
+      const defaultRecompRoots = [
+        "/storage/emulated/0/Games",
+        "/storage/emulated/0/Documents",
+        "/storage/emulated/0/Download",
+      ];
+      let recompRoots = defaultRecompRoots.slice();
+      if (recompRootsEl && recompRootsEl.value.trim()) {
+        const parsedRoots = recompRootsEl.value
+          .replace(/,/g, "\n")
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (parsedRoots.length > 0) recompRoots = parsedRoots;
+      }
+
       const swTa = document.getElementById("code-switch-sync-json");
       let savedProf = "";
       let savedGameProfs = {};
@@ -378,24 +440,34 @@
         cleanup_old_pc_zips: true,
         preserve_local_paths: true,
         remote_config_sync: true,
-        auto_discover_recomps: false,
+        auto_discover_recomps: autoRecomps,
+        auto_scan_mounted_drives: false,
+        recomp_scan_roots: recompRoots,
+        recomp_exclude_dirs: [
+          "Android",
+          "DCIM",
+          "Pictures",
+          "Movies",
+          "Music",
+          "Podcasts",
+          "Alarms",
+          "Notifications",
+          "Ringtones",
+          "Audiobooks",
+          "Recordings",
+        ],
+        auto_wrap_desktop: false,
+        notify_on_sync: true,
+        agent_url: SWITCH_AGENT_URL,
         initial_conflict_policy: initPol,
         jksv_profile: savedProf,
         game_profiles: savedGameProfs,
-        emulator_save_roots: [
-          {
-            name: (emuNameEl ? emuNameEl.value.trim() : "") || "Eden Android",
-            root_dir: (emuDirEl ? emuDirEl.value.trim() : "") || "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
-            process_names: [],
-            create_missing: emuCreateEl ? Boolean(emuCreateEl.checked) : true,
-            enabled: true,
-          },
-        ],
+        emulator_save_roots: selectedEmus,
         games: [],
       };
       const andCfgText = JSON.stringify(andCfg, null, 2);
       const andCfgDelim = heredocDelimiter(andCfgText, "MEMCARD_CFG_EOF");
-      andPrev.value = [
+      const previewLines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         "",
@@ -430,7 +502,7 @@
         andCfgText,
         andCfgDelim,
         "",
-        "echo '[4/5] Criando atalhos 1-toque para Termux:Widget (~/.shortcuts/)...'",
+        "echo '[4/5] Criando atalhos 1-toque para Termux:Widget / Tasker / Boot...'",
         'cat <<\'WIDGET_EOF\' > "$HOME/.shortcuts/Sync Switch (MemCard).sh"',
         "#!/data/data/com.termux/files/usr/bin/bash",
         "~/.local/bin/memcard-switch-sync",
@@ -443,12 +515,43 @@
         "~/.local/bin/memcard-switch-sync --watch --watch-interval 2",
         "WATCH_WIDGET_EOF",
         'chmod +x "$HOME/.shortcuts/Monitor Switch Live (MemCard).sh"',
+        'cat <<\'SCAN_WIDGET_EOF\' > "$HOME/.shortcuts/Descobrir Jogos (MemCard).sh"',
+        "#!/data/data/com.termux/files/usr/bin/bash",
+        "~/.local/bin/memcard-switch-sync --scan",
+        "echo ''",
+        "read -rp 'Descoberta concluída! Pressione Enter para fechar...' _",
+        "SCAN_WIDGET_EOF",
+        'chmod +x "$HOME/.shortcuts/Descobrir Jogos (MemCard).sh"',
+      ];
+      if (enableTasker) {
+        previewLines.push(
+          'mkdir -p "$HOME/.termux/tasker"',
+          'cat <<\'TASKER_EOF\' > "$HOME/.termux/tasker/memcard-sync.sh"',
+          "#!/data/data/com.termux/files/usr/bin/bash",
+          "~/.local/bin/memcard-switch-sync",
+          "TASKER_EOF",
+          'chmod +x "$HOME/.termux/tasker/memcard-sync.sh"'
+        );
+      }
+      if (enableBoot) {
+        previewLines.push(
+          'mkdir -p "$HOME/.termux/boot"',
+          'cat <<\'BOOT_EOF\' > "$HOME/.termux/boot/memcard-watch.sh"',
+          "#!/data/data/com.termux/files/usr/bin/bash",
+          "termux-wake-lock || true",
+          "exec ~/.local/bin/memcard-switch-sync --watch --watch-interval 5",
+          "BOOT_EOF",
+          'chmod +x "$HOME/.termux/boot/memcard-watch.sh"'
+        );
+      }
+      previewLines.push(
         "",
-        "echo '[5/5] Descobrindo jogos pelo Title ID e executando 1ª sincronização...'",
+        "echo '[5/5] Descobrindo jogos (emuladores + recomps) e executando 1ª sincronização...'",
         "~/.local/bin/memcard-switch-sync --scan || true",
         "~/.local/bin/memcard-switch-sync || true",
-        "echo 'Tudo pronto e sincronizado no Android!'",
-      ].join("\n");
+        "echo 'Tudo pronto e sincronizado no Android!'"
+      );
+      andPrev.value = previewLines.join("\n");
     }
   }
 
@@ -1413,24 +1516,75 @@
     const andName = document.getElementById("input-android-emu-name");
     const andDir = document.getElementById("input-android-emu-dir");
     const andCreate = document.getElementById("chk-android-create-missing");
+    const andAutoRecomps = document.getElementById("chk-android-auto-recomps");
+    const andRecompRoots = document.getElementById("input-android-recomp-roots");
+    const andEnableTasker = document.getElementById("chk-android-enable-tasker");
+    const andEnableBoot = document.getElementById("chk-android-enable-boot");
     const hidAndName = document.getElementById("hid-android-emu-name");
     const hidAndDir = document.getElementById("hid-android-emu-dir");
+    const hidAndEmus = document.getElementById("hid-android-emulators");
     const hidAndCreate = document.getElementById("hid-android-create-missing");
+    const hidAndAutoRecomps = document.getElementById("hid-android-auto-recomps");
+    const hidAndRecompRoots = document.getElementById("hid-android-recomp-roots");
+    const hidAndTasker = document.getElementById("hid-android-enable-tasker");
+    const hidAndBoot = document.getElementById("hid-android-enable-boot");
 
     function syncAndroidHidden() {
+      const createMissing = andCreate ? Boolean(andCreate.checked) : true;
       if (hidAndName && andName) hidAndName.value = andName.value.trim() || "Eden Android";
       if (hidAndDir && andDir) hidAndDir.value = andDir.value.trim();
-      if (hidAndCreate && andCreate) hidAndCreate.value = andCreate.checked ? "1" : "0";
+      if (hidAndCreate && andCreate) hidAndCreate.value = createMissing ? "1" : "0";
+      if (hidAndAutoRecomps && andAutoRecomps) {
+        hidAndAutoRecomps.value = andAutoRecomps.checked ? "1" : "0";
+      }
+      if (hidAndRecompRoots && andRecompRoots) {
+        hidAndRecompRoots.value = andRecompRoots.value.trim();
+      }
+      if (hidAndTasker && andEnableTasker) {
+        hidAndTasker.value = andEnableTasker.checked ? "1" : "0";
+      }
+      if (hidAndBoot && andEnableBoot) {
+        hidAndBoot.value = andEnableBoot.checked ? "1" : "0";
+      }
+      if (hidAndEmus) {
+        const list = [];
+        const seen = new Set();
+        document.querySelectorAll(".js-android-emu-preset.btn-primary").forEach((btn) => {
+          const rname = (btn.getAttribute("data-emu-name") || "").trim();
+          const rdir = (btn.getAttribute("data-emu-dir") || "").trim();
+          if (rdir && !seen.has(rdir)) {
+            seen.add(rdir);
+            list.push({ name: rname, root_dir: rdir, create_missing: createMissing });
+          }
+        });
+        const customDir = andDir ? andDir.value.trim() : "";
+        const customName = (andName ? andName.value.trim() : "") || "Eden Android";
+        if (customDir && !seen.has(customDir)) {
+          list.unshift({ name: customName, root_dir: customDir, create_missing: createMissing });
+        }
+        hidAndEmus.value = JSON.stringify(list);
+      }
       updateInstallerPreviews();
     }
     if (andName) andName.addEventListener("input", syncAndroidHidden);
     if (andDir) andDir.addEventListener("input", syncAndroidHidden);
     if (andCreate) andCreate.addEventListener("change", syncAndroidHidden);
+    if (andAutoRecomps) andAutoRecomps.addEventListener("change", syncAndroidHidden);
+    if (andRecompRoots) andRecompRoots.addEventListener("input", syncAndroidHidden);
+    if (andEnableTasker) andEnableTasker.addEventListener("change", syncAndroidHidden);
+    if (andEnableBoot) andEnableBoot.addEventListener("change", syncAndroidHidden);
     document.querySelectorAll(".js-android-emu-preset").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (andName) andName.value = btn.getAttribute("data-emu-name") || "";
-        if (andDir) andDir.value = btn.getAttribute("data-emu-dir") || "";
-        document.querySelectorAll(".js-android-emu-preset").forEach((b) => b.classList.toggle("btn-primary", b === btn));
+        const isActive = btn.classList.toggle("btn-primary");
+        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+        const activeBtns = Array.from(
+          document.querySelectorAll(".js-android-emu-preset.btn-primary")
+        );
+        if (activeBtns.length > 0) {
+          const primary = isActive ? btn : activeBtns[0];
+          if (andName) andName.value = primary.getAttribute("data-emu-name") || "";
+          if (andDir) andDir.value = primary.getAttribute("data-emu-dir") || "";
+        }
         syncAndroidHidden();
       });
     });

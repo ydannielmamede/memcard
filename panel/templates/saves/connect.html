@@ -280,33 +280,62 @@
     <div class="card" data-wizard-step2="switch-android" id="switch-android-section" hidden>
       <div class="wizard-panel-head">
         <div>
-          <h2 class="card-title">Qual emulador de Switch você usa no Android?</h2>
-          <div class="card-desc">Configure a pasta de dados do emulador fora de <span class="mono">Android/data</span> para o Termux acessar sem root.</div>
+          <h2 class="card-title">O que você quer sincronizar no Android?</h2>
+          <div class="card-desc">Marque seus emuladores e/ou recomps nativos com cliques. Mantenha os saves fora de <span class="mono">Android/data</span> para o Termux acessar sem root.</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-wizard-goto="1">← Voltar</button>
       </div>
 
-      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.85rem;">
-        <button type="button" class="btn btn-sm btn-primary js-android-emu-preset" data-emu-name="Eden Android" data-emu-dir="/storage/emulated/0/Eden/nand/user/save/0000000000000000">Eden</button>
-        <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-name="Sudachi Android" data-emu-dir="/storage/emulated/0/Sudachi/nand/user/save/0000000000000000">Sudachi / Citron</button>
-        <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-name="Yuzu Android" data-emu-dir="/storage/emulated/0/Yuzu/nand/user/save/0000000000000000">Yuzu</button>
-      </div>
-
-      <div class="connect-grid" style="margin-bottom:0.75rem;">
-        <div class="form-field" style="margin-bottom:0;">
-          <label for="input-android-emu-name">Nome do emulador</label>
-          <input type="text" id="input-android-emu-name" class="input" value="Eden Android">
-        </div>
-        <div class="form-field" style="margin-bottom:0;">
-          <label for="input-android-emu-dir">Pasta de saves no armazenamento</label>
-          <input type="text" id="input-android-emu-dir" class="input mono" value="/storage/emulated/0/Eden/nand/user/save/0000000000000000">
+      <div style="margin-bottom:0.85rem;">
+        <div class="muted" style="font-size:0.8rem;margin-bottom:0.4rem;">Emuladores de Switch (clique para ativar um ou mais):</div>
+        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary js-android-emu-preset" data-emu-id="eden" data-emu-name="Eden Android" data-emu-dir="/storage/emulated/0/Eden/nand/user/save/0000000000000000" aria-pressed="true">Eden</button>
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-id="sudachi" data-emu-name="Sudachi Android" data-emu-dir="/storage/emulated/0/Sudachi/nand/user/save/0000000000000000" aria-pressed="false">Sudachi</button>
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-id="citron" data-emu-name="Citron Android" data-emu-dir="/storage/emulated/0/Citron/nand/user/save/0000000000000000" aria-pressed="false">Citron</button>
+          <button type="button" class="btn btn-sm js-android-emu-preset" data-emu-id="yuzu" data-emu-name="Yuzu Android" data-emu-dir="/storage/emulated/0/Yuzu/nand/user/save/0000000000000000" aria-pressed="false">Yuzu</button>
         </div>
       </div>
 
-      <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.83rem;color:var(--text-secondary);cursor:pointer;margin-bottom:1rem;">
-        <input type="checkbox" id="chk-android-create-missing" checked>
-        <span>Criar pasta automaticamente para jogos novos vindos do Switch/PC</span>
-      </label>
+      <div style="display:flex;flex-direction:column;gap:0.5rem;margin-bottom:0.9rem;">
+        <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.84rem;cursor:pointer;">
+          <input type="checkbox" id="chk-android-auto-recomps" checked>
+          <span><strong>Descobrir automaticamente recomps / ports nativos</strong> (igual ao PC, pela assinatura dos saves)</span>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.83rem;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="chk-android-create-missing" checked>
+          <span>Criar pasta automaticamente para jogos novos vindos do Switch/PC</span>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.83rem;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="chk-android-enable-tasker" checked>
+          <span>Criar script pronto para <strong>MacroDroid / Tasker</strong> (sync automático ao abrir/fechar o jogo)</span>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.83rem;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="chk-android-enable-boot">
+          <span>Iniciar monitor em segundo plano ao ligar o celular (<strong>Termux:Boot</strong>)</span>
+        </label>
+      </div>
+
+      <details class="disclosure" style="margin-bottom:1rem;">
+        <summary>Personalizar pastas (opcional — só se usar caminho diferente)</summary>
+        <div class="disclosure-body">
+          <div class="connect-grid" style="margin-bottom:0.75rem;">
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="input-android-emu-name">Nome do emulador principal</label>
+              <input type="text" id="input-android-emu-name" class="input" value="Eden Android">
+            </div>
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="input-android-emu-dir">Pasta de saves do emulador principal</label>
+              <input type="text" id="input-android-emu-dir" class="input mono" value="/storage/emulated/0/Eden/nand/user/save/0000000000000000">
+            </div>
+          </div>
+          <div class="form-field" style="margin-bottom:0;">
+            <label for="input-android-recomp-roots">Pastas onde procurar recomps / ports (1 por linha)</label>
+            <textarea id="input-android-recomp-roots" class="input mono" rows="3" spellcheck="false">/storage/emulated/0/Games
+/storage/emulated/0/Documents
+/storage/emulated/0/Download</textarea>
+          </div>
+        </div>
+      </details>
 
       <div style="display:flex;justify-content:flex-end;">
         <button type="button" class="btn btn-primary" data-wizard-goto="3">Continuar para instalação →</button>
@@ -957,15 +986,20 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
               <input type="hidden" name="use_env_password" value="1">
               <input type="hidden" name="android_emu_name" id="hid-android-emu-name" value="Eden Android">
               <input type="hidden" name="android_emu_dir" id="hid-android-emu-dir" value="/storage/emulated/0/Eden/nand/user/save/0000000000000000">
+              <input type="hidden" name="android_emulators" id="hid-android-emulators" value="">
               <input type="hidden" name="android_create_missing" id="hid-android-create-missing" value="1">
+              <input type="hidden" name="android_auto_discover_recomps" id="hid-android-auto-recomps" value="1">
+              <input type="hidden" name="android_recomp_roots" id="hid-android-recomp-roots" value="">
+              <input type="hidden" name="android_enable_tasker" id="hid-android-enable-tasker" value="1">
+              <input type="hidden" name="android_enable_boot" id="hid-android-enable-boot" value="0">
               <button type="submit" class="btn">Baixar instalador (.sh)</button>
             </form>
           </div>
         </div>
         <ol class="steps-list">
-          <li>Instale o <strong>Termux</strong> (F-Droid/GitHub) e opcionalmente o <strong>Termux:Widget</strong>.</li>
-          <li>Cole o comando copiado no Termux (ou rode <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span>).</li>
-          <li>O script já executa a 1ª sincronização respeitando o perfil escolhido na tela <strong>Jogos</strong>.</li>
+          <li>Instale o <strong>Termux</strong> (F-Droid/GitHub) e opcionalmente o <strong>Termux:Widget</strong> (botões na tela inicial).</li>
+          <li>Cole o comando copiado no Termux (ou rode <span class="mono">bash ~/storage/downloads/instalar-switch-sync-android.sh</span>) e aceite a permissão de armazenamento.</li>
+          <li>Pronto! Ele descobre seus jogos (emuladores + recomps), sincroniza respeitando o perfil escolhido na tela <strong>Jogos</strong> e cria os botões <strong>Sync Switch</strong>, <strong>Descobrir Jogos</strong> e <strong>Monitor Live</strong> no widget (além de <span class="mono">~/.termux/tasker/memcard-sync.sh</span> para MacroDroid/Tasker).</li>
         </ol>
       </div>
 

@@ -1239,6 +1239,110 @@ def render_switch_sync_all_in_one_installer(
     )
 
 
+ANDROID_DEFAULT_RECOMP_SCAN_ROOTS: tuple[str, ...] = (
+    "/storage/emulated/0/Games",
+    "/storage/emulated/0/Documents",
+    "/storage/emulated/0/Download",
+)
+
+ANDROID_RECOMP_EXCLUDE_DIRS: tuple[str, ...] = (
+    "Android",
+    "DCIM",
+    "Pictures",
+    "Movies",
+    "Music",
+    "Podcasts",
+    "Alarms",
+    "Notifications",
+    "Ringtones",
+    "Audiobooks",
+    "Recordings",
+)
+
+ANDROID_EMULATOR_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "id": "eden",
+        "name": "Eden Android",
+        "root_dir": "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+    },
+    {
+        "id": "sudachi",
+        "name": "Sudachi Android",
+        "root_dir": "/storage/emulated/0/Sudachi/nand/user/save/0000000000000000",
+    },
+    {
+        "id": "citron",
+        "name": "Citron Android",
+        "root_dir": "/storage/emulated/0/Citron/nand/user/save/0000000000000000",
+    },
+    {
+        "id": "yuzu",
+        "name": "Yuzu Android",
+        "root_dir": "/storage/emulated/0/Yuzu/nand/user/save/0000000000000000",
+    },
+)
+
+
+def _normalize_android_recomp_roots(
+    recomp_scan_roots: list[str] | tuple[str, ...] | None,
+) -> list[str]:
+    if recomp_scan_roots is None:
+        return list(ANDROID_DEFAULT_RECOMP_SCAN_ROOTS)
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in recomp_scan_roots:
+        item = str(raw or "").strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        cleaned.append(item)
+    return cleaned or list(ANDROID_DEFAULT_RECOMP_SCAN_ROOTS)
+
+
+def _normalize_android_emulator_roots(
+    *,
+    emu_name: str,
+    emu_root_dir: str,
+    emulator_roots: list[dict] | None,
+    create_missing: bool,
+) -> list[dict]:
+    normalized: list[dict] = []
+    seen_dirs: set[str] = set()
+    if emulator_roots:
+        for entry in emulator_roots:
+            if not isinstance(entry, dict):
+                continue
+            rdir = str(entry.get("root_dir") or "").strip()
+            if not rdir or rdir in seen_dirs:
+                continue
+            seen_dirs.add(rdir)
+            rname = str(entry.get("name") or "").strip() or "Emulador Android"
+            normalized.append(
+                {
+                    "name": rname,
+                    "root_dir": rdir,
+                    "process_names": [],
+                    "create_missing": bool(entry.get("create_missing", create_missing)),
+                    "enabled": bool(entry.get("enabled", True)),
+                }
+            )
+    if not normalized:
+        clean_emu_name = (emu_name or "Eden Android").strip() or "Eden Android"
+        clean_emu_dir = (
+            emu_root_dir or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
+        ).strip()
+        normalized.append(
+            {
+                "name": clean_emu_name,
+                "root_dir": clean_emu_dir,
+                "process_names": [],
+                "create_missing": bool(create_missing),
+                "enabled": True,
+            }
+        )
+    return normalized
+
+
 def render_switch_sync_android_installer(
     origin: str,
     username: str,
@@ -1246,7 +1350,12 @@ def render_switch_sync_android_installer(
     *,
     emu_name: str = "Eden Android",
     emu_root_dir: str = "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+    emulator_roots: list[dict] | None = None,
     create_missing: bool = True,
+    auto_discover_recomps: bool = True,
+    recomp_scan_roots: list[str] | tuple[str, ...] | None = None,
+    enable_termux_boot: bool = False,
+    enable_termux_tasker: bool = True,
     agent_url: str = "",
 ) -> str:
     """Gera instalador auto-contido para Termux (Android) sincronizar Switch <-> Android <-> PC via /jksv/."""
@@ -1254,10 +1363,13 @@ def render_switch_sync_android_installer(
     script_src = load_switch_pc_sync_script().rstrip("\n")
     saved_panel = load_saved_switch_sync_payload()
 
-    clean_emu_name = (emu_name or "Eden Android").strip() or "Eden Android"
-    clean_emu_dir = (
-        emu_root_dir or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
-    ).strip()
+    resolved_emu_roots = _normalize_android_emulator_roots(
+        emu_name=emu_name,
+        emu_root_dir=emu_root_dir,
+        emulator_roots=emulator_roots,
+        create_missing=create_missing,
+    )
+    resolved_recomp_roots = _normalize_android_recomp_roots(recomp_scan_roots)
 
     android_cfg = {
         "remote": "memcard-jksv:",
@@ -1267,27 +1379,45 @@ def render_switch_sync_android_installer(
         "cleanup_old_pc_zips": True,
         "preserve_local_paths": True,
         "remote_config_sync": True,
-        "auto_discover_recomps": False,
+        "auto_discover_recomps": bool(auto_discover_recomps),
+        "auto_scan_mounted_drives": False,
+        "recomp_scan_roots": resolved_recomp_roots,
+        "recomp_exclude_dirs": list(ANDROID_RECOMP_EXCLUDE_DIRS),
         "auto_wrap_desktop": False,
         "notify_on_sync": True,
         "agent_url": (agent_url or "").strip(),
         "initial_conflict_policy": saved_panel.get("initial_conflict_policy") or "newest",
         "jksv_profile": saved_panel.get("jksv_profile") or "",
         "game_profiles": saved_panel.get("game_profiles") or {},
-        "emulator_save_roots": [
-            {
-                "name": clean_emu_name,
-                "root_dir": clean_emu_dir,
-                "process_names": [],
-                "create_missing": bool(create_missing),
-                "enabled": True,
-            }
-        ],
+        "emulator_save_roots": resolved_emu_roots,
         "games": [],
     }
     cfg_src = json.dumps(android_cfg, indent=2, ensure_ascii=False)
     py_delim = _heredoc_delimiter(script_src, "MEMCARD_PY_EOF")
     cfg_delim = _heredoc_delimiter(cfg_src, "MEMCARD_CFG_EOF")
+
+    tasker_block = ""
+    if enable_termux_tasker:
+        tasker_block = (
+            "mkdir -p \"$HOME/.termux/tasker\"\n"
+            "cat <<'TASKER_EOF' > \"$HOME/.termux/tasker/memcard-sync.sh\"\n"
+            "#!/data/data/com.termux/files/usr/bin/bash\n"
+            "~/.local/bin/memcard-switch-sync\n"
+            "TASKER_EOF\n"
+            "chmod +x \"$HOME/.termux/tasker/memcard-sync.sh\"\n"
+        )
+
+    boot_block = ""
+    if enable_termux_boot:
+        boot_block = (
+            "mkdir -p \"$HOME/.termux/boot\"\n"
+            "cat <<'BOOT_EOF' > \"$HOME/.termux/boot/memcard-watch.sh\"\n"
+            "#!/data/data/com.termux/files/usr/bin/bash\n"
+            "termux-wake-lock || true\n"
+            "exec ~/.local/bin/memcard-switch-sync --watch --watch-interval 5\n"
+            "BOOT_EOF\n"
+            "chmod +x \"$HOME/.termux/boot/memcard-watch.sh\"\n"
+        )
 
     return (
         "#!/usr/bin/env bash\n"
@@ -1342,7 +1472,7 @@ def render_switch_sync_android_installer(
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
-        "echo '[4/5] Criando atalhos de 1 toque para Termux:Widget (~/.shortcuts/) ...'\n"
+        "echo '[4/5] Criando atalhos de 1 toque para Termux:Widget / Tasker / Boot ...'\n"
         "cat <<'WIDGET_EOF' > \"$HOME/.shortcuts/Sync Switch (MemCard).sh\"\n"
         "#!/data/data/com.termux/files/usr/bin/bash\n"
         "~/.local/bin/memcard-switch-sync\n"
@@ -1354,8 +1484,17 @@ def render_switch_sync_android_installer(
         "#!/data/data/com.termux/files/usr/bin/bash\n"
         "~/.local/bin/memcard-switch-sync --watch --watch-interval 2\n"
         "WATCH_WIDGET_EOF\n"
-        "chmod +x \"$HOME/.shortcuts/Monitor Switch Live (MemCard).sh\"\n\n"
-        "echo '[5/5] Descobrindo jogos pelo Title ID e executando a 1ª sincronização agora ...'\n"
+        "chmod +x \"$HOME/.shortcuts/Monitor Switch Live (MemCard).sh\"\n"
+        "cat <<'SCAN_WIDGET_EOF' > \"$HOME/.shortcuts/Descobrir Jogos (MemCard).sh\"\n"
+        "#!/data/data/com.termux/files/usr/bin/bash\n"
+        "~/.local/bin/memcard-switch-sync --scan\n"
+        "echo ''\n"
+        "read -rp 'Descoberta concluída! Pressione Enter para fechar...' _\n"
+        "SCAN_WIDGET_EOF\n"
+        "chmod +x \"$HOME/.shortcuts/Descobrir Jogos (MemCard).sh\"\n"
+        f"{tasker_block}"
+        f"{boot_block}\n"
+        "echo '[5/5] Descobrindo jogos (emuladores + recomps) e executando a 1ª sincronização agora ...'\n"
         "~/.local/bin/memcard-switch-sync --scan || true\n"
         "~/.local/bin/memcard-switch-sync || true\n\n"
         "echo ''\n"

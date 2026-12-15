@@ -2029,6 +2029,32 @@ def connect_download(request, artifact: str):
                 or "/storage/emulated/0/Eden/nand/user/save/0000000000000000"
             )
             create_missing = request.POST.get("android_create_missing", "1") == "1"
+            auto_discover_recomps = (
+                request.POST.get("android_auto_discover_recomps", "1") == "1"
+            )
+            enable_termux_boot = request.POST.get("android_enable_boot", "0") == "1"
+            enable_termux_tasker = request.POST.get("android_enable_tasker", "1") == "1"
+
+            raw_emulators = request.POST.get("android_emulators", "").strip()
+            emulator_roots = None
+            if raw_emulators:
+                try:
+                    parsed_emus = json.loads(raw_emulators)
+                    if isinstance(parsed_emus, list):
+                        emulator_roots = [e for e in parsed_emus if isinstance(e, dict)]
+                except (ValueError, TypeError):
+                    emulator_roots = None
+
+            raw_recomp_roots = request.POST.get("android_recomp_roots", "").strip()
+            recomp_roots = None
+            if raw_recomp_roots:
+                recomp_roots = [
+                    line.strip()
+                    for chunk in raw_recomp_roots.replace(",", "\n").splitlines()
+                    for line in [chunk]
+                    if line.strip()
+                ]
+
             agent_url = request.build_absolute_uri(
                 reverse("saves:connect_switch_sync_agent")
             )
@@ -2038,7 +2064,12 @@ def connect_download(request, artifact: str):
                 password,
                 emu_name=emu_name,
                 emu_root_dir=emu_dir,
+                emulator_roots=emulator_roots,
                 create_missing=create_missing,
+                auto_discover_recomps=auto_discover_recomps,
+                recomp_scan_roots=recomp_roots,
+                enable_termux_boot=enable_termux_boot,
+                enable_termux_tasker=enable_termux_tasker,
                 agent_url=agent_url,
             )
         elif artifact == "retroarch":

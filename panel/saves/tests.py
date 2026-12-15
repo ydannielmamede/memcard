@@ -1022,6 +1022,67 @@ class WebViewsTests(TestCase):
             "Daniel",
         )
 
+    def test_android_installer_recomps_multi_emulator_and_automation(self):
+        import json
+
+        self.client.force_login(self.user)
+
+        # 1. Defaults: auto_discover_recomps=True, Termux:Widget scan + Tasker, no Boot
+        resp_default = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-android"]),
+            {
+                "origin": "http://10.0.0.5:8080",
+                "username": "memcard",
+                "password": "secret",
+            },
+        )
+        self.assertEqual(resp_default.status_code, 200)
+        body_default = resp_default.content.decode("utf-8")
+        self.assertIn('"auto_discover_recomps": true', body_default)
+        self.assertIn('"auto_scan_mounted_drives": false', body_default)
+        self.assertIn('"/storage/emulated/0/Games"', body_default)
+        self.assertIn('"Android"', body_default)
+        self.assertIn("Descobrir Jogos (MemCard).sh", body_default)
+        self.assertIn(".termux/tasker/memcard-sync.sh", body_default)
+        self.assertNotIn(".termux/boot/memcard-watch.sh", body_default)
+
+        # 2. Multi-emulator + custom recomp roots + Termux:Boot enabled + Tasker disabled
+        multi_emus = json.dumps(
+            [
+                {
+                    "name": "Eden Android",
+                    "root_dir": "/storage/emulated/0/Eden/nand/user/save/0000000000000000",
+                    "create_missing": True,
+                },
+                {
+                    "name": "Citron Android",
+                    "root_dir": "/storage/emulated/0/Citron/nand/user/save/0000000000000000",
+                    "create_missing": True,
+                },
+            ]
+        )
+        resp_custom = self.client.post(
+            reverse("saves:connect_download", args=["switch-sync-android"]),
+            {
+                "origin": "http://10.0.0.5:8080",
+                "username": "memcard",
+                "password": "secret",
+                "android_emulators": multi_emus,
+                "android_auto_discover_recomps": "1",
+                "android_recomp_roots": "/storage/emulated/0/Recomps\n/storage/emulated/0/Ports",
+                "android_enable_boot": "1",
+                "android_enable_tasker": "0",
+            },
+        )
+        self.assertEqual(resp_custom.status_code, 200)
+        body_custom = resp_custom.content.decode("utf-8")
+        self.assertIn("/storage/emulated/0/Eden/nand/user/save/0000000000000000", body_custom)
+        self.assertIn("/storage/emulated/0/Citron/nand/user/save/0000000000000000", body_custom)
+        self.assertIn('"/storage/emulated/0/Recomps"', body_custom)
+        self.assertIn('"/storage/emulated/0/Ports"', body_custom)
+        self.assertIn(".termux/boot/memcard-watch.sh", body_custom)
+        self.assertNotIn(".termux/tasker/memcard-sync.sh", body_custom)
+
     def test_catalog_and_game_detail_per_game_jksv_profile_selector(self):
         import json
 
