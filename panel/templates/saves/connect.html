@@ -1219,6 +1219,11 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
         <p class="muted" style="font-size:0.84rem;margin-top:0;">
           Gere um código de uso único (válido por 5 minutos) para conectar o <strong>MemCard Android</strong> ou <strong>MemCard Desktop</strong> sem digitar senhas WebDAV.
         </p>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+          <a href="{% url 'saves:connect_download_app' 'android' %}" class="btn btn-sm">Baixar Android (.apk)</a>
+          <a href="{% url 'saves:connect_download_app' 'desktop-linux' %}" class="btn btn-sm">Baixar Desktop Linux (.AppImage)</a>
+          <a href="{% url 'saves:connect_download_app' 'desktop-windows' %}" class="btn btn-sm">Windows (.exe)</a>
+        </div>
         <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.9rem;">
           <button type="button" class="btn btn-primary btn-sm" id="btn-generate-pairing">Gerar código de pareamento</button>
           <span id="pairing-status" class="muted" style="font-size:0.8rem;"></span>

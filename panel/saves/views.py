@@ -2120,6 +2120,52 @@ def connect_download(request, artifact: str):
     return response
 
 
+APP_RELEASE_SPECS: dict[str, tuple[str, str]] = {
+    "android": ("memcard-android.apk", "application/vnd.android.package-archive"),
+    "desktop-linux": ("memcard-desktop-linux-x86_64.AppImage", "application/octet-stream"),
+    "desktop-windows": ("memcard-desktop-windows-x64.exe", "application/octet-stream"),
+    "desktop-macos": ("memcard-desktop-macos-universal.dmg", "application/octet-stream"),
+}
+
+
+@login_required
+@require_GET
+def connect_download_app(request, target: str):
+    """Serve o binário local em DATA_DIR/releases/ (ideal para repo privado) ou redireciona para GitHub Releases."""
+    spec = APP_RELEASE_SPECS.get(target)
+    if spec is None:
+        raise Http404("Plataforma de aplicativo não suportada.")
+    filename, content_type = spec
+
+    local_file = Path(settings.DATA_DIR) / "releases" / filename
+    if local_file.is_file():
+        resp = FileResponse(
+            local_file.open("rb"),
+            as_attachment=True,
+            filename=filename,
+            content_type=content_type,
+        )
+        resp["Cache-Control"] = "no-store"
+        resp["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    gh_repo = str(
+        get_setting("GITHUB_RELEASES_REPO", "")
+        or getattr(settings, "GITHUB_RELEASES_REPO", "")
+        or ""
+    ).strip().strip("/")
+    if gh_repo and "/" in gh_repo and " " not in gh_repo:
+        return redirect(f"https://github.com/{gh_repo}/releases/latest/download/{filename}")
+
+    return HttpResponse(
+        f"Binário '{filename}' ainda não publicado.\n"
+        f"Coloque o arquivo em {Path(settings.DATA_DIR) / 'releases' / filename} "
+        "ou configure GITHUB_RELEASES_REPO (ex.: usuario/memcard) e publique uma tag v* no GitHub.\n",
+        status=404,
+        content_type="text/plain; charset=utf-8",
+    )
+
+
 @login_required
 @write_access_required
 @require_POST

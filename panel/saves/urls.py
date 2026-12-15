@@ -293,6 +293,11 @@ urlpatterns = [
         name="connect_download",
     ),
     path(
+        "connect/apps/<str:target>/",
+        views.connect_download_app,
+        name="connect_download_app",
+    ),
+    path(
         "connect/test-webdav/",
         views.connect_test_webdav,
         name="connect_test_webdav",

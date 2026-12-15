@@ -6278,6 +6278,33 @@ class AppPairingAndApiV1Tests(TestCase):
         )
         self.assertEqual(cov_404.status_code, 404)
 
+    def test_connect_download_app_local_and_github_redirect(self):
+        self.client.force_login(self.user)
+        url_android = reverse("saves:connect_download_app", args=["android"])
+
+        # Sem binário local nem GITHUB_RELEASES_REPO -> 404 explicativo
+        r404 = self.client.get(url_android)
+        self.assertEqual(r404.status_code, 404)
+        self.assertIn("memcard-android.apk", r404.content.decode("utf-8"))
+
+        # Com GITHUB_RELEASES_REPO configurado -> redirect para latest release
+        with override_settings(GITHUB_RELEASES_REPO="daniel/memcard"):
+            r_gh = self.client.get(url_android)
+            self.assertEqual(r_gh.status_code, 302)
+            self.assertEqual(
+                r_gh["Location"],
+                "https://github.com/daniel/memcard/releases/latest/download/memcard-android.apk",
+            )
+
+        # Com binário local em DATA_DIR/releases/ -> serve direto (repo privado / LAN)
+        rel_dir = self.data_dir / "releases"
+        rel_dir.mkdir(parents=True, exist_ok=True)
+        (rel_dir / "memcard-android.apk").write_bytes(b"PK\x03\x04fake-apk-bytes")
+        r_ok = self.client.get(url_android)
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertIn('filename="memcard-android.apk"', r_ok["Content-Disposition"])
+        self.assertEqual(b"".join(r_ok.streaming_content), b"PK\x03\x04fake-apk-bytes")
+
 
 
 
