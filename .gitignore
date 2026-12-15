@@ -1,5 +1,6 @@
 # Plano de implementação e anotações locais
 Plano de implementação — Plataforma de sync de saves.md
+Plano de implementação — Apps Desktop e Android.md
 melhorias.md
 
 # Dados locais de saves (nunca commitar saves pessoais)
@@ -34,6 +35,16 @@ htmlcov/
 # Configurações locais de clientes com credenciais
 clients/jksv/webdav.json
 clients/retroarch.cfg
+
+# Builds locais dos clientes Rust / Desktop / Android
+clients/memcard-core/target/
+clients/desktop/node_modules/
+clients/desktop/src-tauri/target/
+clients/android/.gradle/
+clients/android/build/
+clients/android/app/build/
+*.keystore
+*.jks
 
 # Editores / SO
 .DS_Store

@@ -6112,6 +6112,173 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertContains(ok_tok, "Conectado no painel")
 
 
+class AppPairingAndApiV1Tests(TestCase):
+    """Cobre a Fase 0 do plano Apps Desktop e Android (pareamento QR + API v1 estendida)."""
+
+    def setUp(self):
+        import tempfile as _tempfile
+
+        self.tmpdir = _tempfile.TemporaryDirectory()
+        self.saves_root = Path(self.tmpdir.name) / "saves"
+        self.data_dir = Path(self.tmpdir.name) / "data"
+        (self.saves_root / "jksv" / "Super Mario Odyssey").mkdir(parents=True)
+        self.data_dir.mkdir(parents=True)
+        self.htpasswd_file = self.data_dir / "webdav.htpasswd"
+        self.override = override_settings(
+            SAVES_ROOT=self.saves_root,
+            DATA_DIR=self.data_dir,
+            WEBDAV_HTPASSWD_FILE=self.htpasswd_file,
+        )
+        self.override.enable()
+        self.user = get_user_model().objects.create_user(
+            username="admin", password="secret", is_superuser=True, is_staff=True
+        )
+
+    def tearDown(self):
+        self.override.disable()
+        self.tmpdir.cleanup()
+
+    def test_pairing_create_claim_replay_and_expiration(self):
+        import json as _json
+        from datetime import timedelta
+        from saves.models import PairingToken
+        from saves.services.htpasswd import verify_htpasswd_password
+
+        # Sem login não pode criar código
+        unauth = self.client.post(reverse("saves:api_v1_pairing_create"))
+        self.assertEqual(unauth.status_code, 401)
+
+        self.client.force_login(self.user)
+        create_resp = self.client.post(reverse("saves:api_v1_pairing_create"))
+        self.assertEqual(create_resp.status_code, 201)
+        created = create_resp.json()
+        self.assertTrue(created["ok"])
+        code = created["code"]
+        self.assertTrue(code.startswith("mc_pair_"))
+        self.assertIn("qr_payload", created)
+
+        # Claim sem sessão (como um app Android novo)
+        self.client.logout()
+        claim_resp = self.client.post(
+            reverse("saves:api_v1_pairing_claim"),
+            data=_json.dumps(
+                {
+                    "code": code,
+                    "device_name": "Pixel 8",
+                    "hostname": "pixel-8",
+                    "os": "android",
+                    "app_version": "1.0.0",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(claim_resp.status_code, 200)
+        claimed = claim_resp.json()
+        self.assertTrue(claimed["ok"])
+        self.assertEqual(claimed["sync_defaults"]["pc_prefix"], "Android - ")
+        api_token = claimed["api"]["token"]
+        webdav_user = claimed["webdav"]["username"]
+        webdav_pass = claimed["webdav"]["password"]
+
+        # Credencial WebDAV foi gravada no htpasswd
+        self.assertTrue(self.htpasswd_file.is_file())
+        ht_line = [
+            ln for ln in self.htpasswd_file.read_text(encoding="utf-8").splitlines()
+            if ln.startswith(f"{webdav_user}:")
+        ]
+        self.assertEqual(len(ht_line), 1)
+        self.assertTrue(verify_htpasswd_password(webdav_pass, ht_line[0].split(":", 1)[1]))
+
+        # Reuso do mesmo código deve retornar 410 Gone
+        replay = self.client.post(
+            reverse("saves:api_v1_pairing_claim"),
+            data=_json.dumps({"code": code, "device_name": "Clone"}),
+            content_type="application/json",
+        )
+        self.assertEqual(replay.status_code, 410)
+
+        # ApiToken gerado autentica GET e PATCH /api/v1/sync/config/
+        cfg_get = self.client.get(
+            reverse("saves:api_v1_sync_config"),
+            HTTP_AUTHORIZATION=f"Bearer {api_token}",
+        )
+        self.assertEqual(cfg_get.status_code, 200)
+        self.assertTrue(cfg_get.json()["ok"])
+
+        cfg_patch = self.client.patch(
+            reverse("saves:api_v1_sync_config"),
+            data=_json.dumps({"jksv_profile": "Daniel", "initial_conflict_policy": "newest"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {api_token}",
+        )
+        self.assertEqual(cfg_patch.status_code, 200)
+        self.assertEqual(cfg_patch.json()["jksv_profile"], "Daniel")
+
+        # Token expirado deve retornar 410
+        self.client.force_login(self.user)
+        c2 = self.client.post(reverse("saves:api_v1_pairing_create")).json()["code"]
+        PairingToken.objects.filter(prefix=c2[:16]).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        self.client.logout()
+        exp_resp = self.client.post(
+            reverse("saves:api_v1_pairing_claim"),
+            data=_json.dumps({"code": c2, "device_name": "Late"}),
+            content_type="application/json",
+        )
+        self.assertEqual(exp_resp.status_code, 410)
+
+    def test_api_v1_conflict_resolve_and_game_cover(self):
+        import json as _json
+        from saves.services.audit import create_api_token
+
+        _, raw_token = create_api_token(
+            name="Android Test", scopes=("agent", "readonly"), created_by=self.user
+        )
+        game = Game.objects.create(
+            name="Super Mario Odyssey",
+            canonical_key="super-mario-odyssey",
+            platform="Nintendo Switch",
+            core="JKSV",
+        )
+        v_switch = SaveVersion.objects.create(
+            game=game,
+            relative_path="jksv/Super Mario Odyssey/Daniel - 2026-12-14.zip",
+            sha256="a" * 64,
+            size=1024,
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.JKSV,
+        )
+        conflict = Conflict.objects.create(
+            game=game,
+            relative_path="jksv/Super Mario Odyssey/Daniel - 2026-12-14.zip",
+            reason=Conflict.Reason.SWITCH_CONFLICT,
+        )
+        conflict.versions.add(v_switch)
+
+        res = self.client.post(
+            reverse("saves:api_v1_conflict_resolve", args=[conflict.pk]),
+            data=_json.dumps({"chosen_side": "switch"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(res.status_code, 200)
+        payload = res.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["chosen_side"], "switch")
+        resolved_file = self.saves_root / "jksv" / ".memcard-conflicts" / "super-mario-odyssey.resolved.json"
+        self.assertTrue(resolved_file.is_file())
+        conflict.refresh_from_db()
+        self.assertIsNotNone(conflict.resolved_at)
+
+        # Cover endpoint returns 404 when no cover is set
+        cov_404 = self.client.get(
+            reverse("saves:api_v1_game_cover", args=[game.pk]),
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(cov_404.status_code, 404)
+
+
 
 
 

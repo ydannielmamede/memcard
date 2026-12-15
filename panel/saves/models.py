@@ -475,3 +475,30 @@ class BackgroundJob(models.Model):
 
     def __str__(self) -> str:
         return f"Job #{self.pk} [{self.job_type}] ({self.status})"
+
+
+class PairingToken(models.Model):
+    """Token efêmero de uso único para pareamento por QR Code / código curto de apps Android e Desktop."""
+
+    prefix = models.CharField(max_length=20, db_index=True)
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    created_by = models.ForeignKey(
+        "auth.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pairing_tokens",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    claimed_device_name = models.CharField(max_length=120, blank=True)
+    claimed_os = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Token de Pareamento"
+        verbose_name_plural = "Tokens de Pareamento"
+
+    def __str__(self) -> str:
+        return f"Pairing {self.prefix}... (exp={self.expires_at:%Y-%m-%d %H:%M})"

@@ -1,0 +1,30 @@
+[package]
+name = "memcard-core"
+version = "1.0.0"
+edition = "2021"
+description = "Shared Rust sync core for MemCard Android and Desktop apps (WebDAV, JKSV, 3-way sync, discovery, telemetry)"
+
+[lib]
+name = "memcard_core"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+default = []
+uniffi = ["dep:uniffi"]
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+quick-xml = "0.36"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "charset", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs"] }
+uniffi = { version = "0.28", optional = true }
+url = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

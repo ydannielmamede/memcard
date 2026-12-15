@@ -1659,6 +1659,69 @@
     });
   }
 
+  // App Pairing (QR / One-time code) modal
+  const PAIRING_CREATE_URL = root.getAttribute("data-pairing-create-url") || "";
+  const openPairingBtn = document.getElementById("btn-open-pairing-modal");
+  const pairingModal = document.getElementById("modal-app-pairing");
+  const genPairingBtn = document.getElementById("btn-generate-pairing");
+  const pairingStatus = document.getElementById("pairing-status");
+  const pairingResultBox = document.getElementById("pairing-result-box");
+  const pairingCodeOut = document.getElementById("pairing-code-output");
+  const pairingQrJson = document.getElementById("pairing-qr-json");
+
+  function requestNewPairingCode() {
+    if (!PAIRING_CREATE_URL || !genPairingBtn) return;
+    genPairingBtn.disabled = true;
+    if (pairingStatus) {
+      pairingStatus.textContent = "Gerando código efêmero...";
+      pairingStatus.style.color = "";
+    }
+    fetch(PAIRING_CREATE_URL, {
+      method: "POST",
+      headers: {
+        "X-CSRFToken": getCsrfToken(),
+        "Accept": "application/json",
+      },
+      credentials: "same-origin",
+    })
+      .then((res) => res.json().then((d) => ({ ok: res.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data || !data.ok) {
+          throw new Error((data && data.detail) || "Erro ao gerar código.");
+        }
+        if (pairingCodeOut) pairingCodeOut.value = data.code || "";
+        if (pairingQrJson) {
+          pairingQrJson.value = JSON.stringify(data.qr_payload || {}, null, 2);
+        }
+        if (pairingResultBox) pairingResultBox.hidden = false;
+        if (pairingStatus) {
+          pairingStatus.textContent = "✓ Código ativo por 5 minutos (uso único).";
+          pairingStatus.style.color = "var(--ok)";
+        }
+      })
+      .catch((err) => {
+        if (pairingStatus) {
+          pairingStatus.textContent = "✗ " + (err && err.message ? err.message : "Falha ao gerar código.");
+          pairingStatus.style.color = "var(--danger)";
+        }
+      })
+      .finally(() => {
+        genPairingBtn.disabled = false;
+      });
+  }
+
+  if (openPairingBtn && pairingModal) {
+    openPairingBtn.addEventListener("click", () => {
+      pairingModal.hidden = false;
+      if (pairingCodeOut && !pairingCodeOut.value) {
+        requestNewPairingCode();
+      }
+    });
+  }
+  if (genPairingBtn) {
+    genPairingBtn.addEventListener("click", requestNewPairingCode);
+  }
+
   validateJksvJson();
   syncDownloadForms();
 })();

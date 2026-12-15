@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MemCard Desktop</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div>
+          <h1 class="title">MemCard Desktop</h1>
+          <div class="muted">Steam Cloud próprio · Switch ↔ PC ↔ Android</div>
+        </div>
+        <span class="badge-ok" id="status-badge">● Pronto</span>
+      </header>
+
+      <section class="card" id="section-pairing">
+        <h2 style="margin-top:0;font-size:1rem;">Parear com o servidor MemCard</h2>
+        <div class="field">
+          <label for="panel-url">Endereço do painel</label>
+          <input id="panel-url" class="input mono" value="http://192.168.0.10:8000" />
+        </div>
+        <div class="field">
+          <label for="pair-code">Código efêmero (mc_pair_...)</label>
+          <input id="pair-code" class="input mono" placeholder="Cole o código gerado em Conectar → Parear App" />
+        </div>
+        <div class="row">
+          <button type="button" class="btn btn-primary" id="btn-pair">Parear agora</button>
+          <button type="button" class="btn" id="btn-import-legacy">Importar switch-sync.json existente</button>
+        </div>
+        <p id="pair-feedback" class="muted" style="margin-bottom:0;"></p>
+      </section>
+
+      <section class="card">
+        <h2 style="margin-top:0;font-size:1rem;">Ações rápidas</h2>
+        <div class="row">
+          <button type="button" class="btn btn-primary" id="btn-sync-now">Sincronizar tudo agora</button>
+          <button type="button" class="btn" id="btn-scan-now">Descobrir emuladores e recomps</button>
+        </div>
+        <pre id="diag-log" class="mono muted" style="margin-top:12px;white-space:pre-wrap;"></pre>
+      </section>
+    </main>
+    <script src="main.js"></script>
+  </body>
+</html>

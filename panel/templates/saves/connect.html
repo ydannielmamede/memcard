@@ -15,6 +15,7 @@
   data-test-webdav-url="{% url 'saves:connect_test_webdav' %}"
   data-save-switch-sync-url="{% url 'saves:connect_save_switch_sync' %}"
   data-switch-agent-path="{% url 'saves:connect_switch_sync_agent' %}"
+  data-pairing-create-url="{% url 'saves:api_v1_pairing_create' %}"
 >
   <header class="page-header">
     <div>
@@ -24,6 +25,10 @@
       </div>
     </div>
     <div class="page-actions">
+      <button type="button" class="btn btn-primary btn-sm" id="btn-open-pairing-modal">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 18v3"/></svg>
+        <span>Parear App (QR / Código)</span>
+      </button>
       <button type="button" class="btn btn-sm {% if missing_folders or outdated_clients %}btn-danger{% endif %}" data-open-diag-modal>
         <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
         <span>Diagnóstico &amp; Pastas</span>
@@ -1198,6 +1203,42 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
           </div>
         </div>
         {% endif %}
+      </div>
+    </div>
+  </div>
+  <!-- ==================== MODAL: PAREAR APP (ANDROID / DESKTOP) ==================== -->
+  <div id="modal-app-pairing" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Parear App Android ou Desktop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Parear App MemCard (Android / Desktop)</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-modal-close aria-label="Fechar">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="font-size:0.84rem;margin-top:0;">
+          Gere um código de uso único (válido por 5 minutos) para conectar o <strong>MemCard Android</strong> ou <strong>MemCard Desktop</strong> sem digitar senhas WebDAV.
+        </p>
+        <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.9rem;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-generate-pairing">Gerar código de pareamento</button>
+          <span id="pairing-status" class="muted" style="font-size:0.8rem;"></span>
+        </div>
+        <div id="pairing-result-box" hidden>
+          <div class="form-field">
+            <label for="pairing-code-output">Código efêmero (uso único)</label>
+            <div class="input-row">
+              <input id="pairing-code-output" type="text" class="input mono" readonly value="">
+              <button type="button" class="btn btn-sm copy-btn" data-copy-target="pairing-code-output">Copiar</button>
+            </div>
+          </div>
+          <div class="form-field" style="margin-bottom:0;">
+            <label for="pairing-qr-json">Payload JSON do QR Code</label>
+            <div style="display:flex;justify-content:flex-end;margin-bottom:0.35rem;">
+              <button type="button" class="btn btn-sm copy-btn" data-copy-target="pairing-qr-json">Copiar JSON</button>
+            </div>
+            <textarea id="pairing-qr-json" class="code-editor mono" rows="6" readonly spellcheck="false"></textarea>
+          </div>
+        </div>
       </div>
     </div>
   </div>

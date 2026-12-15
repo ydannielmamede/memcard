@@ -1,22 +1,53 @@
 from __future__ import annotations
 
+from datetime import timedelta
 import hmac
+import json
+import mimetypes
 from pathlib import Path
+import re
+import secrets
 import shutil
 
 from django.conf import settings
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.utils.text import slugify
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun
-from .services.audit import authenticate_api_token
+from .models import (
+    AuditEvent,
+    BackgroundJob,
+    Conflict,
+    Device,
+    Game,
+    PairingToken,
+    SaveVersion,
+    ScanRun,
+)
+from .services.audit import (
+    authenticate_api_token,
+    create_api_token,
+    hash_api_token,
+    is_user_readonly,
+    record_audit,
+)
+from .services.htpasswd import upsert_htpasswd_user
 from .services.jobs import is_scanner_worker_alive, scanner_heartbeat_age_seconds
 from .services.maintenance import read_backup_status, read_snapshot_verify_status
-from .services.providers import read_all_client_statuses
+from .services.providers import (
+    build_webdav_presets,
+    load_saved_switch_sync_payload,
+    publish_switch_conflict_resolution,
+    read_all_client_statuses,
+    resolve_game_jksv_folder,
+    save_switch_sync_payload,
+)
 from .services.runtime_settings import get_setting
 from .services.storage import compute_storage_summary
 
@@ -86,7 +117,12 @@ def api_v1_index(request):
                 "index": "/api/v1/",
                 "games": "/api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
                 "game_detail": "/api/v1/games/<id>/",
+                "game_cover": "/api/v1/games/<id>/cover/",
                 "conflicts": "/api/v1/conflicts/?status=open|resolved|all",
+                "conflict_resolve": "POST /api/v1/conflicts/<id>/resolve/",
+                "sync_config": "GET|PATCH /api/v1/sync/config/",
+                "pairing_create": "POST /api/v1/pairing/create/",
+                "pairing_claim": "POST /api/v1/pairing/claim/",
                 "storage": "/api/v1/storage/",
                 "agents": "/api/v1/agents/",
                 "jobs": "/api/v1/jobs/",
@@ -377,4 +413,380 @@ def metrics_prometheus(request):
         content_type="text/plain; version=0.0.4; charset=utf-8",
     )
     resp["Cache-Control"] = "no-store"
+    return resp
+
+
+PAIRING_TTL_SECONDS = 300
+_VALID_PAIRING_OS = {"android", "linux", "windows", "macos"}
+
+
+def _is_agent_write_authorized(request) -> bool:
+    user = getattr(request, "user", None)
+    if user is not None and user.is_authenticated and not is_user_readonly(user):
+        return True
+    raw = _extract_api_token(request)
+    if not raw:
+        return False
+    return authenticate_api_token(raw, "agent") is not None
+
+
+def _sanitize_webdav_user(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", (raw or "").strip().lower()).strip("-._")
+    if len(cleaned) < 2:
+        cleaned = f"app-{secrets.token_hex(3)}"
+    return cleaned[:48]
+
+
+def _parse_json_body(request) -> dict | None:
+    try:
+        raw = (request.body or b"").decode("utf-8").strip()
+        if not raw:
+            return {}
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+@require_POST
+def api_v1_pairing_create(request):
+    """Cria token efêmero de uso único (5 min) para pareamento por QR Code / código curto."""
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated or is_user_readonly(user):
+        return _unauthorized_json()
+
+    now = timezone.now()
+    expires_at = now + timedelta(seconds=PAIRING_TTL_SECONDS)
+    raw_code = f"mc_pair_{secrets.token_urlsafe(24)}"
+    PairingToken.objects.create(
+        prefix=raw_code[:16],
+        token_hash=hash_api_token(raw_code),
+        created_by=user,
+        expires_at=expires_at,
+    )
+
+    presets = build_webdav_presets(request_host=request.get_host())
+    webdav_urls = [p["url"] for p in presets if p.get("url")]
+    panel_origin = request.build_absolute_uri("/").rstrip("/")
+    panel_urls = [panel_origin]
+    public_panel = str(get_setting("PUBLIC_WEBDAV_URL", "") or "").strip()
+    if public_panel and public_panel not in webdav_urls:
+        webdav_urls.append(public_panel)
+
+    qr_payload = {
+        "v": 1,
+        "code": raw_code,
+        "webdav_urls": webdav_urls,
+        "panel_urls": panel_urls,
+    }
+    record_audit(
+        request,
+        AuditEvent.Action.API_TOKEN,
+        target=f"pairing:{raw_code[:16]}",
+        detail=f"Token de pareamento gerado (expira em {PAIRING_TTL_SECONDS}s).",
+    )
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "code": raw_code,
+            "expires_at": expires_at.isoformat(),
+            "ttl_seconds": PAIRING_TTL_SECONDS,
+            "qr_payload": qr_payload,
+        },
+        status=201,
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@csrf_exempt
+@require_POST
+def api_v1_pairing_claim(request):
+    """Consome token efêmero de pareamento e provisiona Device + WebDAV htpasswd + ApiToken."""
+    body = _parse_json_body(request)
+    if body is None:
+        return JsonResponse(
+            {"ok": False, "error": "invalid_json", "detail": "Payload JSON inválido."},
+            status=400,
+        )
+
+    raw_code = str(body.get("code") or "").strip()
+    if not raw_code or not raw_code.startswith("mc_pair_"):
+        return JsonResponse(
+            {"ok": False, "error": "invalid_code", "detail": "Código de pareamento inválido."},
+            status=400,
+        )
+
+    device_name = str(body.get("device_name") or body.get("hostname") or "MemCard App").strip()[:100]
+    hostname = str(body.get("hostname") or device_name).strip()[:100]
+    os_tag = str(body.get("os") or "android").strip().lower()
+    if os_tag not in _VALID_PAIRING_OS:
+        os_tag = "android"
+    app_version = str(body.get("app_version") or "1.0.0").strip()[:32]
+
+    now = timezone.now()
+    digest = hash_api_token(raw_code)
+    with transaction.atomic():
+        token_obj = (
+            PairingToken.objects.select_for_update()
+            .filter(token_hash=digest)
+            .first()
+        )
+        if token_obj is None:
+            return JsonResponse(
+                {"ok": False, "error": "not_found", "detail": "Código de pareamento não encontrado."},
+                status=404,
+            )
+        if token_obj.used_at is not None:
+            return JsonResponse(
+                {"ok": False, "error": "already_used", "detail": "Este código já foi utilizado."},
+                status=410,
+            )
+        if token_obj.expires_at <= now:
+            return JsonResponse(
+                {"ok": False, "error": "expired", "detail": "Código de pareamento expirado. Gere um novo no painel."},
+                status=410,
+            )
+        token_obj.used_at = now
+        token_obj.claimed_device_name = device_name
+        token_obj.claimed_os = os_tag
+        token_obj.save(update_fields=["used_at", "claimed_device_name", "claimed_os"])
+
+    base_slug = slugify(hostname or device_name) or os_tag
+    suffix = secrets.token_hex(3)
+    device_id = f"{base_slug}-{suffix}"[:64]
+    webdav_user = _sanitize_webdav_user(f"{base_slug}-{suffix}")
+    webdav_pass = secrets.token_urlsafe(18)
+
+    device, _ = Device.objects.get_or_create(
+        name=device_name,
+        defaults={
+            "webdav_username": webdav_user,
+        },
+    )
+    if not device.webdav_username:
+        device.webdav_username = webdav_user
+        device.save(update_fields=["webdav_username"])
+    else:
+        webdav_user = device.webdav_username
+
+    upsert_htpasswd_user(webdav_user, webdav_pass)
+    _, raw_api_token = create_api_token(
+        name=f"{device_name} ({os_tag})"[:80],
+        scopes=("agent", "readonly"),
+        created_by=token_obj.created_by,
+    )
+
+    presets = build_webdav_presets(request_host=request.get_host())
+    webdav_urls = [p["url"] for p in presets if p.get("url")]
+    panel_origin = request.build_absolute_uri("/").rstrip("/")
+
+    saved_cfg = load_saved_switch_sync_payload()
+    pc_prefix = "Android - " if os_tag == "android" else "PC - "
+
+    record_audit(
+        request,
+        AuditEvent.Action.WEBDAV_USER,
+        target=webdav_user,
+        detail=f"Pareamento concluído para {device_name} ({os_tag} v{app_version}).",
+        actor=token_obj.created_by,
+    )
+
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "device_id": device_id,
+            "webdav": {
+                "urls": webdav_urls,
+                "username": webdav_user,
+                "password": webdav_pass,
+            },
+            "api": {
+                "urls": [panel_origin],
+                "token": raw_api_token,
+            },
+            "sync_defaults": {
+                "pc_prefix": pc_prefix,
+                "jksv_profile": saved_cfg.get("jksv_profile") or "",
+                "game_profiles": saved_cfg.get("game_profiles") or {},
+                "initial_conflict_policy": saved_cfg.get("initial_conflict_policy") or "newest",
+            },
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PATCH"])
+def api_v1_sync_config(request):
+    """Lê ou atualiza configuração global de perfis/conflito para apps Android e Desktop."""
+    if request.method == "GET":
+        if not _is_api_v1_authorized(request):
+            return _unauthorized_json()
+        cfg = load_saved_switch_sync_payload()
+        resp = JsonResponse(
+            {
+                "ok": True,
+                "jksv_profile": cfg.get("jksv_profile") or "",
+                "game_profiles": cfg.get("game_profiles") or {},
+                "initial_conflict_policy": cfg.get("initial_conflict_policy") or "newest",
+                "config_updated_at": cfg.get("config_updated_at") or "",
+            }
+        )
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+    if not _is_agent_write_authorized(request):
+        return _unauthorized_json()
+
+    body = _parse_json_body(request)
+    if body is None:
+        return JsonResponse(
+            {"ok": False, "error": "invalid_json", "detail": "Payload JSON inválido."},
+            status=400,
+        )
+
+    current = load_saved_switch_sync_payload()
+    if "jksv_profile" in body:
+        current["jksv_profile"] = str(body.get("jksv_profile") or "").strip()
+    if "game_profiles" in body and isinstance(body["game_profiles"], dict):
+        current["game_profiles"] = {
+            str(k).strip(): str(v).strip()
+            for k, v in body["game_profiles"].items()
+            if str(k).strip()
+        }
+    if "initial_conflict_policy" in body:
+        pol = str(body.get("initial_conflict_policy") or "").strip().lower()
+        if pol in {"newest", "switch", "pc", "conflict"}:
+            current["initial_conflict_policy"] = pol
+
+    saved_raw = save_switch_sync_payload(json.dumps(current, ensure_ascii=False))
+    saved_obj = json.loads(saved_raw)
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "jksv_profile": saved_obj.get("jksv_profile") or "",
+            "game_profiles": saved_obj.get("game_profiles") or {},
+            "initial_conflict_policy": saved_obj.get("initial_conflict_policy") or "newest",
+            "config_updated_at": saved_obj.get("config_updated_at") or "",
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@csrf_exempt
+@require_POST
+def api_v1_conflict_resolve(request, conflict_id: int):
+    """Resolve um conflito aberto via API v1 (usado pelos apps Android e Desktop)."""
+    if not _is_agent_write_authorized(request):
+        return _unauthorized_json()
+
+    body = _parse_json_body(request)
+    if body is None:
+        return JsonResponse(
+            {"ok": False, "error": "invalid_json", "detail": "Payload JSON inválido."},
+            status=400,
+        )
+
+    conflict = get_object_or_404(
+        Conflict.objects.select_related("game").prefetch_related("versions"),
+        pk=conflict_id,
+    )
+    chosen_side = str(body.get("chosen_side") or "").strip().lower()
+    version_id = body.get("version_id")
+
+    chosen_ver = None
+    if version_id is not None:
+        chosen_ver = conflict.versions.filter(pk=version_id).first()
+    elif chosen_side in {"switch", "pc", "android"}:
+        if chosen_side == "switch":
+            chosen_ver = (
+                conflict.versions.filter(kind=SaveVersion.Kind.JKSV)
+                .order_by("-modified_at", "-id")
+                .first()
+            )
+        else:
+            chosen_ver = (
+                conflict.versions.exclude(kind=SaveVersion.Kind.JKSV)
+                .order_by("-modified_at", "-id")
+                .first()
+            )
+            chosen_side = "pc"
+
+    if chosen_side not in {"switch", "pc"}:
+        if chosen_ver is not None:
+            chosen_side = "switch" if chosen_ver.kind == SaveVersion.Kind.JKSV else "pc"
+        else:
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "error": "invalid_choice",
+                    "detail": "Informe chosen_side ('switch' ou 'pc'/'android') ou version_id válido.",
+                },
+                status=400,
+            )
+
+    jksv_folder = resolve_game_jksv_folder(conflict.game) or conflict.game.name
+    game_slug = slugify(jksv_folder) or "game"
+    chosen_zip = (
+        Path(chosen_ver.relative_path).name
+        if chosen_ver is not None
+        else Path(conflict.relative_path).name
+    )
+
+    published, method = publish_switch_conflict_resolution(
+        game_slug=game_slug,
+        jksv_folder=jksv_folder,
+        chosen_side=chosen_side,
+        chosen_zip=chosen_zip,
+        conflict_id=conflict.pk,
+    )
+
+    conflict.chosen = chosen_ver
+    conflict.resolved_at = timezone.now()
+    conflict.save(update_fields=["chosen", "resolved_at"])
+
+    record_audit(
+        request,
+        AuditEvent.Action.CONFLICT_RESOLVE,
+        target=f"conflict:{conflict.pk}",
+        detail=f"Conflito resolvido via API v1 (side={chosen_side}, published={published}/{method}).",
+    )
+
+    resp = JsonResponse(
+        {
+            "ok": True,
+            "conflict_id": conflict.pk,
+            "chosen_side": chosen_side,
+            "chosen_zip": chosen_zip,
+            "published": published,
+            "method": method,
+            "resolved_at": conflict.resolved_at.isoformat(),
+        }
+    )
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@require_GET
+@_api_v1_required
+def api_v1_game_cover(request, game_id: int):
+    """Serve a capa de um jogo autenticada por sessão ou ApiToken para os apps nativos."""
+    game = get_object_or_404(Game, pk=game_id)
+    if not game.cover:
+        return JsonResponse(
+            {"ok": False, "error": "no_cover", "detail": "Jogo sem capa cadastrada."},
+            status=404,
+        )
+    try:
+        cover_path = Path(game.cover.path)
+    except Exception:
+        return JsonResponse({"ok": False, "error": "no_cover"}, status=404)
+    if not cover_path.is_file():
+        return JsonResponse({"ok": False, "error": "no_cover"}, status=404)
+    ctype, _ = mimetypes.guess_type(str(cover_path))
+    resp = HttpResponse(cover_path.read_bytes(), content_type=ctype or "image/jpeg")
+    resp["Cache-Control"] = "private, max-age=3600"
     return resp
