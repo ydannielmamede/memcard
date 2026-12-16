@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.1"
+AGENT_VERSION = "1.2.2"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -305,6 +305,15 @@ class PcSyncResult:
 # Integridade e hash determinístico de backups Ludusavi
 # ---------------------------------------------------------------------------
 
+IGNORED_BACKUP_DIRS = frozenset({"cachedshaders"})
+
+
+def _is_ignored_backup_path(relative_path: str) -> bool:
+    return any(
+        part.casefold() in IGNORED_BACKUP_DIRS
+        for part in PurePosixPath(relative_path).parts
+    )
+
 
 def hash_ludusavi_game_dir(game_dir: Path) -> str:
     """Calcula SHA-256 determinístico de todos os arquivos de save de um backup Ludusavi."""
@@ -316,7 +325,11 @@ def hash_ludusavi_game_dir(game_dir: Path) -> str:
             continue
         rel = p.relative_to(game_dir).as_posix()
         name_low = p.name.lower()
-        if name_low.startswith(".memcard-") or name_low == "mapping.yaml":
+        if (
+            name_low.startswith(".memcard-")
+            or name_low == "mapping.yaml"
+            or _is_ignored_backup_path(rel)
+        ):
             continue
         files.append((rel, p))
     if not files:
@@ -342,6 +355,7 @@ def check_backup_sanity(game_dir: Path) -> str | None:
         if p.is_file()
         and p.name.lower() != "mapping.yaml"
         and not p.name.lower().startswith(".memcard-")
+        and not _is_ignored_backup_path(p.relative_to(game_dir).as_posix())
     ]
     if not save_files:
         return "Backup Ludusavi sem arquivos de save."
@@ -371,7 +385,9 @@ def pack_dir_to_zip(src_dir: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(src_dir.rglob("*")):
             if p.is_file():
-                zf.write(p, arcname=p.relative_to(src_dir).as_posix())
+                relative = p.relative_to(src_dir).as_posix()
+                if not _is_ignored_backup_path(relative):
+                    zf.write(p, arcname=relative)
 
 
 def extract_game_zip(zip_path: Path, dest_dir: Path) -> None:

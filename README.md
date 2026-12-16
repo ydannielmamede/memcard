@@ -139,6 +139,7 @@ Abra a aba **Conectar** no painel web (`http://<IP-DO-SERVIDOR>:8000/connect/`) 
   - Para sincronizar automaticamente os `.zip` de `/jksv/` com recomps/emuladores no PC (ex.: *Super Mario Odyssey* PC Recomp), use `scripts/switch-pc-sync.py` com `~/.config/memcard/switch-sync.json` e o `systemd` timer gerados na mesma aba (ou o modo `--wrap -- <comando>` estilo Steam Cloud).
 - **PC moderno (Ludusavi + rclone):**
   - Na aba **Conectar** → **PC (Ludusavi + rclone)**, instale o agente MemCard. Cada backup alterado é enviado como um ZIP por jogo, com timestamp `DD-MM-AAAA_HH-MM-SS`; o painel guarda cada ZIP como uma versão única.
+  - Cache regenerável de shaders (`CachedShaders`) é excluído do ZIP e dos hashes de sincronização; os arquivos de progresso e metadados Ludusavi continuam preservados.
   - Pastas PC antigas são convertidas para ZIP e só os arquivos soltos são removidos depois de validar o arquivo compactado.
 - **Emuladores standalone e Recomps N64:**
   - Na aba **Conectar** → **Standalone / Android**, use `rclone copy` (1 aparelho) ou `rclone bisync` (2+ aparelhos).

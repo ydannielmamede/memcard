@@ -5655,6 +5655,7 @@ class Section6PcSteamCloudTests(TestCase):
     def test_pc_rclone_backend_stores_one_verified_timestamped_zip(self):
         import shutil
         import subprocess
+        import zipfile
 
         mod = self._load_pc_agent()
         remote_root = self.tmp_data / "mock-webdav"
@@ -5667,6 +5668,11 @@ class Section6PcSteamCloudTests(TestCase):
         (src_dir / "drive-0" / "saves").mkdir(parents=True)
         (src_dir / "mapping.yaml").write_text("name: Test Game\n", encoding="utf-8")
         (src_dir / "drive-0" / "saves" / "save.dat").write_bytes(b"CURRENT-SAVE")
+        cache_dir = src_dir / "drive-0" / "AppData" / "Roaming" / "Test Game" / "CachedShaders"
+        cache_dir.mkdir(parents=True)
+        cache_file = cache_dir / "shader.cache"
+        cache_file.write_bytes(b"REBUILDABLE-SHADER-CACHE" * 1000)
+        save_hash = mod.hash_ludusavi_game_dir(src_dir)
 
         def fake_rclone(args, **kwargs):
             operation = args[1]
@@ -5717,6 +5723,13 @@ class Section6PcSteamCloudTests(TestCase):
                 r"^Test Game_\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}\.zip$",
             )
             self.assertFalse((remote_game_dir / "legacy" / "nested" / "old.dat").exists())
+            with zipfile.ZipFile(archives[0]) as archive:
+                self.assertFalse(
+                    any("cachedshaders" in name.lower() for name in archive.namelist())
+                )
+            cache_file.write_bytes(b"DIFFERENT-REBUILT-CACHE")
+            self.assertEqual(mod.hash_ludusavi_game_dir(src_dir), save_hash)
+            cache_file.write_bytes(b"REBUILDABLE-SHADER-CACHE" * 1000)
 
             restored = self.tmp_data / "restored-game"
             self.assertTrue(backend.pull_game_dir(game_name, restored))
