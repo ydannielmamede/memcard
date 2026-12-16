@@ -184,7 +184,7 @@
       <div>
         <h2 style="margin:0;font-size:1.05rem;">Regras de Exclusão (arquivos/pastas ignorados)</h2>
         <div class="muted" style="font-size:0.8rem;">
-          Aceita extensões (<span class="mono">.bsv</span>), pastas (<span class="mono">retroarch/custom/</span>) ou globs (<span class="mono">*.bak</span>).
+          Aceita extensões (<span class="mono">.bsv</span>), pastas (<span class="mono">retroarch/custom/</span>) ou globs (<span class="mono">*.bak</span>). A próxima varredura remove automaticamente do histórico arquivos que passaram a ser ignorados.
         </div>
       </div>
       <form method="post" action="{% url 'saves:cleanup_ignored' %}" onsubmit="return confirm('Remover do banco todas as versões, conflitos e jogos órfãos que correspondem às regras ignoradas?');">

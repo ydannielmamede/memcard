@@ -56,6 +56,21 @@ class ParserTests(TestCase):
         self.assertEqual(pc.kind, SaveVersion.Kind.PC)
         self.assertEqual(pc.device_hint, "pc")
 
+    def test_pc_cached_shaders_are_ignored(self):
+        self.assertIsNone(
+            parse_save_path(
+                "pc/Lego Harry Potter Years 5-7/drive-0/home/user/"
+                "AppData/Roaming/WB Games/LEGO Harry Potter 2/"
+                "CachedShaders/engineHash.dat"
+            )
+        )
+        self.assertIsNone(
+            parse_save_path(
+                "pc/Lego Harry Potter Years 5-7/CACHEDSHADERS/0xffe582f6.shader"
+            )
+        )
+        self.assertIsNotNone(parse_save_path("pc/Lego Harry Potter Years 5-7/Profile1.sav"))
+
     def test_sync_conflict_and_ignored_screenshots(self):
         self.assertIsNone(
             parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
@@ -2690,20 +2705,58 @@ class OrganizationCoversAndSerialsTests(TestCase):
         scan_saves()
         self.assertEqual(SaveVersion.objects.count(), 2)
 
-        # Add ignore rule via UI and run cleanup
+        # Add ignore rule via UI; the next scan now performs cleanup automatically.
         self.client.post(
             reverse("saves:ignore_rule_add"),
             {"pattern": ".bsv", "notes": "Replays RetroArch"},
         )
         self.assertTrue(IgnoreRule.objects.filter(pattern=".bsv", enabled=True).exists())
 
-        self.client.post(reverse("saves:cleanup_ignored"))
+        scan_saves(full=True)
         self.assertEqual(SaveVersion.objects.count(), 1)
         self.assertFalse(SaveVersion.objects.filter(relative_path__endswith=".bsv").exists())
 
-        # Re-scanning with active rule must not re-index .bsv
+        # Further scans must not re-index ignored files.
         scan_saves(full=True)
         self.assertEqual(SaveVersion.objects.count(), 1)
+
+    def test_cleanup_removes_previously_indexed_pc_shader_cache(self):
+        game = Game.objects.create(
+            name="Lego Harry Potter Years 5-7",
+            canonical_key="lego-harry-potter-years-5-7",
+            platform="PC",
+        )
+        rel = (
+            "pc/Lego Harry Potter Years 5-7/CachedShaders/engineHash.dat"
+        )
+        cache_file = self.tmp_root / rel
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_bytes(b"cache")
+        SaveVersion.objects.create(
+            game=game,
+            relative_path=rel,
+            sha256="a" * 64,
+            size=8,
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.PC,
+        )
+        TrackedFile.objects.create(
+            relative_path=rel,
+            size=8,
+            mtime_ns=1,
+            last_sha256="a" * 64,
+        )
+
+        real_save_rel = "pc/Lego Harry Potter Years 5-7/savegame.sav"
+        real_save_file = self.tmp_root / real_save_rel
+        real_save_file.write_bytes(b"REAL-SAVE")
+        scan = scan_saves()
+
+        self.assertEqual(scan.status, ScanRun.Status.OK)
+        self.assertFalse(SaveVersion.objects.filter(relative_path=rel).exists())
+        self.assertFalse(TrackedFile.objects.filter(relative_path=rel).exists())
+        self.assertTrue(SaveVersion.objects.filter(relative_path=real_save_rel).exists())
+        self.assertTrue(Game.objects.filter(pk=game.pk).exists())
 
     def test_save_state_screenshot_archived_served_and_protected_from_gc(self):
         from saves.services.retention import gc_orphan_snapshots
@@ -6031,8 +6084,6 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(ok_tok.status_code, 200)
         self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
         self.assertContains(ok_tok, "Conectado no painel")
-
-
 
 
 

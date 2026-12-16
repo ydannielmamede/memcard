@@ -255,9 +255,13 @@ def merge_games(source: Game, target: Game) -> dict[str, int]:
     }
 
 
-def cleanup_ignored_records() -> dict[str, int]:
+def cleanup_ignored_records(
+    *, patterns: list[str] | tuple[str, ...] | None = None
+) -> dict[str, int]:
     """Remove do banco versões, conflitos, rastreados e jogos órfãos que agora são ignorados."""
-    patterns = get_custom_ignore_patterns()
+    ignore_patterns = (
+        list(patterns) if patterns is not None else get_custom_ignore_patterns()
+    )
     affected_game_ids: set[int] = set()
     conflicts_deleted = 0
     versions_deleted = 0
@@ -267,7 +271,7 @@ def cleanup_ignored_records() -> dict[str, int]:
     with transaction.atomic():
         conflict_ids: list[int] = []
         for conflict in Conflict.objects.all().only("id", "game_id", "relative_path"):
-            if is_ignored_file(conflict.relative_path, extra_patterns=patterns):
+            if is_ignored_file(conflict.relative_path, extra_patterns=ignore_patterns):
                 conflict_ids.append(conflict.id)
                 affected_game_ids.add(conflict.game_id)
         if conflict_ids:
@@ -277,9 +281,9 @@ def cleanup_ignored_records() -> dict[str, int]:
         for version in SaveVersion.objects.all().only(
             "id", "game_id", "relative_path", "origin_path"
         ):
-            if is_ignored_file(version.relative_path, extra_patterns=patterns) or (
+            if is_ignored_file(version.relative_path, extra_patterns=ignore_patterns) or (
                 version.origin_path
-                and is_ignored_file(version.origin_path, extra_patterns=patterns)
+                and is_ignored_file(version.origin_path, extra_patterns=ignore_patterns)
             ):
                 version_ids.append(version.id)
                 affected_game_ids.add(version.game_id)
@@ -289,7 +293,7 @@ def cleanup_ignored_records() -> dict[str, int]:
         tracked_ids = [
             tf.id
             for tf in TrackedFile.objects.all().only("id", "relative_path")
-            if is_ignored_file(tf.relative_path, extra_patterns=patterns)
+            if is_ignored_file(tf.relative_path, extra_patterns=ignore_patterns)
         ]
         if tracked_ids:
             tracked_deleted, _ = TrackedFile.objects.filter(id__in=tracked_ids).delete()
@@ -705,9 +709,6 @@ def _scan_saves_locked(
 
     extra_ignore_patterns = get_custom_ignore_patterns()
     webdav_device_hints = load_webdav_device_hints()
-    tracked_map: dict[str, TrackedFile] = {
-        tf.relative_path: tf for tf in TrackedFile.objects.all()
-    }
     seen_paths: set[str] = set()
     files_seen = 0
     files_skipped = 0
@@ -727,6 +728,10 @@ def _scan_saves_locked(
             return ""
 
     try:
+        tracked_map: dict[str, TrackedFile] = {
+            tf.relative_path: tf for tf in TrackedFile.objects.all()
+        }
+
         with use_cached_ignore_patterns(extra_ignore_patterns):
             for dirpath, dirnames, filenames in os.walk(saves_root):
                 # Ignora pastas ocultas (.git, .stfolder, etc.)
@@ -864,6 +869,15 @@ def _scan_saves_locked(
         # e pelo memcard-pc-sync (/pc/.memcard-conflicts/*.json)
         conflicts_opened += _ingest_switch_sync_conflicts(saves_root)
         conflicts_opened += _ingest_pc_sync_conflicts(saves_root)
+
+        cleanup_summary = cleanup_ignored_records(
+            patterns=extra_ignore_patterns
+        )
+        if any(cleanup_summary.values()):
+            logger.info(
+                "Registros ignorados removidos após a varredura: %s",
+                cleanup_summary,
+            )
 
         # Marca arquivos que sumiram do disco (mantendo todo o histórico de SaveVersion)
         missing_paths = [

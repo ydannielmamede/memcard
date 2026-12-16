@@ -186,6 +186,10 @@ RETROARCH_IGNORED_SUBDIRS: set[str] = {
     "thumbnails",
 }
 
+PC_IGNORED_SUBDIRS: set[str] = {
+    "cachedshaders",
+}
+
 IGNORED_FILENAMES: set[str] = {
     ".ds_store",
     "thumbs.db",
@@ -310,6 +314,9 @@ def is_ignored_file(
             and parts_lower[1] == "deleted"
             and parts_lower[2] in RETROARCH_IGNORED_SUBDIRS
         ):
+            return True
+    if len(parts_lower) >= 4 and parts_lower[0] == "pc":
+        if any(part in PC_IGNORED_SUBDIRS for part in parts_lower[2:-1]):
             return True
     # RetroArch cloud sync internal metadata files (including backups / conflict / deleted copies)
     if name_lower.startswith((".retroarch", "manifest.server.", "manifest.local.")) or (
