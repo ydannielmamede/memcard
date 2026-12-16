@@ -63,13 +63,9 @@ def build_webdav_presets(request_host: str = "") -> list[dict[str, str]]:
 
     port = settings.WEBDAV_PORT or "8080"
     bind_ip = settings.WEBDAV_BIND_IP
-    if bind_ip in {"", "0.0.0.0", "127.0.0.1", "localhost", "::"}:
+    if bind_ip in {"", "0.0.0.0", "::"}:
         req_hostname = _extract_host_only(request_host)
-        lan_host = (
-            req_hostname
-            if req_hostname and req_hostname not in {"127.0.0.1", "localhost"}
-            else (bind_ip if bind_ip and bind_ip != "0.0.0.0" else "192.168.0.10")
-        )
+        lan_host = req_hostname or "127.0.0.1"
     else:
         lan_host = bind_ip
 
@@ -1875,6 +1871,22 @@ def render_pc_sync_config_json(*, agent_url: str = "") -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
+def _render_pc_sync_config_refresh(config_path: str, agent_url: str) -> str:
+    return (
+        f"python3 - {config_path} {_shell_single_quote(agent_url)} <<'PY'\n"
+        "import json\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "path = Path(sys.argv[1])\n"
+        "config = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}\n"
+        "config['remote'] = 'memcard-pc:'\n"
+        "config['agent_url'] = sys.argv[2]\n"
+        "config.setdefault('games', [])\n"
+        "path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + '\\n', encoding='utf-8')\n"
+        "PY\n"
+    )
+
+
 def render_pc_sync_launch_options(game_name: str = "Nome do Jogo") -> dict[str, str]:
     safe = (game_name or "Nome do Jogo").replace('"', '\\"')
     return {
@@ -1917,6 +1929,10 @@ def render_pc_sync_all_in_one_installer(
         f"{cfg_json}\n"
         f"{cfg_delim}\n"
         "fi\n\n"
+        + _render_pc_sync_config_refresh(
+            '"$HOME/.config/memcard-pc-sync/config.json"', agent_url
+        )
+        +
         "rclone config create memcard-pc webdav "
         f"url={_shell_single_quote(base + '/pc/')} "
         "vendor=other "
@@ -1967,6 +1983,10 @@ def render_pc_sync_windows_installer(
         f"{cfg_json}\n"
         "'@ | Set-Content -Path $CfgPath -Encoding UTF8\n"
         "}\n\n"
+        "$Config = Get-Content -Raw -Path $CfgPath | ConvertFrom-Json\n"
+        "$Config | Add-Member -NotePropertyName remote -NotePropertyValue 'memcard-pc:' -Force\n"
+        f"$Config | Add-Member -NotePropertyName agent_url -NotePropertyValue '{agent_url.replace(chr(39), chr(39) * 2)}' -Force\n"
+        "$Config | ConvertTo-Json -Depth 100 | Set-Content -Path $CfgPath -Encoding UTF8\n\n"
         f"& rclone config create memcard-pc webdav url='{ps_url}/pc/' vendor=other user='{ps_user}' pass='{ps_pass}'\n"
         "$PyScript = Join-Path $BinDir 'memcard-pc-sync.py'\n"
         "& python $PyScript --scan\n\n"
@@ -2003,6 +2023,10 @@ def render_pc_sync_macos_installer(
         f"{cfg_json}\n"
         f"{cfg_delim}\n"
         "fi\n"
+        + _render_pc_sync_config_refresh(
+            '"$HOME/.config/memcard-pc-sync/config.json"', agent_url
+        )
+        +
         "rclone config create memcard-pc webdav "
         f"url={_shell_single_quote(base + '/pc/')} "
         "vendor=other "

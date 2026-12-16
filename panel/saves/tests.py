@@ -712,6 +712,47 @@ class WebViewsTests(TestCase):
             # Raw WebDAV password must NOT be embedded in GET HTML
             self.assertNotContains(resp, "super-secret-webdav-pass")
 
+    def test_connect_pc_uses_request_host_when_webdav_binds_all_interfaces(self):
+        self.client.force_login(self.user)
+        with override_settings(
+            WEBDAV_BIND_IP="0.0.0.0",
+            WEBDAV_PORT="8083",
+            WEBDAV_USER="memcard",
+            WEBDAV_PASS="test-password",
+            WEBDAV_PUBLIC_URL="",
+        ):
+            page = self.client.get(
+                reverse("saves:connect_hub"),
+                HTTP_HOST="127.0.0.1:8003",
+            )
+            self.assertEqual(page.status_code, 200)
+            self.assertContains(page, 'id="url-pc">http://127.0.0.1:8083/pc/')
+            self.assertContains(
+                page,
+                'name="origin" value="http://127.0.0.1:8083"',
+            )
+
+            download = self.client.post(
+                reverse("saves:connect_download", args=["pc-sync-all-in-one"]),
+                {
+                    "username": "memcard",
+                    "use_env_password": "1",
+                },
+                HTTP_HOST="127.0.0.1:8003",
+            )
+            self.assertEqual(download.status_code, 200)
+            script = download.content.decode("utf-8")
+            self.assertIn(
+                "url='http://127.0.0.1:8083/pc/'",
+                script,
+            )
+            self.assertIn(
+                "'http://127.0.0.1:8003/connect/agent/pc-save-sync.py'",
+                script,
+            )
+            self.assertIn("config['agent_url'] = sys.argv[2]", script)
+            self.assertNotIn("192.168.0.10", script)
+
     def test_connect_reveal_password_and_config_downloads(self):
         import json
 
@@ -6031,6 +6072,10 @@ class Section6PcSteamCloudTests(TestCase):
             self.assertEqual(r.status_code, 200, artifact)
             text = r.content.decode("utf-8")
             self.assertIn(expected_snippet, text, artifact)
+            if artifact == "pc-sync-windows":
+                self.assertIn("Add-Member -NotePropertyName agent_url", text)
+            elif artifact in {"pc-sync-all-in-one", "pc-sync-macos"}:
+                self.assertIn("config['agent_url'] = sys.argv[2]", text)
             if validate_bash:
                 with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
                     tf.write(text)
@@ -6101,7 +6146,5 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(ok_tok.status_code, 200)
         self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
         self.assertContains(ok_tok, "Conectado no painel")
-
-
 
 
