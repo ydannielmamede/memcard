@@ -277,7 +277,7 @@ def cleanup_ignored_records(
         if conflict_ids:
             conflicts_deleted, _ = Conflict.objects.filter(id__in=conflict_ids).delete()
 
-        version_ids: list[int] = []
+        ignored_version_games: dict[int, int] = {}
         for version in SaveVersion.objects.all().only(
             "id", "game_id", "relative_path", "origin_path"
         ):
@@ -285,9 +285,22 @@ def cleanup_ignored_records(
                 version.origin_path
                 and is_ignored_file(version.origin_path, extra_patterns=ignore_patterns)
             ):
-                version_ids.append(version.id)
-                affected_game_ids.add(version.game_id)
+                ignored_version_games[version.id] = version.game_id
+
+        protected_version_ids = set(
+            Conflict.objects.exclude(id__in=conflict_ids)
+            .filter(versions__id__in=ignored_version_games)
+            .values_list("versions__id", flat=True)
+        )
+        version_ids = [
+            version_id
+            for version_id in ignored_version_games
+            if version_id not in protected_version_ids
+        ]
         if version_ids:
+            affected_game_ids.update(
+                ignored_version_games[version_id] for version_id in version_ids
+            )
             versions_deleted, _ = SaveVersion.objects.filter(id__in=version_ids).delete()
 
         tracked_ids = [
