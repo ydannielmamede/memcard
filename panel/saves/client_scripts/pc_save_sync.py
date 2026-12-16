@@ -2071,6 +2071,35 @@ def sync_pc_game(
                     remote_hash=local_hash,
                 )
 
+            if local_hash and not remote_hash:
+                sanity_err = check_backup_sanity(local_game_dir)
+                if sanity_err:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="skipped_corrupt",
+                        detail=sanity_err,
+                        local_hash=local_hash,
+                    )
+                if not dry_run:
+                    try:
+                        backend.push_game_dir(local_game_dir, safe_dir_name)
+                    except Exception as exc:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="offline_local",
+                            detail=f"Servidor indisponível no push inicial ({exc}) — save preservado localmente.",
+                            local_hash=local_hash,
+                        )
+                gstate["last_synced_hash"] = local_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pushed",
+                    detail="Save local enviado para /pc/ (backup remoto ainda não existia).",
+                    local_hash=local_hash,
+                    remote_hash=local_hash,
+                )
+
             # 6. Modo sync bidirecional (comparação 3-way)
             if not local_hash and not remote_hash:
                 return PcSyncResult(game=game.name, action="skipped_empty", detail="Nenhum save local ou remoto encontrado.")

@@ -190,6 +190,8 @@ PC_IGNORED_SUBDIRS: set[str] = {
     "cachedshaders",
 }
 
+LUDUSAVI_HIDDEN_DIRS: frozenset[str] = frozenset({".local", ".wine"})
+
 IGNORED_FILENAMES: set[str] = {
     ".ds_store",
     "thumbs.db",
@@ -302,7 +304,18 @@ def is_ignored_file(
     if name_lower in IGNORED_FILENAMES:
         return True
     if any(part.startswith(".") for part in path.parts):
-        return True
+        is_ludusavi_hidden_path = (
+            len(parts_lower) >= 4
+            and parts_lower[0] == "pc"
+            and not parts_lower[1].startswith(".")
+            and all(
+                part in LUDUSAVI_HIDDEN_DIRS
+                for part in parts_lower[2:-1]
+                if part.startswith(".")
+            )
+        )
+        if not is_ludusavi_hidden_path:
+            return True
     if suffix_lower in IGNORED_EXTENSIONS:
         return True
     # Non-save RetroArch directories (config, shaders, remaps, playlists, thumbnails, system, etc.)

@@ -88,6 +88,20 @@ class ParserTests(TestCase):
             )
         )
 
+    def test_pc_ludusavi_hidden_save_directories_are_scanned(self):
+        for directory in (".local", ".wine"):
+            parsed = parse_save_path(
+                f"pc/Test Game/drive-0/home/user/{directory}/share/game/save.dat"
+            )
+            self.assertIsNotNone(parsed)
+            self.assertEqual(parsed.game_name, "Test Game")
+
+        self.assertIsNone(
+            parse_save_path(
+                "pc/Test Game/drive-0/home/user/.cache/game/save.dat"
+            )
+        )
+
     def test_sync_conflict_and_ignored_screenshots(self):
         self.assertIsNone(
             parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
@@ -201,6 +215,58 @@ class ScannerConflictAndRetentionTests(TestCase):
         v1, v2 = versions
         self.assertEqual(resolve_download_path(v1).read_bytes(), b"SAVE-V1-BYTES")
         self.assertEqual(resolve_download_path(v2).read_bytes(), b"SAVE-V2-NEWER")
+
+    def test_scanner_descends_into_ludusavi_hidden_save_directories(self):
+        self._write_save(
+            "pc/Test Game/drive-0/home/user/.local/share/game/save.dat",
+            b"LOCAL-SAVE",
+        )
+        self._write_save(
+            "pc/Test Game/drive-0/home/user/.wine/drive_c/game/save.dat",
+            b"WINE-SAVE",
+        )
+        self._write_save(
+            "pc/Test Game/drive-0/home/user/.cache/game/cache.dat",
+            b"NOT-A-SAVE",
+        )
+
+        run = scan_saves()
+
+        self.assertEqual(run.files_seen, 2)
+        self.assertEqual(run.new_versions, 2)
+        self.assertEqual(SaveVersion.objects.count(), 2)
+
+    def test_pc_conflict_ingestion_ignores_empty_remote_hash_only(self):
+        import json
+
+        self._write_save("pc/Test Game/save.dat", b"REMOTE-SAVE")
+        conflicts_dir = self.tmp_root / "pc" / ".memcard-conflicts"
+        conflicts_dir.mkdir(parents=True)
+        conflict_zip = "CONFLICT-test-game-device-20261216-120000.zip"
+        (conflicts_dir / conflict_zip).write_bytes(b"LOCAL-CONFLICT-SNAPSHOT")
+        descriptor = {
+            "game": "Test Game",
+            "pc_folder": "Test Game",
+            "remote_hash": "",
+            "local_hash": "local-save-hash",
+            "pc_conflict_zip": conflict_zip,
+            "hostname": "test-pc-device",
+        }
+        descriptor_path = conflicts_dir / "test-game.json"
+        descriptor_path.write_text(json.dumps(descriptor), encoding="utf-8")
+
+        first_run = scan_saves()
+        self.assertEqual(first_run.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 0)
+
+        descriptor["remote_hash"] = "remote-save-hash"
+        descriptor_path.write_text(json.dumps(descriptor), encoding="utf-8")
+        second_run = scan_saves()
+        self.assertEqual(second_run.conflicts_opened, 1)
+        self.assertEqual(
+            Conflict.objects.get().reason,
+            Conflict.Reason.PC_CONFLICT,
+        )
 
     def test_normal_consecutive_syncs_do_not_open_conflict(self):
         rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
@@ -5487,6 +5553,74 @@ class Section6PcSteamCloudTests(TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    def test_pc_sync_pushes_local_save_when_remote_is_empty_despite_stale_baseline(self):
+        import shutil
+
+        mod = self._load_pc_agent()
+        local_dir = self.tmp_data / "local-empty-remote"
+        local_dir.mkdir(parents=True, exist_ok=True)
+        (local_dir / "save.dat").write_bytes(b"VALID-LOCAL-SAVE")
+        state_dir = self.tmp_data / "stale-pc-state"
+        self_root = self.tmp_data
+
+        class FakeLudusavi:
+            def backup(self, game_name: str, dest_root: Path):
+                game_dir = dest_root / game_name
+                game_dir.mkdir(parents=True, exist_ok=True)
+                (game_dir / "mapping.yaml").write_text(
+                    f"name: {game_name}\n", encoding="utf-8"
+                )
+                shutil.copy2(local_dir / "save.dat", game_dir / "save.dat")
+
+            def restore(self, game_name: str, src_root: Path):
+                raise AssertionError("An empty remote must not trigger restore.")
+
+        class EmptyRemoteBackend:
+            def __init__(self):
+                self.root = self_root / "empty-remote"
+                self.root.mkdir()
+
+            def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+                return False
+
+            def push_game_dir(self, src_dir: Path, game_name: str):
+                shutil.copytree(src_dir, self.root / game_name)
+
+        game = mod.PcGameEntry(
+            name="Test Game",
+            save_dirs=[str(local_dir)],
+        )
+        cfg = mod.PcSyncConfig(
+            remote="memcard-pc:",
+            state_dir=state_dir,
+            games=[game],
+        )
+        local_hash = mod.hash_ludusavi_game_dir(local_dir)
+        state = {
+            "games": {
+                game.slug: {
+                    "last_synced_hash": local_hash,
+                    "last_synced_at": "2026-12-01T00:00:00+00:00",
+                }
+            }
+        }
+        backend = EmptyRemoteBackend()
+
+        result = mod.sync_pc_game(
+            game,
+            config=cfg,
+            backend=backend,
+            ludusavi=FakeLudusavi(),
+            state=state,
+        )
+
+        self.assertEqual(result.action, "pushed")
+        self.assertEqual(result.remote_hash, local_hash)
+        self.assertEqual(
+            (backend.root / game.name / "save.dat").read_bytes(),
+            b"VALID-LOCAL-SAVE",
+        )
+
     def test_pc_save_sync_wrap_offline_sanity_and_panel_conflict_resolution(self):
         import shutil
 
@@ -6074,8 +6208,16 @@ class Section6PcSteamCloudTests(TestCase):
             self.assertIn(expected_snippet, text, artifact)
             if artifact == "pc-sync-windows":
                 self.assertIn("Add-Member -NotePropertyName agent_url", text)
+                self.assertIn("--mode sync", text)
+                self.assertIn("Start-ScheduledTask -TaskName 'MemCardPcSync'", text)
             elif artifact in {"pc-sync-all-in-one", "pc-sync-macos"}:
                 self.assertIn("config['agent_url'] = sys.argv[2]", text)
+                self.assertIn("--mode sync", text)
+            if artifact == "pc-sync-all-in-one":
+                self.assertIn(
+                    "systemctl --user restart memcard-pc-sync-watch.service",
+                    text,
+                )
             if validate_bash:
                 with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
                     tf.write(text)
@@ -6146,5 +6288,3 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(ok_tok.status_code, 200)
         self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
         self.assertContains(ok_tok, "Conectado no painel")
-
-

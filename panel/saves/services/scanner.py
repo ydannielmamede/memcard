@@ -23,6 +23,7 @@ from saves.models import (
 from saves.services.archive import compute_sha256, store_snapshot
 from saves.services.integrity import check_save_file_integrity
 from saves.services.parser import (
+    LUDUSAVI_HIDDEN_DIRS,
     ParsedSavePath,
     get_custom_ignore_patterns,
     is_ignored_file,
@@ -640,6 +641,8 @@ def _ingest_pc_sync_conflicts(saves_root: Path) -> int:
             continue
         if not isinstance(data, dict):
             continue
+        if not str(data.get("remote_hash") or "").strip():
+            continue
 
         pc_folder = str(data.get("pc_folder") or data.get("game") or "").strip().strip("/")
         pc_conflict_zip = str(data.get("pc_conflict_zip") or "").strip()
@@ -748,7 +751,18 @@ def _scan_saves_locked(
         with use_cached_ignore_patterns(extra_ignore_patterns):
             for dirpath, dirnames, filenames in os.walk(saves_root):
                 # Ignora pastas ocultas (.git, .stfolder, etc.)
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+                relative_dir = Path(dirpath).relative_to(saves_root).parts
+                inside_pc_game = (
+                    len(relative_dir) >= 2
+                    and relative_dir[0].lower() == "pc"
+                    and not relative_dir[1].startswith(".")
+                )
+                dirnames[:] = sorted(
+                    d
+                    for d in dirnames
+                    if not d.startswith(".")
+                    or (inside_pc_game and d.lower() in LUDUSAVI_HIDDEN_DIRS)
+                )
                 for fname in sorted(filenames):
                     full_path = Path(dirpath) / fname
                     if full_path.is_symlink():

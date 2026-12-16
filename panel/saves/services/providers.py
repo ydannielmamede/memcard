@@ -1916,7 +1916,8 @@ def render_pc_sync_all_in_one_installer(
         "echo '=== MemCard PC Steam Cloud (Ludusavi + rclone) — Linux / Steam Deck ==='\n"
         "for dep in python3 rclone ludusavi; do\n"
         "  if ! command -v \"$dep\" >/dev/null 2>&1; then\n"
-        "    echo \"AVISO: '$dep' não encontrado no PATH. Instale '$dep' antes de sincronizar.\" >&2\n"
+        "    echo \"ERRO: '$dep' não encontrado no PATH. Instale '$dep' antes de sincronizar.\" >&2\n"
+        "    exit 1\n"
         "  fi\n"
         "done\n\n"
         "mkdir -p ~/.local/bin ~/.config/memcard-pc-sync ~/.config/systemd/user\n\n"
@@ -1949,9 +1950,11 @@ def render_pc_sync_all_in_one_installer(
         "[Install]\n"
         "WantedBy=default.target\n"
         "SVC_EOF\n\n"
-        "~/.local/bin/memcard-pc-sync --scan || true\n"
-        "systemctl --user daemon-reload || true\n"
-        "systemctl --user enable --now memcard-pc-sync-watch.service || true\n"
+        "~/.local/bin/memcard-pc-sync --scan\n"
+        "~/.local/bin/memcard-pc-sync --mode sync\n"
+        "systemctl --user daemon-reload\n"
+        "systemctl --user enable --now memcard-pc-sync-watch.service\n"
+        "systemctl --user restart memcard-pc-sync-watch.service\n"
         "echo '=== Instalação concluída! Use ~/.local/bin/memcard-pc-sync --status para verificar. ==='\n"
     )
 
@@ -1990,9 +1993,12 @@ def render_pc_sync_windows_installer(
         f"& rclone config create memcard-pc webdav url='{ps_url}/pc/' vendor=other user='{ps_user}' pass='{ps_pass}'\n"
         "$PyScript = Join-Path $BinDir 'memcard-pc-sync.py'\n"
         "& python $PyScript --scan\n\n"
+        "& python $PyScript --mode sync\n"
         "$Action = New-ScheduledTaskAction -Execute 'pythonw.exe' -Argument \"`\"$PyScript`\" --watch\"\n"
         "$Trigger = New-ScheduledTaskTrigger -AtLogOn\n"
+        "Stop-ScheduledTask -TaskName 'MemCardPcSync' -ErrorAction SilentlyContinue\n"
         "Register-ScheduledTask -TaskName 'MemCardPcSync' -Action $Action -Trigger $Trigger -Force | Out-Null\n"
+        "Start-ScheduledTask -TaskName 'MemCardPcSync'\n"
         "Write-Host 'MemCard PC Steam Cloud instalado no Windows com sucesso!'\n"
     )
 
@@ -2044,5 +2050,8 @@ def render_pc_sync_macos_installer(
         "PLIST_EOF\n"
         "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.pc-sync.plist\" || true\n"
         "\"$HOME/.local/bin/memcard-pc-sync\" --scan || true\n"
+        "\"$HOME/.local/bin/memcard-pc-sync\" --mode sync\n"
+        "launchctl unload -w \"$HOME/Library/LaunchAgents/com.memcard.pc-sync.plist\" 2>/dev/null || true\n"
+        "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.pc-sync.plist\"\n"
         "echo 'MemCard PC Steam Cloud instalado no macOS com sucesso!'\n"
     )
