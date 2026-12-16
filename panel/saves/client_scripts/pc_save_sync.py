@@ -2,7 +2,7 @@
 """MemCard PC Steam Cloud Sync — Agente bidirecional para jogos de PC (Ludusavi + rclone).
 
 Oferece experiência estilo Steam Cloud para qualquer jogo de PC (Steam/Proton, Heroic, Lutris,
-GOG, Epic e Non-Steam) sincronizando backups Ludusavi no servidor WebDAV `/pc/<Jogo>/`:
+GOG, Epic e Non-Steam) sincronizando backups Ludusavi como ZIPs versionados no WebDAV `/pc/<Jogo>/`:
   - `--game "<Jogo>" --wrap -- %command%`: puxa o save mais recente, abre o jogo e envia ao fechar;
   - `--scan`: descobre automaticamente jogos instalados via Ludusavi + Steam/Heroic/Lutris;
   - `--install-wrappers` / `--unwrap`: injeta/remove launch options na Steam, Heroic e Lutris;
@@ -23,7 +23,7 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import select
@@ -31,6 +31,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+import stat
 import struct
 import subprocess
 import sys
@@ -50,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.1.1"
+AGENT_VERSION = "1.2.1"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -371,6 +372,57 @@ def pack_dir_to_zip(src_dir: Path, zip_path: Path) -> None:
         for p in sorted(src_dir.rglob("*")):
             if p.is_file():
                 zf.write(p, arcname=p.relative_to(src_dir).as_posix())
+
+
+def extract_game_zip(zip_path: Path, dest_dir: Path) -> None:
+    """Extrai um snapshot de jogo sem permitir caminhos ou links fora da pasta destino."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    root = dest_dir.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        for info in zf.infolist():
+            path = PurePosixPath(info.filename)
+            if (
+                path.is_absolute()
+                or "\\" in info.filename
+                or any(part in {"", ".", ".."} for part in path.parts)
+                or re.match(r"^[A-Za-z]:", info.filename)
+            ):
+                raise ValueError(f"Caminho inválido no ZIP de save: {info.filename!r}")
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise ValueError(f"Link simbólico não permitido no ZIP: {info.filename!r}")
+            target = (root / Path(*path.parts)).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError as exc:
+                raise ValueError(f"Caminho fora do destino no ZIP: {info.filename!r}") from exc
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+
+
+def _pc_archive_name(game_name: str, *, now: datetime | None = None, sequence: int = 0) -> str:
+    stamp = (now or datetime.now()).strftime("%d-%m-%Y_%H-%M-%S")
+    suffix = f"-{sequence:02d}" if sequence else ""
+    return f"{_ludusavi_safe_dir_name(game_name)}_{stamp}{suffix}.zip"
+
+
+def _pc_archive_datetime(filename: str, game_name: str) -> tuple[datetime, int] | None:
+    prefix = re.escape(_ludusavi_safe_dir_name(game_name))
+    match = re.fullmatch(
+        rf"{prefix}_(\d{{2}}-\d{{2}}-\d{{4}}_\d{{2}}-\d{{2}}-\d{{2}})(?:-(\d+))?\.zip",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    try:
+        stamp = datetime.strptime(match.group(1), "%d-%m-%Y_%H-%M-%S")
+    except ValueError:
+        return None
+    return stamp, int(match.group(2) or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -1726,6 +1778,148 @@ class RclonePcBackend:
             return f"{self.remote}{clean}"
         return f"{self.remote}/{clean}"
 
+    def _list_game_archives(self, game_name: str) -> list[str]:
+        remote_dir = self._remote_path(game_name).rstrip("/") + "/"
+        proc = subprocess.run(
+            [self.rclone_bin, "lsf", "--files-only", remote_dir],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").lower()
+            if "directory not found" in err or "not found" in err or "404" in err:
+                return []
+            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha ao listar ZIPs PC")
+        return [
+            name.strip()
+            for name in proc.stdout.splitlines()
+            if _pc_archive_datetime(name.strip(), game_name) is not None
+        ]
+
+    def _latest_game_archive(self, game_name: str) -> str | None:
+        archives = self._list_game_archives(game_name)
+        if not archives:
+            return None
+        return max(
+            archives,
+            key=lambda name: _pc_archive_datetime(name, game_name) or (datetime.min, 0),
+        )
+
+    def _download_game_archive(self, game_name: str, archive_name: str, dest: Path) -> None:
+        remote_file = self._remote_path(f"{game_name}/{archive_name}")
+        proc = subprocess.run(
+            [self.rclone_bin, "copyto", remote_file, str(dest)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha ao baixar ZIP PC")
+
+    def _remove_legacy_game_files(
+        self,
+        game_name: str,
+        *,
+        preserve_archives: bool = True,
+    ) -> None:
+        remote_dir = self._remote_path(game_name).rstrip("/") + "/"
+        proc = subprocess.run(
+            [self.rclone_bin, "lsf", "--recursive", "--files-only", "--format", "p", remote_dir],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha ao listar arquivos antigos")
+        for relative in proc.stdout.splitlines():
+            relative = relative.strip()
+            if not relative:
+                continue
+            if (
+                preserve_archives
+                and "/" not in relative
+                and _pc_archive_datetime(relative, game_name) is not None
+            ):
+                continue
+            delete = subprocess.run(
+                [self.rclone_bin, "deletefile", self._remote_path(f"{game_name}/{relative}")],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+            if delete.returncode != 0:
+                raise ConnectionError(
+                    (delete.stderr or delete.stdout).strip()
+                    or f"Falha ao remover arquivo legado {relative}"
+                )
+
+    def migrate_legacy_game_alias(
+        self,
+        legacy_game_name: str,
+        canonical_game_name: str,
+    ) -> None:
+        """Move an older unsanitized game folder into the canonical ZIP-only folder."""
+        if legacy_game_name == canonical_game_name:
+            return
+        remote_dir = self._remote_path(legacy_game_name).rstrip("/") + "/"
+        listing = subprocess.run(
+            [
+                self.rclone_bin,
+                "lsf",
+                "--recursive",
+                "--files-only",
+                "--format",
+                "p",
+                remote_dir,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if listing.returncode != 0:
+            err = (listing.stderr or listing.stdout or "").lower()
+            if "directory not found" in err or "not found" in err or "404" in err:
+                return
+            raise ConnectionError(
+                (listing.stderr or listing.stdout).strip()
+                or "Falha ao inspecionar pasta PC legada"
+            )
+        if not listing.stdout.strip():
+            return
+
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-alias-") as tmpdir:
+            staged = Path(tmpdir) / "legacy"
+            proc = subprocess.run(
+                [self.rclone_bin, "sync", remote_dir, str(staged)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=180,
+            )
+            if proc.returncode != 0:
+                raise ConnectionError(
+                    (proc.stderr or proc.stdout).strip()
+                    or "Falha ao baixar pasta PC legada"
+                )
+            legacy_hash = hash_ludusavi_game_dir(staged)
+            self.push_game_dir(staged, canonical_game_name)
+            latest = self._latest_game_archive(canonical_game_name)
+            if not latest:
+                raise IOError("ZIP de migração não foi encontrado; pasta legada preservada.")
+            archive_path = Path(tmpdir) / latest
+            extracted = Path(tmpdir) / "verified"
+            self._download_game_archive(canonical_game_name, latest, archive_path)
+            extract_game_zip(archive_path, extracted)
+            if hash_ludusavi_game_dir(extracted) != legacy_hash:
+                raise IOError("ZIP de migração inválido; pasta legada preservada.")
+        self._remove_legacy_game_files(legacy_game_name, preserve_archives=False)
+
     def _init_http_probe(self) -> None:
         if self._http_probe_loaded:
             return
@@ -1793,6 +1987,14 @@ class RclonePcBackend:
 
     def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
         dest_dir.mkdir(parents=True, exist_ok=True)
+        archive_name = self._latest_game_archive(game_name)
+        if archive_name:
+            with tempfile.TemporaryDirectory(prefix="memcard-pc-archive-") as tmpdir:
+                archive_path = Path(tmpdir) / archive_name
+                self._download_game_archive(game_name, archive_name, archive_path)
+                extract_game_zip(archive_path, dest_dir)
+            return True
+
         proc = subprocess.run(
             [self.rclone_bin, "sync", self._remote_path(game_name), str(dest_dir)],
             capture_output=True,
@@ -1801,6 +2003,19 @@ class RclonePcBackend:
             timeout=180,
         )
         if proc.returncode == 0:
+            legacy_hash = hash_ludusavi_game_dir(dest_dir)
+            if legacy_hash:
+                self.push_game_dir(dest_dir, game_name)
+                latest_archive = self._latest_game_archive(game_name)
+                if latest_archive:
+                    with tempfile.TemporaryDirectory(prefix="memcard-pc-verify-") as tmpdir:
+                        archive_path = Path(tmpdir) / latest_archive
+                        extracted_dir = Path(tmpdir) / "verified"
+                        self._download_game_archive(game_name, latest_archive, archive_path)
+                        extract_game_zip(archive_path, extracted_dir)
+                        if hash_ludusavi_game_dir(extracted_dir) != legacy_hash:
+                            raise IOError("O ZIP criado não corresponde ao backup legado; arquivos mantidos.")
+                    self._remove_legacy_game_files(game_name)
             return True
         err = (proc.stderr or proc.stdout or "").lower()
         if "directory not found" in err or "not found" in err or "404" in err:
@@ -1808,15 +2023,40 @@ class RclonePcBackend:
         raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone pull")
 
     def push_game_dir(self, src_dir: Path, game_name: str) -> None:
-        proc = subprocess.run(
-            [self.rclone_bin, "sync", str(src_dir), self._remote_path(game_name)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=180,
-        )
-        if proc.returncode != 0:
-            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone push")
+        archives = set(self._list_game_archives(game_name))
+        sequence = 0
+        archive_name = _pc_archive_name(game_name, sequence=sequence)
+        while archive_name in archives:
+            sequence += 1
+            archive_name = _pc_archive_name(game_name, sequence=sequence)
+
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-upload-") as tmpdir:
+            archive_path = Path(tmpdir) / archive_name
+            pack_dir_to_zip(src_dir, archive_path)
+            proc = subprocess.run(
+                [
+                    self.rclone_bin,
+                    "copyto",
+                    "--ignore-times",
+                    str(archive_path),
+                    self._remote_path(f"{game_name}/{archive_name}"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=180,
+            )
+            if proc.returncode != 0:
+                raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone push ZIP")
+
+            verify_path = Path(tmpdir) / f"verify-{archive_name}"
+            self._download_game_archive(game_name, archive_name, verify_path)
+            extract_path = Path(tmpdir) / "verified"
+            extract_game_zip(verify_path, extract_path)
+            if hash_ludusavi_game_dir(extract_path) != hash_ludusavi_game_dir(src_dir):
+                raise IOError("Falha na validação do ZIP enviado; arquivos remotos antigos foram mantidos.")
+
+        self._remove_legacy_game_files(game_name)
 
     def upload_root_file(self, src: Path, rel_name: str) -> None:
         proc = subprocess.run(
@@ -2000,6 +2240,17 @@ def sync_pc_game(
             except Exception as exc:
                 if mode == "push":
                     return PcSyncResult(game=game.name, action="error", detail=str(exc))
+
+            if safe_dir_name != game.name and hasattr(backend, "migrate_legacy_game_alias"):
+                try:
+                    backend.migrate_legacy_game_alias(game.name, safe_dir_name)
+                except Exception as exc:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="offline_local",
+                        detail=f"Falha ao migrar pasta legada ({exc}) — arquivos antigos preservados.",
+                        local_hash=local_hash,
+                    )
 
             # 3. Baixa estado remoto de /pc/<Jogo>/
             remote_hash = ""

@@ -102,6 +102,14 @@ class ParserTests(TestCase):
             )
         )
 
+    def test_pc_timestamped_zip_is_parsed_as_one_game_save(self):
+        parsed = parse_save_path(
+            "pc/Far Far West/Far Far West_16-12-2026_19-52-41.zip"
+        )
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.game_name, "Far Far West")
+        self.assertEqual(parsed.kind, SaveVersion.Kind.PC)
+
     def test_sync_conflict_and_ignored_screenshots(self):
         self.assertIsNone(
             parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
@@ -235,6 +243,24 @@ class ScannerConflictAndRetentionTests(TestCase):
         self.assertEqual(run.files_seen, 2)
         self.assertEqual(run.new_versions, 2)
         self.assertEqual(SaveVersion.objects.count(), 2)
+
+    def test_scanner_indexes_timestamped_pc_backup_as_single_file(self):
+        import zipfile
+
+        archive = self.tmp_root / "pc" / "Test Game" / "Test Game_16-12-2026_19-52-41.zip"
+        archive.parent.mkdir(parents=True)
+        with zipfile.ZipFile(archive, "w") as packed:
+            packed.writestr("mapping.yaml", "name: Test Game\n")
+            packed.writestr("drive-0/save.dat", b"GAME-SAVE")
+
+        run = scan_saves()
+
+        self.assertEqual(run.files_seen, 1)
+        self.assertEqual(run.new_versions, 1)
+        self.assertEqual(
+            SaveVersion.objects.get().relative_path,
+            "pc/Test Game/Test Game_16-12-2026_19-52-41.zip",
+        )
 
     def test_pc_conflict_ingestion_ignores_empty_remote_hash_only(self):
         import json
@@ -5555,6 +5581,7 @@ class Section6PcSteamCloudTests(TestCase):
 
     def test_pc_sync_pushes_local_save_when_remote_is_empty_despite_stale_baseline(self):
         import shutil
+        import zipfile
 
         mod = self._load_pc_agent()
         local_dir = self.tmp_data / "local-empty-remote"
@@ -5584,7 +5611,10 @@ class Section6PcSteamCloudTests(TestCase):
                 return False
 
             def push_game_dir(self, src_dir: Path, game_name: str):
-                shutil.copytree(src_dir, self.root / game_name)
+                archive_path = self.root / game_name / (
+                    f"{game_name}_16-12-2026_19-52-41.zip"
+                )
+                mod.pack_dir_to_zip(src_dir, archive_path)
 
         game = mod.PcGameEntry(
             name="Test Game",
@@ -5616,13 +5646,108 @@ class Section6PcSteamCloudTests(TestCase):
 
         self.assertEqual(result.action, "pushed")
         self.assertEqual(result.remote_hash, local_hash)
-        self.assertEqual(
-            (backend.root / game.name / "save.dat").read_bytes(),
-            b"VALID-LOCAL-SAVE",
-        )
+        archives = list((backend.root / game.name).glob("*.zip"))
+        self.assertEqual(len(archives), 1)
+        with zipfile.ZipFile(archives[0]) as archive:
+            self.assertEqual(archive.namelist(), ["mapping.yaml", "save.dat"])
+            self.assertEqual(archive.read("save.dat"), b"VALID-LOCAL-SAVE")
+
+    def test_pc_rclone_backend_stores_one_verified_timestamped_zip(self):
+        import shutil
+        import subprocess
+
+        mod = self._load_pc_agent()
+        remote_root = self.tmp_data / "mock-webdav"
+        game_name = "Test Game"
+        remote_game_dir = remote_root / game_name
+        remote_game_dir.mkdir(parents=True)
+        (remote_game_dir / "legacy" / "nested").mkdir(parents=True)
+        (remote_game_dir / "legacy" / "nested" / "old.dat").write_bytes(b"OLD-SAVE")
+        src_dir = self.tmp_data / "ludusavi-test-game"
+        (src_dir / "drive-0" / "saves").mkdir(parents=True)
+        (src_dir / "mapping.yaml").write_text("name: Test Game\n", encoding="utf-8")
+        (src_dir / "drive-0" / "saves" / "save.dat").write_bytes(b"CURRENT-SAVE")
+
+        def fake_rclone(args, **kwargs):
+            operation = args[1]
+            if operation == "lsf":
+                remote_path = args[-1].removeprefix("memcard-pc:")
+                directory = remote_root / remote_path.strip("/")
+                if not directory.is_dir():
+                    return subprocess.CompletedProcess(
+                        args, 1, stdout="", stderr="directory not found"
+                    )
+                recursive = "--recursive" in args
+                files = sorted(
+                    path.relative_to(directory).as_posix()
+                    for path in directory.rglob("*")
+                    if path.is_file()
+                    and (recursive or path.parent == directory)
+                )
+                return subprocess.CompletedProcess(args, 0, stdout="".join(f"{p}\n" for p in files), stderr="")
+            if operation == "copyto":
+                source, destination = args[-2:]
+                if source.startswith("memcard-pc:"):
+                    source_path = remote_root / source.removeprefix("memcard-pc:").lstrip("/")
+                    Path(destination).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source_path, destination)
+                else:
+                    destination_path = remote_root / destination.removeprefix("memcard-pc:").lstrip("/")
+                    destination_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination_path)
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            if operation == "deletefile":
+                remote_path = args[2].removeprefix("memcard-pc:")
+                (remote_root / remote_path.lstrip("/")).unlink()
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            if operation == "sync":
+                source, destination = args[-2:]
+                source_path = remote_root / source.removeprefix("memcard-pc:").strip("/")
+                shutil.copytree(source_path, destination, dirs_exist_ok=True)
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            raise AssertionError(f"Unexpected rclone operation: {args}")
+
+        backend = mod.RclonePcBackend("memcard-pc:")
+        with patch.object(mod.subprocess, "run", side_effect=fake_rclone):
+            backend.push_game_dir(src_dir, game_name)
+            archives = list(remote_game_dir.glob("*.zip"))
+            self.assertEqual(len(archives), 1)
+            self.assertRegex(
+                archives[0].name,
+                r"^Test Game_\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}\.zip$",
+            )
+            self.assertFalse((remote_game_dir / "legacy" / "nested" / "old.dat").exists())
+
+            restored = self.tmp_data / "restored-game"
+            self.assertTrue(backend.pull_game_dir(game_name, restored))
+            self.assertEqual(
+                mod.hash_ludusavi_game_dir(restored),
+                mod.hash_ludusavi_game_dir(src_dir),
+            )
+
+            legacy_alias = remote_root / "Test: Game"
+            legacy_file = legacy_alias / "drive-0" / "old-save.dat"
+            legacy_file.parent.mkdir(parents=True)
+            legacy_file.write_bytes(b"LEGACY-ALIAS-SAVE")
+            backend.migrate_legacy_game_alias("Test: Game", game_name)
+            self.assertFalse(legacy_file.exists())
+            self.assertEqual(len(list(remote_game_dir.glob("*.zip"))), 2)
+
+    def test_pc_zip_extraction_rejects_path_traversal(self):
+        import zipfile
+
+        mod = self._load_pc_agent()
+        archive_path = self.tmp_data / "unsafe-save.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("../outside.dat", b"unsafe")
+
+        with self.assertRaisesRegex(ValueError, "Caminho inválido"):
+            mod.extract_game_zip(archive_path, self.tmp_data / "extracted")
+        self.assertFalse((self.tmp_data / "outside.dat").exists())
 
     def test_pc_save_sync_wrap_offline_sanity_and_panel_conflict_resolution(self):
         import shutil
+        import zipfile
 
         mod = self._load_pc_agent()
         pc_remote = self.tmp_root / "pc"
@@ -5659,16 +5784,38 @@ class Section6PcSteamCloudTests(TestCase):
                 src = self.root / game_name
                 if not src.is_dir():
                     return False
-                shutil.copytree(src, dest_dir, dirs_exist_ok=True)
+                archives = sorted(
+                    (
+                        archive
+                        for archive in src.glob("*.zip")
+                        if mod._pc_archive_datetime(archive.name, game_name)
+                    ),
+                    key=lambda archive: mod._pc_archive_datetime(
+                        archive.name, game_name
+                    ),
+                )
+                if archives:
+                    mod.extract_game_zip(archives[-1], dest_dir)
+                else:
+                    shutil.copytree(src, dest_dir, dirs_exist_ok=True)
                 return True
 
             def push_game_dir(self, src_dir: Path, game_name: str):
                 if self.offline:
                     raise ConnectionError("connection refused")
                 dst = self.root / game_name
-                if dst.exists():
-                    shutil.rmtree(dst)
-                shutil.copytree(src_dir, dst)
+                dst.mkdir(parents=True, exist_ok=True)
+                archive_name = mod._pc_archive_name(
+                    game_name,
+                    now=mod.datetime(2026, 12, 16, 19, 52, 41),
+                    sequence=len(list(dst.glob("*.zip"))),
+                )
+                mod.pack_dir_to_zip(src_dir, dst / archive_name)
+                for entry in list(dst.iterdir()):
+                    if entry.is_dir():
+                        shutil.rmtree(entry)
+                    elif entry.suffix.lower() != ".zip":
+                        entry.unlink()
 
             def upload_root_file(self, src: Path, rel_name: str):
                 dst = self.root / rel_name
@@ -5702,12 +5849,31 @@ class Section6PcSteamCloudTests(TestCase):
         # Seed remote save
         remote_g = pc_remote / "Hollow Knight"
         remote_g.mkdir(parents=True, exist_ok=True)
-        (remote_g / "user1.dat").write_bytes(b"CLOUD-SAVE-V1-" * 8)
+        seed_dir = self.tmp_data / "seed"
+        seed_dir.mkdir()
+        (seed_dir / "user1.dat").write_bytes(b"CLOUD-SAVE-V1-" * 8)
+        backend.push_game_dir(seed_dir, "Hollow Knight")
+
+        def latest_remote_save() -> bytes:
+            archive = max(
+                remote_g.glob("*.zip"),
+                key=lambda path: mod._pc_archive_datetime(path.name, "Hollow Knight"),
+            )
+            with zipfile.ZipFile(archive) as zf:
+                return zf.read("user1.dat")
 
         state: dict = {}
+        pre_sync = mod.sync_pc_game(
+            game, config=cfg, backend=backend, ludusavi=ludusavi, state=state
+        )
+        self.assertEqual(pre_sync.action, "pulled", pre_sync.detail)
 
         def fake_game_run(cmd, check=False):
             # Jogo leu o save puxado da nuvem e gravou progresso novo
+            self.assertTrue(
+                (local_save_dir / "user1.dat").is_file(),
+                msg=f"Remote snapshot contents: {latest_remote_save()!r}; state={state!r}",
+            )
             self.assertEqual((local_save_dir / "user1.dat").read_bytes(), b"CLOUD-SAVE-V1-" * 8)
             (local_save_dir / "user1.dat").write_bytes(b"AFTER-SESSION-V2-" * 8)
 
@@ -5727,7 +5893,8 @@ class Section6PcSteamCloudTests(TestCase):
             runner=fake_game_run,
         )
         self.assertEqual(rc, 0)
-        self.assertEqual((remote_g / "user1.dat").read_bytes(), b"AFTER-SESSION-V2-" * 8)
+        self.assertEqual(latest_remote_save(), b"AFTER-SESSION-V2-" * 8)
+        self.assertTrue(all(path.suffix == ".zip" for path in remote_g.iterdir()))
         self.assertTrue(any((pc_remote / ".memcard-clients").glob("*.json")))
 
         # 2. Modo offline resiliente abre o jogo mesmo sem servidor
@@ -5752,7 +5919,10 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(r_corrupt.action, "skipped_corrupt")
 
         # 4. Divergência multi-máquina -> conflito no painel -> resolução automática
-        (remote_g / "user1.dat").write_bytes(b"STEAM-DECK-SAVE-V3-" * 8)
+        remote_update = self.tmp_data / "remote-update"
+        remote_update.mkdir()
+        (remote_update / "user1.dat").write_bytes(b"STEAM-DECK-SAVE-V3-" * 8)
+        backend.push_game_dir(remote_update, "Hollow Knight")
         (local_save_dir / "user1.dat").write_bytes(b"DESKTOP-PC-SAVE-V3-" * 8)
         r_conf = mod.sync_pc_game(
             game, config=cfg, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
