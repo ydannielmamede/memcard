@@ -71,6 +71,23 @@ class ParserTests(TestCase):
         )
         self.assertIsNotNone(parse_save_path("pc/Lego Harry Potter Years 5-7/Profile1.sav"))
 
+    def test_pc_ludusavi_mapping_metadata_is_ignored(self):
+        self.assertIsNone(
+            parse_save_path("pc/Lego Harry Potter Years 5-7/mapping.yaml")
+        )
+        self.assertIsNone(
+            parse_save_path(
+                "pc/Lego Harry Potter Years 5-7/drive-0/home/user/mapping.yaml"
+            )
+        )
+        self.assertIsNotNone(
+            parse_save_path(
+                "pc/Lego Harry Potter Years 5-7/drive-0/home/user/"
+                "AppData/Roaming/WB Games/LEGO Harry Potter 2/"
+                "GAME1.LEGOHarryPotter2SaveGameData"
+            )
+        )
+
     def test_sync_conflict_and_ignored_screenshots(self):
         self.assertIsNone(
             parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
@@ -6084,7 +6101,6 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(ok_tok.status_code, 200)
         self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
         self.assertContains(ok_tok, "Conectado no painel")
-
 
 
 
