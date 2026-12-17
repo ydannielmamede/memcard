@@ -82,8 +82,24 @@ jobs:
           SECRET_KEY: ci-test-secret-key-with-at-least-fifty-characters-0123456789
           DEBUG: "False"
         run: |
+          uv run --locked coverage erase
           uv run --locked coverage run --source=saves manage.py test saves --verbosity=2
           uv run --locked coverage report --skip-covered
+          uv run --locked coverage xml -o coverage.xml
+          uv run --locked coverage html -d htmlcov
+          python3 ../scripts/check-coverage.py
+
+      - name: Publish coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            panel/.coverage
+            panel/coverage.xml
+            panel/htmlcov/
+          if-no-files-found: warn
+          retention-days: 30
 
   postgres-compatibility:
     if: github.event_name == 'workflow_dispatch' && inputs.postgres-compatibility

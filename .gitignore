@@ -21,6 +21,8 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+coverage.xml
+coverage.json
 
 # Banco de dados, mídia e estáticos gerados
 *.sqlite3

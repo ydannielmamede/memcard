@@ -7360,6 +7360,28 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
 
 
+class Stage2CoveragePolicyTests(TestCase):
+    def test_coverage_config_and_critical_module_threshold_script_exist(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        self.assertTrue((repo_root / "panel/.coveragerc").is_file())
+        self.assertTrue((repo_root / "scripts/check-coverage.py").is_file())
+
+        workflow = (repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("coverage-report", workflow)
+        self.assertIn("upload-artifact", workflow)
+
+        script = (repo_root / "scripts/check-coverage.py").read_text(encoding="utf-8")
+        for module in (
+            "saves/services/scanner.py",
+            "saves/services/archive.py",
+            "saves/services/crypto.py",
+            "saves/services/jobs.py",
+            "saves/client_scripts/switch_pc_sync.py",
+            "saves/client_scripts/pc_save_sync.py",
+        ):
+            self.assertIn(module, script)
+
+
 class Stage12GovernanceTests(TestCase):
     def test_governance_files_and_monthly_workflow_exist(self):
         import subprocess

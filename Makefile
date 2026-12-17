@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test lint check build integration ci agents benchmark docs governance
+.PHONY: test lint check build integration ci agents benchmark docs governance coverage
 
 test:
 	cd panel && uv run --locked python manage.py test saves --verbosity=2
@@ -33,5 +33,13 @@ docs:
 
 governance:
 	python3 scripts/governance-check.py
+
+coverage:
+	cd panel && uv run --locked coverage erase
+	cd panel && SECRET_KEY="ci-test-secret-key-with-at-least-fifty-characters-0123456789" DEBUG=False ALLOWED_HOSTS="localhost,127.0.0.1" CSRF_TRUSTED_ORIGINS="http://localhost:8000" SESSION_COOKIE_SECURE=False CSRF_COOKIE_SECURE=False uv run --locked coverage run --source=saves manage.py test saves --verbosity=1
+	cd panel && uv run --locked coverage report --skip-covered
+	cd panel && uv run --locked coverage html -d htmlcov
+	cd panel && uv run --locked coverage xml -o coverage.xml
+	python3 scripts/check-coverage.py
 
 ci: lint check test build integration

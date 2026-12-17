@@ -251,6 +251,7 @@ make check  # migrations, compileall e django check --deploy
 make build  # imagem Docker do painel
 make integration # stack Docker efêmera (WebDAV → scanner → painel)
 make ci     # validações locais e integração Docker
+make coverage # suíte com cobertura XML/HTML e metas por módulos críticos
 ```
 
 Hooks opcionais de pre-commit:
