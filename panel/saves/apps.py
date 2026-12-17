@@ -5,10 +5,16 @@ from django.db.backends.signals import connection_created
 def _configure_sqlite(sender, connection, **kwargs):
     if connection.vendor == "sqlite":
         with connection.cursor() as cursor:
-            cursor.execute("PRAGMA journal_mode=WAL;")
-            cursor.execute("PRAGMA synchronous=NORMAL;")
             cursor.execute("PRAGMA busy_timeout=30000;")
             cursor.execute("PRAGMA foreign_keys=ON;")
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL;")
+            except Exception:
+                pass
+            try:
+                cursor.execute("PRAGMA synchronous=NORMAL;")
+            except Exception:
+                pass
 
 
 class SavesConfig(AppConfig):

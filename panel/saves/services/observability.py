@@ -23,6 +23,8 @@ from saves.services.storage import compute_storage_summary, measure_directory
 
 SCAN_DELAY_THRESHOLD_SECONDS = 900
 OBSERVABILITY_WINDOW = timedelta(days=30)
+JOB_QUEUE_WARNING_COUNT = 50
+JOB_QUEUE_WARNING_AGE_SECONDS = 3600
 
 
 def _age_seconds(value) -> float | None:
@@ -410,6 +412,22 @@ def build_operational_report() -> dict:
             disk_status = "ok"
             disk_detail = f"{data_disk['free'] / 1024**3:.2f} GiB livres nos dados do painel."
         checks.append({"name": "Espaço em disco", "status": disk_status, "detail": disk_detail})
+
+        total_pending = sum(job["pending"] for job in metrics["jobs"].values())
+        oldest_pending = max(
+            (job["oldest_pending_seconds"] for job in metrics["jobs"].values()),
+            default=0,
+        )
+        if total_pending >= JOB_QUEUE_WARNING_COUNT or oldest_pending >= JOB_QUEUE_WARNING_AGE_SECONDS:
+            queue_status = "warning"
+            queue_detail = (
+                f"Fila com {total_pending} job(s); espera mais antiga "
+                f"de {oldest_pending / 60:.0f} min."
+            )
+        else:
+            queue_status = "ok"
+            queue_detail = f"Fila com {total_pending} job(s); sem acúmulo anormal."
+        checks.append({"name": "Fila de jobs", "status": queue_status, "detail": queue_detail})
 
         backup = metrics["backup"]
         backup_status = backup["status"]

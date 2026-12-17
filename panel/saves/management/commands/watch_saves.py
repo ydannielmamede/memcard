@@ -193,6 +193,12 @@ class Command(BaseCommand):
                     _touch_scanner_heartbeat()
                 if ticks % 30 == 0:
                     try:
+                        recovered = recover_stale_running_jobs()
+                        if recovered:
+                            self.stdout.write(f"[jobs] {recovered} job(s) reenfileirado(s) por lease expirado.")
+                    except Exception:
+                        logger.exception("Erro ao recuperar jobs expirados")
+                    try:
                         if maybe_enqueue_periodic_snapshot_verification():
                             self.stdout.write("[jobs] Verificação periódica de snapshots enfileirada.")
                     except Exception:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -7352,6 +7353,103 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(json_string("save"), '"save"')
         self.assertEqual(desktop_string("A\\B\nC"), "A\\\\B C")
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
+
+
+class Stage9ScaleJobsTests(TestCase):
+    def test_job_lease_attempt_retry_and_stale_recovery(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from saves.models import BackgroundJob
+        from saves.services.jobs import (
+            JOB_LEASE_SECONDS,
+            recover_stale_running_jobs,
+        )
+
+        job = BackgroundJob.objects.create(
+            job_type=BackgroundJob.JobType.BACKUP,
+            status=BackgroundJob.Status.RUNNING,
+            attempts=1,
+            max_attempts=2,
+            heartbeat_at=timezone.now() - timedelta(seconds=JOB_LEASE_SECONDS + 1),
+            lease_until=timezone.now() - timedelta(seconds=1),
+        )
+        self.assertGreaterEqual(recover_stale_running_jobs(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.status, BackgroundJob.Status.PENDING)
+        self.assertIsNone(job.started_at)
+        self.assertIsNone(job.lease_until)
+
+        stuck = BackgroundJob.objects.create(
+            job_type=BackgroundJob.JobType.SCAN,
+            status=BackgroundJob.Status.RUNNING,
+            attempts=1,
+            max_attempts=2,
+        )
+        self.assertGreaterEqual(recover_stale_running_jobs(), 1)
+        stuck.refresh_from_db()
+        self.assertEqual(stuck.status, BackgroundJob.Status.PENDING)
+
+    def test_job_retry_policy_and_deduplication(self):
+        from saves.models import BackgroundJob
+        from saves.services.jobs import JOB_RETRY_POLICIES, enqueue_job
+
+        with override_settings(SCAN_ASYNC_ENABLED=True):
+            started, _detail, job = enqueue_job(
+                BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+                {"notify": False},
+                dedupe_running=True,
+            )
+            self.assertTrue(started)
+            self.assertIsNotNone(job)
+            self.assertEqual(job.max_attempts, JOB_RETRY_POLICIES["verify_snapshots"])
+
+            started2, _detail2, duplicate = enqueue_job(
+                BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+                {"notify": False},
+                dedupe_running=True,
+            )
+            self.assertFalse(started2)
+            self.assertEqual(duplicate.pk, job.pk)
+
+    def test_postgres_optional_readiness_uses_orm_and_vendor_isolation(self):
+        from django.db import connection
+
+        from saves.services.maintenance import optimize_sqlite
+
+        if connection.vendor == "sqlite":
+            self.assertFalse(optimize_sqlite() is None)
+        else:
+            self.assertIn(connection.vendor, {"postgresql", "postgres"})
+            self.assertFalse(optimize_sqlite())
+
+    def test_benchmarks_produce_small_medium_large_and_sqlite_check(self):
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[2]
+        scan = subprocess.run(
+            ["python3", "scripts/benchmark-scan.py", "--json"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(scan.returncode, 0, scan.stderr)
+        payload = json.loads(scan.stdout)
+        self.assertEqual([item["profile"] for item in payload], ["small", "medium", "large"])
+
+        sqlite = subprocess.run(
+            ["python3", "scripts/benchmark-sqlite.py"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(sqlite.returncode, 0, sqlite.stderr)
+        self.assertIn("quick_check=ok", sqlite.stdout)
 
 
 class Stage8AgentReleaseTests(TestCase):

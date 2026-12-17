@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.db import OperationalError, ProgrammingError, connections
+from django.db import OperationalError, ProgrammingError, connections, models
 from django.utils import timezone
 
 from saves.models import AuditEvent, BackgroundJob, Game
@@ -24,6 +24,15 @@ from saves.services.scanner import is_scan_locked, scan_saves
 logger = logging.getLogger(__name__)
 
 SCANNER_HEARTBEAT_MAX_AGE_SECONDS = 120
+JOB_LEASE_SECONDS = 1800
+JOB_RETRY_POLICIES = {
+    "scan": 2,
+    "fetch_cover": 2,
+    "fetch_covers_all": 2,
+    "prune": 1,
+    "verify_snapshots": 2,
+    "backup": 2,
+}
 
 
 def scanner_heartbeat_age_seconds() -> float | None:
@@ -56,10 +65,13 @@ def is_scan_active() -> bool:
 
 def _update_job_progress(job_id: int, pct: int, message: str) -> None:
     clamped = max(0, min(100, int(pct)))
+    now = timezone.now()
     try:
         BackgroundJob.objects.filter(pk=job_id).update(
             progress_pct=clamped,
             progress_message=(message or "")[:255],
+            heartbeat_at=now,
+            lease_until=now + timedelta(seconds=JOB_LEASE_SECONDS),
         )
     except (OperationalError, ProgrammingError):
         pass
@@ -185,6 +197,8 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
         job.result_summary = summary
         job.error_message = ""
         job.finished_at = timezone.now()
+        job.heartbeat_at = timezone.now()
+        job.lease_until = None
         job.save(
             update_fields=[
                 "status",
@@ -192,6 +206,8 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 "progress_message",
                 "result_summary",
                 "error_message",
+                "heartbeat_at",
+                "lease_until",
                 "finished_at",
             ]
         )
@@ -230,21 +246,39 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 "queue_seconds": round(queue_seconds, 3) if queue_seconds is not None else None,
             },
         )
-        job.status = BackgroundJob.Status.ERROR
-        job.progress_pct = 100
-        job.progress_message = "Erro"
-        job.error_message = safe_error[:2000]
-        job.finished_at = timezone.now()
-        job.save(
-            update_fields=[
-                "status",
-                "progress_pct",
-                "progress_message",
-                "error_message",
-                "finished_at",
-            ]
-        )
-        if job.job_type in {
+        now = timezone.now()
+        if job.attempts < job.max_attempts:
+            job.status = BackgroundJob.Status.PENDING
+            job.progress_pct = 0
+            job.progress_message = f"Retry {job.attempts}/{job.max_attempts} após {exc.__class__.__name__}"
+            job.error_message = safe_error[:2000]
+            job.last_error_kind = exc.__class__.__name__[:80]
+            job.started_at = None
+            job.heartbeat_at = now
+            job.lease_until = None
+            job.finished_at = None
+            job.save(
+                update_fields=[
+                    "status", "progress_pct", "progress_message", "error_message",
+                    "last_error_kind", "started_at", "heartbeat_at", "lease_until", "finished_at",
+                ]
+            )
+        else:
+            job.status = BackgroundJob.Status.ERROR
+            job.progress_pct = 100
+            job.progress_message = "Erro"
+            job.error_message = safe_error[:2000]
+            job.last_error_kind = exc.__class__.__name__[:80]
+            job.heartbeat_at = now
+            job.lease_until = None
+            job.finished_at = now
+            job.save(
+                update_fields=[
+                    "status", "progress_pct", "progress_message", "error_message",
+                    "last_error_kind", "heartbeat_at", "lease_until", "finished_at",
+                ]
+            )
+        if job.status == BackgroundJob.Status.ERROR and job.job_type in {
             BackgroundJob.JobType.PRUNE,
             BackgroundJob.JobType.VERIFY_SNAPSHOTS,
             BackgroundJob.JobType.BACKUP,
@@ -259,14 +293,25 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
 
 
 def recover_stale_running_jobs() -> int:
-    """Re-enfileira jobs que ficaram presos em RUNNING caso o container tenha reiniciado."""
+    """Re-enfileira jobs presos ou cujo lease/heartbeat expirou."""
+    now = timezone.now()
+    stale_cutoff = now - timedelta(seconds=JOB_LEASE_SECONDS)
     try:
-        return BackgroundJob.objects.filter(
-            status=BackgroundJob.Status.RUNNING
-        ).update(
-            status=BackgroundJob.Status.PENDING,
-            progress_message="Reenfileirado após reinício do worker",
+        qs = BackgroundJob.objects.filter(status=BackgroundJob.Status.RUNNING).filter(
+            models.Q(lease_until__isnull=True, heartbeat_at__isnull=True)
+            | models.Q(lease_until__lte=now)
+            | models.Q(heartbeat_at__lt=stale_cutoff)
         )
+        count = qs.count()
+        qs.update(
+            status=BackgroundJob.Status.PENDING,
+            started_at=None,
+            heartbeat_at=None,
+            lease_until=None,
+            progress_pct=0,
+            progress_message="Reenfileirado após expiração do lease",
+        )
+        return count
     except (OperationalError, ProgrammingError):
         return 0
 
@@ -282,12 +327,16 @@ def process_pending_jobs(*, limit: int = 10) -> int:
         )
         if pending is None:
             break
+        now = timezone.now()
         claimed = BackgroundJob.objects.filter(
             pk=pending.pk,
             status=BackgroundJob.Status.PENDING,
         ).update(
             status=BackgroundJob.Status.RUNNING,
-            started_at=timezone.now(),
+            started_at=now,
+            heartbeat_at=now,
+            lease_until=now + timedelta(seconds=JOB_LEASE_SECONDS),
+            attempts=models.F("attempts") + 1,
             progress_pct=5,
             progress_message="Iniciando...",
         )
@@ -337,11 +386,15 @@ def maybe_enqueue_periodic_snapshot_verification() -> bool:
 def _run_job_in_fallback_thread(job_id: int) -> None:
     try:
         connections.close_all()
+        now = timezone.now()
         claimed = BackgroundJob.objects.filter(
             pk=job_id, status=BackgroundJob.Status.PENDING
         ).update(
             status=BackgroundJob.Status.RUNNING,
-            started_at=timezone.now(),
+            started_at=now,
+            heartbeat_at=now,
+            lease_until=now + timedelta(seconds=JOB_LEASE_SECONDS),
+            attempts=models.F("attempts") + 1,
             progress_pct=5,
             progress_message="Iniciando...",
         )
@@ -381,6 +434,7 @@ def enqueue_job(
         job_type=job_type,
         status=BackgroundJob.Status.PENDING,
         payload_json=serialized,
+        max_attempts=JOB_RETRY_POLICIES.get(str(job_type), 1),
         progress_pct=0,
         progress_message="Na fila...",
     )
@@ -392,9 +446,13 @@ def enqueue_job(
     )
 
     if not use_async:
+        now = timezone.now()
         BackgroundJob.objects.filter(pk=job.pk).update(
             status=BackgroundJob.Status.RUNNING,
-            started_at=timezone.now(),
+            started_at=now,
+            heartbeat_at=now,
+            lease_until=now + timedelta(seconds=JOB_LEASE_SECONDS),
+            attempts=models.F("attempts") + 1,
             progress_pct=5,
             progress_message="Executando...",
         )

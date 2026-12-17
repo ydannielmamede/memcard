@@ -293,6 +293,12 @@ uv export --frozen --format requirements-txt --no-dev --output-file requirements
 
 Não edite `requirements.txt` manualmente. Para atualizar dependências e imagens, revise primeiro o diff de `uv.lock`, execute os testes e valide um build Docker limpo.
 
+## Escala e diagnóstico
+
+O limite operacional oficial, os benchmarks de scan/SQLite e o procedimento de
+migração futura estão em [docs/scale.md](docs/scale.md). Execute `make benchmark`
+para registrar a duração, o throughput e a contenção SQLite da instalação.
+
 ## Diagnóstico operacional
 
 Administradores podem abrir **Sistema → Diagnóstico** (`/operations/`) para ver o

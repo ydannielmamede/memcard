@@ -105,17 +105,31 @@ WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
 DB_PATH = Path(os.environ.get("DB_PATH", DATA_DIR / "db.sqlite3"))
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+DB_ENGINE = os.environ.get("DB_ENGINE", "sqlite").strip().lower()
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": DB_PATH,
-        "OPTIONS": {
-            "timeout": 30,
-        },
+if DB_ENGINE in {"postgres", "postgresql", "postgresql_psycopg2"}:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.environ.get("POSTGRES_DB", "memcard"),
+            "USER": os.environ.get("POSTGRES_USER", "memcard"),
+            "PASSWORD": os.environ.get("POSTGRES_PASSWORD", "memcard"),
+            "HOST": os.environ.get("POSTGRES_HOST", "127.0.0.1"),
+            "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": int(os.environ.get("DB_CONN_MAX_AGE", "60")),
+        }
     }
-}
+else:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": DB_PATH,
+            "OPTIONS": {
+                "timeout": 30,
+            },
+        }
+    }
 
 # Cache compartilhado entre workers do Gunicorn (FileBasedCache em produção)
 CACHE_DIR = Path(os.environ.get("CACHE_DIR", DATA_DIR / "cache"))

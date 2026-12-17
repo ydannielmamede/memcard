@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test lint check build integration ci agents
+.PHONY: test lint check build integration ci agents benchmark
 
 test:
 	cd panel && uv run --locked python manage.py test saves --verbosity=2
@@ -23,5 +23,9 @@ integration:
 
 agents:
 	python3 scripts/agents-release.py
+
+benchmark:
+	python3 scripts/benchmark-scan.py
+	python3 scripts/benchmark-sqlite.py
 
 ci: lint check test build integration
