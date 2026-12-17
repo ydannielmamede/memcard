@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.4"
+AGENT_VERSION = "1.2.5"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -2196,6 +2196,67 @@ def _check_panel_pc_resolution(backend, game: PcGameEntry, gstate: dict) -> tupl
     return side, resolved_at
 
 
+def _publish_converged_pc_resolution(
+    backend,
+    game: PcGameEntry,
+    *,
+    local_hash: str,
+    remote_hash: str,
+) -> bool:
+    """Fecha um conflito antigo somente quando os hashes locais e remotos voltaram a coincidir."""
+    if not local_hash or local_hash != remote_hash:
+        return False
+    if not hasattr(backend, "download_root_file") or not hasattr(backend, "upload_root_file"):
+        return False
+
+    pending_rel = f"{REMOTE_CONFLICTS_DIR}/{game.slug}.json"
+    resolved_rel = f"{REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-converged-") as tmpdir:
+            tmp_root = Path(tmpdir)
+            resolved_path = tmp_root / "resolved.json"
+            if backend.download_root_file(resolved_rel, resolved_path):
+                return False
+
+            pending_path = tmp_root / "pending.json"
+            if not backend.download_root_file(pending_rel, pending_path):
+                return False
+            descriptor = json.loads(pending_path.read_text(encoding="utf-8"))
+            if not isinstance(descriptor, dict):
+                return False
+            if (
+                str(descriptor.get("slug") or "").strip() != game.slug
+                or str(descriptor.get("pc_folder") or descriptor.get("game") or "")
+                .strip()
+                .casefold()
+                != game.name.casefold()
+            ):
+                logger.warning("[%s] Ignorando descritor de conflito com identidade divergente.", game.name)
+                return False
+
+            resolved_path.write_text(
+                json.dumps(
+                    {
+                        "slug": game.slug,
+                        "pc_folder": str(descriptor.get("pc_folder") or game.name),
+                        "chosen_side": "remote",
+                        "resolution_reason": "converged",
+                        "resolved_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            backend.upload_root_file(resolved_path, resolved_rel)
+            logger.info("[%s] Conflito antigo marcado como resolvido: saves local e remoto coincidem.", game.name)
+            return True
+    except Exception as exc:
+        logger.warning("[%s] Não foi possível publicar resolução do conflito convergente: %s", game.name, exc)
+        return False
+
+
 def _ludusavi_safe_dir_name(game_name: str) -> str:
     """Nome da subpasta que o Ludusavi grava em disco (substitui caracteres inválidos como `:` por `_`)."""
     cleaned = re.sub(r'[<>:"/\\|?*]', "_", (game_name or "").strip())
@@ -2336,12 +2397,25 @@ def sync_pc_game(
                 if sanity_err and not force_push:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
                 if local_hash == remote_hash and not force_push:
+                    if not dry_run:
+                        _publish_converged_pc_resolution(
+                            backend,
+                            game,
+                            local_hash=local_hash,
+                            remote_hash=remote_hash,
+                        )
                     gstate["last_synced_hash"] = local_hash
                     gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                     return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
                 if not dry_run:
                     try:
                         backend.push_game_dir(local_game_dir, safe_dir_name)
+                        _publish_converged_pc_resolution(
+                            backend,
+                            game,
+                            local_hash=local_hash,
+                            remote_hash=local_hash,
+                        )
                     except Exception as exc:
                         return PcSyncResult(
                             game=game.name,
@@ -2392,6 +2466,13 @@ def sync_pc_game(
             if not local_hash and not remote_hash:
                 return PcSyncResult(game=game.name, action="skipped_empty", detail="Nenhum save local ou remoto encontrado.")
             if local_hash == remote_hash:
+                if not dry_run:
+                    _publish_converged_pc_resolution(
+                        backend,
+                        game,
+                        local_hash=local_hash,
+                        remote_hash=remote_hash,
+                    )
                 gstate["last_synced_hash"] = local_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
@@ -2421,6 +2502,12 @@ def sync_pc_game(
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
                 if not dry_run:
                     backend.push_game_dir(local_game_dir, safe_dir_name)
+                    _publish_converged_pc_resolution(
+                        backend,
+                        game,
+                        local_hash=local_hash,
+                        remote_hash=local_hash,
+                    )
                 gstate["last_synced_hash"] = local_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
@@ -2443,6 +2530,12 @@ def sync_pc_game(
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err)
                 if not dry_run:
                     backend.push_game_dir(local_game_dir, safe_dir_name)
+                    _publish_converged_pc_resolution(
+                        backend,
+                        game,
+                        local_hash=local_hash,
+                        remote_hash=local_hash,
+                    )
                 gstate["last_synced_hash"] = local_hash
                 return PcSyncResult(game=game.name, action="pushed", detail="Conflito resolvido por política (local).")
 
@@ -2818,6 +2911,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _build_watch_map(games: list[PcGameEntry]) -> dict[str, list[Path]]:
+    """O wrapper sincroniza jogos no início/fim; o watcher só monitora jogos sem wrapper."""
+    return {
+        game.slug: [Path(directory) for directory in game.save_dirs]
+        for game in games
+        if game.enabled and game.save_dirs and not game.wrapped
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
@@ -2923,11 +3025,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.watch:
-        watch_map = {
-            g.slug: [Path(d) for d in g.save_dirs]
-            for g in config.games
-            if g.enabled and g.save_dirs
-        }
+        watch_map = _build_watch_map(config.games)
         watcher = LocalDirWatcher(watch_map)
         last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
         last_check = time.monotonic()
@@ -2965,11 +3063,7 @@ def main(argv: list[str] | None = None) -> int:
                     last_autodiscover = now_m
                     try:
                         _, w_cnt, _ = _merge_discovered_and_autowrap(sync_bin=sync_bin)
-                        new_map = {
-                            g.slug: [Path(d) for d in g.save_dirs]
-                            for g in config.games
-                            if g.enabled and g.save_dirs
-                        }
+                        new_map = _build_watch_map(config.games)
                         if new_map != watch_map:
                             watcher.close()
                             watch_map = new_map

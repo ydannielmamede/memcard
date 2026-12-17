@@ -289,10 +289,30 @@ class ScannerConflictAndRetentionTests(TestCase):
         descriptor_path.write_text(json.dumps(descriptor), encoding="utf-8")
         second_run = scan_saves()
         self.assertEqual(second_run.conflicts_opened, 1)
-        self.assertEqual(
-            Conflict.objects.get().reason,
-            Conflict.Reason.PC_CONFLICT,
+        conflict = Conflict.objects.get()
+        self.assertEqual(conflict.reason, Conflict.Reason.PC_CONFLICT)
+
+        (conflicts_dir / "test-game.resolved.json").write_text(
+            json.dumps(
+                {
+                    "chosen_side": "remote",
+                    "resolved_at": "2026-12-16T12:05:00+00:00",
+                    "resolution_reason": "converged",
+                }
+            ),
+            encoding="utf-8",
         )
+        third_run = scan_saves()
+        conflict.refresh_from_db()
+        self.assertEqual(third_run.conflicts_opened, 0)
+        self.assertIsNotNone(conflict.resolved_at)
+        self.assertEqual(conflict.chosen_id, conflict.versions.get(is_deleted_copy=False).id)
+
+        self._write_save("pc/Test Game/save.dat", b"REMOTE-SAVE-AFTER-RESOLUTION")
+        fourth_run = scan_saves()
+        self.assertEqual(fourth_run.conflicts_opened, 0)
+        self.assertEqual(Conflict.objects.count(), 1)
+
 
     def test_normal_consecutive_syncs_do_not_open_conflict(self):
         rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
@@ -5578,6 +5598,113 @@ class Section6PcSteamCloudTests(TestCase):
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
         return mod
+
+    def test_pc_watch_map_excludes_wrapped_games(self):
+        mod = self._load_pc_agent()
+        wrapped = mod.PcGameEntry(
+            name="Cuphead",
+            save_dirs=[str(self.tmp_data / "cuphead")],
+            wrapped=True,
+        )
+        manual = mod.PcGameEntry(
+            name="Dolphin",
+            save_dirs=[str(self.tmp_data / "dolphin")],
+            wrapped=False,
+        )
+        disabled = mod.PcGameEntry(
+            name="Disabled",
+            save_dirs=[str(self.tmp_data / "disabled")],
+            enabled=False,
+        )
+
+        watch_map = mod._build_watch_map([wrapped, manual, disabled])
+
+        self.assertEqual(set(watch_map), {manual.slug})
+
+    def test_pc_converged_sync_publishes_resolution_for_stale_conflict(self):
+        import json
+        import shutil
+
+        mod = self._load_pc_agent()
+        remote_dir = self.tmp_data / "converged-remote"
+        remote_dir.mkdir()
+        (remote_dir / "slot_0.sav").write_bytes(b"IDENTICAL-CUPHEAD-SAVE")
+        local_dir = self.tmp_data / "converged-local"
+        local_dir.mkdir()
+        state_dir = self.tmp_data / "converged-state"
+        game = mod.PcGameEntry(name="Cuphead", save_dirs=[str(local_dir)])
+        pending = {
+            "slug": game.slug,
+            "game": game.name,
+            "pc_folder": game.name,
+            "local_hash": "old-local-hash",
+            "remote_hash": "old-remote-hash",
+            "pc_conflict_zip": "CONFLICT-cuphead-device.zip",
+        }
+
+        class FakeLudusavi:
+            def backup(self, game_name: str, dest_root: Path):
+                game_dir = dest_root / game_name
+                game_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(remote_dir / "slot_0.sav", game_dir / "slot_0.sav")
+
+            def restore(self, game_name: str, src_root: Path):
+                raise AssertionError("Converged sync must not restore either side.")
+
+        class ConflictBackend:
+            def __init__(self):
+                self.root_files = {
+                    f"{mod.REMOTE_CONFLICTS_DIR}/{game.slug}.json": json.dumps(pending).encode()
+                }
+
+            def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+                shutil.copytree(remote_dir, dest_dir, dirs_exist_ok=True)
+                return True
+
+            def download_root_file(self, rel_name: str, dest: Path) -> bool:
+                payload = self.root_files.get(rel_name)
+                if payload is None:
+                    return False
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(payload)
+                return True
+
+            def upload_root_file(self, src: Path, rel_name: str):
+                self.root_files[rel_name] = src.read_bytes()
+
+        backend = ConflictBackend()
+        cfg = mod.PcSyncConfig(remote="memcard-pc:", state_dir=state_dir, games=[game])
+
+        dry_result = mod.sync_pc_game(
+            game,
+            config=cfg,
+            backend=backend,
+            ludusavi=FakeLudusavi(),
+            state={},
+            dry_run=True,
+        )
+        self.assertEqual(dry_result.action, "up_to_date")
+        self.assertNotIn(
+            f"{mod.REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json",
+            backend.root_files,
+        )
+
+        result = mod.sync_pc_game(
+            game,
+            config=cfg,
+            backend=backend,
+            ludusavi=FakeLudusavi(),
+            state={},
+        )
+
+        self.assertEqual(result.action, "up_to_date")
+        resolution = json.loads(
+            backend.root_files[
+                f"{mod.REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"
+            ]
+        )
+        self.assertEqual(resolution["chosen_side"], "remote")
+        self.assertEqual(resolution["resolution_reason"], "converged")
 
     def test_pc_runtime_logs_and_crash_dumps_do_not_cause_sync_conflicts(self):
         import zipfile

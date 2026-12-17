@@ -650,6 +650,58 @@ def _ingest_pc_sync_conflicts(saves_root: Path) -> int:
         if not pc_folder:
             continue
 
+        target_rel = f"pc/{pc_folder}"
+        resolved_path = conflicts_dir / f"{entry.stem}.resolved.json"
+        if resolved_path.is_file():
+            try:
+                resolution = json.loads(resolved_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                resolution = None
+            if isinstance(resolution, dict):
+                chosen_side = str(resolution.get("chosen_side") or "").strip().lower()
+                resolved_at_raw = str(resolution.get("resolved_at") or "").strip()
+                if chosen_side in {"remote", "local"} and resolved_at_raw:
+                    try:
+                        resolved_at = datetime.fromisoformat(
+                            resolved_at_raw.replace("Z", "+00:00")
+                        )
+                        if resolved_at.tzinfo is None:
+                            resolved_at = resolved_at.replace(tzinfo=dt_timezone.utc)
+                    except ValueError:
+                        resolved_at = None
+
+                    conflict = Conflict.objects.filter(
+                        relative_path=target_rel,
+                        resolved_at__isnull=True,
+                    ).first()
+                    if conflict is not None:
+                        if chosen_side == "local" and pc_conflict_zip:
+                            chosen_version = conflict.versions.filter(
+                                relative_path=(
+                                    f"pc/.memcard-conflicts/{Path(pc_conflict_zip).name}"
+                                )
+                            ).order_by("-id").first()
+                        else:
+                            chosen_version = conflict.versions.filter(
+                                is_deleted_copy=False
+                            ).order_by("-modified_at", "-id").first()
+                        if chosen_version is not None and resolved_at is not None:
+                            conflict.chosen = chosen_version
+                            conflict.resolved_at = resolved_at
+                            conflict.resolution_note = (
+                                "Resolução automática: save local e remoto convergiram."
+                                if resolution.get("resolution_reason") == "converged"
+                                else "Resolução aplicada pela diretiva do agente MemCard."
+                            )
+                            conflict.save(
+                                update_fields=[
+                                    "chosen",
+                                    "resolved_at",
+                                    "resolution_note",
+                                ]
+                            )
+                    continue
+
         remote_ver = (
             SaveVersion.objects.filter(
                 relative_path__istartswith=f"pc/{pc_folder}/",
@@ -661,7 +713,6 @@ def _ingest_pc_sync_conflicts(saves_root: Path) -> int:
         if remote_ver is None:
             continue
 
-        target_rel = f"pc/{pc_folder}"
         candidates: list[SaveVersion] = [remote_ver]
         if pc_conflict_zip:
             pc_path = conflicts_dir / Path(pc_conflict_zip).name
@@ -688,6 +739,17 @@ def _ingest_pc_sync_conflicts(saves_root: Path) -> int:
                         archived_path=store_snapshot(pc_path, pc_sha),
                     )
                 candidates.append(pc_ver)
+
+        existing = Conflict.objects.filter(
+            relative_path=target_rel,
+            resolved_at__isnull=True,
+        ).first()
+        if existing and existing.versions.filter(
+            is_deleted_copy=False
+        ).exists() and existing.versions.filter(
+            relative_path__startswith="pc/.memcard-conflicts/"
+        ).exists():
+            continue
 
         if candidates:
             _, created = _open_or_update_conflict(
