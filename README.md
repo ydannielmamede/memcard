@@ -197,6 +197,19 @@ O painel nunca sobrescreve um save sozinho:
 
 ---
 
+## Procedimentos seguros e evolução
+
+Mudanças em persistência, sincronização, restauração ou clientes devem seguir os documentos de preparação da Etapa 0:
+
+- [Registro de etapas e responsáveis](plan/docs/etapa-0-tracker.md)
+- [Matriz de compatibilidade de clientes](plan/docs/matriz-compatibilidade.md)
+- [Versionamento, migrações e rollback](plan/docs/versionamento-migracao-rollback.md)
+- [Checklist de Pull Request](.github/PULL_REQUEST_TEMPLATE.md)
+
+Qualquer operação destrutiva exige primeiro um backup externo confirmado e a verificação de snapshots. Com `ALLOW_RESTORE=False` (padrão), o painel nunca deve escrever no diretório de saves.
+
+---
+
 ## Desenvolvimento local (sem Docker)
 
 ```bash
