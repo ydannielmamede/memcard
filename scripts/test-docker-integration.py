@@ -319,6 +319,52 @@ def scanner_health() -> bool:
     return result.returncode == 0 and result.stdout.strip() == "healthy"
 
 
+def assert_service_identity(service: str) -> None:
+    uid = compose("exec", "-T", service, "id", "-u")
+    gid = compose("exec", "-T", service, "id", "-g")
+    expected_uid = COMPOSE_ENV["INTEGRATION_PUID"]
+    expected_gid = COMPOSE_ENV["INTEGRATION_PGID"]
+    if uid != expected_uid or gid != expected_gid:
+        raise RuntimeError(
+            f"{service} runs as {uid}:{gid}; expected non-root "
+            f"{expected_uid}:{expected_gid}"
+        )
+    if uid == "0":
+        raise RuntimeError(f"{service} unexpectedly runs as root")
+
+
+def assert_readonly_mount(service: str) -> None:
+    result = compose(
+        "exec",
+        "-T",
+        service,
+        "python",
+        "-c",
+        "from pathlib import Path; "
+        "\ntry:\n Path('/saves/.integration-readonly-probe').write_text('must-not-write'); "
+        "print('WRITABLE')"
+        "\nexcept OSError:\n print('READONLY')",
+    )
+    if "WRITABLE" in result:
+        raise RuntimeError(f"{service} wrote through its read-only /saves mount")
+
+
+def assert_no_temporary_files_in_saves(saves_root: Path) -> None:
+    forbidden_names = (".restore-", ".snap-", ".tmp", ".lock")
+    forbidden_suffixes = {".log", ".tmp", ".lock"}
+    leaked = [
+        path.relative_to(saves_root).as_posix()
+        for path in saves_root.rglob("*")
+        if path.is_file()
+        and (
+            path.suffix.lower() in forbidden_suffixes
+            or any(marker in path.name for marker in forbidden_names)
+        )
+    ]
+    if leaked:
+        raise RuntimeError(f"Logs or temporary files leaked into saves: {leaked}")
+
+
 def fail_with_logs(exc: BaseException) -> None:
     print(f"Integration failure: {exc}", file=sys.stderr)
     if TEMP_ROOT is not None:
@@ -355,15 +401,30 @@ def run() -> None:
     panel_data = Path(COMPOSE_ENV["INTEGRATION_PANEL_DATA_DIR"])
     saves_root = Path(COMPOSE_ENV["INTEGRATION_SAVES_DIR"])
     active_save = saves_root / SAMPLE_PATH
+    for service in ("webdav", "panel", "scanner"):
+        assert_service_identity(service)
     if not (panel_data / "db.sqlite3").is_file():
         raise RuntimeError("Panel did not apply migrations and create db.sqlite3")
     compose("exec", "-T", "panel", "python", "manage.py", "migrate", "--check")
-    container_uid = compose("exec", "-T", "panel", "id", "-u")
-    if container_uid != COMPOSE_ENV["INTEGRATION_PUID"]:
-        raise RuntimeError(
-            f"Panel is running as UID {container_uid}, expected "
-            f"{COMPOSE_ENV['INTEGRATION_PUID']}"
-        )
+    heartbeat = panel_data / ".scanner-heartbeat"
+    if not heartbeat.is_file():
+        raise RuntimeError("Scanner health check passed without creating its heartbeat")
+    if not (panel_data / "webdav-access.log").is_file():
+        raise RuntimeError("WebDAV did not create its access log in PANEL_DATA_DIR")
+
+    data_probe = panel_data / ".integration-write-probe"
+    compose(
+        "exec",
+        "-T",
+        "panel",
+        "python",
+        "-c",
+        "from pathlib import Path; "
+        "Path('/app/data/.integration-write-probe').write_text('ok')",
+    )
+    if not data_probe.is_file():
+        raise RuntimeError("Panel could not write to PANEL_DATA_DIR")
+    data_probe.unlink()
 
     token = create_django_credentials()
     put_save(SAMPLE_INITIAL)
@@ -389,26 +450,8 @@ def run() -> None:
     if version_bytes(first_version["id"], session) != SAMPLE_INITIAL:
         raise RuntimeError("Cataloged version download differs from uploaded save bytes")
 
-    mount_check = compose(
-        "exec",
-        "-T",
-        "panel",
-        "python",
-        "-c",
-        "import os; print('WRITABLE' if os.access('/saves', os.W_OK) else 'READONLY')",
-    )
-    if "READONLY" not in mount_check:
-        raise RuntimeError("Panel /saves mount is writable while ALLOW_RESTORE=False")
-    scanner_mount_check = compose(
-        "exec",
-        "-T",
-        "scanner",
-        "python",
-        "-c",
-        "import os; print('WRITABLE' if os.access('/saves', os.W_OK) else 'READONLY')",
-    )
-    if "READONLY" not in scanner_mount_check:
-        raise RuntimeError("Scanner /saves mount is writable")
+    assert_readonly_mount("panel")
+    assert_readonly_mount("scanner")
 
     put_save(SAMPLE_UPDATED)
     wait_until(
@@ -453,22 +496,8 @@ def run() -> None:
         raise RuntimeError(f"Restore attempt returned unexpected HTTP {restore_status}")
     if active_save.read_bytes() != SAMPLE_UPDATED:
         raise RuntimeError("Restore changed saves while ALLOW_RESTORE=False")
-    readonly_probe = saves_root / "readonly-probe"
-    write_probe = compose(
-        "exec",
-        "-T",
-        "panel",
-        "python",
-        "-c",
-        "from pathlib import Path; "
-        "p=Path('/saves/readonly-probe'); "
-        "\ntry:\n p.write_text('must-not-write'); print('WRITABLE')"
-        "\nexcept OSError:\n print('READONLY')",
-    )
-    if "WRITABLE" in write_probe:
-        raise RuntimeError("Panel wrote into the saves directory through its read-only mount")
-    if readonly_probe.exists():
-        raise RuntimeError("Read-only write probe unexpectedly exists on the host")
+    assert_readonly_mount("panel")
+    assert_readonly_mount("scanner")
 
     job_script = (
         "from saves.models import BackgroundJob; "
@@ -513,6 +542,11 @@ def run() -> None:
         raise RuntimeError("Pre-restore version was not preserved in the version history")
     if any(path.name.startswith(".restore-") for path in active_save.parent.iterdir()):
         raise RuntimeError("Temporary restore file was left in the active saves directory")
+    if not (panel_data / "webdav-access.log").is_file():
+        raise RuntimeError("WebDAV access log is no longer in PANEL_DATA_DIR")
+    if not heartbeat.is_file():
+        raise RuntimeError("Scanner heartbeat is missing after the restore scenario")
+    assert_no_temporary_files_in_saves(saves_root)
     if not scanner_health():
         raise RuntimeError("Scanner is unhealthy after the restore scenario")
 
