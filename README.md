@@ -1,24 +1,70 @@
-# MemCard — Servidor de Sync de Saves
+# MemCard
 
-## Documentação operacional
+<div align="center">
+  <img src="panel/static/icons/icon.svg" width="88" alt="Ícone do MemCard">
+  <h2>Seus saves em todos os dispositivos.<br>Seu histórico sempre à mão.</h2>
+  <p>
+    Um servidor pessoal para sincronizar, organizar e proteger saves de jogos.
+    Hospede em casa ou em um servidor seu — seus arquivos continuam sob seu controle.
+  </p>
+  <p><strong>RetroArch · Nintendo Switch · PC · Android · iPhone · portáteis</strong></p>
+  <p>
+    <a href="#recursos">Conheça os recursos</a> ·
+    <a href="#como-funciona">Como funciona</a> ·
+    <a href="#instalação-rápida-5-passos">Instalação rápida</a>
+  </p>
+</div>
 
+## Veja o MemCard
+
+| Catálogo e histórico de saves | Assistente para conectar dispositivos |
+|---|---|
+| <img src="docs/images/painel-catalogo.png" alt="Painel real do MemCard com catálogo de jogos e versões" width="100%"> | <img src="docs/images/assistente-conexao.png" alt="Assistente real do MemCard com opções de conexão para Switch, RetroArch, PC e emuladores" width="100%"> |
+
+<sub>Capturas da instância real; usuário e dados de conexão foram ocultados. As capas foram substituídas pelas iniciais dos nomes dos jogos.</sub>
+
+## O que é o MemCard?
+
+O MemCard reúne em um só lugar a sincronização e o histórico dos saves dos seus jogos. Em vez de depender de um serviço de nuvem específico, você hospeda o servidor e conecta cada aparelho pela integração mais adequada: WebDAV nativo, configuração pronta ou agente de sincronização.
+
+Assim, fica mais fácil continuar um jogo em outro dispositivo, recuperar uma versão anterior e perceber quando dois aparelhos têm saves diferentes.
+
+## Recursos
+
+- **Sincronização para diferentes plataformas:** RetroArch (Cloud Sync), Nintendo Switch com JKSV, jogos de PC com Ludusavi e agentes MemCard, além de emuladores standalone e Android.
+- **Histórico de versões:** o scanner indexa os saves, registra versões com hashes e mantém snapshots para recuperação, com regras de retenção configuráveis.
+- **Conflitos visíveis e resolvíveis:** divergências relevantes ficam destacadas no painel para você comparar as versões e escolher como prosseguir.
+- **Painel para encontrar seus jogos:** catálogo com busca, filtros, favoritos, capas, atividade recente e download de versões anteriores.
+- **Conexão guiada:** o assistente prepara arquivos e instruções para os clientes compatíveis, sem precisar montar cada configuração do zero.
+- **Servidor sob seu controle:** implantação em Docker Compose, armazenamento local e opções de HTTPS, alertas no Telegram e diagnóstico operacional.
+
+## Como funciona
+
+```text
+Seus dispositivos
+       ⇅
+WebDAV e integrações por cliente
+       ⇅
+Servidor MemCard ── Scanner ── Histórico e snapshots
+       ⇅
+Painel web: catálogo, versões e conflitos
+```
+
+O WebDAV recebe e disponibiliza os arquivos. O scanner acompanha a pasta de saves e atualiza o catálogo e o histórico; o painel permite consultar versões e tratar conflitos. O modo padrão é conservador: restauração de arquivos no diretório de saves permanece desativada até ser habilitada explicitamente.
+
+As integrações variam conforme o aparelho: o RetroArch usa o Cloud Sync nativo; no Switch, o JKSV usa WebDAV; no PC, agentes MemCard trabalham com Ludusavi e rclone. A aba **Conectar** explica e prepara cada opção.
+
+## Documentação
+
+- [Clientes e compatibilidade](docs/clients.md)
 - [Operação e manutenção](docs/operations.md)
 - [Segurança, HTTPS e segredos](docs/security.md)
 - [Backup e recuperação](docs/backup-recovery.md)
-- [Clientes e compatibilidade](docs/clients.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- [Desenvolvimento e CI](docs/development.md)
 - [Escala e PostgreSQL](docs/scale.md)
+- [Desenvolvimento e CI](docs/development.md)
 - [Governança técnica](docs/governance.md)
 - [Changelog](CHANGELOG.md)
-
-
-Servidor próprio para sincronizar, versionar e proteger seus saves de jogos entre PC, Android, iPhone, RG35XX Plus (muOS) e Nintendo Switch.
-
-Ele sobe tudo pronto em Docker com 3 serviços:
-- **WebDAV (`saves-webdav`)**: recebe e envia os saves na porta `8080` (compatível nativamente com RetroArch 1.22+ e JKSV).
-- **Painel Web (`memcard-panel`)**: interface na porta `8000` para ver seus jogos, baixar versões antigas e resolver conflitos.
-- **Scanner (`memcard-scanner`)**: monitora `/saves` em tempo real (`inotify` com debounce) + manutenção periódica a cada 5 minutos, guarda snapshots imutáveis, aplica retenção com GC de órfãos e envia alertas no Telegram.
 
 ---
 
