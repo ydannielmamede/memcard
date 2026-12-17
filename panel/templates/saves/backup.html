@@ -44,6 +44,17 @@
   {% if backup_status %}
     <span class="metric-divider" aria-hidden="true"></span>
     <span class="metric-item muted">{{ backup_status.finished_at|default:backup_status.started_at|slice:":19" }} UTC</span>
+    {% if backup_status.duration_seconds or backup_status.duration_seconds == 0 %}
+      <span class="metric-item muted">Duração: {{ backup_status.duration_seconds }}s</span>
+    {% endif %}
+    {% if backup_age_hours or backup_age_hours == 0 %}
+      <span class="metric-item muted">Idade: {{ backup_age_hours|floatformat:1 }}h</span>
+    {% endif %}
+    {% if backup_status.verified %}
+      <span class="badge badge-ok">Amostra e SQLite verificados</span>
+    {% endif %}
+  {% elif backup_required and not backup_dest %}
+    <span class="badge badge-danger">Backup obrigatório sem destino configurado</span>
   {% endif %}
 </section>
 
@@ -137,6 +148,16 @@
               <input id="id-max-age" type="number" name="setting_BACKUP_MAX_AGE_HOURS" value="{{ max_age_hours }}" min="0" max="720" class="input mono" {% if user_is_readonly %}disabled{% endif %}>
             </div>
           </div>
+          <label style="display:flex;align-items:center;gap:0.5rem;margin-top:0.75rem;">
+            <input type="hidden" name="setting_BACKUP_REQUIRED" value="0">
+            <input type="checkbox" name="setting_BACKUP_REQUIRED" value="1" {% if backup_required %}checked{% endif %} {% if user_is_readonly %}disabled{% endif %}>
+            Exigir backup externo e alertar se o destino estiver vazio
+          </label>
+          <label style="display:flex;align-items:center;gap:0.5rem;margin-top:0.45rem;">
+            <input type="hidden" name="setting_BACKUP_VERIFY_AFTER" value="0">
+            <input type="checkbox" name="setting_BACKUP_VERIFY_AFTER" value="1" {% if backup_verify_after %}checked{% endif %} {% if user_is_readonly %}disabled{% endif %}>
+            Verificar uma amostra de save e o SQLite restaurado após cada backup
+          </label>
           {% if not user_is_readonly %}
           <div style="display:flex;justify-content:flex-end;margin-top:0.75rem;">
             <button type="submit" class="btn btn-primary btn-sm">Salvar retenção</button>

@@ -4,13 +4,15 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError, connections
 from django.utils import timezone
 
-from saves.models import BackgroundJob, Game
+from saves.models import AuditEvent, BackgroundJob, Game
+from saves.services.audit import record_audit
 from saves.services.covers import fetch_cover_for_game, fetch_missing_covers
 from saves.services.maintenance import run_external_backup, verify_snapshots
 from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
@@ -90,8 +92,19 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                     progress(65, "Buscando capas ausentes...")
                     fetch_missing_covers()
                 if payload.get("prune"):
-                    progress(80, "Aplicando retenção e GC...")
-                    prune_old_versions(gc_orphans=True)
+                    progress(80, "Aplicando política de retenção...")
+                    rep = prune_old_versions(
+                        gc_orphans=bool(payload.get("gc_orphans", False))
+                    )
+                    record_audit(
+                        None,
+                        AuditEvent.Action.STORAGE_MAINTENANCE,
+                        target="retention_job",
+                        detail=(
+                            f"Job #{job.pk}: {rep.versions_pruned} versão(ões), "
+                            f"{rep.blobs_deleted} blob(s) removidos."
+                        ),
+                    )
                 if payload.get("notify"):
                     progress(90, "Enviando alertas de conflito...")
                     notify_open_conflicts()
@@ -131,7 +144,7 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 keep_saves=payload.get("keep_saves"),
                 keep_states=payload.get("keep_states"),
                 dry_run=False,
-                gc_orphans=bool(payload.get("gc_orphans", True)),
+                gc_orphans=bool(payload.get("gc_orphans", False)),
             )
             freed = rep.bytes_freed + rep.orphan_bytes_freed
             summary = (
@@ -144,12 +157,13 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 progress_cb=progress,
                 notify=bool(payload.get("notify", True)),
             )
-            summary = (
+            summary = rep.get("summary") or (
                 f"{rep['blobs_checked']} snapshot(s) verificado(s): "
                 f"{rep['blobs_ok']} OK, {rep['corrupt_count']} corrompido(s), "
-                f"{rep['missing_count']} ausente(s)."
+                f"{rep['missing_count']} ausente(s), em "
+                f"{rep.get('duration_seconds', 0):.2f}s."
             )
-            if not rep["ok"]:
+            if not rep["ok"] and not rep.get("skipped"):
                 raise RuntimeError(summary)
 
         elif job.job_type == BackgroundJob.JobType.BACKUP:
@@ -175,6 +189,17 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 "finished_at",
             ]
         )
+        if job.job_type in {
+            BackgroundJob.JobType.PRUNE,
+            BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+            BackgroundJob.JobType.BACKUP,
+        }:
+            record_audit(
+                None,
+                AuditEvent.Action.STORAGE_MAINTENANCE,
+                target=job.job_type,
+                detail=f"Job #{job.pk} concluído: {summary}",
+            )
     except Exception as exc:
         safe_error = redact_sensitive_text(exc)
         logger.warning("BackgroundJob #%s (%s) falhou: %s", job.pk, job.job_type, safe_error)
@@ -192,6 +217,17 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 "finished_at",
             ]
         )
+        if job.job_type in {
+            BackgroundJob.JobType.PRUNE,
+            BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+            BackgroundJob.JobType.BACKUP,
+        }:
+            record_audit(
+                None,
+                AuditEvent.Action.STORAGE_MAINTENANCE,
+                target=job.job_type,
+                detail=f"Job #{job.pk} falhou: {safe_error[:1500]}",
+            )
     return job
 
 
@@ -234,6 +270,41 @@ def process_pending_jobs(*, limit: int = 10) -> int:
         execute_job(pending)
         processed += 1
     return processed
+
+
+def maybe_enqueue_periodic_snapshot_verification() -> bool:
+    """Enfileira a verificação vencida sem executar leituras de disco no watcher."""
+    interval_days = max(
+        0, int(get_setting("SNAPSHOT_VERIFY_INTERVAL_DAYS", 0))
+    )
+    if interval_days == 0:
+        return False
+
+    from saves.services.maintenance import read_snapshot_verify_status
+
+    status = read_snapshot_verify_status() or {}
+    if status.get("status") == "running":
+        due = True
+    else:
+        raw_checked = status.get("checked_at") or status.get("finished_at")
+        try:
+            checked_at = datetime.fromisoformat(str(raw_checked).replace("Z", "+00:00"))
+            if checked_at.tzinfo is None:
+                checked_at = timezone.make_aware(checked_at)
+            due = timezone.now() - checked_at >= timedelta(days=interval_days)
+        except (TypeError, ValueError):
+            due = True
+
+    if not due:
+        return False
+
+    started, _message, _job = enqueue_job(
+        BackgroundJob.JobType.VERIFY_SNAPSHOTS,
+        {"notify": True, "scheduled": True},
+        async_mode=True,
+        dedupe_running=True,
+    )
+    return started
 
 
 def _run_job_in_fallback_thread(job_id: int) -> None:

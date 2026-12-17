@@ -404,6 +404,7 @@ class AuditEvent(models.Model):
         CONFLICT_RESOLVE = "conflict_resolve", "Resolução de conflito"
         REVEAL_PASSWORD = "reveal_password", "Revelação de senha WebDAV"
         SETTINGS_CHANGE = "settings_change", "Alteração de configurações"
+        STORAGE_MAINTENANCE = "storage_maintenance", "Manutenção de armazenamento"
         GAME_RENAME = "game_rename", "Renomeação de jogo"
         GAME_MERGE = "game_merge", "Mesclagem de jogos"
         WEBDAV_USER = "webdav_user", "Credencial WebDAV"

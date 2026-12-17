@@ -75,7 +75,9 @@ if [[ ${DRY_RUN} -eq 1 ]]; then
   RCLONE_FLAGS+=(--dry-run)
 fi
 
-mkdir -p "${SAVES_DIR}" "${PANEL_DATA_DIR}"
+if [[ ${DRY_RUN} -eq 0 ]]; then
+  mkdir -p "${SAVES_DIR}" "${PANEL_DATA_DIR}"
+fi
 
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 if [[ ${DRY_RUN} -eq 0 && -f "${PANEL_DATA_DIR}/db.sqlite3" ]]; then

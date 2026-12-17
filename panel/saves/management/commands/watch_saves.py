@@ -9,9 +9,14 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import connections
 
-from saves.models import ScanRun
+from saves.models import AuditEvent, ScanRun
+from saves.services.audit import record_audit
 from saves.services.covers import fetch_missing_covers
-from saves.services.jobs import process_pending_jobs, recover_stale_running_jobs
+from saves.services.jobs import (
+    maybe_enqueue_periodic_snapshot_verification,
+    process_pending_jobs,
+    recover_stale_running_jobs,
+)
 from saves.services.maintenance import (
     check_backup_stale_alert,
     run_periodic_db_maintenance,
@@ -124,12 +129,20 @@ class Command(BaseCommand):
                         f"[{label}] Capas: {downloaded} baixada(s) de {checked} verificada(s)."
                     )
             if options["prune"]:
-                report = prune_old_versions(gc_orphans=True)
-                if report.versions_pruned or report.orphan_blobs_deleted:
+                report = prune_old_versions(gc_orphans=False)
+                if report.versions_pruned:
+                    record_audit(
+                        None,
+                        AuditEvent.Action.STORAGE_MAINTENANCE,
+                        target="retention_worker",
+                        detail=(
+                            f"{report.versions_pruned} versão(ões), "
+                            f"{report.blobs_deleted} blob(s) de versões antigas removidos."
+                        ),
+                    )
                     self.stdout.write(
                         f"[{label}] Retenção: {report.versions_pruned} podada(s), "
-                        f"{report.blobs_deleted} blob(s), "
-                        f"GC órfãos: {report.orphan_blobs_deleted} blob(s)."
+                        f"{report.blobs_deleted} blob(s) de versões antigas removidos."
                     )
             if options["notify"]:
                 sent = notify_open_conflicts()
@@ -178,6 +191,12 @@ class Command(BaseCommand):
                 ticks += 1
                 if ticks % 15 == 0:
                     _touch_scanner_heartbeat()
+                if ticks % 30 == 0:
+                    try:
+                        if maybe_enqueue_periodic_snapshot_verification():
+                            self.stdout.write("[jobs] Verificação periódica de snapshots enfileirada.")
+                    except Exception:
+                        logger.exception("Falha ao agendar verificação periódica de snapshots")
                 try:
                     connections.close_all()
                     processed = process_pending_jobs(limit=5)

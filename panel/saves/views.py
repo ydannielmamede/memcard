@@ -101,6 +101,7 @@ from .services.jobs import (
     scanner_heartbeat_age_seconds,
 )
 from .services.maintenance import (
+    backup_age_hours,
     get_panel_rclone_remotes,
     read_backup_status,
     read_snapshot_verify_status,
@@ -2324,7 +2325,13 @@ def storage_dashboard(request):
             "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
             "backup_dest": str(get_setting("BACKUP_DEST", "") or "").strip(),
             "backup_status": read_backup_status(),
+            "backup_age_hours": backup_age_hours(),
+            "backup_required": get_setting("BACKUP_REQUIRED", settings.BACKUP_REQUIRED),
             "snapshot_verify_status": read_snapshot_verify_status(),
+            "snapshot_verify_interval_days": get_setting(
+                "SNAPSHOT_VERIFY_INTERVAL_DAYS",
+                settings.SNAPSHOT_VERIFY_INTERVAL_DAYS,
+            ),
             "prune_preview": None,
         },
     )
@@ -2346,6 +2353,9 @@ def storage_prune(request):
     keep_states = _parse_int("keep_states", int(get_setting("RETENTION_KEEP_STATES", 5)))
     gc_orphans = request.POST.get("gc_orphans") == "1"
     dry_run = request.POST.get("mode", "dry_run") != "apply"
+    if not dry_run and request.POST.get("confirm_destructive") != "1":
+        messages.error(request, "Confirme explicitamente a exclusão antes de aplicar a retenção/GC.")
+        return redirect("saves:storage_dashboard")
 
     report = prune_old_versions(
         keep_saves=keep_saves,
@@ -2369,13 +2379,28 @@ def storage_prune(request):
                 "snapshot_compression": getattr(settings, "SNAPSHOT_COMPRESSION", "gzip"),
                 "backup_dest": str(get_setting("BACKUP_DEST", "") or "").strip(),
                 "backup_status": read_backup_status(),
+                "backup_age_hours": backup_age_hours(),
+                "backup_required": get_setting("BACKUP_REQUIRED", settings.BACKUP_REQUIRED),
                 "snapshot_verify_status": read_snapshot_verify_status(),
+                "snapshot_verify_interval_days": get_setting(
+                    "SNAPSHOT_VERIFY_INTERVAL_DAYS",
+                    settings.SNAPSHOT_VERIFY_INTERVAL_DAYS,
+                ),
                 "gc_orphans": gc_orphans,
                 "prune_preview": report,
             },
         )
 
     total_freed = report.bytes_freed + report.orphan_bytes_freed
+    record_audit(
+        request,
+        AuditEvent.Action.STORAGE_MAINTENANCE,
+        target="retention_gc" if gc_orphans else "retention",
+        detail=(
+            f"{report.versions_pruned} versão(ões), {report.blobs_deleted} blob(s) "
+            f"e {report.orphan_blobs_deleted} órfão(s) removidos; {total_freed} bytes."
+        ),
+    )
     messages.success(
         request,
         f"Limpeza concluída: {report.versions_pruned} versão(ões) podada(s), "
@@ -3086,6 +3111,9 @@ def title_serial_import(request):
 @require_POST
 def storage_compress_snapshots(request):
     dry_run = request.POST.get("dry_run") == "1"
+    if not dry_run and request.POST.get("confirm_destructive") != "1":
+        messages.error(request, "Confirme explicitamente a compressão retroativa de snapshots.")
+        return redirect("saves:storage_dashboard")
     stats = compress_existing_snapshots(dry_run=dry_run)
     saved_kb = stats["bytes_saved"] / 1024.0
     if dry_run:
@@ -3095,6 +3123,15 @@ def storage_compress_snapshots(request):
             f"(economia estimada de {saved_kb:.1f} KB).",
         )
     else:
+        record_audit(
+            request,
+            AuditEvent.Action.STORAGE_MAINTENANCE,
+            target="snapshot_compression",
+            detail=(
+                f"{stats['compressed']} snapshot(s) comprimido(s); "
+                f"{stats['bytes_saved']} bytes economizados."
+            ),
+        )
         messages.success(
             request,
             f"Compressão concluída: {stats['compressed']} snapshot(s) comprimido(s), "
@@ -3628,7 +3665,13 @@ def storage_verify_snapshots(request):
 
 @login_required
 def backup_hub(request):
-    backup_keys = {"BACKUP_DEST", "BACKUP_ARCHIVE_KEEP_DAYS", "BACKUP_MAX_AGE_HOURS"}
+    backup_keys = {
+        "BACKUP_DEST",
+        "BACKUP_ARCHIVE_KEEP_DAYS",
+        "BACKUP_MAX_AGE_HOURS",
+        "BACKUP_REQUIRED",
+        "BACKUP_VERIFY_AFTER",
+    }
     if request.method == "POST":
         if is_user_readonly(request.user):
             messages.error(request, "Conta em modo somente leitura não pode alterar configurações de backup.")
@@ -3692,6 +3735,10 @@ def backup_hub(request):
     backup_dest = str(get_setting("BACKUP_DEST", "") or "").strip()
     archive_keep_days = int(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30))
     max_age_hours = int(get_setting("BACKUP_MAX_AGE_HOURS", 48))
+    backup_required = bool(get_setting("BACKUP_REQUIRED", settings.BACKUP_REQUIRED))
+    backup_verify_after = bool(
+        get_setting("BACKUP_VERIFY_AFTER", settings.BACKUP_VERIFY_AFTER)
+    )
     backup_status = read_backup_status()
     recent_jobs = list(
         BackgroundJob.objects.filter(job_type=BackgroundJob.JobType.BACKUP)
@@ -3719,6 +3766,9 @@ def backup_hub(request):
             "archive_keep_days": archive_keep_days,
             "max_age_hours": max_age_hours,
             "backup_status": backup_status,
+            "backup_age_hours": backup_age_hours(backup_status),
+            "backup_required": backup_required,
+            "backup_verify_after": backup_verify_after,
             "recent_jobs": recent_jobs,
             "active_backup_job": active_backup_job,
             "panel_rclone_remotes": panel_rclone_remotes,
@@ -3745,10 +3795,20 @@ def storage_run_backup(request):
             "Defina o destino de backup (ex.: gdrive:memcard-backup) antes de executar o backup externo.",
         )
         return redirect(redirect_to)
-    started, msg, _job = enqueue_job(
+    started, msg, job = enqueue_job(
         BackgroundJob.JobType.BACKUP,
         {},
         dedupe_running=True,
+    )
+    record_audit(
+        request,
+        AuditEvent.Action.STORAGE_MAINTENANCE,
+        target="backup",
+        detail=(
+            f"Solicitação de backup enfileirada no job #{job.pk}."
+            if started and job
+            else f"Solicitação de backup recusada: {msg}"
+        ),
     )
     if started:
         messages.success(request, msg)

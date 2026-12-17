@@ -18,6 +18,22 @@ from saves.services.scanner import scan_saves
 
 
 class ParserTests(TestCase):
+    def test_cache_logs_crash_dumps_and_client_metadata_are_ignored(self):
+        from saves.services.parser import is_ignored_file
+
+        ignored_paths = (
+            "retroarch/cache/Snes9x/state.srm",
+            "retroarch/logs/retroarch.log",
+            "retroarch/saves/Snes9x/crash.dmp",
+            "retroarch/saves/Snes9x/core.stackdump",
+            "pc/Hades/manifest.json",
+            "retroarch/saves/Snes9x/retroarch-cloud-sync.json",
+            "retroarch/saves/Snes9x/save.cache",
+        )
+        for path in ignored_paths:
+            with self.subTest(path=path):
+                self.assertTrue(is_ignored_file(path))
+
     def test_retroarch_plan_layout(self):
         parsed = parse_save_path("retroarch/saves/Snes9x/Super Mario World (USA).srm")
         self.assertIsNotNone(parsed)
@@ -3276,6 +3292,8 @@ class UxDevicesStorageAndDiagnosticsTests(TestCase):
         self.assertFalse(Device.objects.filter(pk=dev.pk).exists())
 
     def test_storage_dashboard_dry_run_and_apply_prune(self):
+        from saves.models import AuditEvent
+
         rel = "retroarch/states/Snes9x/Star Fox (USA).state"
         for i in range(4):
             p = self.tmp_root / rel
@@ -3287,6 +3305,7 @@ class UxDevicesStorageAndDiagnosticsTests(TestCase):
         dash = self.client.get(reverse("saves:storage_dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, "Star Fox")
+        self.assertContains(dash, "Verificação automática desativada")
 
         # Dry run shows preview without pruning
         dry = self.client.post(
@@ -3295,15 +3314,38 @@ class UxDevicesStorageAndDiagnosticsTests(TestCase):
         )
         self.assertEqual(dry.status_code, 200)
         self.assertContains(dry, "Resultado da simulação")
+        self.assertContains(dry, "Prévia detalhada dos arquivos")
+        self.assertEqual(SaveVersion.objects.filter(pruned_at__isnull=True).count(), 4)
+        preview = dry.context["prune_preview"]
+        self.assertEqual(preview.candidates_total, 2)
+        self.assertTrue(all(item["path"] and item["reason"] for item in preview.candidates))
+
+        unconfirmed = self.client.post(
+            reverse("saves:storage_prune"),
+            {"keep_saves": "5", "keep_states": "2", "gc_orphans": "1", "mode": "apply"},
+        )
+        self.assertEqual(unconfirmed.status_code, 302)
         self.assertEqual(SaveVersion.objects.filter(pruned_at__isnull=True).count(), 4)
 
         # Apply actually prunes down to 2
         apply_resp = self.client.post(
             reverse("saves:storage_prune"),
-            {"keep_saves": "5", "keep_states": "2", "gc_orphans": "1", "mode": "apply"},
+            {
+                "keep_saves": "5",
+                "keep_states": "2",
+                "gc_orphans": "1",
+                "mode": "apply",
+                "confirm_destructive": "1",
+            },
         )
         self.assertEqual(apply_resp.status_code, 302)
         self.assertEqual(SaveVersion.objects.filter(pruned_at__isnull=True).count(), 2)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.STORAGE_MAINTENANCE,
+                target="retention_gc",
+            ).exists()
+        )
 
     def test_connect_active_diagnostics_and_create_folders(self):
         # Create missing provider folders
@@ -4671,6 +4713,7 @@ class Section3IntegrityConvertersGfsTests(TestCase):
         self.assertEqual(b"".join(up_conv.streaming_content), dsv)
 
     def test_transparent_snapshot_compression_and_retroactive_compress(self):
+        from saves.models import AuditEvent
         from saves.services.archive import (
             compress_existing_snapshots,
             compute_sha256,
@@ -4724,11 +4767,25 @@ class Section3IntegrityConvertersGfsTests(TestCase):
         self.assertGreaterEqual(dry["compressed"], 1)
         self.assertGreater(dry["bytes_saved"], 0)
 
-        resp_comp = self.client.post(reverse("saves:storage_compress_snapshots"))
+        unconfirmed_comp = self.client.post(reverse("saves:storage_compress_snapshots"))
+        self.assertEqual(unconfirmed_comp.status_code, 302)
+        legacy_ver.refresh_from_db()
+        self.assertFalse(legacy_ver.archived_path.endswith(".gz"))
+
+        resp_comp = self.client.post(
+            reverse("saves:storage_compress_snapshots"),
+            {"confirm_destructive": "1"},
+        )
         self.assertEqual(resp_comp.status_code, 302)
         legacy_ver.refresh_from_db()
         self.assertTrue(legacy_ver.archived_path.endswith(".gz"))
         self.assertEqual(read_version_bytes(legacy_ver), legacy_payload)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.STORAGE_MAINTENANCE,
+                target="snapshot_compression",
+            ).exists()
+        )
 
     def test_gfs_retention_policy_and_per_game_override(self):
         from datetime import timedelta
@@ -5356,10 +5413,15 @@ class Section5OpsApiMetricsBackupTests(TestCase):
     def test_backup_and_restore_scripts_plus_stale_backup_alert(self):
         import json
         import shutil
+        import sqlite3
         import subprocess
         import tempfile
 
-        from saves.services.maintenance import check_backup_stale_alert, read_backup_status
+        from saves.services.maintenance import (
+            backup_age_hours,
+            check_backup_stale_alert,
+            read_backup_status,
+        )
 
         # Alerta de backup atrasado/ausente dispara quando BACKUP_DEST está configurado
         sent_messages: list[str] = []
@@ -5371,6 +5433,14 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 self.assertTrue(check_backup_stale_alert(force=True))
                 self.assertEqual(len(sent_messages), 1)
                 self.assertIn("Backup Externo", sent_messages[0])
+
+        with override_settings(BACKUP_DEST="", BACKUP_REQUIRED=True):
+            with patch(
+                "saves.services.notifications.send_notification",
+                side_effect=lambda msg, **kw: sent_messages.append(msg) or True,
+            ):
+                self.assertTrue(check_backup_stale_alert(force=True))
+                self.assertIn("BACKUP_DEST está vazio", sent_messages[-1])
 
         # Se rclone estiver disponível no host, testa backup-server.sh + restore-server.sh de ponta a ponta
         if shutil.which("rclone"):
@@ -5389,6 +5459,12 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             sample_save.write_bytes(b"DISASTER-RECOVERY-OK")
             (self.tmp_data / "snapshots" / "aa").mkdir(parents=True, exist_ok=True)
             (self.tmp_data / "snapshots" / "aa" / "blob").write_bytes(b"SNAP-BLOB")
+            (self.tmp_data / "media" / "covers").mkdir(parents=True, exist_ok=True)
+            (self.tmp_data / "media" / "covers" / "sample.jpg").write_bytes(b"MEDIA-COVER")
+            db_path = self.tmp_data / "db.sqlite3"
+            with sqlite3.connect(db_path) as db:
+                db.execute("CREATE TABLE backup_probe (value TEXT)")
+                db.execute("INSERT INTO backup_probe VALUES ('sqlite-backup-ok')")
 
             env_bk = os.environ.copy()
             env_bk["SAVES_DIR"] = str(self.tmp_root)
@@ -5402,10 +5478,48 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             st = read_backup_status()
             self.assertIsNotNone(st)
             self.assertEqual(st["status"], "ok")
+            self.assertGreaterEqual(st["duration_seconds"], 0)
+            self.assertLess(backup_age_hours(st), 1)
+            self.assertEqual(
+                (dest_dir / "current" / "panel" / "snapshots" / "aa" / "blob").read_bytes(),
+                b"SNAP-BLOB",
+            )
+            self.assertEqual(
+                (dest_dir / "current" / "panel" / "media" / "covers" / "sample.jpg").read_bytes(),
+                b"MEDIA-COVER",
+            )
+            with sqlite3.connect(dest_dir / "current" / "panel" / "db.sqlite3") as db:
+                self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(
+                    db.execute("SELECT value FROM backup_probe").fetchone()[0],
+                    "sqlite-backup-ok",
+                )
 
             # Backup recente OK não dispara alerta de atraso
             with override_settings(BACKUP_DEST=str(dest_dir), BACKUP_MAX_AGE_HOURS=24):
                 self.assertFalse(check_backup_stale_alert(force=True))
+
+            # DRY-RUN não deve criar os diretórios de destino da restauração.
+            dry_saves = Path(tempfile.mkdtemp(prefix="memcard-rdry-saves-"))
+            dry_data = Path(tempfile.mkdtemp(prefix="memcard-rdry-data-"))
+            self.addCleanup(lambda: shutil.rmtree(dry_saves, ignore_errors=True))
+            self.addCleanup(lambda: shutil.rmtree(dry_data, ignore_errors=True))
+            dry_saves.rmdir()
+            dry_data.rmdir()
+            env_dry = os.environ.copy()
+            env_dry["SAVES_DIR"] = str(dry_saves)
+            env_dry["PANEL_DATA_DIR"] = str(dry_data)
+            env_dry["BACKUP_DEST"] = str(dest_dir)
+            p_dry = subprocess.run(
+                ["bash", str(restore_sh), "--dry-run"],
+                env=env_dry,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_dry.returncode, 0, p_dry.stderr)
+            self.assertFalse(dry_saves.exists())
+            self.assertFalse(dry_data.exists())
 
             # Restaura para diretórios limpos com restore-server.sh --yes
             env_rs = os.environ.copy()
@@ -5428,6 +5542,27 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 (restore_data / "snapshots" / "aa" / "blob").read_bytes(),
                 b"SNAP-BLOB",
             )
+            self.assertEqual(
+                (restore_data / "media" / "covers" / "sample.jpg").read_bytes(),
+                b"MEDIA-COVER",
+            )
+            with sqlite3.connect(restore_data / "db.sqlite3") as db:
+                self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+
+            # O backup gerenciado pode opcionalmente ler amostra e validar SQLite restaurado.
+            from saves.services.maintenance import run_external_backup
+
+            with override_settings(
+                BACKUP_DEST=str(dest_dir),
+                BACKUP_VERIFY_AFTER=True,
+                BACKUP_ARCHIVE_KEEP_DAYS=0,
+            ):
+                verified = run_external_backup()
+            self.assertTrue(verified["verified"])
+            self.assertTrue(verified["sample_verified"])
+            self.assertEqual(verified["sqlite_integrity"], "ok")
+            self.assertGreaterEqual(verified["duration_seconds"], 0)
+
             # Valida também backup-status.json em caso de erro
             (self.tmp_data / "backup-status.json").write_text(
                 json.dumps({"status": "error", "detail": "disk full"}), encoding="utf-8"
@@ -5503,6 +5638,9 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         self.assertEqual(rep_ok["blobs_checked"], 1)
         self.assertEqual(rep_ok["blobs_ok"], 1)
         self.assertEqual(rep_ok["corrupt_count"], 0)
+        self.assertEqual(rep_ok["blobs_found"], 1)
+        self.assertGreaterEqual(rep_ok["duration_seconds"], 0)
+        self.assertEqual(rep_ok["status"], "ok")
         self.assertIsNotNone(read_snapshot_verify_status())
 
         # Corrompe o arquivo físico do snapshot simulando bit rot
@@ -5518,6 +5656,149 @@ class Section5OpsApiMetricsBackupTests(TestCase):
 
         with self.assertRaises(CommandError):
             call_command("verify_snapshots")
+
+        zstd_unreadable = self.tmp_data / "snapshots" / "bb" / f"{'a' * 64}.zst"
+        zstd_unreadable.parent.mkdir(parents=True, exist_ok=True)
+        zstd_unreadable.write_bytes(b"not-a-valid-zstd-frame")
+        rep_zstd = verify_snapshots()
+        self.assertFalse(rep_zstd["ok"])
+        self.assertTrue(
+            any(item["path"].endswith(".zst") for item in rep_zstd["corrupt_blobs"])
+        )
+
+        blob_path.unlink()
+        rep_missing = verify_snapshots()
+        self.assertFalse(rep_missing["ok"])
+        self.assertEqual(rep_missing["missing_count"], 1)
+        self.assertEqual(rep_missing["status"], "error")
+
+    def test_snapshot_verification_interruption_lock_and_recovery(self):
+        from saves.services.maintenance import (
+            _snapshot_verification_lock,
+            read_snapshot_verify_status,
+            verify_snapshots,
+        )
+
+        save_path = self.tmp_root / "retroarch/saves/Snes9x/Interrupted.srm"
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_path.write_bytes(b"INTERRUPTION-RECOVERY")
+        scan_saves()
+
+        with patch(
+            "saves.services.maintenance.read_blob_bytes",
+            side_effect=KeyboardInterrupt,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                verify_snapshots()
+        self.assertEqual(read_snapshot_verify_status()["status"], "running")
+
+        recovered = verify_snapshots()
+        self.assertTrue(recovered["ok"])
+        self.assertEqual(recovered["status"], "ok")
+
+        with _snapshot_verification_lock() as acquired:
+            self.assertTrue(acquired)
+            skipped = verify_snapshots()
+            self.assertTrue(skipped["skipped"])
+            self.assertEqual(skipped["status"], "skipped")
+
+    def test_gc_management_command_requires_confirmation_and_audits(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from saves.models import AuditEvent
+
+        orphan = self.tmp_data / "snapshots" / "cc" / ("c" * 64)
+        orphan.parent.mkdir(parents=True, exist_ok=True)
+        orphan.write_bytes(b"orphaned-snapshot")
+        with self.assertRaises(CommandError):
+            call_command("gc_snapshots")
+        self.assertTrue(orphan.exists())
+
+        call_command("gc_snapshots", dry_run=True)
+        self.assertTrue(orphan.exists())
+        call_command("gc_snapshots", confirm=True)
+        self.assertFalse(orphan.exists())
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.STORAGE_MAINTENANCE,
+                target="snapshot_gc_cli",
+            ).exists()
+        )
+
+    def test_periodic_snapshot_verification_scheduling_and_notification_cooldown(self):
+        import json
+        from datetime import timedelta
+
+        from saves.models import AlertState, BackgroundJob
+        from saves.services.jobs import maybe_enqueue_periodic_snapshot_verification
+        from saves.services.maintenance import verify_snapshots
+
+        with override_settings(SNAPSHOT_VERIFY_INTERVAL_DAYS=7):
+            with patch("saves.services.jobs.is_scanner_worker_alive", return_value=True):
+                self.assertTrue(maybe_enqueue_periodic_snapshot_verification())
+                self.assertFalse(maybe_enqueue_periodic_snapshot_verification())
+                job = BackgroundJob.objects.get(
+                    job_type=BackgroundJob.JobType.VERIFY_SNAPSHOTS
+                )
+                job.delete()
+
+            status_path = self.tmp_data / "snapshot-verify-status.json"
+            status_path.write_text(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "checked_at": timezone.now().isoformat(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertFalse(maybe_enqueue_periodic_snapshot_verification())
+            status_path.write_text(json.dumps({"status": "running"}), encoding="utf-8")
+            with patch("saves.services.jobs.is_scanner_worker_alive", return_value=True):
+                self.assertTrue(maybe_enqueue_periodic_snapshot_verification())
+                BackgroundJob.objects.filter(
+                    job_type=BackgroundJob.JobType.VERIFY_SNAPSHOTS
+                ).delete()
+
+        save_path = self.tmp_root / "retroarch/saves/Snes9x/NotifyIntegrity.srm"
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_path.write_bytes(b"NOTIFICATION-CHECK")
+        scan_saves()
+        version = SaveVersion.objects.get(relative_path="retroarch/saves/Snes9x/NotifyIntegrity.srm")
+        blob_path = self.tmp_data / "snapshots" / version.archived_path
+        blob_bytes = blob_path.read_bytes()
+        blob_path.write_bytes(blob_bytes[:-1] + bytes([blob_bytes[-1] ^ 0xFF]))
+        sent: list[str] = []
+        with override_settings(SNAPSHOT_VERIFY_ALERT_COOLDOWN_HOURS=24):
+            with patch(
+                "saves.services.notifications.send_notification",
+                side_effect=lambda text, **kwargs: sent.append(text) or True,
+            ):
+                failed = verify_snapshots(notify=True)
+                self.assertFalse(failed["ok"])
+                self.assertEqual(len(sent), 1)
+                verify_snapshots(notify=True)
+                self.assertEqual(len(sent), 1)
+
+                AlertState.objects.filter(key="snapshot_verify").update(
+                    last_sent_at=timezone.now() - timedelta(hours=25)
+                )
+                verify_snapshots(notify=True)
+                self.assertEqual(len(sent), 2)
+
+                blob_path.write_bytes(blob_bytes)
+                AlertState.objects.filter(key="snapshot_verify").update(
+                    last_sent_at=timezone.now()
+                )
+                recovered = verify_snapshots(notify=True)
+                self.assertTrue(recovered["ok"])
+                self.assertEqual(len(sent), 2)
+                AlertState.objects.filter(key="snapshot_verify").update(
+                    last_sent_at=timezone.now() - timedelta(hours=25)
+                )
+                verify_snapshots(notify=True)
+                self.assertEqual(len(sent), 3)
 
     def test_cleanup_old_scan_runs_preserves_errors_and_optimizes_sqlite(self):
         from datetime import timedelta
@@ -6820,13 +7101,15 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertContains(resp, "No meu PC")
         self.assertContains(resp, "gdrive:memcard-backup")
 
-        # Salva apenas as opções de backup sem alterar outras chaves booleanas
+        # Salva opções parciais de backup e permite alternar as verificações explícitas.
         post = self.client.post(
             url,
             {
                 "setting_BACKUP_DEST": "gdrive:memcard-backup",
                 "setting_BACKUP_ARCHIVE_KEEP_DAYS": "45",
                 "setting_BACKUP_MAX_AGE_HOURS": "24",
+                "setting_BACKUP_REQUIRED": "1",
+                "setting_BACKUP_VERIFY_AFTER": "1",
             },
             follow=True,
         )
@@ -6834,7 +7117,19 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(get_setting("BACKUP_DEST", ""), "gdrive:memcard-backup")
         self.assertEqual(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30), 45)
         self.assertEqual(get_setting("BACKUP_MAX_AGE_HOURS", 48), 24)
+        self.assertTrue(get_setting("BACKUP_REQUIRED", False))
+        self.assertTrue(get_setting("BACKUP_VERIFY_AFTER", False))
         self.assertContains(post, "gdrive:memcard-backup")
+
+        self.client.post(
+            url,
+            {
+                "setting_BACKUP_REQUIRED": "0",
+                "setting_BACKUP_VERIFY_AFTER": "0",
+            },
+        )
+        self.assertFalse(get_setting("BACKUP_REQUIRED", True))
+        self.assertFalse(get_setting("BACKUP_VERIFY_AFTER", True))
 
         # Salva token OAuth diretamente no rclone.conf do painel (sem precisar de SSH)
         from saves.services.maintenance import get_panel_rclone_remotes

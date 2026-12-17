@@ -146,6 +146,11 @@ IGNORED_EXTENSIONS: set[str] = {
     ".tmp",
     ".part",
     ".lock",
+    ".cache",
+    ".dmp",
+    ".core",
+    ".crash",
+    ".stackdump",
     ".log",
     ".txt",
     ".md",
@@ -169,6 +174,7 @@ RETROARCH_IGNORED_SUBDIRS: set[str] = {
     "assets",
     "autoconfig",
     "cheats",
+    "cache",
     "config",
     "cores",
     "database",
@@ -187,6 +193,7 @@ RETROARCH_IGNORED_SUBDIRS: set[str] = {
 }
 
 PC_IGNORED_SUBDIRS: set[str] = {
+    "cache",
     "cachedshaders",
 }
 

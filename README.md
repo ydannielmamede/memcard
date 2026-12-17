@@ -172,6 +172,8 @@ Para cenários de proxy/HTTPS, headers confiados, rotação de chaves e diagnós
 de deployment, siga o [runbook de proxy e segredos](docs/deployment-proxy.md).
 O comando `docker compose exec panel python manage.py check_memcard_deploy`
 exibe alertas configuracionais também disponíveis na aba **Segurança & Auditoria**.
+Para frequência de integridade, verificação de backup e teste periódico de
+recuperação, consulte o [runbook de backup e recuperação](docs/backup-recovery.md).
 
 ---
 
@@ -196,7 +198,8 @@ O painel nunca sobrescreve um save sozinho:
 | Recalcular SHA-256 de tudo | `docker compose exec panel python manage.py scan_saves --full` |
 | Baixar capas faltantes | `docker compose exec panel python manage.py fetch_covers` |
 | Simular limpeza de versões antigas | `docker compose exec panel python manage.py prune_versions --dry-run --gc-orphans` |
-| Remover snapshots órfãos (GC) | `docker compose exec panel python manage.py gc_snapshots` |
+| Simular GC de snapshots órfãos | `docker compose exec panel python manage.py gc_snapshots --dry-run` |
+| Remover snapshots órfãos (GC) | `docker compose exec panel python manage.py gc_snapshots --confirm` |
 | Testar envio de alertas Telegram | `docker compose exec panel python manage.py check_alerts --force` |
 | Disparar varredura via Webhook | `curl -X POST -H "Authorization: Bearer $SCAN_WEBHOOK_TOKEN" http://<IP>:8000/api/scan/` |
 

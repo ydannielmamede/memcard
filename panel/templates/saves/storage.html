@@ -70,8 +70,12 @@
       <input type="checkbox" name="gc_orphans" value="1" {% if gc_orphans|default:True %}checked{% endif %}>
       Incluir GC de snapshots órfãos
     </label>
+    <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.86rem;color:var(--text-muted);padding-bottom:0.45rem;cursor:pointer;">
+      <input type="checkbox" name="confirm_destructive" value="1" required>
+      Confirmo a exclusão ao aplicar
+    </label>
     <div style="display:flex;gap:0.5rem;">
-      <button type="submit" name="mode" value="dry_run" class="btn btn-sm">Simular limpeza (dry-run)</button>
+      <button type="submit" name="mode" value="dry_run" formnovalidate class="btn btn-sm">Simular limpeza (dry-run)</button>
       <button type="submit" name="mode" value="apply" class="btn btn-danger btn-sm" onclick="return confirm('Executar a limpeza de snapshots antigos e blobs órfãos agora?');">
         Executar limpeza agora
       </button>
@@ -86,6 +90,41 @@
       <li>Snapshots de versões removidos: <strong>{{ prune_preview.blobs_deleted }}</strong> ({{ prune_preview.bytes_freed|human_bytes }})</li>
       <li>Blobs órfãos removidos (GC): <strong>{{ prune_preview.orphan_blobs_deleted }}</strong> ({{ prune_preview.orphan_bytes_freed|human_bytes }})</li>
     </ul>
+    {% if prune_preview.candidates or prune_preview.orphan_candidates %}
+      <details style="margin-top:0.65rem;">
+        <summary>Prévia detalhada dos arquivos, versões e motivos</summary>
+        <div class="table-wrap" style="margin-top:0.5rem;">
+          <table>
+            <thead>
+              <tr><th>Tipo</th><th>Arquivo / blob</th><th>Jogo / versão</th><th>Bytes liberados</th><th>Motivo</th></tr>
+            </thead>
+            <tbody>
+              {% for item in prune_preview.candidates %}
+              <tr>
+                <td>Versão</td>
+                <td class="mono">{{ item.path }}<br><small>{{ item.blob }}</small></td>
+                <td>{{ item.game }} · #{{ item.version_id }}</td>
+                <td>{{ item.size_bytes|human_bytes }}{% if item.blob_shared %} (compartilhado){% endif %}</td>
+                <td>{{ item.reason }}</td>
+              </tr>
+              {% endfor %}
+              {% for item in prune_preview.orphan_candidates %}
+              <tr>
+                <td>Órfão</td>
+                <td class="mono">{{ item.path }}</td>
+                <td>—</td>
+                <td>{{ item.size_bytes|human_bytes }}</td>
+                <td>{{ item.reason }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if prune_preview.candidates_total > 200 or prune_preview.orphan_candidates_total > 200 %}
+          <p class="muted">A lista foi limitada aos primeiros 200 itens por categoria.</p>
+        {% endif %}
+      </details>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -105,6 +144,10 @@
       </form>
       <form method="post" action="{% url 'saves:storage_compress_snapshots' %}" onsubmit="return confirm('Comprimir snapshots antigos não comprimidos agora? Downloads e restaurações continuam transparentes.');">
         {% csrf_token %}
+        <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.8rem;margin-right:0.4rem;">
+          <input type="checkbox" name="confirm_destructive" value="1" required>
+          Confirmo
+        </label>
         <button type="submit" class="btn btn-primary btn-sm">Comprimir agora</button>
       </form>
     </div>
@@ -116,7 +159,9 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.45rem;">
       <h2 style="margin:0;font-size:1.05rem;">Verificação de Integridade dos Snapshots</h2>
       {% if snapshot_verify_status %}
-        {% if snapshot_verify_status.ok %}
+        {% if snapshot_verify_status.status == "running" %}
+          <span class="badge badge-warn">Em execução / aguardando retomada</span>
+        {% elif snapshot_verify_status.ok %}
           <span class="badge badge-ok">Íntegro</span>
         {% else %}
           <span class="badge badge-danger">Corrupção detectada</span>
@@ -127,13 +172,29 @@
     </div>
     <p class="muted" style="margin-top:0;font-size:0.82rem;">
       Recalcula o SHA-256 original de cada blob em <span class="mono">SNAPSHOT_ARCHIVE_DIR</span> para detectar <em>bit rot</em> ou corrupção em disco antes de uma restauração crítica.
+      {% if snapshot_verify_interval_days %}
+        Verificação automática a cada {{ snapshot_verify_interval_days }} dia(s), sem bloquear o watcher de saves.
+      {% else %}
+        Verificação automática desativada; configure a frequência nas
+        <a href="{% url 'saves:settings_hub' %}#sec-notifications">Configurações</a>.
+      {% endif %}
     </p>
     {% if snapshot_verify_status %}
       <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
-        Última verificação: <span class="mono">{{ snapshot_verify_status.checked_at|slice:":19" }} UTC</span> ·
-        <strong>{{ snapshot_verify_status.blobs_ok }}/{{ snapshot_verify_status.blobs_checked }}</strong> OK ·
-        Corrompidos: <strong>{{ snapshot_verify_status.corrupt_count }}</strong> ·
-        Ausentes: <strong>{{ snapshot_verify_status.missing_count }}</strong>
+        {% if snapshot_verify_status.status == "running" %}
+          Verificação iniciada: <span class="mono">{{ snapshot_verify_status.started_at|slice:":19" }} UTC</span> ·
+          {{ snapshot_verify_status.blobs_found }} blob(s) encontrados; uma execução interrompida será reagendada.
+        {% else %}
+          Última verificação: <span class="mono">{{ snapshot_verify_status.checked_at|slice:":19" }} UTC</span> ·
+          <strong>{{ snapshot_verify_status.blobs_ok }}/{{ snapshot_verify_status.blobs_checked }}</strong> OK ·
+          Corrompidos: <strong>{{ snapshot_verify_status.corrupt_count }}</strong> ·
+          Ausentes: <strong>{{ snapshot_verify_status.missing_count }}</strong> ·
+          Duração: <strong>{{ snapshot_verify_status.duration_seconds|default:0 }}s</strong>
+          {% if snapshot_verify_status.summary %}<div>{{ snapshot_verify_status.summary }}</div>{% endif %}
+          {% if snapshot_verify_status.error_message %}
+            <div style="color:var(--danger);">{{ snapshot_verify_status.error_message|truncatechars:180 }}</div>
+          {% endif %}
+        {% endif %}
       </div>
     {% endif %}
     {% if not user_is_readonly %}
@@ -155,6 +216,8 @@
         {% endif %}
       {% elif backup_dest %}
         <span class="badge badge-warn">Pendente</span>
+      {% elif backup_required %}
+        <span class="badge badge-danger">Destino obrigatório ausente</span>
       {% else %}
         <span class="badge">Não configurado</span>
       {% endif %}
@@ -169,6 +232,15 @@
     {% if backup_status %}
       <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
         Última execução: <span class="mono">{{ backup_status.finished_at|default:backup_status.started_at|slice:":19" }} UTC</span>
+        {% if backup_age_hours or backup_age_hours == 0 %}
+          · Idade: <strong>{{ backup_age_hours|floatformat:1 }}h</strong>
+        {% endif %}
+        {% if backup_status.duration_seconds != None %}
+          · Duração: <strong>{{ backup_status.duration_seconds }}s</strong>
+        {% endif %}
+        {% if backup_status.verified %}
+          · Verificação pós-backup: <strong>OK</strong>
+        {% endif %}
         {% if backup_status.status != "ok" and backup_status.detail %}
           <div style="color:var(--danger);margin-top:0.2rem;">{{ backup_status.detail|truncatechars:180 }}</div>
         {% endif %}

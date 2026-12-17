@@ -1,5 +1,7 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
+from saves.models import AuditEvent
+from saves.services.audit import record_audit
 from saves.services.retention import prune_old_versions
 
 
@@ -29,8 +31,17 @@ class Command(BaseCommand):
             action="store_true",
             help="Também remove blobs órfãos em SNAPSHOT_ARCHIVE_DIR sem SaveVersion associada.",
         )
+        parser.add_argument(
+            "--confirm-gc",
+            action="store_true",
+            help="Confirma a exclusão permanente dos blobs órfãos quando usar --gc-orphans.",
+        )
 
     def handle(self, *args, **options):
+        if options["gc_orphans"] and not options["dry_run"] and not options["confirm_gc"]:
+            raise CommandError(
+                "Simule com --dry-run; para aplicar GC, repita com --gc-orphans --confirm-gc."
+            )
         report = prune_old_versions(
             keep_saves=options["keep_saves"],
             keep_states=options["keep_states"],
@@ -43,6 +54,19 @@ class Command(BaseCommand):
             extra = (
                 f" | GC órfãos: {report.orphan_blobs_deleted} blob(s), "
                 f"{report.orphan_bytes_freed} bytes."
+            )
+        if not options["dry_run"] and (
+            report.versions_pruned or report.blobs_deleted or report.orphan_blobs_deleted
+        ):
+            record_audit(
+                None,
+                AuditEvent.Action.STORAGE_MAINTENANCE,
+                target="retention_gc_cli" if options["gc_orphans"] else "retention_cli",
+                detail=(
+                    f"{report.versions_pruned} versão(ões), {report.blobs_deleted} blob(s) "
+                    f"e {report.orphan_blobs_deleted} órfão(s) removidos; "
+                    f"{report.bytes_freed + report.orphan_bytes_freed} bytes."
+                ),
             )
         self.stdout.write(
             self.style.SUCCESS(

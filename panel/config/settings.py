@@ -248,6 +248,13 @@ SCAN_RUN_KEEP_DAYS = int(os.environ.get("SCAN_RUN_KEEP_DAYS", "30"))
 BACKUP_DEST = os.environ.get("BACKUP_DEST", "").strip()
 BACKUP_ARCHIVE_KEEP_DAYS = int(os.environ.get("BACKUP_ARCHIVE_KEEP_DAYS", "30"))
 BACKUP_MAX_AGE_HOURS = int(os.environ.get("BACKUP_MAX_AGE_HOURS", "48"))
+BACKUP_REQUIRED = _env_bool("BACKUP_REQUIRED", default=False)
+BACKUP_VERIFY_AFTER = _env_bool("BACKUP_VERIFY_AFTER", default=False)
+SNAPSHOT_VERIFY_INTERVAL_DAYS = int(os.environ.get("SNAPSHOT_VERIFY_INTERVAL_DAYS", "0"))
+SNAPSHOT_VERIFY_IO_DELAY_MS = int(os.environ.get("SNAPSHOT_VERIFY_IO_DELAY_MS", "0"))
+SNAPSHOT_VERIFY_ALERT_COOLDOWN_HOURS = int(
+    os.environ.get("SNAPSHOT_VERIFY_ALERT_COOLDOWN_HOURS", "24")
+)
 METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
 
 # Rate limiting & Segurança (proteção contra força bruta / proxies / segredos)

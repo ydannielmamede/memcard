@@ -2,7 +2,8 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from saves.models import ScanRun
+from saves.models import AuditEvent, ScanRun
+from saves.services.audit import record_audit
 from saves.services.covers import fetch_missing_covers
 from saves.services.notifications import (
     check_low_disk_alert,
@@ -42,7 +43,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--prune",
             action="store_true",
-            help="Aplica a política de retenção e GC de snapshots órfãos após a varredura.",
+            help="Aplica a política de retenção após a varredura; GC de órfãos fica manual.",
         )
         parser.add_argument(
             "--notify",
@@ -94,11 +95,20 @@ class Command(BaseCommand):
             )
 
         if options["prune"]:
-            report = prune_old_versions(gc_orphans=True)
+            report = prune_old_versions(gc_orphans=False)
+            if report.versions_pruned or report.blobs_deleted:
+                record_audit(
+                    None,
+                    AuditEvent.Action.STORAGE_MAINTENANCE,
+                    target="retention_cli",
+                    detail=(
+                        f"{report.versions_pruned} versão(ões) podadas, "
+                        f"{report.blobs_deleted} blob(s) removidos."
+                    ),
+                )
             self.stdout.write(
                 f"Retenção: {report.versions_pruned} versão(ões) podada(s), "
-                f"{report.blobs_deleted} snapshot(s) removido(s) ({report.bytes_freed} bytes), "
-                f"GC órfãos: {report.orphan_blobs_deleted} blob(s) ({report.orphan_bytes_freed} bytes)."
+                f"{report.blobs_deleted} snapshot(s) removido(s) ({report.bytes_freed} bytes)."
             )
 
         if options["notify"]:

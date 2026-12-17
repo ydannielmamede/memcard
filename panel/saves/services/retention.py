@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,6 +18,7 @@ class GcReport:
     blobs_deleted: int = 0
     bytes_freed: int = 0
     empty_dirs_removed: int = 0
+    candidates: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -27,6 +28,10 @@ class PruneReport:
     bytes_freed: int = 0
     orphan_blobs_deleted: int = 0
     orphan_bytes_freed: int = 0
+    candidates: list[dict] = field(default_factory=list)
+    candidates_total: int = 0
+    orphan_candidates: list[dict] = field(default_factory=list)
+    orphan_candidates_total: int = 0
 
 
 def gc_orphan_snapshots(*, dry_run: bool = False) -> GcReport:
@@ -73,6 +78,9 @@ def gc_orphan_snapshots(*, dry_run: bool = False) -> GcReport:
                 continue
             report.blobs_deleted += 1
             report.bytes_freed += size
+            candidate = {"path": rel_posix, "size_bytes": size, "reason": "blob sem referência no banco"}
+            if len(report.candidates) < 200:
+                report.candidates.append(candidate)
             if not dry_run:
                 full_path.unlink(missing_ok=True)
 
@@ -261,6 +269,53 @@ def prune_old_versions(
                 pruned_at=now, archived_path=""
             )
 
+        counted_blob_paths: set[str] = set()
+        for version in candidate_prune:
+            blob_path = (archive_root / version.archived_path).resolve()
+            try:
+                blob_path.relative_to(archive_root)
+            except ValueError:
+                blob_path = None
+            try:
+                size_bytes = (
+                    blob_path.stat().st_size
+                    if blob_path is not None and blob_path.is_file()
+                    else 0
+                )
+            except OSError:
+                size_bytes = 0
+            references_remain = (
+                SaveVersion.objects.filter(
+                    archived_path=version.archived_path,
+                    pruned_at__isnull=True,
+                )
+                .exclude(pk__in=pruning_ids)
+                .exists()
+            )
+            duplicate_blob = version.archived_path in counted_blob_paths
+            if version.archived_path:
+                counted_blob_paths.add(version.archived_path)
+            report.candidates_total += 1
+            if len(report.candidates) < 200:
+                report.candidates.append(
+                    {
+                        "path": version.relative_path,
+                        "modified_at": version.modified_at.isoformat(),
+                        "game": version.game.name if version.game_id else "",
+                        "version_id": version.pk,
+                        "blob": version.archived_path,
+                        "size_bytes": size_bytes
+                        if not references_remain and not duplicate_blob
+                        else 0,
+                        "blob_shared": references_remain or duplicate_blob,
+                        "reason": (
+                            "fora da política de retenção; blob compartilhado por outra versão"
+                            if references_remain or duplicate_blob
+                            else "fora da política GFS/linear e sem pin/conflito aberto"
+                        ),
+                    }
+                )
+
         for blob_rel in touched_blobs:
             still_referenced = (
                 SaveVersion.objects.filter(
@@ -289,5 +344,7 @@ def prune_old_versions(
         gc_rep = gc_orphan_snapshots(dry_run=dry_run)
         report.orphan_blobs_deleted = gc_rep.blobs_deleted
         report.orphan_bytes_freed = gc_rep.bytes_freed
+        report.orphan_candidates = gc_rep.candidates
+        report.orphan_candidates_total = gc_rep.blobs_deleted
 
     return report

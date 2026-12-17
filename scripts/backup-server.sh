@@ -28,6 +28,7 @@ BACKUP_DEST="${BACKUP_DEST:?Defina BACKUP_DEST (ex: gdrive:memcard-backup ou /mn
 ARCHIVE_KEEP_DAYS="${ARCHIVE_KEEP_DAYS:-30}"
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 STARTED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+STARTED_EPOCH="$(date +%s)"
 STATUS_FILE="${PANEL_DATA_DIR}/backup-status.json"
 
 TMP_DIR="$(mktemp -d -t memcard-backup-XXXXXX)"
@@ -38,9 +39,9 @@ write_status() {
   local finished_iso
   finished_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [[ -d "${PANEL_DATA_DIR}" ]]; then
-    python3 - "${STATUS_FILE}" "${state}" "${BACKUP_DEST}" "${STARTED_ISO}" "${finished_iso}" "${STAMP}" "${msg}" <<'PY' || true
-import json, re, sys
-out, state, dest, started, finished, stamp, msg = sys.argv[1:8]
+    python3 - "${STATUS_FILE}" "${state}" "${BACKUP_DEST}" "${STARTED_ISO}" "${finished_iso}" "${STAMP}" "${msg}" "${STARTED_EPOCH}" <<'PY'
+import datetime, json, os, re, sys, tempfile
+out, state, dest, started, finished, stamp, msg, started_epoch = sys.argv[1:9]
 def redact(value):
     value = re.sub(r"(?i)(https?://)[^/@\s]+@", r"\1[REDACTED]@", value)
     value = re.sub(
@@ -70,12 +71,19 @@ payload = {
     "dest": dest,
     "started_at": started,
     "finished_at": finished,
+    "duration_seconds": max(0, int(datetime.datetime.now(datetime.timezone.utc).timestamp()) - int(started_epoch)),
     "archive_stamp": stamp,
     "detail": msg,
 }
-with open(out, "w", encoding="utf-8") as fh:
-    json.dump(payload, fh, indent=2, ensure_ascii=False)
-    fh.write("\n")
+fd, tmp = tempfile.mkstemp(prefix=".backup-status-", dir=os.path.dirname(out))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.replace(tmp, out)
+except Exception:
+    os.unlink(tmp)
+    raise
 PY
   fi
 }
