@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 SRM_TOTAL_SIZE = 0x48800  # 296,960 bytes
 

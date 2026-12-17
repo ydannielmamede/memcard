@@ -4,11 +4,11 @@ import ctypes
 import ctypes.util
 import logging
 import os
-from pathlib import Path
 import select
 import struct
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 from saves.services.parser import is_ignored_file

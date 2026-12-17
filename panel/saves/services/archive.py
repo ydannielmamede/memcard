@@ -5,10 +5,10 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
 import tempfile
 import time
 import zipfile
+from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 from django.utils import timezone

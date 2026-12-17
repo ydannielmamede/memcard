@@ -4,10 +4,10 @@ import csv
 import io
 import json
 import logging
-from pathlib import Path
 import re
 import struct
 import zipfile
+from pathlib import Path
 
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError, transaction

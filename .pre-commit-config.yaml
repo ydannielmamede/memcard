@@ -1,0 +1,26 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix, --config, ruff.toml]
+      - id: ruff-format
+        args: [--config, ruff.toml]
+  - repo: https://github.com/jumanjihouse/pre-commit-hooks
+    rev: 3.0.0
+    hooks:
+      - id: shellcheck
+        files: ^scripts/.*\.sh$
+  - repo: local
+    hooks:
+      - id: bash-syntax
+        name: shell syntax
+        entry: bash -n
+        language: system
+        files: ^scripts/.*\.sh$
+      - id: compose-config
+        name: Docker Compose config
+        entry: bash -c 'WEBDAV_USER=ciuser WEBDAV_PASS=cipass12345 SECRET_KEY=ci-test-secret-key-0123456789 docker compose config -q'
+        language: system
+        pass_filenames: false
+        files: (^docker-compose\.ya?ml$|^\.env\.example$)

@@ -1,17 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone as dt_timezone
-from io import BytesIO
 import logging
-from pathlib import Path
 import re
 import time
+from datetime import datetime
+from datetime import timezone as dt_timezone
+from io import BytesIO
+from pathlib import Path
 from urllib.parse import quote, urlparse
 
+import requests
 from django.core.files.base import ContentFile
 from django.utils import timezone
 from PIL import Image
-import requests
 
 from saves.models import Game
 from saves.services.parser import search_query_name

@@ -40,11 +40,11 @@ jobs:
           cmp -s scripts/switch-pc-sync.py panel/saves/client_scripts/switch_pc_sync.py
           cmp -s scripts/pc-save-sync.py panel/saves/client_scripts/pc_save_sync.py
 
-      - name: Lint Python with ruff
-        run: uv run --locked --project panel ruff check panel scripts
+      - name: Validate configuration variables
+        run: python scripts/validate-config-vars.py
 
-      - name: Validate shell scripts syntax
-        run: bash -n scripts/*.sh
+      - name: Lint Python and shell scripts
+        run: make lint
 
       - name: Validate docker-compose.yml config
         env:
@@ -53,12 +53,19 @@ jobs:
           SECRET_KEY: ci-test-secret-key-0123456789
         run: docker compose config -q
 
-      - name: Check Django migrations
+      - name: Run Django checks
         working-directory: panel
         env:
           SECRET_KEY: ci-test-secret-key-0123456789
           DEBUG: "False"
-        run: uv run --locked python manage.py makemigrations --check --dry-run
+          ALLOWED_HOSTS: localhost,127.0.0.1
+          CSRF_TRUSTED_ORIGINS: http://localhost:8000
+          SESSION_COOKIE_SECURE: "False"
+          CSRF_COOKIE_SECURE: "False"
+        run: |
+          uv run --locked python manage.py makemigrations --check --dry-run
+          uv run --locked python -m compileall -q config saves
+          uv run --locked python manage.py check --deploy
 
       - name: Run Django test suite with coverage
         working-directory: panel

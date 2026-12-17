@@ -221,6 +221,28 @@ uv run python manage.py scan_saves
 DEBUG=True uv run python manage.py runserver
 ```
 
+Comandos locais equivalentes à rotina de qualidade:
+
+```bash
+make test   # suíte Django dentro de panel/
+make lint   # Ruff + sintaxe dos scripts shell
+make check  # migrations, compileall e django check --deploy
+make build  # imagem Docker do painel
+make ci     # rotina completa local
+```
+
+Hooks opcionais de pre-commit:
+
+```bash
+cd panel
+uv sync --locked --group dev
+uv run pre-commit install
+uv run pre-commit run --all-files
+uv run pre-commit uninstall  # desabilita temporariamente
+```
+
+Os hooks não são obrigatórios e não impedem instalação ou contribuição sem Docker.
+
 O `pyproject.toml` é a fonte de verdade das dependências. `uv.lock` fixa a resolução completa e `requirements.txt` é o manifesto runtime gerado a partir dele:
 
 ```bash

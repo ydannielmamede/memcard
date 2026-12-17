@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import logging
-from pathlib import Path
 import shutil
+from datetime import timedelta
+from pathlib import Path
 
+import requests
 from django.conf import settings
 from django.utils import timezone
-import requests
 
 from saves.models import AlertState, Conflict, Game, SaveVersion, ScanRun
 from saves.services.runtime_settings import get_setting

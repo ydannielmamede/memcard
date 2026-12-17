@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 import threading
 import time
+from pathlib import Path
 
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError, connections

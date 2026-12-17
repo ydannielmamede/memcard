@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from django.conf import settings as django_settings
 from django.db import models
 from django.utils.text import slugify

@@ -23,15 +23,12 @@ import contextlib
 import csv
 import ctypes
 import ctypes.util
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import fnmatch
 import hashlib
 import io
 import json
 import logging
 import os
-from pathlib import Path, PurePosixPath
 import platform
 import re
 import select
@@ -46,6 +43,9 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 
 try:
     import fcntl

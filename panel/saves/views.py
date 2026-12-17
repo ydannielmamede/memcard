@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from datetime import timedelta
-from functools import wraps
 import hmac
 import io
 import json
 import mimetypes
+from datetime import timedelta
+from functools import wraps
 from pathlib import Path
 
+import requests
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
@@ -24,7 +25,6 @@ from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
-import requests
 
 from .middleware import TOTP_SESSION_KEY
 from .models import (
@@ -68,7 +68,6 @@ from .services.converters import (
     convert_save_bytes,
     suggest_conversions_for_filename,
 )
-from .services.desktop_launcher import render_pc_desktop_assistant
 from .services.covers import (
     apply_cover_from_url,
     apply_uploaded_cover,
@@ -83,6 +82,7 @@ from .services.crypto import (
     generate_totp_secret,
     verify_totp_code,
 )
+from .services.desktop_launcher import render_pc_desktop_assistant
 from .services.htpasswd import (
     delete_htpasswd_user,
     get_htpasswd_path,

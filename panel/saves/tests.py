@@ -454,6 +454,7 @@ class ScannerConflictAndRetentionTests(TestCase):
 
     def test_manifest_cleanup_migration_removes_only_manifest_records(self):
         from importlib import import_module
+
         from django.apps import apps as django_apps
         from django.utils import timezone
 
@@ -553,6 +554,7 @@ class ScannerConflictAndRetentionTests(TestCase):
 
     def test_non_save_cleanup_migration_removes_shader_and_config_records_only(self):
         from importlib import import_module
+
         from django.apps import apps as django_apps
 
         migration_mod = import_module(
@@ -1675,10 +1677,10 @@ class ClientScriptsTests(TestCase):
         )
 
     def test_switch_pc_sync_manual_scan_discovers_recomps_by_signature_and_wraps_desktop(self):
-        from dataclasses import replace
         import shutil
         import tempfile
         import zipfile
+        from dataclasses import replace
 
         mod = self._load_script("switch-pc-sync.py")
         tmp = Path(tempfile.mkdtemp(prefix="memcard-recomp-auto-"))
@@ -1997,6 +1999,7 @@ class ClientScriptsTests(TestCase):
 
         # Verify panel default payload and Connect page expose mounted drive & scan roots controls
         from django.contrib.auth import get_user_model
+
         from saves.services.providers import default_switch_sync_payload
 
         default_payload = default_switch_sync_payload()
@@ -2551,6 +2554,7 @@ class ReliabilityAndWatcherTests(TestCase):
 
     def test_stale_sync_alert_respects_cooldown_and_force(self):
         from datetime import timedelta
+
         from saves.models import AlertState
         from saves.services.notifications import check_stale_sync_alert
 
@@ -2677,6 +2681,7 @@ class OrganizationCoversAndSerialsTests(TestCase):
 
     def _make_png_bytes(self) -> bytes:
         from io import BytesIO
+
         from PIL import Image
 
         buf = BytesIO()
@@ -2788,6 +2793,7 @@ class OrganizationCoversAndSerialsTests(TestCase):
 
     def test_platform_aware_cover_ranking_picker_and_manual_upload(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
+
         from saves.services.covers import apply_cover_from_url, rank_sgdb_results
 
         # 1993 GB release vs 2019 Switch remake
@@ -3110,6 +3116,7 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
         import io
         import json
         import zipfile
+
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         snes_rel = "retroarch/saves/Snes9x/Star Fox (USA).srm"
@@ -3343,11 +3350,11 @@ class SecurityNotificationsAndOpsTests(TestCase):
         self.client = Client()
 
     def test_secret_key_production_validation(self):
-        from django.core.exceptions import ImproperlyConfigured
         from config.settings import (
             DEFAULT_DEV_SECRET_KEY,
             validate_production_secret_key,
         )
+        from django.core.exceptions import ImproperlyConfigured
 
         # Insecure keys rejected when DEBUG=False
         for bad in ("", DEFAULT_DEV_SECRET_KEY, "django-insecure-abc", "short"):
@@ -3390,6 +3397,7 @@ class SecurityNotificationsAndOpsTests(TestCase):
 
     def test_multi_provider_notifications_scan_error_and_low_disk_alerts(self):
         from collections import namedtuple
+
         from saves.services.notifications import (
             check_low_disk_alert,
             notify_scan_error,
@@ -3775,6 +3783,7 @@ class SwitchAgentCycle2Tests(TestCase):
         import hashlib
         import json
         import shutil
+
         from saves.services.providers import read_all_client_statuses, read_pc_sync_status
 
         mod = self._load_agent()
@@ -3927,6 +3936,7 @@ class SwitchAgentCycle2Tests(TestCase):
         import hashlib
         import json
         import shutil
+
         from django.core.management import call_command
 
         mod = self._load_agent()
@@ -4044,7 +4054,8 @@ class PanelUxCycle2Tests(TestCase):
 
     def test_steam_cloud_badge_connected_agents_and_remote_scan_trigger(self):
         import json
-        from datetime import datetime, timezone as dt_tz
+        from datetime import datetime
+        from datetime import timezone as dt_tz
 
         self._create_zip_save(
             "jksv/Super Mario Odyssey/Daniel - 2026-12-14.zip",

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-import zipfile
 
 ALL_ZERO_OR_FF_MIN_BYTES = 64
 SUDDEN_DROP_MIN_PREV_BYTES = 1024

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
 import struct
+from pathlib import Path
 
 # --- N64 (Mupen64Plus-Next .srm <-> raw .eep/.sra/.fla/.mpk/.bin) ---
 N64_SRM_TOTAL_SIZE = 0x48800  # 296,960 bytes

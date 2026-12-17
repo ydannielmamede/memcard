@@ -15,15 +15,11 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import contextmanager
 import ctypes
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import os
-from pathlib import Path, PurePosixPath
 import platform
 import re
 import select
@@ -40,6 +36,10 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 
 try:
     import fcntl

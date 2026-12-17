@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import fnmatch
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-import fnmatch
 from pathlib import PurePosixPath
-import re
 
 from django.db import OperationalError, ProgrammingError
 
