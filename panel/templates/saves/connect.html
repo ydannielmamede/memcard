@@ -756,6 +756,24 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
         <div data-ludusavi-os-view="linux">
           <div class="wizard-action-row">
             <div>
+              <strong>Assistente para criar atalhos standalone</strong>
+              <div class="muted" style="font-size:0.82rem;">Cria um .desktop MemCard sem editar arquivos à mão: seleciona o jogo, executável, prefixo Wine e argumentos. Não usa Steam, Heroic nem Lutris.</div>
+            </div>
+            <form method="post" action="{% url 'saves:connect_download' 'pc-desktop-assistant' %}" class="download-config-form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-primary">Baixar assistente Linux (.sh)</button>
+            </form>
+          </div>
+          <ol class="steps-list">
+            <li>Baixe o assistente e execute no PC: <code class="mono">bash ~/Downloads/criar-atalho-memcard.sh</code>.</li>
+            <li>Na janela do assistente, escolha o jogo configurado no MemCard e selecione o executável. Para jogos Windows, confirme o prefixo Wine.</li>
+            <li>O MemCard cria o lançador e o atalho no menu, marca o jogo como <span class="mono">wrapped</span> e reinicia o monitor para evitar snapshots durante a sessão.</li>
+          </ol>
+          <div class="alert alert-info" style="margin-top:0.75rem;">
+            Se o jogo não aparecer na lista, execute <code class="mono">~/.local/bin/memcard-pc-sync --scan</code> primeiro. O assistente mantém backup de arquivos que já existam e valida o atalho antes de concluir.
+          </div>
+          <div class="wizard-action-row">
+            <div>
               <strong>Instalador 1-clique Linux / Steam Deck</strong>
               <div class="muted" style="font-size:0.82rem;">Instala o agente, configura <span class="mono">rclone</span> e ativa o sync automático.</div>
             </div>

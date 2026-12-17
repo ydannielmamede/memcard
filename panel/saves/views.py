@@ -68,6 +68,7 @@ from .services.converters import (
     convert_save_bytes,
     suggest_conversions_for_filename,
 )
+from .services.desktop_launcher import render_pc_desktop_assistant
 from .services.covers import (
     apply_cover_from_url,
     apply_uploaded_cover,
@@ -1912,6 +1913,7 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
     "ludusavi-timer": ("ludusavi-sync.timer", "text/plain; charset=utf-8"),
     "ludusavi-install": ("install-ludusavi-timer.sh", "text/x-shellscript; charset=utf-8"),
     "pc-sync-all-in-one": ("instalar-pc-sync.sh", "text/x-shellscript; charset=utf-8"),
+    "pc-desktop-assistant": ("criar-atalho-memcard.sh", "text/x-shellscript; charset=utf-8"),
     "pc-sync-windows": ("instalar-pc-sync.ps1", "text/plain; charset=utf-8"),
     "pc-sync-macos": ("instalar-pc-sync-macos.sh", "text/x-shellscript; charset=utf-8"),
     "pc-sync-config": ("pc-sync.json", "application/json; charset=utf-8"),
@@ -2058,6 +2060,8 @@ def connect_download(request, artifact: str):
             content = render_pc_sync_all_in_one_installer(
                 origin, username, password, agent_url=pc_agent_url
             )
+        elif artifact == "pc-desktop-assistant":
+            content = render_pc_desktop_assistant()
         elif artifact == "pc-sync-windows":
             pc_agent_url = request.build_absolute_uri(
                 reverse("saves:connect_pc_save_sync_agent")

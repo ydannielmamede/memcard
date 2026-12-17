@@ -5599,6 +5599,156 @@ class Section6PcSteamCloudTests(TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    def test_pc_desktop_assistant_creates_and_runs_standalone_launcher(self):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        response = self.client.post(
+            reverse("saves:connect_download", args=["pc-desktop-assistant"]),
+        )
+        self.assertEqual(response.status_code, 200)
+
+        with tempfile.TemporaryDirectory(prefix="memcard-desktop-assistant-") as temp_dir:
+            root = Path(temp_dir)
+            home = root / "home with spaces"
+            config_dir = home / ".config" / "memcard-pc-sync"
+            bin_dir = home / ".local" / "bin"
+            fake_bin = root / "bin"
+            exe = root / "game files" / "Test Game.exe"
+            wine_prefix = root / "wine prefix"
+            config_dir.mkdir(parents=True)
+            bin_dir.mkdir(parents=True)
+            fake_bin.mkdir()
+            exe.parent.mkdir()
+            wine_prefix.mkdir()
+            exe.write_bytes(b"test executable")
+            config = {
+                "games": [
+                    {
+                        "name": "Test Game",
+                        "launcher": "ludusavi",
+                        "enabled": True,
+                        "wrapped": False,
+                        "save_dirs": [str(root / "save")],
+                    }
+                ]
+            }
+            config_path = config_dir / "config.json"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+
+            sync_bin = bin_dir / "memcard-pc-sync"
+            sync_bin.write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\0' \"$@\" > \"$SYNC_CALL_LOG\"\n"
+                "while [ \"$#\" -gt 0 ] && [ \"$1\" != '--' ]; do shift; done\n"
+                "[ \"$#\" -gt 0 ] && shift\n"
+                "exec \"$@\"\n",
+                encoding="utf-8",
+            )
+            sync_bin.chmod(0o755)
+            wine_bin = fake_bin / "wine"
+            wine_bin.write_text(
+                "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$WINE_CALL_LOG\"\n",
+                encoding="utf-8",
+            )
+            wine_bin.chmod(0o755)
+            zenity = fake_bin / "zenity"
+            zenity.write_text(
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "  --list) printf '%s\\n' 'Test Game' ;;\n"
+                "  --file-selection) printf '%s\\n' \"$GAME_EXE\" ;;\n"
+                "  --entry)\n"
+                "    if [ ! -e \"$ZENITY_ENTRY_COUNTER\" ]; then\n"
+                "      touch \"$ZENITY_ENTRY_COUNTER\"\n"
+                "      printf '%s\\n' '--windowed --profile \"Profile One\"'\n"
+                "    else\n"
+                "      printf '%s\\n' \"$TEST_WINE_PREFIX\"\n"
+                "    fi\n"
+                "    ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            zenity.chmod(0o755)
+            systemctl = fake_bin / "systemctl"
+            systemctl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            systemctl.chmod(0o755)
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "PATH": f"{fake_bin}:/usr/local/bin:/usr/bin:/bin",
+                    "DISPLAY": ":test",
+                    "GAME_EXE": str(exe),
+                    "TEST_WINE_PREFIX": str(wine_prefix),
+                    "ZENITY_ENTRY_COUNTER": str(root / "zenity-entry-counter"),
+                    "SYNC_CALL_LOG": str(root / "sync-args"),
+                    "WINE_CALL_LOG": str(root / "wine-args"),
+                }
+            )
+            installer = root / "assistant.sh"
+            installer.write_bytes(response.content)
+            installer_result = subprocess.run(
+                ["bash", str(installer)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                installer_result.returncode,
+                0,
+                f"stdout={installer_result.stdout}\nstderr={installer_result.stderr}",
+            )
+
+            desktop = home / ".local" / "share" / "applications" / "memcard-test-game.desktop"
+            launcher = home / ".local" / "bin" / "memcard-games" / "test-game.sh"
+            self.assertTrue(desktop.is_file())
+            self.assertTrue(launcher.is_file())
+            validator = shutil.which("desktop-file-validate")
+            if validator:
+                subprocess.run([validator, str(desktop)], check=True)
+            updated_config = json.loads(config_path.read_text(encoding="utf-8"))
+            self.assertTrue(updated_config["games"][0]["wrapped"])
+            self.assertEqual(updated_config["games"][0]["launcher"], "desktop")
+            self.assertTrue(config_path.with_name("config.json.before-desktop").is_file())
+
+            launch_result = subprocess.run(
+                ["bash", str(launcher)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(launch_result.returncode, 0, launch_result.stderr)
+            sync_args = (root / "sync-args").read_bytes().split(b"\0")[:-1]
+            wine_args = (root / "wine-args").read_bytes().split(b"\0")[:-1]
+            self.assertEqual(
+                sync_args,
+                [
+                    b"--game",
+                    b"Test Game",
+                    b"--wrap",
+                    b"--",
+                    b"env",
+                    f"WINEPREFIX={wine_prefix}".encode(),
+                    b"wine",
+                    str(exe).encode(),
+                    b"--windowed",
+                    b"--profile",
+                    b"Profile One",
+                ],
+            )
+            self.assertEqual(
+                wine_args,
+                [str(exe).encode(), b"--windowed", b"--profile", b"Profile One"],
+            )
+
     def test_pc_watch_map_excludes_wrapped_games(self):
         mod = self._load_pc_agent()
         wrapped = mod.PcGameEntry(
@@ -6592,6 +6742,7 @@ class Section6PcSteamCloudTests(TestCase):
         # Instaladores Linux/Steam Deck, Windows (.ps1), macOS e config JSON
         for artifact, expected_snippet, validate_bash in (
             ("pc-sync-all-in-one", "memcard-pc-sync-watch.service", True),
+            ("pc-desktop-assistant", "zenity --file-selection", True),
             ("pc-sync-windows", "Register-ScheduledTask", False),
             ("pc-sync-macos", "com.memcard.pc-sync.plist", True),
             ("pc-sync-config", '"remote": "memcard-pc:"', False),
@@ -6619,6 +6770,10 @@ class Section6PcSteamCloudTests(TestCase):
                     "systemctl --user restart memcard-pc-sync-watch.service",
                     text,
                 )
+            if artifact == "pc-desktop-assistant":
+                self.assertIn('--game "$GAME_NAME" --wrap --', text)
+                self.assertIn("desktop-file-validate", text)
+                self.assertNotIn("secret", text)
             if validate_bash:
                 with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
                     tf.write(text)

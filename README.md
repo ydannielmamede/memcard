@@ -142,6 +142,7 @@ Abra a aba **Conectar** no painel web (`http://<IP-DO-SERVIDOR>:8000/connect/`) 
   - Cache regenerável de shaders (`CachedShaders`), logs (`*.log`, `output_log.txt`) e dumps/diretórios de crash são excluídos do ZIP e dos hashes de sincronização; os arquivos de progresso e metadados Ludusavi continuam preservados.
   - Pastas PC antigas são convertidas para ZIP e só os arquivos soltos são removidos depois de validar o arquivo compactado.
   - Em uma instalação nova, o agente restaura automaticamente o save remoto antes de sincronizar quando ainda não existe save local. Para jogos Wine/standalone, abra pelo atalho do jogo criado/gerenciado pelo MemCard para sincronizar antes de iniciar e ao fechar; jogos com wrapper são excluídos do watcher contínuo para evitar snapshots intermediários durante a sessão. Conflitos antigos são marcados como resolvidos automaticamente quando os hashes locais e remotos convergem.
+  - Para jogos standalone no Linux, use o **Assistente para criar atalhos standalone** na aba **Conectar**: ele seleciona jogo/executável/prefixo Wine, gera o `.desktop` e o script wrapper, e configura o agente sem exigir Steam, Heroic ou Lutris.
 - **Emuladores standalone e Recomps N64:**
   - Na aba **Conectar** → **Standalone / Android**, use `rclone copy` (1 aparelho) ou `rclone bisync` (2+ aparelhos).
   - Para converter saves *raw* de recomps de N64 (ex.: *Zelda64Recomp*) ↔ `.srm` do RetroArch (`Mupen64Plus-Next`), use `scripts/n64-recomp-srm.py`.
