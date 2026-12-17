@@ -39,13 +39,34 @@
   </div>
 </section>
 
+<section class="card" style="margin-bottom:1rem;">
+  <h2 style="margin:0 0 0.55rem;font-size:1.05rem;">Linha do tempo da decisão</h2>
+  <ol style="margin:0;padding-left:1.25rem;font-size:0.84rem;">
+    <li>Conflito detectado em <strong>{{ conflict.detected_at|date:"d/m/Y H:i:s" }}</strong> por {{ conflict.get_reason_display }}.</li>
+    {% for ver in candidates %}
+    <li>
+      Versão <span class="mono">{{ ver.short_hash }}</span>: modificada em {{ ver.modified_at|date:"d/m/Y H:i:s" }}, detectada em {{ ver.detected_at|date:"d/m/Y H:i:s" }}, {{ ver.size|human_bytes }}, origem {{ ver.device.name|default:"WebDAV não identificado" }}.
+    </li>
+    {% endfor %}
+    {% if conflict.resolved_at %}
+    <li>Resolvido em <strong>{{ conflict.resolved_at|date:"d/m/Y H:i:s" }}</strong>{% if conflict.resolution_reason %} · motivo: {{ conflict.resolution_reason }}{% endif %}{% if conflict.resolution_note %} · nota: {{ conflict.resolution_note }}{% endif %}.</li>
+    {% endif %}
+  </ol>
+</section>
+
+{% if post_resolution_hint %}
+<div class="alert alert-warning" style="margin-bottom:1rem;">
+  <strong>O que fazer depois da resolução:</strong> {{ post_resolution_hint }}
+</div>
+{% endif %}
+
 <div class="alert alert-warning" style="margin-bottom:1rem;">
   <strong>Como resolver com segurança:</strong>
   Baixe as versões candidatas abaixo e teste no emulador antes de decidir.
   {% if not allow_restore %}
     O painel está montado em modo <strong>somente leitura</strong>: depois de testar, coloque manualmente o arquivo escolhido na pasta de saves e clique em <em>Marcar como escolhida</em>.
   {% else %}
-    Ao clicar em <em>Usar esta versão</em>, o arquivo escolhido será copiado para o caminho ativo como uma nova versão e todas as outras continuarão preservadas no histórico.
+    Ao clicar em <em>Usar esta versão</em>, o arquivo escolhido será copiado para <span class="mono">{{ conflict.relative_path }}</span>, uma cópia/snapshot do estado anterior será garantida e todas as outras versões continuarão preservadas no histórico.
     {% if conflict.relative_path|slice:":10" == "retroarch/" %}
       <div style="margin-top:0.35rem;">
         <strong>Nota sobre RetroArch Cloud Sync:</strong> ao restaurar pelo painel, o <span class="mono">manifest.server</span> é atualizado automaticamente com o novo hash para que os clientes baixem a versão escolhida.
@@ -184,13 +205,23 @@
           {% csrf_token %}
           <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
           <input type="hidden" name="action" value="restore">
+          <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:0.35rem;">Motivo da escolha</label>
+          <select name="resolution_reason" class="select" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
+            <option value="mais_recente">Versão mais recente</option>
+            <option value="mais_intacta">Maior integridade</option>
+            <option value="dispositivo_confirmado">Dispositivo confirmado</option>
+            <option value="teste_local">Teste local validado</option>
+            <option value="manual">Escolha manual</option>
+          </select>
+          <input type="text" name="note" class="input" maxlength="300" placeholder="Nota opcional da resolução" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
           {% if has_sync_conflict_files %}
           <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;cursor:pointer;">
             <input type="checkbox" name="cleanup_sync_conflicts" value="1" checked>
             Limpar arquivo(s) .sync-conflict-* após resolver
           </label>
           {% endif %}
-          <button type="submit" class="btn btn-ok" style="width:100%;" onclick="return confirm('Copiar a versão {{ ver.short_hash }} para o caminho ativo e resolver o conflito?');">
+          <input type="text" name="confirm_text" class="input" maxlength="10" placeholder="Digite CONFIRMAR para restaurar" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
+          <button type="submit" class="btn btn-ok" style="width:100%;">
             Usar esta versão
           </button>
         </form>
@@ -200,11 +231,22 @@
           {% csrf_token %}
           <input type="hidden" name="chosen_version_id" value="{{ ver.pk }}">
           <input type="hidden" name="action" value="mark">
+          <select name="resolution_reason" class="select" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
+            <option value="manual">Escolha manual</option>
+            <option value="mais_recente">Versão mais recente</option>
+            <option value="mais_intacta">Maior integridade</option>
+            <option value="dispositivo_confirmado">Dispositivo confirmado</option>
+            <option value="teste_local">Teste local validado</option>
+          </select>
+          <input type="text" name="note" class="input" maxlength="300" placeholder="Nota opcional da resolução" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
           {% if allow_restore and has_sync_conflict_files %}
           <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;cursor:pointer;">
             <input type="checkbox" name="cleanup_sync_conflicts" value="1">
             Limpar arquivo(s) .sync-conflict-* da pasta ativa
           </label>
+          {% endif %}
+          {% if allow_restore and has_sync_conflict_files %}
+          <input type="text" name="confirm_text" class="input" maxlength="10" placeholder="Digite CONFIRMAR se limpar .sync-conflict-*" style="width:100%;margin-bottom:0.35rem;font-size:0.78rem;">
           {% endif %}
           <button type="submit" class="btn btn-primary" style="width:100%;">
             {% if allow_restore %}Apenas marcar como escolhida{% else %}Escolher esta e marcar resolvido{% endif %}

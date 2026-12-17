@@ -805,7 +805,11 @@ class WebViewsTests(TestCase):
         conflict = Conflict.objects.get()
         res = self.client.post(
             reverse("saves:conflict_resolve", args=[conflict.pk]),
-            {"chosen_version_id": v_pc.pk, "action": "restore"},
+            {
+                "chosen_version_id": v_pc.pk,
+                "action": "restore",
+                "confirm_text": "CONFIRMAR",
+            },
         )
         self.assertEqual(res.status_code, 302)
 
@@ -3121,6 +3125,7 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
                 "chosen_version_id": sc_ver.pk,
                 "action": "restore",
                 "cleanup_sync_conflicts": "1",
+                "confirm_text": "CONFIRMAR",
             },
         )
         self.assertEqual(res.status_code, 302)
@@ -7353,6 +7358,120 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(json_string("save"), '"save"')
         self.assertEqual(desktop_string("A\\B\nC"), "A\\\\B C")
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
+
+
+class Stage10ConflictUxTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-stage10-saves-"))
+        self.tmp_archive = Path(tempfile.mkdtemp(prefix="memcard-stage10-archive-"))
+        self.override = override_settings(
+            SAVES_ROOT=self.tmp_root,
+            SNAPSHOT_ARCHIVE_DIR=self.tmp_archive,
+            ALLOW_RESTORE=True,
+        )
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp_root, ignore_errors=True))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp_archive, ignore_errors=True))
+
+        User = get_user_model()
+        self.user = User.objects.create_superuser(
+            username="stage10", email="stage10@example.com", password="stage10-pass"
+        )
+        self.client.force_login(self.user)
+
+        self.game = Game.objects.create(name="Stage10 Game", canonical_key="stage10", platform="SNES")
+        self.conflict = Conflict.objects.create(
+            game=self.game,
+            relative_path="retroarch/saves/Snes9x/Stage10.srm",
+            reason=Conflict.Reason.OLDER_OVERWRITE,
+        )
+        self.version = SaveVersion.objects.create(
+            game=self.game,
+            relative_path="retroarch/saves/Snes9x/Stage10.srm",
+            sha256="a" * 64,
+            size=16,
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.SRM,
+        )
+        self.conflict.versions.add(self.version)
+
+    def test_conflict_detail_timeline_preview_and_post_resolution_hint(self):
+        response = self.client.get(reverse("saves:conflict_detail", args=[self.conflict.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Linha do tempo da decisão")
+        self.assertContains(response, "retroarch/saves/Snes9x/Stage10.srm")
+        self.assertContains(response, "O que fazer depois da resolução")
+        self.assertContains(response, "Digite CONFIRMAR")
+
+    def test_restore_requires_confirmation_and_records_structured_reason(self):
+        response = self.client.post(
+            reverse("saves:conflict_resolve", args=[self.conflict.pk]),
+            {
+                "chosen_version_id": self.version.pk,
+                "action": "restore",
+                "resolution_reason": "teste_local",
+                "note": "save validado no emulador",
+            },
+        )
+        self.assertRedirects(response, reverse("saves:conflict_detail", args=[self.conflict.pk]))
+        self.conflict.refresh_from_db()
+        self.assertIsNone(self.conflict.resolved_at)
+
+        target = self.tmp_root / self.conflict.relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"old-save")
+        with patch("saves.views_legacy.restore_version_to_active", return_value=target):
+            response = self.client.post(
+                reverse("saves:conflict_resolve", args=[self.conflict.pk]),
+                {
+                    "chosen_version_id": self.version.pk,
+                    "action": "restore",
+                    "resolution_reason": "teste_local",
+                    "note": "save validado no emulador",
+                    "confirm_text": "CONFIRMAR",
+                },
+            )
+        self.assertRedirects(response, reverse("saves:conflict_list"))
+        self.conflict.refresh_from_db()
+        self.assertIsNotNone(self.conflict.resolved_at)
+        self.assertEqual(self.conflict.resolution_reason, "teste_local")
+        self.assertEqual(self.conflict.resolution_note, "save validado no emulador")
+
+    def test_readonly_user_cannot_resolve_conflict(self):
+        readonly = get_user_model().objects.create_user(
+            username="stage10-readonly", password="stage10-pass"
+        )
+        profile = readonly.access_profile if hasattr(readonly, "access_profile") else None
+        if profile is None:
+            from saves.models import UserAccessProfile
+
+            profile = UserAccessProfile.objects.create(user=readonly, role=UserAccessProfile.Role.READONLY)
+        else:
+            profile.role = "readonly"
+            profile.save(update_fields=["role"])
+        self.client.force_login(readonly)
+        response = self.client.post(
+            reverse("saves:conflict_resolve", args=[self.conflict.pk]),
+            {
+                "chosen_version_id": self.version.pk,
+                "action": "mark",
+                "resolution_reason": "manual",
+                "confirm_text": "CONFIRMAR",
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_bulk_restore_requires_confirmation(self):
+        response = self.client.post(
+            reverse("saves:conflicts_bulk_resolve"),
+            {"conflict_ids": str(self.conflict.pk), "strategy": "keep_newest_restore"},
+        )
+        self.assertRedirects(response, reverse("saves:conflict_list"))
+        self.conflict.refresh_from_db()
+        self.assertIsNone(self.conflict.resolved_at)
 
 
 class Stage9ScaleJobsTests(TestCase):

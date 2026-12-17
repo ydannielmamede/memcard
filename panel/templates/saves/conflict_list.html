@@ -35,7 +35,8 @@
         {% endif %}
         <option value="keep_largest">Manter a versão maior (marcar resolvido)</option>
       </select>
-      <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('Resolver todos os conflitos selecionados com a estratégia escolhida?');">
+      <input type="text" name="confirm_text" class="input" maxlength="10" placeholder="CONFIRMAR para restauração em lote" style="width:190px;font-size:0.78rem;" title="Obrigatório apenas ao restaurar versões em lote">
+      <button type="submit" class="btn btn-primary btn-sm">
         Resolver selecionados
       </button>
     </div>

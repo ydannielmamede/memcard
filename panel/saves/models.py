@@ -177,6 +177,7 @@ class Conflict(models.Model):
         related_name="+",
     )
     resolution_note = models.CharField(max_length=300, blank=True)
+    resolution_reason = models.CharField(max_length=40, blank=True, db_index=True)
     notified_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

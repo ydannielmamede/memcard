@@ -1449,6 +1449,23 @@ def conflict_detail(request, conflict_id: int):
         else None
     )
 
+    post_resolution_hint = ""
+    if conflict.reason == Conflict.Reason.SWITCH_CONFLICT or conflict.relative_path.startswith("jksv/"):
+        post_resolution_hint = (
+            "Nintendo Switch/JKSV: feche os jogos nos dispositivos, aguarde o agente publicar a resolução "
+            "e sincronize novamente antes de abrir o jogo."
+        )
+    elif conflict.reason == Conflict.Reason.PC_CONFLICT or conflict.relative_path.startswith("pc/"):
+        post_resolution_hint = (
+            "PC/Ludusavi: feche o jogo, execute o agente uma vez e confirme que o save local convergiu "
+            "com a versão escolhida antes de reativar o watcher."
+        )
+    elif conflict.relative_path.startswith("retroarch/"):
+        post_resolution_hint = (
+            "RetroArch: atualize o aparelho com a versão escolhida, feche o emulador e confirme o "
+            "manifest.server antes do próximo Cloud Sync."
+        )
+
     return render(
         request,
         "saves/conflict_detail.html",
@@ -1458,6 +1475,7 @@ def conflict_detail(request, conflict_id: int):
             "has_sync_conflict_files": has_sync_conflict_files,
             "live_disk_sha": live_disk_sha,
             "zip_diff": zip_diff,
+            "post_resolution_hint": post_resolution_hint,
         },
     )
 
@@ -1495,7 +1513,16 @@ def conflict_resolve(request, conflict_id: int):
     chosen_id = request.POST.get("chosen_version_id")
     action = request.POST.get("action", "mark")
     note = request.POST.get("note", "").strip()[:300]
+    reason = request.POST.get("resolution_reason", "manual").strip()[:40]
     cleanup_sync = request.POST.get("cleanup_sync_conflicts") == "1"
+    confirmed = request.POST.get("confirm_text", "").strip().upper() == "CONFIRMAR"
+
+    if (action == "restore" or cleanup_sync) and not confirmed:
+        messages.warning(
+            request,
+            "Confirmação reforçada necessária: digite CONFIRMAR para restaurar ou limpar conflitos do disco.",
+        )
+        return redirect("saves:conflict_detail", conflict_id=conflict.pk)
 
     chosen = get_object_or_404(conflict.versions, pk=chosen_id)
 
@@ -1518,12 +1545,16 @@ def conflict_resolve(request, conflict_id: int):
     conflict.chosen = chosen
     conflict.resolved_at = timezone.now()
     conflict.resolution_note = note
-    conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
+    conflict.resolution_reason = reason
+    conflict.save(update_fields=["chosen", "resolved_at", "resolution_note", "resolution_reason"])
     record_audit(
         request,
         AuditEvent.Action.CONFLICT_RESOLVE,
         target=conflict.relative_path,
-        detail=f"Conflito #{conflict.pk} ({conflict.game.name}) · versão {chosen.short_hash} · ação={action}",
+        detail=(
+            f"Conflito #{conflict.pk} ({conflict.game.name}) · versão {chosen.short_hash} · "
+            f"ação={action} · motivo={reason or 'manual'} · limpeza_sync={cleanup_sync}"
+        ),
     )
 
     switch_res_note = ""
@@ -2781,6 +2812,12 @@ def games_bulk_action(request):
 @require_POST
 def conflicts_bulk_resolve(request):
     strategy = request.POST.get("strategy", "keep_newest").strip().lower()
+    if strategy == "keep_newest_restore" and request.POST.get("confirm_text", "").strip().upper() != "CONFIRMAR":
+        messages.warning(
+            request,
+            "Confirmação reforçada necessária: digite CONFIRMAR para restaurar vários conflitos.",
+        )
+        return redirect("saves:conflict_list")
     raw_ids = request.POST.getlist("conflict_ids")
     conflict_ids = [int(i) for i in raw_ids if str(i).isdigit()]
     if not conflict_ids:
@@ -2815,7 +2852,8 @@ def conflicts_bulk_resolve(request):
         conflict.chosen = chosen
         conflict.resolved_at = now
         conflict.resolution_note = note
-        conflict.save(update_fields=["chosen", "resolved_at", "resolution_note"])
+        conflict.resolution_reason = "bulk"
+        conflict.save(update_fields=["chosen", "resolved_at", "resolution_note", "resolution_reason"])
         resolved_count += 1
 
     if strategy == "keep_newest_restore" and settings.ALLOW_RESTORE and resolved_count:
