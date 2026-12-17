@@ -16,6 +16,7 @@ from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun
 from .services.audit import authenticate_api_token
 from .services.jobs import is_scanner_worker_alive, scanner_heartbeat_age_seconds
 from .services.maintenance import read_backup_status, read_snapshot_verify_status
+from .services.observability import collect_operational_metrics
 from .services.providers import read_all_client_statuses
 from .services.runtime_settings import get_setting
 from .services.storage import compute_storage_summary
@@ -310,10 +311,6 @@ def metrics_prometheus(request):
     games_total = Game.objects.count()
     versions_total = SaveVersion.objects.count()
     conflicts_open = Conflict.objects.filter(resolved_at__isnull=True).count()
-    jobs_pending = BackgroundJob.objects.filter(
-        status__in=[BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING]
-    ).count()
-
     last_scan = ScanRun.objects.order_by("-started_at").first()
     last_scan_age = (
         max(0.0, (timezone.now() - last_scan.started_at).total_seconds())
@@ -324,6 +321,7 @@ def metrics_prometheus(request):
     hb_age_val = hb_age if hb_age is not None else -1.0
 
     summary = compute_storage_summary()
+    operational = collect_operational_metrics(storage_summary=summary)
     saves_bytes = summary["saves_usage"].total_bytes
     snapshots_bytes = summary["snapshots_usage"].total_bytes
 
@@ -336,6 +334,23 @@ def metrics_prometheus(request):
     clients = read_all_client_statuses()
     agents_total = len(clients)
     agents_online = sum(1 for c in clients if c.get("is_online"))
+    jobs_pending = sum(job["pending"] for job in operational["jobs"].values())
+
+    def metric(name: str, help_text: str, value: int | float) -> list[str]:
+        return [
+            f"# HELP {name} {help_text}",
+            f"# TYPE {name} gauge",
+            f"{name} {value}",
+        ]
+
+    scan_24h = operational["scan_24h"]
+    storage = operational["storage"]
+    backup = operational["backup"]
+    snapshots = operational["snapshots"]
+    backup_age = backup["successful_age_hours"]
+    snapshot_age = snapshots["age_seconds"]
+    last_success_age = operational["last_success_scan_age_seconds"]
+    last_error_age = operational["last_error_scan_age_seconds"]
 
     lines = [
         "# HELP memcard_games_total Total de jogos catalogados no MemCard.",
@@ -371,7 +386,130 @@ def metrics_prometheus(request):
         "# HELP memcard_background_jobs_pending Tarefas pendentes ou em execução na fila persistente.",
         "# TYPE memcard_background_jobs_pending gauge",
         f"memcard_background_jobs_pending {jobs_pending}",
+        *metric(
+            "memcard_scan_last_success_age_seconds",
+            "Segundos desde a última varredura bem-sucedida (-1 se ausente).",
+            round(last_success_age, 1) if last_success_age is not None else -1,
+        ),
+        *metric(
+            "memcard_scan_last_error_age_seconds",
+            "Segundos desde a última varredura com erro (-1 se ausente).",
+            round(last_error_age, 1) if last_error_age is not None else -1,
+        ),
+        *metric(
+            "memcard_scan_duration_average_24h_seconds",
+            "Duração média de varredura nas últimas 24 horas (-1 se ausente).",
+            scan_24h["average_duration_seconds"]
+            if scan_24h["average_duration_seconds"] is not None
+            else -1,
+        ),
+        *metric(
+            "memcard_scan_files_hashed_24h",
+            "Arquivos hasheados em scans nas últimas 24 horas.",
+            scan_24h["files_hashed"],
+        ),
+        *metric(
+            "memcard_scan_files_ignored_24h",
+            "Arquivos ignorados em scans nas últimas 24 horas.",
+            scan_24h["files_ignored"],
+        ),
+        *metric(
+            "memcard_scan_files_skipped_24h",
+            "Arquivos sem hash recalculado em scans nas últimas 24 horas.",
+            scan_24h["files_skipped"],
+        ),
+        *metric(
+            "memcard_scan_bytes_processed_24h",
+            "Bytes processados por scans nas últimas 24 horas.",
+            scan_24h["bytes_processed"],
+        ),
+        *metric(
+            "memcard_scan_new_versions_24h",
+            "Novas versões criadas por scans nas últimas 24 horas.",
+            scan_24h["new_versions"],
+        ),
+        *metric(
+            "memcard_database_bytes",
+            "Tamanho do arquivo do banco de dados SQLite em bytes.",
+            storage["database_bytes"],
+        ),
+        *metric(
+            "memcard_cache_bytes",
+            "Espaço ocupado pelo cache local em bytes.",
+            storage["cache_bytes"],
+        ),
+        *metric(
+            "memcard_media_bytes",
+            "Espaço ocupado pela mídia do painel em bytes.",
+            storage["media_bytes"],
+        ),
+        *metric(
+            "memcard_conflict_resolution_average_30d_hours",
+            "Tempo médio até resolução de conflitos nos últimos 30 dias (-1 se ausente).",
+            operational["average_conflict_resolution_hours_30d"]
+            if operational["average_conflict_resolution_hours_30d"] is not None
+            else -1,
+        ),
+        *metric(
+            "memcard_backup_last_success_age_hours",
+            "Idade em horas do último backup bem-sucedido (-1 se ausente).",
+            round(backup_age, 2) if backup_age is not None else -1,
+        ),
+        *metric(
+            "memcard_backup_last_result_ok",
+            "Resultado do backup mais recente (1 sucesso, 0 falha, -1 sem registro).",
+            1
+            if backup["status"] and backup["status"].get("status") == "ok"
+            else 0
+            if backup["status"]
+            else -1,
+        ),
+        *metric(
+            "memcard_snapshot_verify_last_age_seconds",
+            "Idade em segundos da última verificação de snapshots (-1 se ausente).",
+            round(snapshot_age, 1) if snapshot_age is not None else -1,
+        ),
+        *metric(
+            "memcard_snapshot_verify_last_result_ok",
+            "Resultado da última verificação de snapshots (1 sucesso, 0 falha, -1 sem registro).",
+            1
+            if snapshots["status"] and snapshots["status"].get("ok") is True
+            else 0
+            if snapshots["status"]
+            else -1,
+        ),
     ]
+    lines.extend(
+        [
+            "# HELP memcard_background_jobs_pending_by_type Jobs pendentes/em execução agrupados por tipo.",
+            "# TYPE memcard_background_jobs_pending_by_type gauge",
+            "# HELP memcard_background_jobs_oldest_pending_seconds Idade do job pendente mais antigo por tipo.",
+            "# TYPE memcard_background_jobs_oldest_pending_seconds gauge",
+            "# HELP memcard_background_job_duration_average_30d_seconds Duração média dos jobs concluídos nos últimos 30 dias.",
+            "# TYPE memcard_background_job_duration_average_30d_seconds gauge",
+            "# HELP memcard_background_jobs_result_30d Jobs terminados nos últimos 30 dias por tipo e resultado.",
+            "# TYPE memcard_background_jobs_result_30d gauge",
+            "# HELP memcard_conflicts_open_by_reason Conflitos abertos agrupados por motivo.",
+            "# TYPE memcard_conflicts_open_by_reason gauge",
+        ]
+    )
+    for job_type, job in operational["jobs"].items():
+        lines.extend(
+            [
+                f'memcard_background_jobs_pending_by_type{{job_type="{job_type}"}} {job["pending"]}',
+                f'memcard_background_jobs_oldest_pending_seconds{{job_type="{job_type}"}} {job["oldest_pending_seconds"]}',
+                f'memcard_background_job_duration_average_30d_seconds{{job_type="{job_type}"}} '
+                f'{job["average_duration_seconds"] if job["average_duration_seconds"] is not None else -1}',
+            ]
+        )
+        for status, count in job["results_30d"].items():
+            lines.append(
+                f'memcard_background_jobs_result_30d{{job_type="{job_type}",status="{status}"}} {count}'
+            )
+    for reason, count in operational["conflicts_by_reason"].items():
+        lines.append(
+            f'memcard_conflicts_open_by_reason{{reason="{reason}"}} {count}'
+        )
     resp = HttpResponse(
         "\n".join(lines) + "\n",
         content_type="text/plain; version=0.0.4; charset=utf-8",

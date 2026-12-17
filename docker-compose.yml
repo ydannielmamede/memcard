@@ -4,6 +4,11 @@ services:
     container_name: saves-webdav
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >
@@ -34,6 +39,11 @@ services:
     container_name: memcard-panel
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       webdav:
         condition: service_healthy
@@ -61,6 +71,11 @@ services:
     container_name: memcard-scanner
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       panel:
         condition: service_healthy

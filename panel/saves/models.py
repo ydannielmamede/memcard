@@ -205,7 +205,10 @@ class ScanRun(models.Model):
         max_length=20, choices=Status.choices, default=Status.RUNNING
     )
     files_seen = models.PositiveIntegerField(default=0)
+    files_hashed = models.PositiveIntegerField(default=0)
     files_skipped = models.PositiveIntegerField(default=0)
+    files_ignored = models.PositiveIntegerField(default=0)
+    bytes_processed = models.PositiveBigIntegerField(default=0)
     new_versions = models.PositiveIntegerField(default=0)
     conflicts_opened = models.PositiveIntegerField(default=0)
     error_message = models.TextField(blank=True)
@@ -214,6 +217,12 @@ class ScanRun(models.Model):
         ordering = ["-started_at"]
         verbose_name = "Varredura"
         verbose_name_plural = "Varreduras"
+
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.finished_at is None:
+            return None
+        return max(0.0, (self.finished_at - self.started_at).total_seconds())
 
     def __str__(self) -> str:
         return f"Varredura #{self.pk} ({self.status})"

@@ -170,6 +170,29 @@ MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "structured": {
+            "()": "config.logging_utils.StructuredJsonFormatter",
+        },
+    },
+    "handlers": {
+        "console_structured": {
+            "class": "logging.StreamHandler",
+            "formatter": "structured",
+        },
+    },
+    "loggers": {
+        "saves": {
+            "handlers": ["console_structured"],
+            "level": os.environ.get("LOG_LEVEL", "INFO").strip().upper(),
+            "propagate": False,
+        },
+    },
+}
+
 # Authentication redirects
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "saves:dashboard"

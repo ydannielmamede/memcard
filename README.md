@@ -266,3 +266,34 @@ uv export --frozen --format requirements-txt --no-dev --output-file requirements
 ```
 
 Não edite `requirements.txt` manualmente. Para atualizar dependências e imagens, revise primeiro o diff de `uv.lock`, execute os testes e valide um build Docker limpo.
+
+## Diagnóstico operacional
+
+Administradores podem abrir **Sistema → Diagnóstico** (`/operations/`) para ver o
+estado do painel, banco, scanner, WebDAV, permissões dos diretórios, espaço em
+disco, backups, snapshots e atividade recente. O endpoint JSON
+`/api/diagnostics/` exige login de administrador e não retorna caminhos absolutos
+ou credenciais. A página inclui os indicadores efetivos de restore e backup sem
+exibir valores secretos.
+
+O endpoint `/metrics` fornece métricas Prometheus com rótulos limitados a tipos
+de job, status e motivos de conflito; caminhos de saves e nomes de jogos não são
+usados como labels. Defina `METRICS_TOKEN` e envie-o no header `Authorization:
+Bearer <token>` se o endpoint puder ser alcançado por redes não confiáveis.
+Sem token configurado, mantenha o endpoint restrito à rede privada.
+
+Painel e scanner escrevem logs JSON no stdout. `LOG_LEVEL` controla o nível do
+logger da aplicação (`INFO` por padrão); o Compose limita os logs Docker a
+10 MiB por arquivo e cinco arquivos por serviço. Os logs de acesso do WebDAV
+continuam em `webdav-access.log`, com rotação própria de 5 MiB e duas cópias.
+Para coletar diagnóstico, consulte a página primeiro e depois use:
+
+```bash
+docker compose ps
+docker compose logs --since 1h panel scanner webdav
+```
+
+Revise e redija nomes de usuário, caminhos e outros dados privados antes de
+compartilhar logs. Não envie o conteúdo de `.env`, `rclone.conf` ou arquivos de
+status completos; o endpoint JSON omite destinos e detalhes que possam revelar
+caminhos privados.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
@@ -770,6 +771,7 @@ def _scan_saves_locked(
     root: Path | None = None,
     full: bool = False,
 ) -> ScanRun:
+    scan_started = time.monotonic()
     saves_root = (root or Path(settings.SAVES_ROOT)).resolve()
     now = timezone.now()
     # Como temos o lock exclusivo, qualquer ScanRun preso em RUNNING foi interrompido antes
@@ -791,7 +793,10 @@ def _scan_saves_locked(
     webdav_device_hints = load_webdav_device_hints()
     seen_paths: set[str] = set()
     files_seen = 0
+    files_hashed = 0
     files_skipped = 0
+    files_ignored = 0
+    bytes_processed = 0
     new_versions = 0
     conflicts_opened = 0
 
@@ -839,6 +844,7 @@ def _scan_saves_locked(
                     rel_posix = full_path.relative_to(saves_root).as_posix()
                     parsed = parse_save_path(rel_posix)
                     if parsed is None:
+                        files_ignored += 1
                         continue
 
                     try:
@@ -864,6 +870,8 @@ def _scan_saves_locked(
                         continue
 
                     sha256 = compute_sha256(full_path)
+                    files_hashed += 1
+                    bytes_processed += stat.st_size
                     modified_at = datetime.fromtimestamp(
                         stat.st_mtime, tz=dt_timezone.utc
                     )
@@ -984,12 +992,22 @@ def _scan_saves_locked(
         run.status = ScanRun.Status.OK
     except Exception as exc:
         safe_error = redact_sensitive_text(exc)
-        logger.error("Erro ao varrer saves em %s: %s", saves_root, safe_error)
+        logger.error(
+            "Save scan failed.",
+            extra={
+                "event": "scan.failed",
+                "scan_run_id": run.pk,
+                "status": ScanRun.Status.ERROR,
+            },
+        )
         run.status = ScanRun.Status.ERROR
         run.error_message = safe_error
     finally:
         run.files_seen = files_seen
+        run.files_hashed = files_hashed
         run.files_skipped = files_skipped
+        run.files_ignored = files_ignored
+        run.bytes_processed = bytes_processed
         run.new_versions = new_versions
         run.conflicts_opened = conflicts_opened
         run.finished_at = timezone.now()
@@ -997,12 +1015,32 @@ def _scan_saves_locked(
             update_fields=[
                 "status",
                 "files_seen",
+                "files_hashed",
                 "files_skipped",
+                "files_ignored",
+                "bytes_processed",
                 "new_versions",
                 "conflicts_opened",
                 "error_message",
                 "finished_at",
             ]
+        )
+        logger.log(
+            logging.INFO if run.status == ScanRun.Status.OK else logging.WARNING,
+            "Save scan finished.",
+            extra={
+                "event": "scan.finished",
+                "scan_run_id": run.pk,
+                "status": run.status,
+                "duration_seconds": round(time.monotonic() - scan_started, 3),
+                "files_seen": files_seen,
+                "files_hashed": files_hashed,
+                "files_skipped": files_skipped,
+                "files_ignored": files_ignored,
+                "bytes_processed": bytes_processed,
+                "new_versions": new_versions,
+                "conflicts_opened": conflicts_opened,
+            },
         )
 
     return run

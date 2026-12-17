@@ -279,6 +279,19 @@ def _verify_snapshots_locked(*, progress_cb=None, notify: bool = False) -> dict:
             f"em {report['duration_seconds']:.2f}s."
         )
         _write_snapshot_verify_status(report)
+        logger.log(
+            logging.INFO if report["ok"] else logging.WARNING,
+            "Snapshot integrity verification finished.",
+            extra={
+                "event": "snapshot_verify.finished",
+                "status": report["status"],
+                "duration_seconds": report["duration_seconds"],
+                "blobs_checked": checked,
+                "blobs_ok": ok_count,
+                "corrupt_count": len(corrupt_blobs),
+                "missing_count": len(missing_referenced),
+            },
+        )
         if notify:
             try:
                 _notify_snapshot_verify(report)
@@ -563,6 +576,10 @@ def run_external_backup(*, progress_cb=None) -> dict:
 
     started_monotonic = time.monotonic()
     verification: dict = {"verified": False}
+    logger.info(
+        "External backup started.",
+        extra={"event": "backup.started", "status": "running"},
+    )
     try:
         # 1/4: Saves
         if progress_cb:
@@ -720,6 +737,14 @@ def run_external_backup(*, progress_cb=None) -> dict:
             "detail": f"Backup concluído com sucesso para {safe_dest} (archive={stamp}).",
         }
         _write_backup_status(payload)
+        logger.info(
+            "External backup finished.",
+            extra={
+                "event": "backup.finished",
+                "status": "ok",
+                "duration_seconds": payload["duration_seconds"],
+            },
+        )
         if progress_cb:
             progress_cb(100, "Backup externo concluído com sucesso.")
         return payload
@@ -736,6 +761,14 @@ def run_external_backup(*, progress_cb=None) -> dict:
             "detail": redact_sensitive_text(exc)[-1000:],
         }
         _write_backup_status(payload)
+        logger.error(
+            "External backup failed.",
+            extra={
+                "event": "backup.failed",
+                "status": "error",
+                "duration_seconds": payload["duration_seconds"],
+            },
+        )
         if progress_cb:
             progress_cb(100, f"Falha no backup: {redact_sensitive_text(exc)[:180]}")
         raise
@@ -762,7 +795,7 @@ def check_backup_stale_alert(*, force: bool = False) -> bool:
     elif status is None:
         reason = "Nenhum backup externo registrado ainda."
     elif str(status.get("status") or "").lower() != "ok":
-        reason = f"Último backup falhou: {status.get('detail') or 'erro desconhecido'}"
+        reason = "Último backup falhou; consulte o painel para ver os detalhes."
     elif max_hours > 0:
         raw_ts = str(status.get("finished_at") or status.get("started_at") or "").strip()
         try:
@@ -780,12 +813,10 @@ def check_backup_stale_alert(*, force: bool = False) -> bool:
 
     from saves.services.notifications import build_panel_link, send_notification
 
-    safe_dest = redact_sensitive_text(dest)
     link = build_panel_link("/storage/")
     link_line = f"\nPainel: {link}" if link else ""
     msg = (
         f"💾 MemCard — Atenção com Backup Externo\n"
-        f"Destino: {safe_dest or 'não configurado'}\n"
         f"Motivo: {reason}{link_line}"
     )
     if not send_notification(msg, title="MemCard — Alerta de Backup", event="backup"):

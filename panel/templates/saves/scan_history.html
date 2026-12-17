@@ -139,7 +139,11 @@
           <th>Início</th>
           <th>Fim</th>
           <th>Vistos</th>
+          <th>Hasheados</th>
+          <th>Sem alteração</th>
           <th>Ignorados</th>
+          <th>Bytes processados</th>
+          <th>Duração</th>
           <th>Novas versões</th>
           <th>Conflitos</th>
         </tr>
@@ -160,13 +164,17 @@
           <td data-label="Início">{{ run.started_at|date:"d/m/Y H:i:s" }}</td>
           <td data-label="Fim">{% if run.finished_at %}{{ run.finished_at|date:"d/m/Y H:i:s" }}{% else %}—{% endif %}</td>
           <td data-label="Vistos">{{ run.files_seen }}</td>
-          <td data-label="Ignorados">{{ run.files_skipped }}</td>
+          <td data-label="Hasheados">{{ run.files_hashed }}</td>
+          <td data-label="Sem alteração">{{ run.files_skipped }}</td>
+          <td data-label="Ignorados">{{ run.files_ignored }}</td>
+          <td data-label="Bytes processados">{{ run.bytes_processed|filesizeformat }}</td>
+          <td data-label="Duração">{% if run.duration_seconds != None %}{{ run.duration_seconds|floatformat:2 }} s{% else %}—{% endif %}</td>
           <td data-label="Novas versões"><strong>{{ run.new_versions }}</strong></td>
           <td data-label="Conflitos">{{ run.conflicts_opened }}</td>
         </tr>
         {% if run.error_message %}
         <tr class="mobile-error-row">
-          <td colspan="8" class="mono" style="color:var(--danger);font-size:0.8rem;">{{ run.error_message }}</td>
+          <td colspan="12" class="mono" style="color:var(--danger);font-size:0.8rem;">{{ run.error_message }}</td>
         </tr>
         {% endif %}
         {% endfor %}

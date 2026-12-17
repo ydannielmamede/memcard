@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% load saves_extras %}
+
+{% block title %}Diagnóstico operacional — MemCard{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Diagnóstico operacional</h1>
+    <div class="page-subtitle">Saúde, capacidade e atividade recente do MemCard. Atualizado em {{ report.generated_at|date:"d/m/Y H:i:s" }}.</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-sm" href="{% url 'saves:diagnostics_api' %}">JSON de diagnóstico</a>
+    <a class="btn btn-sm" href="{% url 'saves:metrics_prometheus' %}">Métricas Prometheus</a>
+  </div>
+</header>
+
+<section class="card" style="margin-bottom:1rem;">
+  <h2 style="margin-top:0;">Estado geral
+    <span class="badge {% if report.status == 'error' %}badge-danger{% elif report.status == 'warning' %}badge-warn{% elif report.status == 'ok' %}badge-ok{% endif %}">
+      {{ report.status|upper }}
+    </span>
+  </h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Componente</th><th>Estado</th><th>Diagnóstico</th></tr></thead>
+      <tbody>
+        {% for check in report.checks %}
+        <tr>
+          <td>{{ check.name }}</td>
+          <td><span class="badge {% if check.status == 'error' %}badge-danger{% elif check.status == 'warning' %}badge-warn{% elif check.status == 'ok' %}badge-ok{% endif %}">{{ check.status|upper }}</span></td>
+          <td>{{ check.detail }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if report.metrics %}
+{% with metrics=report.metrics %}
+<section class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Saves ativos</div>
+    <div class="stat-value">{{ metrics.storage.saves_bytes|human_bytes }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Snapshots</div>
+    <div class="stat-value">{{ metrics.storage.snapshots_bytes|human_bytes }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Banco / cache</div>
+    <div class="stat-value">{{ metrics.storage.database_bytes|human_bytes }} / {{ metrics.storage.cache_bytes|human_bytes }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Mídia do painel</div>
+    <div class="stat-value">{{ metrics.storage.media_bytes|human_bytes }}</div>
+  </div>
+</section>
+
+<section class="card" style="margin:1rem 0;">
+  <h2 style="margin-top:0;">Varreduras — últimas 24 horas</h2>
+  <div class="table-wrap">
+    <table>
+      <tbody>
+        <tr><th>Execuções / erros</th><td>{{ metrics.scan_24h.count }} / {{ metrics.scan_24h.errors }}</td></tr>
+        <tr><th>Duração média</th><td>{% if metrics.scan_24h.average_duration_seconds != None %}{{ metrics.scan_24h.average_duration_seconds }} s{% else %}—{% endif %}</td></tr>
+        <tr><th>Arquivos vistos / hasheados / ignorados</th><td>{{ metrics.scan_24h.files_seen }} / {{ metrics.scan_24h.files_hashed }} / {{ metrics.scan_24h.files_ignored }}</td></tr>
+        <tr><th>Arquivos sem hash recalculado</th><td>{{ metrics.scan_24h.files_skipped }}</td></tr>
+        <tr><th>Dados processados / novas versões</th><td>{{ metrics.scan_24h.bytes_processed|human_bytes }} / {{ metrics.scan_24h.new_versions }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" style="margin-bottom:1rem;">
+  <h2 style="margin-top:0;">Fila de jobs</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tipo</th><th>Na fila/em execução</th><th>Espera mais antiga</th><th>Duração média (30d)</th><th>Resultados (30d)</th></tr></thead>
+      <tbody>
+        {% for job_type, job in metrics.jobs.items %}
+        <tr>
+          <td>{{ job_type }}</td>
+          <td>{{ job.pending }}</td>
+          <td>{{ job.oldest_pending_seconds }} s</td>
+          <td>{% if job.average_duration_seconds != None %}{{ job.average_duration_seconds }} s{% else %}—{% endif %}</td>
+          <td>
+            {% for status, count in job.results_30d.items %}{{ status }}: {{ count }}{% if not forloop.last %} · {% endif %}{% empty %}—{% endfor %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" style="margin-bottom:1rem;">
+  <h2 style="margin-top:0;">Conflitos</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Motivo</th><th>Abertos</th></tr></thead>
+      <tbody>
+        {% for reason, count in metrics.conflicts_by_reason.items %}
+        <tr><td>{{ reason }}</td><td>{{ count }}</td></tr>
+        {% endfor %}
+        <tr><th>Tempo médio de resolução (30d)</th><td>{% if metrics.average_conflict_resolution_hours_30d != None %}{{ metrics.average_conflict_resolution_hours_30d }} h{% else %}—{% endif %}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">Configuração efetiva não sensível</h2>
+  <div class="table-wrap">
+    <table>
+      <tbody>
+        <tr><th>Restore pelo painel</th><td>{% if report.effective_config.allow_restore %}Habilitado{% else %}Desabilitado{% endif %}</td></tr>
+        <tr><th>Acesso esperado a /saves</th><td>{{ report.effective_config.saves_access_expected }}</td></tr>
+        <tr><th>Backup externo</th><td>{% if report.effective_config.backup_configured %}Configurado{% else %}Não configurado{% endif %}{% if report.effective_config.backup_required %} · obrigatório{% endif %}</td></tr>
+        <tr><th>Verificação periódica de snapshots</th><td>{% if report.effective_config.snapshot_verify_interval_days %}A cada {{ report.effective_config.snapshot_verify_interval_days }} dia(s){% else %}Desativada{% endif %}</td></tr>
+        <tr><th>Token Prometheus</th><td>{% if report.effective_config.metrics_token_configured %}Configurado{% else %}Não configurado{% endif %}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endwith %}
+{% else %}
+<section class="alert alert-danger">As métricas que dependem do banco não estão disponíveis enquanto a conexão estiver falhando.</section>
+{% endif %}
+{% endblock %}

@@ -67,6 +67,12 @@ def _update_job_progress(job_id: int, pct: int, message: str) -> None:
 
 def execute_job(job: BackgroundJob) -> BackgroundJob:
     """Executa um BackgroundJob já marcado como RUNNING e grava resultado final."""
+    job_started = time.monotonic()
+    queue_seconds = (
+        max(0.0, (job.started_at - job.created_at).total_seconds())
+        if job.started_at
+        else None
+    )
     try:
         payload = json.loads(job.payload_json or "{}")
         if not isinstance(payload, dict):
@@ -189,6 +195,17 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
                 "finished_at",
             ]
         )
+        logger.info(
+            "Background job finished.",
+            extra={
+                "event": "job.finished",
+                "job_id": job.pk,
+                "job_type": job.job_type,
+                "status": job.status,
+                "duration_seconds": round(time.monotonic() - job_started, 3),
+                "queue_seconds": round(queue_seconds, 3) if queue_seconds is not None else None,
+            },
+        )
         if job.job_type in {
             BackgroundJob.JobType.PRUNE,
             BackgroundJob.JobType.VERIFY_SNAPSHOTS,
@@ -202,7 +219,17 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
             )
     except Exception as exc:
         safe_error = redact_sensitive_text(exc)
-        logger.warning("BackgroundJob #%s (%s) falhou: %s", job.pk, job.job_type, safe_error)
+        logger.warning(
+            "Background job failed.",
+            extra={
+                "event": "job.failed",
+                "job_id": job.pk,
+                "job_type": job.job_type,
+                "status": BackgroundJob.Status.ERROR,
+                "duration_seconds": round(time.monotonic() - job_started, 3),
+                "queue_seconds": round(queue_seconds, 3) if queue_seconds is not None else None,
+            },
+        )
         job.status = BackgroundJob.Status.ERROR
         job.progress_pct = 100
         job.progress_message = "Erro"

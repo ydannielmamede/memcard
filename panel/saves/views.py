@@ -111,6 +111,7 @@ from .services.notifications import (
     get_configured_notification_channels,
     send_test_notification,
 )
+from .services.observability import build_operational_report
 from .services.providers import (
     DEFAULT_EMULATOR_FOLDER,
     DEFAULT_WEBDAV_USER,
@@ -250,6 +251,98 @@ def healthz(request):
     resp = JsonResponse(payload, status=200 if db_ok else 503)
     resp["Cache-Control"] = "no-store"
     return resp
+
+
+def _diagnostics_json_payload(report: dict) -> dict:
+    metrics = report["metrics"]
+    if metrics is None:
+        safe_metrics = None
+    else:
+        safe_metrics = {
+            "last_scan": (
+                {
+                    "id": metrics["last_scan"].pk,
+                    "status": metrics["last_scan"].status,
+                    "started_at": metrics["last_scan"].started_at.isoformat(),
+                    "finished_at": metrics["last_scan"].finished_at.isoformat()
+                    if metrics["last_scan"].finished_at
+                    else None,
+                }
+                if metrics["last_scan"]
+                else None
+            ),
+            "last_success_scan_age_seconds": metrics["last_success_scan_age_seconds"],
+            "last_error_scan_age_seconds": metrics["last_error_scan_age_seconds"],
+            "scan_24h": metrics["scan_24h"],
+            "jobs": metrics["jobs"],
+            "conflicts_by_reason": metrics["conflicts_by_reason"],
+            "average_conflict_resolution_hours_30d": metrics[
+                "average_conflict_resolution_hours_30d"
+            ],
+            "storage": metrics["storage"],
+            "backup": {
+                "age_hours": metrics["backup"]["age_hours"],
+                "successful_age_hours": metrics["backup"]["successful_age_hours"],
+                "status": {
+                    key: metrics["backup"]["status"].get(key)
+                    for key in (
+                        "status",
+                        "started_at",
+                        "finished_at",
+                        "duration_seconds",
+                        "sample_verified",
+                        "sqlite_integrity",
+                    )
+                }
+                if metrics["backup"]["status"]
+                else None,
+            },
+            "snapshots": {
+                "age_seconds": metrics["snapshots"]["age_seconds"],
+                "status": {
+                    key: metrics["snapshots"]["status"].get(key)
+                    for key in (
+                        "status",
+                        "checked_at",
+                        "finished_at",
+                        "duration_seconds",
+                        "blobs_found",
+                        "blobs_checked",
+                        "blobs_ok",
+                        "corrupt_count",
+                        "missing_count",
+                        "ok",
+                    )
+                }
+                if metrics["snapshots"]["status"]
+                else None,
+            },
+        }
+    return {
+        "generated_at": report["generated_at"].isoformat(),
+        "status": report["status"],
+        "checks": report["checks"],
+        "effective_config": report["effective_config"],
+        "metrics": safe_metrics,
+    }
+
+
+@login_required
+@require_GET
+@write_access_required
+def operations_dashboard(request):
+    report = build_operational_report()
+    return render(request, "saves/operations.html", {"report": report})
+
+
+@login_required
+@require_GET
+@write_access_required
+def diagnostics_api(request):
+    payload = _diagnostics_json_payload(build_operational_report())
+    response = JsonResponse(payload, status=503 if payload["status"] == "error" else 200)
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @require_GET
@@ -500,9 +593,14 @@ def scan_status(request):
                 "id": last_scan.pk,
                 "status": last_scan.status,
                 "files_seen": last_scan.files_seen,
+                "files_hashed": last_scan.files_hashed,
+                "files_skipped": last_scan.files_skipped,
+                "files_ignored": last_scan.files_ignored,
+                "bytes_processed": last_scan.bytes_processed,
                 "new_versions": last_scan.new_versions,
                 "conflicts_opened": last_scan.conflicts_opened,
                 "started_at": last_scan.started_at.isoformat(),
+                "duration_seconds": last_scan.duration_seconds,
                 "finished_at": (
                     last_scan.finished_at.isoformat()
                     if last_scan.finished_at

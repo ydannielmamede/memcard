@@ -69,6 +69,7 @@ def send_telegram_message(text: str) -> bool:
         logger.warning(
             "Falha ao enviar alerta para o Telegram: %s",
             redact_sensitive_text(exc, token, url),
+            extra={"event": "notification.failed", "channel": "telegram"},
         )
         return False
 
@@ -90,6 +91,7 @@ def send_discord_message(text: str) -> bool:
         logger.warning(
             "Falha ao enviar alerta para o Discord: %s",
             redact_sensitive_text(exc, webhook_url),
+            extra={"event": "notification.failed", "channel": "discord"},
         )
         return False
 
@@ -120,6 +122,7 @@ def send_ntfy_message(text: str, *, title: str = "MemCard") -> bool:
         logger.warning(
             "Falha ao enviar alerta para o ntfy: %s",
             redact_sensitive_text(exc, ntfy_url, token),
+            extra={"event": "notification.failed", "channel": "ntfy"},
         )
         return False
 
@@ -176,9 +179,8 @@ def notify_open_conflicts() -> int:
         msg = (
             f"⚠️ MemCard — Possível conflito de save\n"
             f"Jogo: {conflict.game.name} ({conflict.game.platform})\n"
-            f"Arquivo: {conflict.relative_path}\n"
             f"Motivo: {conflict.get_reason_display()}\n"
-            f"Abra o painel para comparar e escolher qual versão manter.{link_line}"
+            f"Abra o painel para consultar o arquivo, comparar e escolher qual versão manter.{link_line}"
         )
         if send_notification(
             msg,
@@ -251,7 +253,7 @@ def notify_scan_error(run: ScanRun, *, force: bool = False) -> bool:
     link_line = f"\nVarreduras: {link}" if link else ""
     msg = (
         f"🚨 MemCard — Erro na varredura #{run.pk}\n"
-        f"Detalhes: {run.error_message or 'Erro desconhecido'}\n"
+        "A varredura não foi concluída. Consulte o histórico no painel para ver os detalhes.\n"
         f"Verifique os logs do container memcard-scanner e o diretório de saves.{link_line}"
     )
     if not send_notification(
@@ -297,9 +299,7 @@ def check_low_disk_alert(*, force: bool = False) -> bool:
         if du.free < min_free_bytes:
             free_gb = du.free / (1024**3)
             total_gb = du.total / (1024**3) if du.total else 0.0
-            low_targets.append(
-                f"{label} ({probe}): {free_gb:.2f} GB livres de {total_gb:.1f} GB"
-            )
+            low_targets.append(f"{label}: {free_gb:.2f} GB livres de {total_gb:.1f} GB")
 
     if not low_targets:
         return False
@@ -326,7 +326,9 @@ def check_low_disk_alert(*, force: bool = False) -> bool:
         key=LOW_DISK_ALERT_KEY,
         defaults={
             "last_sent_at": now,
-            "last_payload": "; ".join(low_targets)[:255],
+            "last_payload": "; ".join(
+                item.split(":", maxsplit=1)[0] for item in low_targets
+            )[:255],
         },
     )
     return True

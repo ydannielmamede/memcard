@@ -6,6 +6,8 @@ app_name = "saves"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
+    path("operations/", views.operations_dashboard, name="operations_dashboard"),
+    path("api/diagnostics/", views.diagnostics_api, name="diagnostics_api"),
     path("metrics", api_v1.metrics_prometheus, name="metrics_prometheus"),
     path("metrics/", api_v1.metrics_prometheus, name="metrics_prometheus_slash"),
     path("accounts/2fa/", views.totp_verify, name="totp_verify"),

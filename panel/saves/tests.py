@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -5852,6 +5853,146 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             )
             self.assertEqual(m_auth.status_code, 200)
             self.assertIn("memcard_games_total 1", m_auth.content.decode("utf-8"))
+            self.assertIn("memcard_scan_files_hashed_24h", m_auth.content.decode("utf-8"))
+            self.assertIn("memcard_background_jobs_result_30d", m_auth.content.decode("utf-8"))
+            self.assertIn("memcard_conflicts_open_by_reason", m_auth.content.decode("utf-8"))
+
+    def test_scanner_telemetry_and_admin_operational_diagnostics(self):
+        import json
+        from unittest.mock import Mock
+
+        from saves.models import BackgroundJob
+        from saves.services.observability import build_operational_report
+
+        (self.tmp_data / "snapshots").mkdir(exist_ok=True)
+        (self.tmp_data / "media").mkdir(exist_ok=True)
+        (self.tmp_data / "cache").mkdir(exist_ok=True)
+        save_path = (
+            self.tmp_root / "retroarch" / "saves" / "Snes9x" / "Telemetry.srm"
+        )
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_bytes = b"telemetry-save-content"
+        save_path.write_bytes(save_bytes)
+        (self.tmp_root / "retroarch" / "logs").mkdir(parents=True, exist_ok=True)
+        (self.tmp_root / "retroarch" / "logs" / "ignored.txt").write_text("not a save")
+
+        run = scan_saves(self.tmp_root)
+        self.assertEqual(run.files_seen, 1)
+        self.assertEqual(run.files_hashed, 1)
+        self.assertEqual(run.files_skipped, 0)
+        self.assertEqual(run.files_ignored, 1)
+        self.assertEqual(run.bytes_processed, len(save_bytes))
+
+        now = timezone.now()
+        job = BackgroundJob.objects.create(
+            job_type=BackgroundJob.JobType.BACKUP,
+            status=BackgroundJob.Status.OK,
+            started_at=now - timedelta(seconds=8),
+            finished_at=now,
+        )
+        self.assertEqual(job.status, BackgroundJob.Status.OK)
+
+        with (
+            override_settings(
+                CACHE_DIR=self.tmp_data / "cache",
+                MEDIA_ROOT=self.tmp_data / "media",
+                DB_PATH=self.tmp_data / "db.sqlite3",
+                SNAPSHOT_VERIFY_INTERVAL_DAYS=7,
+            ),
+            patch.dict(os.environ, {"WEBDAV_INTERNAL_URL": "http://webdav:8080"}),
+            patch(
+                "saves.services.observability.requests.get",
+                return_value=Mock(status_code=401),
+            ) as webdav_probe,
+            patch(
+                "saves.services.observability.is_scanner_worker_alive",
+                return_value=True,
+            ),
+        ):
+            report = build_operational_report()
+            self.assertEqual(report["webdav_status"], "ok")
+            self.assertIn("files_hashed", report["metrics"]["scan_24h"])
+            self.assertEqual(report["metrics"]["scan_24h"]["files_hashed"], 1)
+            self.assertEqual(
+                report["metrics"]["jobs"][BackgroundJob.JobType.BACKUP][
+                    "results_30d"
+                ][BackgroundJob.Status.OK],
+                1,
+            )
+            webdav_probe.assert_called_once_with(
+                "http://webdav:8080/",
+                timeout=(1.5, 1.5),
+                allow_redirects=False,
+                stream=True,
+            )
+
+            page = self.client.get(reverse("saves:operations_dashboard"))
+            self.assertEqual(page.status_code, 200)
+            self.assertContains(page, "Diagnóstico operacional")
+
+            response = self.client.get(reverse("saves:diagnostics_api"))
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            encoded = json.dumps(payload)
+            self.assertNotIn(str(self.tmp_root), encoded)
+            self.assertNotIn(str(self.tmp_data), encoded)
+            self.assertNotIn("Telemetry.srm", encoded)
+            self.assertEqual(payload["metrics"]["scan_24h"]["bytes_processed"], len(save_bytes))
+
+        self.client.logout()
+        self.assertEqual(
+            self.client.get(reverse("saves:diagnostics_api")).status_code, 302
+        )
+
+    def test_operational_diagnostics_report_db_disk_webdav_and_scanner_failures(self):
+        from django.db import OperationalError
+        from requests import ConnectionError
+
+        from saves.services.observability import build_operational_report
+
+        with (
+            override_settings(
+                SAVES_ROOT=self.tmp_root / "missing-saves",
+            ),
+            patch.dict(os.environ, {"WEBDAV_INTERNAL_URL": "http://webdav:8080"}),
+            patch(
+                "saves.services.observability.connection.cursor",
+                side_effect=OperationalError("database unavailable"),
+            ),
+            patch(
+                "saves.services.observability.requests.get",
+                side_effect=ConnectionError("offline"),
+            ),
+        ):
+            report = build_operational_report()
+
+        states = {check["name"]: check["status"] for check in report["checks"]}
+        self.assertEqual(states["Banco de dados"], "error")
+        self.assertEqual(states["Diretório de saves"], "error")
+        self.assertEqual(states["WebDAV"], "error")
+        self.assertEqual(states["Scanner"], "error")
+        self.assertIsNone(report["metrics"])
+
+    def test_operational_diagnostics_flags_low_disk(self):
+        from saves.services.observability import build_operational_report
+
+        with (
+            override_settings(DISK_LOW_FREE_GB=10**9),
+            patch(
+                "saves.services.storage.get_disk_usage",
+                return_value={"free": 1, "total": 10, "used": 9, "used_pct": 90.0},
+            ),
+            patch(
+                "saves.services.observability.is_scanner_worker_alive",
+                return_value=True,
+            ),
+            patch("saves.services.observability.requests.get") as webdav_probe,
+        ):
+            webdav_probe.return_value.status_code = 401
+            report = build_operational_report()
+
+        states = {check["name"]: check["status"] for check in report["checks"]}
+        self.assertEqual(states["Espaço em disco"], "error")
 
 
 class Section6PcSteamCloudTests(TestCase):
