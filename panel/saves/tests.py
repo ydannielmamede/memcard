@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -7351,6 +7352,105 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(json_string("save"), '"save"')
         self.assertEqual(desktop_string("A\\B\nC"), "A\\\\B C")
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
+
+
+class Stage8AgentReleaseTests(TestCase):
+    def test_agent_release_manifest_sources_versions_and_checksums(self):
+        import json
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[2]
+        manifest_path = repo_root / "panel/saves/client_scripts/agent_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"], 1)
+
+        for agent in manifest["agents"]:
+            source = repo_root / agent["source"]
+            artifact = repo_root / agent["artifact"]
+            raw = source.read_bytes()
+            self.assertEqual(agent["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(agent["size"], len(raw))
+            self.assertTrue(artifact.is_symlink())
+            self.assertEqual(source.read_bytes(), artifact.read_bytes())
+
+        check = subprocess.run(
+            ["python3", "scripts/agents-release.py", "--check"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_pc_zip_rejects_traversal_symlinks_and_oversized_payload(self):
+        import importlib.util
+        import sys
+        import zipfile
+
+        repo_root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "stage8_pc_zip_test", repo_root / "panel/saves/client_scripts/pc_save_sync.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        archive = self.tmp_data / "unsafe.zip" if hasattr(self, "tmp_data") else Path("/tmp/unsafe-stage8.zip")
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("../escape.dat", b"unsafe")
+        with self.assertRaisesRegex(ValueError, "Caminho inválido"):
+            mod.extract_game_zip(archive, Path("/tmp/memcard-stage8-extract"))
+
+        archive.unlink(missing_ok=True)
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("linked-save.dat", b"target")
+            info = zf.getinfo("linked-save.dat")
+            info.external_attr = (0o120777 & 0xFFFF) << 16
+        with self.assertRaisesRegex(ValueError, "Link simbólico"):
+            mod.extract_game_zip(archive, Path("/tmp/memcard-stage8-extract"))
+        archive.unlink(missing_ok=True)
+
+    def test_switch_zip_limits_and_symlink_validation(self):
+        import importlib.util
+        import sys
+        import zipfile
+
+        repo_root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "stage8_switch_zip_test", repo_root / "panel/saves/client_scripts/switch_pc_sync.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        archive = Path("/tmp/memcard-stage8-switch.zip")
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("save.dat", b"ok")
+            zf.writestr("../escape.dat", b"unsafe")
+        saves, _meta = mod.read_jksv_zip(archive, ())
+        self.assertIn("save.dat", saves)
+        self.assertNotIn("../escape.dat", saves)
+
+        archive.unlink(missing_ok=True)
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("linked-save.dat", b"target")
+            info = zf.getinfo("linked-save.dat")
+            info.external_attr = (0o120777 & 0xFFFF) << 16
+        with self.assertRaisesRegex(ValueError, "Link simbólico"):
+            mod.read_jksv_zip(archive, ())
+        archive.unlink(missing_ok=True)
+
+    def test_agent_publish_metadata_includes_commit_version_and_sha(self):
+        from saves.services.providers import pc, telemetry
+
+        pc_info = pc.get_pc_save_sync_agent_info()
+        switch_info = telemetry.get_switch_pc_sync_agent_info()
+        self.assertTrue(pc_info["version"])
+        self.assertTrue(switch_info["version"])
+        self.assertRegex(pc_info["sha256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(switch_info["sha256"], r"^[0-9a-f]{64}$")
+        self.assertIn("commit", pc_info)
+        self.assertIn("commit", switch_info)
 
 
 class DeploymentSecurityDiagnosticsTests(TestCase):

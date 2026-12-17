@@ -58,6 +58,8 @@ REMOTE_AGENT_DIR = ".memcard-agent"
 REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
 WRAPPER_MARKER = "memcard-pc-sync"
 ALL_ZERO_OR_FF_MIN_BYTES = 64
+MAX_ZIP_ENTRIES = 100_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 
 logger = logging.getLogger("memcard-pc-sync")
 
@@ -403,7 +405,21 @@ def extract_game_zip(zip_path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     root = dest_dir.resolve()
     with zipfile.ZipFile(zip_path) as zf:
-        for info in zf.infolist():
+        entries = zf.infolist()
+        if len(entries) > MAX_ZIP_ENTRIES:
+            raise ValueError("ZIP excedeu o limite de entradas.")
+        total_size = sum(max(0, int(info.file_size)) for info in entries)
+        if total_size > MAX_ZIP_UNCOMPRESSED_BYTES:
+            raise ValueError("ZIP excedeu o limite de tamanho descompactado.")
+        if total_size:
+            probe = dest_dir.parent if dest_dir.parent.exists() else Path.home()
+            try:
+                free_bytes = shutil.disk_usage(probe).free
+            except OSError:
+                free_bytes = None
+            if free_bytes is not None and free_bytes < total_size:
+                raise IOError("Espaço em disco insuficiente para extrair o ZIP de save.")
+        for info in entries:
             path = PurePosixPath(info.filename)
             if (
                 path.is_absolute()

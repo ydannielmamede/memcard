@@ -252,6 +252,32 @@ uv run pre-commit uninstall  # desabilita temporariamente
 
 Os hooks não são obrigatórios e não impedem instalação ou contribuição sem Docker.
 
+### Agentes PC e Switch
+
+Os arquivos em `panel/saves/client_scripts/` são a fonte única dos agentes distribuídos
+pela página Conectar. Os links em `scripts/switch-pc-sync.py` e
+`scripts/pc-save-sync.py` preservam os comandos históricos e devem apontar para essa
+fonte única. Para validar, gerar o manifesto de release e incluir versão, commit,
+checksum SHA-256 e tamanho dos artefatos:
+
+```bash
+make agents
+python3 scripts/agents-release.py --check
+```
+
+A CI executa essa validação além dos testes. Os arquivos de publicação incluem
+`version.json` com versão, checksum e commit, e o agente local só substitui o binário
+após verificar o checksum e compilar o código antes da substituição atomicamente.
+A atualização preserva o arquivo anterior até que o novo passe pela validação; em
+falha de rede, falta de espaço ou pacote inválido, a instalação atual continua.
+
+No Switch/PC, o discovery continua sendo manual (`--scan`), o modo `--watch` monitora
+saves já configurados e `--wrap` sincroniza antes/depois de abrir uma aplicação. Evite
+usar `--scan` durante gameplay e use `--watch` apenas após configurar os jogos; assim,
+backups intermediários não são enviados ao mesmo tempo em que o processo está ativo.
+Os ZIPs recebidos são limitados por número de entradas e tamanho descompactado, com
+proteção contra traversals, links simbólicos e falta de espaço em disco.
+
 `make integration` requer Docker Compose e usa diretórios temporários, portas limitadas a
 `127.0.0.1` e credenciais descartáveis. O teste valida PUT via WebDAV, indexação/snapshot,
 API/download, proteção de restore no modo somente leitura, recuperação da fila após reinício

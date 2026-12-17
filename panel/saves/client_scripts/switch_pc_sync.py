@@ -35,6 +35,7 @@ import select
 import shlex
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -174,6 +175,8 @@ VALID_INITIAL_POLICIES = {"ask", "newest", "prefer_switch", "prefer_pc"}
 META_FILENAMES = {".nx_save_meta.bin", ".jksv_meta"}
 DEFAULT_IGNORE_PATTERNS = [".DS_Store", "Thumbs.db", "*.tmp", "*.part", "*.bak"]
 MAX_LOCAL_BACKUPS = 10
+MAX_ZIP_ENTRIES = 100_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 NX_META_HEADER_STRUCT = struct.Struct("<4sBQ")
 SWITCH_TID_RE = re.compile(r"^[0-9a-fA-F]{16}$")
 
@@ -1202,9 +1205,17 @@ def read_jksv_zip(
     saves: dict[str, bytes] = {}
     meta: dict[str, bytes] = {}
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
+        entries = zf.infolist()
+        if len(entries) > MAX_ZIP_ENTRIES:
+            raise ValueError("ZIP excedeu o limite de entradas.")
+        total_size = sum(max(0, int(info.file_size)) for info in entries)
+        if total_size > MAX_ZIP_UNCOMPRESSED_BYTES:
+            raise ValueError("ZIP excedeu o limite de tamanho descompactado.")
+        for info in entries:
             if info.is_dir():
                 continue
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise ValueError("Link simbólico não permitido no ZIP de save.")
             safe_rel = _safe_zip_member(info.filename)
             if safe_rel is None:
                 logger.warning("Entrada insegura ignorada no zip: %s", info.filename)

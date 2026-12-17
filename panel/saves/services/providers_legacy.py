@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -406,6 +407,20 @@ def _parse_agent_version(script_src: str) -> str:
     return match.group(1).strip() if match else "0.0.0"
 
 
+def _get_release_commit() -> str:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(settings.BASE_DIR).parent,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return "unknown"
+
+
 def get_switch_pc_sync_agent_info() -> dict[str, str | int]:
     """Retorna versão, SHA-256 e tamanho em bytes do agente `switch-pc-sync.py` atual."""
     import hashlib
@@ -416,6 +431,7 @@ def get_switch_pc_sync_agent_info() -> dict[str, str | int]:
         "version": _parse_agent_version(script_src),
         "sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "size": len(raw_bytes),
+        "commit": _get_release_commit(),
     }
 
 
@@ -903,6 +919,7 @@ def publish_switch_sync_agent_to_jksv(
         "version": info["version"],
         "sha256": info["sha256"],
         "size": info["size"],
+        "commit": info["commit"],
         "published_at": datetime.now(timezone.utc).isoformat(),
     }
     meta_json = json.dumps(meta_payload, indent=2, ensure_ascii=False) + "\n"
@@ -1700,6 +1717,7 @@ def get_pc_save_sync_agent_info() -> dict[str, str | int]:
         "version": _parse_agent_version(script_src),
         "sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "size": len(raw_bytes),
+        "commit": _get_release_commit(),
     }
 
 
@@ -1720,6 +1738,7 @@ def publish_pc_sync_agent_to_pc(
         "version": info["version"],
         "sha256": info["sha256"],
         "size": info["size"],
+        "commit": info["commit"],
         "script": REMOTE_PC_AGENT_SCRIPT_NAME,
         "published_at": datetime.now(timezone.utc).isoformat(),
     }

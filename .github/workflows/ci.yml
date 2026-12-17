@@ -35,10 +35,9 @@ jobs:
           uv export --frozen --project panel --format requirements-txt --no-dev --output-file /tmp/memcard-requirements.txt
           diff -u <(tail -n +3 panel/requirements.txt) <(tail -n +3 /tmp/memcard-requirements.txt)
 
-      - name: Check client agent scripts parity
+      - name: Check client agent scripts parity and release manifest
         run: |
-          cmp -s scripts/switch-pc-sync.py panel/saves/client_scripts/switch_pc_sync.py
-          cmp -s scripts/pc-save-sync.py panel/saves/client_scripts/pc_save_sync.py
+          python3 scripts/agents-release.py --check
 
       - name: Validate configuration variables
         run: python scripts/validate-config-vars.py
