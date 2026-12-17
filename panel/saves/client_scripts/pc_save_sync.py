@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.2"
+AGENT_VERSION = "1.2.3"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -2303,6 +2303,19 @@ def sync_pc_game(
                     game=game.name,
                     action="pulled",
                     detail="Save restaurado da nuvem MemCard via Ludusavi.",
+                    local_hash=remote_hash,
+                    remote_hash=remote_hash,
+                )
+
+            if mode == "sync" and not local_hash and remote_hash and not force_push:
+                if not dry_run:
+                    ludusavi.restore(game.name, remote_stage_root)
+                gstate["last_synced_hash"] = remote_hash
+                gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
+                return PcSyncResult(
+                    game=game.name,
+                    action="pulled",
+                    detail="Save remoto restaurado automaticamente: não havia save local.",
                     local_hash=remote_hash,
                     remote_hash=remote_hash,
                 )

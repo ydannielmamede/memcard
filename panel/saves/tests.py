@@ -5652,6 +5652,58 @@ class Section6PcSteamCloudTests(TestCase):
             self.assertEqual(archive.namelist(), ["mapping.yaml", "save.dat"])
             self.assertEqual(archive.read("save.dat"), b"VALID-LOCAL-SAVE")
 
+    def test_pc_sync_restores_remote_save_when_local_backup_is_empty_with_current_baseline(self):
+        import shutil
+
+        mod = self._load_pc_agent()
+        remote_dir = self.tmp_data / "cuphead-remote"
+        remote_dir.mkdir()
+        (remote_dir / "slot_0.sav").write_bytes(b"REMOTE-CUPHEAD-PROGRESS")
+        remote_hash = mod.hash_ludusavi_game_dir(remote_dir)
+        local_dir = self.tmp_data / "cuphead-new-install"
+        local_dir.mkdir()
+        state_dir = self.tmp_data / "cuphead-state"
+        game = mod.PcGameEntry(name="Cuphead", save_dirs=[str(local_dir)])
+        restored: list[str] = []
+
+        class FakeLudusavi:
+            def backup(self, game_name: str, dest_root: Path):
+                (dest_root / game_name).mkdir(parents=True, exist_ok=True)
+
+            def restore(self, game_name: str, src_root: Path):
+                source = src_root / game_name / "slot_0.sav"
+                shutil.copy2(source, local_dir / source.name)
+                restored.append(game_name)
+
+        class ExistingRemoteBackend:
+            def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+                shutil.copytree(remote_dir, dest_dir, dirs_exist_ok=True)
+                return True
+
+        cfg = mod.PcSyncConfig(remote="memcard-pc:", state_dir=state_dir, games=[game])
+        state = {
+            "games": {
+                game.slug: {
+                    "last_synced_hash": remote_hash,
+                    "last_synced_at": "2026-12-16T00:00:00+00:00",
+                }
+            }
+        }
+
+        result = mod.sync_pc_game(
+            game,
+            config=cfg,
+            backend=ExistingRemoteBackend(),
+            ludusavi=FakeLudusavi(),
+            state=state,
+        )
+
+        self.assertEqual(result.action, "pulled")
+        self.assertIn("não havia save local", result.detail)
+        self.assertEqual(restored, ["Cuphead"])
+        self.assertEqual((local_dir / "slot_0.sav").read_bytes(), b"REMOTE-CUPHEAD-PROGRESS")
+        self.assertEqual(state["games"][game.slug]["last_synced_hash"], remote_hash)
+
     def test_pc_rclone_backend_stores_one_verified_timestamped_zip(self):
         import shutil
         import subprocess
