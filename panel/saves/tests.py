@@ -7305,6 +7305,54 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertContains(ok_tok, "Conectado no painel")
 
 
+class Stage7ModularizationTests(TestCase):
+    def test_domain_view_routing_and_provider_packages_import(self):
+        from django.urls import resolve
+
+        from saves.services.providers import pc, switch, telemetry, webdav
+        from saves.views import (
+            catalog,
+            conflicts,
+            devices,
+            operations,
+            security,
+            storage,
+            versions,
+        )
+
+        self.assertTrue(callable(catalog.dashboard))
+        self.assertTrue(callable(versions.version_download))
+        self.assertTrue(callable(conflicts.conflict_resolve))
+        self.assertTrue(callable(devices.device_list))
+        self.assertTrue(callable(storage.storage_dashboard))
+        self.assertTrue(callable(security.security_hub))
+        self.assertTrue(callable(operations.healthz))
+
+        self.assertTrue(callable(webdav.build_webdav_presets))
+        self.assertTrue(callable(switch.render_switch_sync_json))
+        self.assertTrue(callable(pc.render_pc_sync_config_json))
+        self.assertTrue(callable(telemetry.read_all_client_statuses))
+
+        self.assertIn(resolve("/").route, {"", "dashboard"})
+        self.assertIn("operations", resolve("/operations/").route)
+        self.assertIn("storage", resolve("/storage/").route)
+
+    def test_central_provider_string_validation_helpers(self):
+        from saves.services.providers.validation import (
+            desktop_string,
+            json_string,
+            plist_string,
+            powershell_quote,
+            shell_quote,
+        )
+
+        self.assertIn("'", shell_quote("a'b"))
+        self.assertEqual(powershell_quote("a'b"), "'a''b'")
+        self.assertEqual(json_string("save"), '"save"')
+        self.assertEqual(desktop_string("A\\B\nC"), "A\\\\B C")
+        self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
+
+
 class DeploymentSecurityDiagnosticsTests(TestCase):
     def setUp(self):
         user_model = get_user_model()

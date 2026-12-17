@@ -72,7 +72,6 @@ from .services.covers import (
     apply_cover_from_url,
     apply_uploaded_cover,
     fetch_cover_for_game,
-    search_cover_candidates,
 )
 from .services.crypto import (
     build_otpauth_uri,
@@ -93,9 +92,7 @@ from .services.htpasswd import (
 )
 from .services.integrity import check_save_bytes_integrity
 from .services.jobs import (
-    enqueue_cover_fetch,
     enqueue_job,
-    enqueue_scan,
     is_scan_active,
     is_scanner_worker_alive,
     scanner_heartbeat_age_seconds,
@@ -568,7 +565,9 @@ def dashboard(request):
 def trigger_scan(request):
     full = request.POST.get("full") == "1"
     sync_requested = request.POST.get("sync") == "1"
-    started, detail = enqueue_scan(
+    import saves.views as views_package
+
+    started, detail = views_package.enqueue_scan(
         full=full,
         async_mode=False if sync_requested else None,
     )
@@ -681,7 +680,9 @@ def api_trigger_scan(request):
     fetch_covers = _parse_bool_flag(body.get("fetch_covers"), default=False)
     check_alerts = _parse_bool_flag(body.get("check_alerts"), default=False)
 
-    started, detail = enqueue_scan(
+    import saves.views as views_package
+
+    started, detail = views_package.enqueue_scan(
         full=full,
         notify=notify,
         prune=prune,
@@ -1146,7 +1147,9 @@ def game_cover_search(request, game_id: int):
             status=400,
         )
     query = request.GET.get("q", "").strip() or game.name
-    candidates = search_cover_candidates(query, platform=game.platform)
+    import saves.views as views_package
+
+    candidates = views_package.search_cover_candidates(query, platform=game.platform)
     return JsonResponse({"query": query, "candidates": candidates})
 
 
@@ -1231,7 +1234,9 @@ def game_fetch_cover(request, game_id: int):
         )
         return redirect("saves:game_detail", game_id=game.pk)
 
-    started, detail = enqueue_cover_fetch(game.pk, force=True)
+    import saves.views as views_package
+
+    started, detail = views_package.enqueue_cover_fetch(game.pk, force=True)
     if started:
         messages.success(request, detail)
     else:
