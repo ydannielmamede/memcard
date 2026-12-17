@@ -1,0 +1,28 @@
+name: Governança mensal
+
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+
+jobs:
+  recurring-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Validate release and documentation
+        run: |
+          python3 scripts/agents-release.py --check
+          python3 scripts/check-docs.py
+          python3 scripts/governance-check.py
+      - name: Run benchmarks
+        run: make benchmark
+      - name: Run Docker integration and backup recovery coverage
+        run: python3 scripts/test-docker-integration.py

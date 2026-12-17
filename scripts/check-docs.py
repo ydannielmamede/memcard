@@ -13,6 +13,8 @@ REQUIRED = (
     ROOT / "docs/clients.md",
     ROOT / "docs/troubleshooting.md",
     ROOT / "docs/development.md",
+    ROOT / "docs/governance.md",
+    ROOT / "CHANGELOG.md",
 )
 
 

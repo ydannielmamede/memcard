@@ -7360,6 +7360,44 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
 
 
+class Stage12GovernanceTests(TestCase):
+    def test_governance_files_and_monthly_workflow_exist(self):
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[2]
+        for relative in (
+            "CHANGELOG.md",
+            "docs/governance.md",
+            ".github/dependabot.yml",
+            ".github/workflows/governance.yml",
+            "scripts/governance-check.py",
+        ):
+            self.assertTrue((repo_root / relative).is_file(), relative)
+
+        workflow = (repo_root / ".github/workflows/governance.yml").read_text(encoding="utf-8")
+        self.assertIn("schedule:", workflow)
+        self.assertIn("test-docker-integration.py", workflow)
+        self.assertIn("benchmark", workflow)
+
+        result = subprocess.run(
+            ["python3", "scripts/governance-check.py"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertIn("agents_manifest", payload["checks"])
+        self.assertIn("governance_docs", payload["checks"])
+
+    def test_changelog_documents_destructive_conflict_change(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("restauração", changelog.lower())
+        self.assertIn("conflitos", changelog.lower())
+
+
 class Stage11DocumentationTests(TestCase):
     def test_documentation_guides_and_internal_links(self):
         import subprocess

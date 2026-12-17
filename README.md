@@ -9,6 +9,8 @@
 - [Troubleshooting](docs/troubleshooting.md)
 - [Desenvolvimento e CI](docs/development.md)
 - [Escala e PostgreSQL](docs/scale.md)
+- [Governança técnica](docs/governance.md)
+- [Changelog](CHANGELOG.md)
 
 
 Servidor próprio para sincronizar, versionar e proteger seus saves de jogos entre PC, Android, iPhone, RG35XX Plus (muOS) e Nintendo Switch.
