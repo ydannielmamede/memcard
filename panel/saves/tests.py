@@ -7360,6 +7360,45 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
 
 
+class Stage11DocumentationTests(TestCase):
+    def test_documentation_guides_and_internal_links(self):
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[2]
+        required = (
+            "docs/operations.md",
+            "docs/security.md",
+            "docs/backup-recovery.md",
+            "docs/clients.md",
+            "docs/troubleshooting.md",
+            "docs/development.md",
+        )
+        for relative in required:
+            self.assertTrue((repo_root / relative).is_file(), relative)
+
+        result = subprocess.run(
+            ["python3", "scripts/check-docs.py"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_readme_links_to_operational_guides(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        readme = (repo_root / "README.md").read_text(encoding="utf-8")
+        for relative in (
+            "docs/operations.md",
+            "docs/security.md",
+            "docs/backup-recovery.md",
+            "docs/clients.md",
+            "docs/troubleshooting.md",
+            "docs/development.md",
+        ):
+            self.assertIn(relative, readme)
+
+
 class Stage10ConflictUxTests(TestCase):
     def setUp(self):
         import tempfile

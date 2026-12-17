@@ -1,5 +1,16 @@
 # MemCard — Servidor de Sync de Saves
 
+## Documentação operacional
+
+- [Operação e manutenção](docs/operations.md)
+- [Segurança, HTTPS e segredos](docs/security.md)
+- [Backup e recuperação](docs/backup-recovery.md)
+- [Clientes e compatibilidade](docs/clients.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Desenvolvimento e CI](docs/development.md)
+- [Escala e PostgreSQL](docs/scale.md)
+
+
 Servidor próprio para sincronizar, versionar e proteger seus saves de jogos entre PC, Android, iPhone, RG35XX Plus (muOS) e Nintendo Switch.
 
 Ele sobe tudo pronto em Docker com 3 serviços:
