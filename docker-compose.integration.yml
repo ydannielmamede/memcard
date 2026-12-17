@@ -1,0 +1,94 @@
+services:
+  webdav:
+    image: rclone/rclone@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+    user: "${INTEGRATION_PUID}:${INTEGRATION_PGID}"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        exec rclone serve webdav /data --addr :8080
+        --user "$$WEBDAV_USER" --pass "$$WEBDAV_PASS"
+        --log-file /panel-data/webdav-access.log
+        --log-level INFO --use-json-log
+    environment:
+      WEBDAV_USER: "${INTEGRATION_WEBDAV_USER}"
+      WEBDAV_PASS: "${INTEGRATION_WEBDAV_PASS}"
+    ports:
+      - "127.0.0.1:${INTEGRATION_WEBDAV_PORT}:8080"
+    volumes:
+      - "${INTEGRATION_SAVES_DIR}:/data"
+      - "${INTEGRATION_PANEL_DATA_DIR}:/panel-data"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  panel:
+    build:
+      context: ./panel
+    user: "${INTEGRATION_PUID}:${INTEGRATION_PGID}"
+    depends_on:
+      webdav:
+        condition: service_healthy
+    environment:
+      DATA_DIR: /app/data
+      SAVES_ROOT: /saves
+      RUN_MIGRATIONS: "1"
+      WEBDAV_INTERNAL_URL: http://webdav:8080
+      WEBDAV_USER: "${INTEGRATION_WEBDAV_USER}"
+      WEBDAV_PASS: "${INTEGRATION_WEBDAV_PASS}"
+      SECRET_KEY: "${INTEGRATION_SECRET_KEY}"
+      DEBUG: "False"
+      ALLOWED_HOSTS: "localhost,127.0.0.1"
+      CSRF_TRUSTED_ORIGINS: "http://127.0.0.1:${INTEGRATION_PANEL_PORT}"
+      SESSION_COOKIE_SECURE: "False"
+      CSRF_COOKIE_SECURE: "False"
+      ALLOW_RESTORE: "${INTEGRATION_ALLOW_RESTORE:-False}"
+    ports:
+      - "127.0.0.1:${INTEGRATION_PANEL_PORT}:8000"
+    volumes:
+      - "${INTEGRATION_SAVES_DIR}:/saves:${INTEGRATION_SAVES_MOUNT_MODE:-ro}"
+      - "${INTEGRATION_PANEL_DATA_DIR}:/app/data"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz/"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+      start_period: 30s
+
+  scanner:
+    build:
+      context: ./panel
+    user: "${INTEGRATION_PUID}:${INTEGRATION_PGID}"
+    depends_on:
+      panel:
+        condition: service_healthy
+    environment:
+      DATA_DIR: /app/data
+      SAVES_ROOT: /saves
+      RUN_MIGRATIONS: "0"
+      SECRET_KEY: "${INTEGRATION_SECRET_KEY}"
+      DEBUG: "False"
+      ALLOWED_HOSTS: "localhost,127.0.0.1"
+      SCAN_INTERVAL: "3"
+      SCAN_DEBOUNCE_SECONDS: "1"
+      ALLOW_RESTORE: "${INTEGRATION_ALLOW_RESTORE:-False}"
+    volumes:
+      - "${INTEGRATION_SAVES_DIR}:/saves:ro"
+      - "${INTEGRATION_PANEL_DATA_DIR}:/app/data"
+    command:
+      - sh
+      - -c
+      - exec python manage.py watch_saves --interval 3 --debounce 1
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, time; p = '/app/data/.scanner-heartbeat'; sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 120 else 1)",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+      start_period: 30s

@@ -228,7 +228,8 @@ make test   # suíte Django dentro de panel/
 make lint   # Ruff + sintaxe dos scripts shell
 make check  # migrations, compileall e django check --deploy
 make build  # imagem Docker do painel
-make ci     # rotina completa local
+make integration # stack Docker efêmera (WebDAV → scanner → painel)
+make ci     # validações locais e integração Docker
 ```
 
 Hooks opcionais de pre-commit:
@@ -242,6 +243,11 @@ uv run pre-commit uninstall  # desabilita temporariamente
 ```
 
 Os hooks não são obrigatórios e não impedem instalação ou contribuição sem Docker.
+
+`make integration` requer Docker Compose e usa diretórios temporários, portas limitadas a
+`127.0.0.1` e credenciais descartáveis. O teste valida PUT via WebDAV, indexação/snapshot,
+API/download, proteção de restore no modo somente leitura, recuperação da fila após reinício
+do scanner e restore controlado em uma segunda execução com volume gravável.
 
 O `pyproject.toml` é a fonte de verdade das dependências. `uv.lock` fixa a resolução completa e `requirements.txt` é o manifesto runtime gerado a partir dele:
 

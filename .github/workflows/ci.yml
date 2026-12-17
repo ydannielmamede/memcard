@@ -76,11 +76,12 @@ jobs:
           uv run --locked coverage run --source=saves manage.py test saves --verbosity=2
           uv run --locked coverage report --skip-covered
 
-  docker-build-smoke:
+  docker-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Docker build smoke test (panel/Dockerfile)
-        run: docker build -t memcard-panel:ci-smoke ./panel
+      - name: Run isolated Docker stack integration
+        run: python3 scripts/test-docker-integration.py

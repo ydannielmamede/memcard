@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test lint check build ci
+.PHONY: test lint check build integration ci
 
 test:
 	cd panel && uv run --locked python manage.py test saves --verbosity=2
@@ -17,4 +17,7 @@ check:
 build:
 	docker build -t memcard-panel:local ./panel
 
-ci: lint check test build
+integration:
+	uv run --locked --project panel python scripts/test-docker-integration.py
+
+ci: lint check test build integration
