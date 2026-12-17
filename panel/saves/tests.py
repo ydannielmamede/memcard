@@ -5579,6 +5579,45 @@ class Section6PcSteamCloudTests(TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    def test_pc_runtime_logs_and_crash_dumps_do_not_cause_sync_conflicts(self):
+        import zipfile
+
+        mod = self._load_pc_agent()
+        game_dir = self.tmp_data / "cuphead-backup"
+        crash_dir = game_dir / "drive-0" / "home" / "user" / ".wine" / "Crashes"
+        crash_dir.mkdir(parents=True)
+        save_file = game_dir / "drive-0" / "home" / "user" / ".wine" / "AppData" / "Roaming" / "Cuphead" / "slot_0.sav"
+        save_file.parent.mkdir(parents=True)
+        save_file.write_bytes(b"VALID-CUPHEAD-SAVE")
+        mapping = game_dir / "mapping.yaml"
+        mapping.write_text("name: Cuphead\n", encoding="utf-8")
+        output_log = game_dir / "drive-0" / "home" / "user" / ".wine" / "AppData" / "LocalLow" / "Studio MDHR" / "Cuphead" / "output_log.txt"
+        output_log.parent.mkdir(parents=True)
+        output_log.write_text("first session log", encoding="utf-8")
+        (crash_dir / "error.log").write_text("crash details", encoding="utf-8")
+        (crash_dir / "crash.dmp").write_bytes(b"diagnostic dump")
+
+        initial_hash = mod.hash_ludusavi_game_dir(game_dir)
+        mapping.write_text("name: Cuphead\nupdated: true\n", encoding="utf-8")
+        output_log.write_text("different log from another launch", encoding="utf-8")
+        (crash_dir / "error.log").write_text("new crash details", encoding="utf-8")
+
+        self.assertEqual(mod.hash_ludusavi_game_dir(game_dir), initial_hash)
+        self.assertIsNone(mod.check_backup_sanity(game_dir))
+
+        archive_path = self.tmp_data / "cuphead.zip"
+        mod.pack_dir_to_zip(game_dir, archive_path)
+        with zipfile.ZipFile(archive_path) as archive:
+            names = set(archive.namelist())
+        self.assertIn("mapping.yaml", names)
+        self.assertIn(save_file.relative_to(game_dir).as_posix(), names)
+        self.assertNotIn(output_log.relative_to(game_dir).as_posix(), names)
+        self.assertNotIn((crash_dir / "error.log").relative_to(game_dir).as_posix(), names)
+        self.assertNotIn((crash_dir / "crash.dmp").relative_to(game_dir).as_posix(), names)
+
+        save_file.write_bytes(b"VALID-CUPHEAD-SAVE-AFTER-PROGRESS")
+        self.assertNotEqual(mod.hash_ludusavi_game_dir(game_dir), initial_hash)
+
     def test_pc_sync_pushes_local_save_when_remote_is_empty_despite_stale_baseline(self):
         import shutil
         import zipfile

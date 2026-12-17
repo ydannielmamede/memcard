@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.3"
+AGENT_VERSION = "1.2.4"
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -305,13 +305,21 @@ class PcSyncResult:
 # Integridade e hash determinístico de backups Ludusavi
 # ---------------------------------------------------------------------------
 
-IGNORED_BACKUP_DIRS = frozenset({"cachedshaders"})
+IGNORED_BACKUP_DIRS = frozenset(
+    {"cachedshaders", "crash", "crashes", "crashdumps", "crashreports"}
+)
+IGNORED_BACKUP_FILES = frozenset({"output_log.txt"})
+IGNORED_BACKUP_SUFFIXES = frozenset({".dmp", ".log", ".mdmp"})
 
 
 def _is_ignored_backup_path(relative_path: str) -> bool:
-    return any(
-        part.casefold() in IGNORED_BACKUP_DIRS
-        for part in PurePosixPath(relative_path).parts
+    path = PurePosixPath(relative_path)
+    if any(part.casefold() in IGNORED_BACKUP_DIRS for part in path.parts):
+        return True
+    filename = path.name.casefold()
+    return (
+        filename in IGNORED_BACKUP_FILES
+        or path.suffix.casefold() in IGNORED_BACKUP_SUFFIXES
     )
 
 
