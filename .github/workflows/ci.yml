@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install desktop-file-utils (desktop-file-validate)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils rclone
@@ -120,7 +120,7 @@ jobs:
           --health-retries=20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -153,7 +153,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run isolated Docker stack integration
         run: python3 scripts/test-docker-integration.py
