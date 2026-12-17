@@ -70,10 +70,26 @@ class ParserTests(TestCase):
         self.assertEqual(jksv_pc.kind, SaveVersion.Kind.JKSV)
         self.assertEqual(jksv_pc.device_hint, "pc")
 
-        pc = parse_save_path("pc/Hades II/Profile1.sav")
+        pc = parse_save_path("pc/Hades II/Hades II_17-12-2026_10-00-00.zip")
         self.assertEqual(pc.platform, "PC")
         self.assertEqual(pc.kind, SaveVersion.Kind.PC)
         self.assertEqual(pc.device_hint, "pc")
+
+    def test_pc_loose_files_are_not_save_versions_but_zip_archives_are(self):
+        loose_paths = (
+            "pc/Megabonk/progress.json",
+            "pc/Megabonk/controller_config.json",
+            "pc/Megabonk/drive-0/save.dat",
+            "pc/Megabonk/mapping.yaml",
+        )
+        for path in loose_paths:
+            with self.subTest(path=path):
+                self.assertIsNone(parse_save_path(path))
+
+        archive = parse_save_path("pc/Megabonk/Megabonk_17-12-2026_10-00-00.zip")
+        self.assertIsNotNone(archive)
+        self.assertEqual(archive.platform, "PC")
+        self.assertEqual(archive.kind, SaveVersion.Kind.PC)
 
     def test_pc_cached_shaders_are_ignored(self):
         self.assertIsNone(
@@ -88,7 +104,11 @@ class ParserTests(TestCase):
                 "pc/Lego Harry Potter Years 5-7/CACHEDSHADERS/0xffe582f6.shader"
             )
         )
-        self.assertIsNotNone(parse_save_path("pc/Lego Harry Potter Years 5-7/Profile1.sav"))
+        self.assertIsNotNone(
+            parse_save_path(
+                "pc/Lego Harry Potter Years 5-7/Lego_17-12-2026_10-00-00.zip"
+            )
+        )
 
     def test_pc_ludusavi_mapping_metadata_is_ignored(self):
         self.assertIsNone(
@@ -101,16 +121,15 @@ class ParserTests(TestCase):
         )
         self.assertIsNotNone(
             parse_save_path(
-                "pc/Lego Harry Potter Years 5-7/drive-0/home/user/"
-                "AppData/Roaming/WB Games/LEGO Harry Potter 2/"
-                "GAME1.LEGOHarryPotter2SaveGameData"
+                "pc/Lego Harry Potter Years 5-7/"
+                "Lego_17-12-2026_10-00-00.zip"
             )
         )
 
     def test_pc_ludusavi_hidden_save_directories_are_scanned(self):
         for directory in (".local", ".wine"):
             parsed = parse_save_path(
-                f"pc/Test Game/drive-0/home/user/{directory}/share/game/save.dat"
+                f"pc/Test Game/drive-0/home/user/{directory}/share/game/save.zip"
             )
             self.assertIsNotNone(parsed)
             self.assertEqual(parsed.game_name, "Test Game")
@@ -244,14 +263,13 @@ class ScannerConflictAndRetentionTests(TestCase):
         self.assertEqual(resolve_download_path(v2).read_bytes(), b"SAVE-V2-NEWER")
 
     def test_scanner_descends_into_ludusavi_hidden_save_directories(self):
-        self._write_save(
-            "pc/Test Game/drive-0/home/user/.local/share/game/save.dat",
-            b"LOCAL-SAVE",
-        )
-        self._write_save(
-            "pc/Test Game/drive-0/home/user/.wine/drive_c/game/save.dat",
-            b"WINE-SAVE",
-        )
+        import zipfile
+
+        local_zip = self.tmp_root / "pc/Test Game/Test Game_17-12-2026_10-00-00.zip"
+        local_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(local_zip, "w") as archive:
+            archive.writestr("drive-0/home/user/.local/share/game/save.dat", b"LOCAL-SAVE")
+            archive.writestr("drive-0/home/user/.wine/drive_c/game/save.dat", b"WINE-SAVE")
         self._write_save(
             "pc/Test Game/drive-0/home/user/.cache/game/cache.dat",
             b"NOT-A-SAVE",
@@ -259,9 +277,9 @@ class ScannerConflictAndRetentionTests(TestCase):
 
         run = scan_saves()
 
-        self.assertEqual(run.files_seen, 2)
-        self.assertEqual(run.new_versions, 2)
-        self.assertEqual(SaveVersion.objects.count(), 2)
+        self.assertEqual(run.files_seen, 1)
+        self.assertEqual(run.new_versions, 1)
+        self.assertEqual(SaveVersion.objects.count(), 1)
 
     def test_scanner_indexes_timestamped_pc_backup_as_single_file(self):
         import zipfile
@@ -283,8 +301,12 @@ class ScannerConflictAndRetentionTests(TestCase):
 
     def test_pc_conflict_ingestion_ignores_empty_remote_hash_only(self):
         import json
+        import zipfile
 
-        self._write_save("pc/Test Game/save.dat", b"REMOTE-SAVE")
+        remote_zip = self.tmp_root / "pc/Test Game/Test Game_16-12-2026_19-52-41.zip"
+        remote_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(remote_zip, "w") as archive:
+            archive.writestr("drive-0/save.dat", b"REMOTE-SAVE")
         conflicts_dir = self.tmp_root / "pc" / ".memcard-conflicts"
         conflicts_dir.mkdir(parents=True)
         conflict_zip = "CONFLICT-test-game-device-20261216-120000.zip"
@@ -327,7 +349,10 @@ class ScannerConflictAndRetentionTests(TestCase):
         self.assertIsNotNone(conflict.resolved_at)
         self.assertEqual(conflict.chosen_id, conflict.versions.get(is_deleted_copy=False).id)
 
-        self._write_save("pc/Test Game/save.dat", b"REMOTE-SAVE-AFTER-RESOLUTION")
+        with zipfile.ZipFile(
+            self.tmp_root / "pc/Test Game/Test Game_17-12-2026_19-52-41.zip", "w"
+        ) as archive:
+            archive.writestr("drive-0/save.dat", b"REMOTE-SAVE-AFTER-RESOLUTION")
         fourth_run = scan_saves()
         self.assertEqual(fourth_run.conflicts_opened, 0)
         self.assertEqual(Conflict.objects.count(), 1)
@@ -2956,9 +2981,13 @@ class OrganizationCoversAndSerialsTests(TestCase):
             last_sha256="a" * 64,
         )
 
-        real_save_rel = "pc/Lego Harry Potter Years 5-7/savegame.sav"
+        import zipfile
+
+        real_save_rel = "pc/Lego Harry Potter Years 5-7/Lego_17-12-2026_10-00-00.zip"
         real_save_file = self.tmp_root / real_save_rel
-        real_save_file.write_bytes(b"REAL-SAVE")
+        real_save_file.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(real_save_file, "w") as archive:
+            archive.writestr("savegame.sav", b"REAL-SAVE")
         scan = scan_saves()
 
         self.assertEqual(scan.status, ScanRun.Status.OK)
@@ -7358,6 +7387,48 @@ class Stage7ModularizationTests(TestCase):
         self.assertEqual(json_string("save"), '"save"')
         self.assertEqual(desktop_string("A\\B\nC"), "A\\\\B C")
         self.assertEqual(plist_string("A&B<C>"), "A&amp;B&lt;C&gt;")
+
+
+class PcArchiveMigrationTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        self.tmp_root = Path(tempfile.mkdtemp(prefix="memcard-pc-migration-saves-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp_root, ignore_errors=True))
+        self.override = override_settings(SAVES_ROOT=self.tmp_root)
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+
+    def test_migration_dry_run_and_confirm(self):
+        from django.core.management import call_command
+
+        game_root = self.tmp_root / "pc" / "Megabonk"
+        save_dir = game_root / "drive-0" / "save"
+        save_dir.mkdir(parents=True)
+        (save_dir / "progress.json").write_text('{"progress":1}', encoding="utf-8")
+        (game_root / "mapping.yaml").write_text("name: Megabonk\n", encoding="utf-8")
+
+        call_command("migrate_pc_archives", "--dry-run", stdout=__import__("io").StringIO())
+        self.assertTrue((save_dir / "progress.json").is_file())
+
+        call_command("migrate_pc_archives", "--confirm", stdout=__import__("io").StringIO())
+        zips = list(game_root.glob("*.zip"))
+        self.assertEqual(len(zips), 1)
+        with __import__("zipfile").ZipFile(zips[0], "r") as archive:
+            self.assertIn("drive-0/save/progress.json", archive.namelist())
+            self.assertIsNone(archive.testzip())
+        self.assertFalse((save_dir / "progress.json").exists())
+        self.assertFalse((game_root / "mapping.yaml").exists())
+
+    def test_migration_requires_confirmation(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        (self.tmp_root / "pc" / "Test Game").mkdir(parents=True)
+        game_dir = self.tmp_root / "pc" / "Test Game"
+        (game_dir / "save.dat").write_bytes(b"save")
+        with self.assertRaises(CommandError):
+            call_command("migrate_pc_archives", stdout=__import__("io").StringIO())
 
 
 class Stage2CoveragePolicyTests(TestCase):

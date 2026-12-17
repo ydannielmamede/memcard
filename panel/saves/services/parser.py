@@ -563,8 +563,18 @@ def parse_save_path(
             device_hint=device_hint,
         )
 
-    # 3. Plan layout: pc/<game>/... (Ludusavi)
+    # 3. PC Ludusavi: apenas ZIPs versionados são saves ativos.
+    # Arquivos soltos antigos podem existir temporariamente durante migração, mas
+    # não devem virar dezenas de versões individuais no painel. A migração explícita
+    # empacota a pasta e limpa esses arquivos antigos após validação.
     if top == "pc":
+        parts_lower = tuple(part.lower() for part in parts)
+        suffix_lower = filename.lower().rsplit(".", 1)[-1].lower() if "." in filename else ""
+        suffix_lower = f".{suffix_lower}" if suffix_lower else ""
+        if ".memcard-conflicts" in parts_lower:
+            return None
+        if suffix_lower != ".zip":
+            return None
         raw_game = parts[1] if len(parts) >= 3 else filename
         game_name = clean_game_name(raw_game)
         return ParsedSavePath(

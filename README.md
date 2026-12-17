@@ -279,6 +279,21 @@ make agents
 python3 scripts/agents-release.py --check
 ```
 
+### Migrar saves PC legados para ZIP
+
+Pastas antigas em `/pc/<jogo>/...` podem conter arquivos soltos criados antes do
+agente ZIP-only. O scanner não cria versões individuais para esses arquivos.
+Para empacotar e limpar uma pasta legada com validação:
+
+```bash
+docker compose exec panel python manage.py migrate_pc_archives --dry-run
+docker compose exec panel python manage.py migrate_pc_archives --confirm
+```
+
+A execução real só remove arquivos depois de criar o ZIP e reextraí-lo para
+confirmar integridade. A próxima varredura remove do catálogo os registros PC
+soltos que passaram a ser ignorados, exceto versões protegidas por conflitos.
+
 A CI executa essa validação além dos testes. Os arquivos de publicação incluem
 `version.json` com versão, checksum e commit, e o agente local só substitui o binário
 após verificar o checksum e compilar o código antes da substituição atomicamente.
