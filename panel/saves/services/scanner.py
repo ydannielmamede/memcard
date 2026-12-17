@@ -32,6 +32,7 @@ from saves.services.parser import (
     parse_save_path,
     use_cached_ignore_patterns,
 )
+from saves.services.redaction import redact_sensitive_text
 from saves.services.runtime_settings import get_setting
 from saves.services.serials import (
     extract_switch_title_id_from_zip,
@@ -982,9 +983,10 @@ def _scan_saves_locked(
 
         run.status = ScanRun.Status.OK
     except Exception as exc:
-        logger.exception("Erro ao varrer saves em %s", saves_root)
+        safe_error = redact_sensitive_text(exc)
+        logger.error("Erro ao varrer saves em %s: %s", saves_root, safe_error)
         run.status = ScanRun.Status.ERROR
-        run.error_message = str(exc)
+        run.error_message = safe_error
     finally:
         run.files_seen = files_seen
         run.files_skipped = files_skipped

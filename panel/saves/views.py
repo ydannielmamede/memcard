@@ -82,6 +82,7 @@ from .services.crypto import (
     generate_totp_secret,
     verify_totp_code,
 )
+from .services.deployment_diagnostics import get_deployment_diagnostics
 from .services.desktop_launcher import render_pc_desktop_assistant
 from .services.htpasswd import (
     delete_htpasswd_user,
@@ -159,6 +160,7 @@ from .services.providers import (
     set_game_jksv_profile,
     trigger_remote_switch_scan,
 )
+from .services.redaction import redact_sensitive_text
 from .services.retention import prune_old_versions
 from .services.runtime_settings import (
     build_settings_context,
@@ -893,9 +895,9 @@ def game_upload_save(request, game_id: int):
                 "(quando presente) para refletir o novo hash do save.",
             )
     except (ValueError, PermissionError) as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
     except Exception as exc:
-        messages.error(request, f"Erro ao gravar save enviado: {exc}")
+        messages.error(request, f"Erro ao gravar save enviado: {redact_sensitive_text(exc)}")
     return redirect("saves:game_detail", game_id=game.pk)
 
 
@@ -997,7 +999,7 @@ def game_rename(request, game_id: int):
             f"Jogo renomeado para '{game.name}'. O nome antigo foi salvo como alias para futuras varreduras.",
         )
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
     return redirect("saves:game_detail", game_id=game.pk)
 
 
@@ -1028,7 +1030,7 @@ def game_merge(request, game_id: int):
         )
         return redirect("saves:game_detail", game_id=target.pk)
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
         return redirect("saves:game_detail", game_id=source.pk)
 
 
@@ -1063,7 +1065,7 @@ def game_cover_select(request, game_id: int):
         else:
             messages.warning(request, "Não foi possível baixar a capa selecionada.")
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
     return redirect("saves:game_detail", game_id=game.pk)
 
 
@@ -1077,7 +1079,7 @@ def game_cover_upload(request, game_id: int):
         apply_uploaded_cover(game, uploaded)
         messages.success(request, f"Capa personalizada enviada para {game.name}.")
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
     return redirect("saves:game_detail", game_id=game.pk)
 
 
@@ -1197,7 +1199,9 @@ def version_restore(request, version_id: int):
                 "(quando presente) para que os dispositivos baixem esta versão no próximo sync.",
             )
     except Exception as exc:
-        messages.error(request, f"Não foi possível restaurar a versão: {exc}")
+        messages.error(
+            request, f"Não foi possível restaurar a versão: {redact_sensitive_text(exc)}"
+        )
 
     return redirect("saves:game_detail", game_id=version.game_id)
 
@@ -1402,7 +1406,9 @@ def conflict_resolve(request, conflict_id: int):
         try:
             restore_version_to_active(chosen)
         except Exception as exc:
-            messages.error(request, f"Erro ao copiar versão escolhida: {exc}")
+            messages.error(
+                request, f"Erro ao copiar versão escolhida: {redact_sensitive_text(exc)}"
+            )
             return redirect("saves:conflict_detail", conflict_id=conflict.pk)
 
     conflict.chosen = chosen
@@ -2981,7 +2987,7 @@ def version_convert_download(request, version_id: int):
             strip_rtc=strip_rtc,
         )
     except ValueError as exc:
-        messages.error(request, f"Erro ao converter save: {exc}")
+        messages.error(request, f"Erro ao converter save: {redact_sensitive_text(exc)}")
         return redirect("saves:game_detail", game_id=version.game_id)
 
     return FileResponse(
@@ -3021,7 +3027,9 @@ def tools_convert_upload(request):
             strip_rtc=strip_rtc,
         )
     except ValueError as exc:
-        messages.error(request, f"Não foi possível converter o arquivo: {exc}")
+        messages.error(
+            request, f"Não foi possível converter o arquivo: {redact_sensitive_text(exc)}"
+        )
         return redirect("saves:settings_hub")
 
     return FileResponse(
@@ -3062,7 +3070,7 @@ def title_serial_import(request):
     try:
         res = import_serial_catalog(raw_text, platform_hint=platform_hint)
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
         return redirect(redirect_to)
 
     messages.success(
@@ -3115,7 +3123,7 @@ def device_webdav_upsert(request, device_id: int):
     try:
         res = upsert_htpasswd_user(username, password, seed_default=True)
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
         return redirect("saves:device_list")
 
     if device.webdav_username != res["username"]:
@@ -3171,7 +3179,7 @@ def webdav_user_upsert(request):
     try:
         res = upsert_htpasswd_user(username, password, seed_default=True)
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
         return redirect("saves:device_list")
     record_audit(
         request,
@@ -3270,6 +3278,9 @@ def security_hub(request):
             "actor_filter": actor_filter,
             "plaintext_secrets_count": count_plaintext_secrets(),
             "trusted_proxies": get_setting("TRUSTED_PROXIES", []),
+            "deployment_diagnostics": (
+                get_deployment_diagnostics() if not readonly_me else []
+            ),
         },
     )
 
@@ -3423,7 +3434,7 @@ def api_token_create(request):
             name=name, scopes=scopes, created_by=request.user
         )
     except ValueError as exc:
-        messages.error(request, str(exc))
+        messages.error(request, redact_sensitive_text(exc))
         return redirect("saves:security_hub")
 
     request.session["fresh_api_token"] = {
@@ -3658,7 +3669,7 @@ def backup_hub(request):
                     f"Provedor '{remote_name}:' conectado no painel! Agora você já pode clicar em 'Executar backup agora'.",
                 )
             except ValueError as exc:
-                messages.error(request, str(exc))
+                messages.error(request, redact_sensitive_text(exc))
             return redirect("saves:backup_hub")
         changed, errors = save_runtime_settings(request.POST, only_keys=backup_keys)
         if errors:

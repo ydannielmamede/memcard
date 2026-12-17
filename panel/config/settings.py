@@ -181,6 +181,17 @@ if not DEBUG:
     USE_X_FORWARDED_HOST = True
     SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", default=True)
     CSRF_COOKIE_SECURE = _env_bool("CSRF_COOKIE_SECURE", default=True)
+    SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False
+    )
+    SECURE_HSTS_PRELOAD = _env_bool("SECURE_HSTS_PRELOAD", default=False)
+    SECURE_REFERRER_POLICY = os.environ.get(
+        "SECURE_REFERRER_POLICY", "strict-origin-when-cross-origin"
+    )
+    SECURE_CROSS_ORIGIN_OPENER_POLICY = os.environ.get(
+        "SECURE_CROSS_ORIGIN_OPENER_POLICY", "same-origin"
+    )
     SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # --- MemCard Platform Settings ---
@@ -227,6 +238,8 @@ DISK_LOW_FREE_GB = float(os.environ.get("DISK_LOW_FREE_GB", "2.0"))
 DISK_ALERT_COOLDOWN_HOURS = int(os.environ.get("DISK_ALERT_COOLDOWN_HOURS", "24"))
 SCAN_ERROR_COOLDOWN_MINUTES = int(os.environ.get("SCAN_ERROR_COOLDOWN_MINUTES", "60"))
 PANEL_PUBLIC_URL = os.environ.get("PANEL_PUBLIC_URL", "").strip().rstrip("/")
+PANEL_BIND_IP = os.environ.get("PANEL_BIND_IP", "127.0.0.1").strip()
+PANEL_PORT = os.environ.get("PANEL_PORT", "8000").strip() or "8000"
 NOTIFY_TELEGRAM_EVENTS = os.environ.get("NOTIFY_TELEGRAM_EVENTS", "*").strip() or "*"
 NOTIFY_DISCORD_EVENTS = os.environ.get("NOTIFY_DISCORD_EVENTS", "*").strip() or "*"
 NOTIFY_NTFY_EVENTS = os.environ.get("NOTIFY_NTFY_EVENTS", "*").strip() or "*"

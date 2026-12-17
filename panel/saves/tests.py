@@ -6867,3 +6867,228 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertEqual(ok_tok.status_code, 200)
         self.assertTrue(get_panel_rclone_remotes().get("gdrive", {}).get("has_token"))
         self.assertContains(ok_tok, "Conectado no painel")
+
+
+class DeploymentSecurityDiagnosticsTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="deployment-admin",
+            password="deployment-admin-password",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_safe_deployment_has_no_diagnostics(self):
+        from saves.services.deployment_diagnostics import get_deployment_diagnostics
+
+        with override_settings(
+            DEBUG=False,
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            PANEL_BIND_IP="127.0.0.1",
+            PANEL_PUBLIC_URL="",
+            SESSION_COOKIE_SECURE=True,
+            CSRF_COOKIE_SECURE=True,
+            ALLOWED_HOSTS=["localhost", "127.0.0.1"],
+            CSRF_TRUSTED_ORIGINS=["https://saves.example.com"],
+            WEBDAV_BIND_IP="127.0.0.1",
+            WEBDAV_PUBLIC_URL="",
+            WEBDAV_TAILSCALE_IP="",
+            TRUSTED_PROXIES=[],
+        ):
+            self.assertEqual(get_deployment_diagnostics(), [])
+
+    def test_deployment_diagnostics_cover_exposure_and_trust_boundaries(self):
+        from saves.services.deployment_diagnostics import get_deployment_diagnostics
+
+        with override_settings(
+            DEBUG=False,
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            PANEL_BIND_IP="0.0.0.0",
+            PANEL_PUBLIC_URL="https://saves.example.com",
+            SESSION_COOKIE_SECURE=False,
+            CSRF_COOKIE_SECURE=False,
+            ALLOWED_HOSTS=["*"],
+            CSRF_TRUSTED_ORIGINS=[],
+            WEBDAV_BIND_IP="0.0.0.0",
+            WEBDAV_PUBLIC_URL="http://webdav.example.com",
+            WEBDAV_TAILSCALE_IP="",
+            TRUSTED_PROXIES=["0.0.0.0/0", "not-an-ip"],
+        ):
+            codes = {
+                diagnostic["code"] for diagnostic in get_deployment_diagnostics()
+            }
+        self.assertTrue(
+            {
+                "insecure-panel-cookies",
+                "invalid-allowed-hosts",
+                "missing-csrf-origins",
+                "webdav-basic-auth-transport",
+                "broad-proxy",
+                "invalid-proxy",
+            }.issubset(codes)
+        )
+
+    def test_csrf_origin_diagnostic_matches_scheme_host_and_port(self):
+        from saves.services.deployment_diagnostics import get_deployment_diagnostics
+
+        base_settings = {
+            "DEBUG": False,
+            "SECRET_KEY": "random-production-secret-key-with-at-least-fifty-characters-012345",
+            "PANEL_BIND_IP": "127.0.0.1",
+            "PANEL_PUBLIC_URL": "https://saves.example.com:8443/app",
+            "SESSION_COOKIE_SECURE": True,
+            "CSRF_COOKIE_SECURE": True,
+            "ALLOWED_HOSTS": ["saves.example.com"],
+            "WEBDAV_BIND_IP": "127.0.0.1",
+            "WEBDAV_PUBLIC_URL": "",
+            "WEBDAV_TAILSCALE_IP": "",
+            "TRUSTED_PROXIES": [],
+        }
+        with override_settings(
+            **base_settings,
+            CSRF_TRUSTED_ORIGINS=["https://*.example.com:8443"],
+        ):
+            codes = {
+                item["code"] for item in get_deployment_diagnostics()
+            }
+        self.assertNotIn("csrf-public-url-mismatch", codes)
+
+        with override_settings(
+            **base_settings,
+            CSRF_TRUSTED_ORIGINS=["https://saves.example.com"],
+        ):
+            codes = {
+                item["code"] for item in get_deployment_diagnostics()
+            }
+        self.assertIn("csrf-public-url-mismatch", codes)
+
+    def test_deployment_diagnostics_are_visible_to_admin_and_command(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        with override_settings(
+            DEBUG=False,
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            PANEL_BIND_IP="0.0.0.0",
+            PANEL_PUBLIC_URL="",
+            SESSION_COOKIE_SECURE=False,
+            CSRF_COOKIE_SECURE=False,
+            ALLOWED_HOSTS=["testserver"],
+            CSRF_TRUSTED_ORIGINS=[],
+            WEBDAV_BIND_IP="127.0.0.1",
+            WEBDAV_PUBLIC_URL="",
+            WEBDAV_TAILSCALE_IP="",
+            TRUSTED_PROXIES=[],
+        ):
+            self.client.force_login(self.user)
+            page = self.client.get(reverse("saves:security_hub"), secure=True)
+            self.assertContains(page, "Diagnóstico de deployment")
+            self.assertContains(page, "cookies de sessão/CSRF")
+
+            output = StringIO()
+            call_command("check_memcard_deploy", stdout=output)
+            self.assertIn("[CRITICAL]", output.getvalue())
+
+    def test_production_security_headers_and_optional_hsts(self):
+        with override_settings(
+            SECURE_REFERRER_POLICY="strict-origin-when-cross-origin",
+            SECURE_CROSS_ORIGIN_OPENER_POLICY="same-origin",
+            SECURE_HSTS_SECONDS=31536000,
+            SECURE_HSTS_INCLUDE_SUBDOMAINS=False,
+            SECURE_HSTS_PRELOAD=False,
+        ):
+            response = self.client.get(reverse("saves:healthz"), secure=True)
+        self.assertEqual(
+            response["Referrer-Policy"], "strict-origin-when-cross-origin"
+        )
+        self.assertEqual(response["Cross-Origin-Opener-Policy"], "same-origin")
+        self.assertEqual(response["Strict-Transport-Security"], "max-age=31536000")
+
+    def test_secrets_are_redacted_before_persistence_or_logging(self):
+        from saves.services.redaction import redact_sensitive_text
+
+        redacted = redact_sensitive_text(
+            "https://alice:pw123@example.test/api?token=secret-token "
+            "Authorization: Bearer bearer-secret SETTINGS_ENCRYPTION_KEY=master-secret "
+            "https://api.telegram.org/bot123456:telegram-token/sendMessage "
+            "https://discord.com/api/webhooks/123456/discord-token"
+        )
+        extra_redacted = redact_sensitive_text(
+            "refresh_token=example-value secret_access_key=example-key"
+        )
+        self.assertNotIn("example-value", extra_redacted)
+        self.assertNotIn("example-key", extra_redacted)
+        for secret in (
+            "alice:pw123",
+            "secret-token",
+            "bearer-secret",
+            "master-secret",
+            "telegram-token",
+            "discord-token",
+        ):
+            self.assertNotIn(secret, redacted)
+
+    def test_ntfy_topic_url_is_encrypted_in_runtime_settings(self):
+        from saves.models import AppSetting
+        from saves.services.crypto import is_encrypted_secret
+        from saves.services.runtime_settings import get_setting, save_runtime_settings
+
+        with override_settings(
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            SETTINGS_ENCRYPTION_KEY="runtime-settings-encryption-key-for-tests-012345",
+        ):
+            changed, errors = save_runtime_settings(
+                {"setting_NTFY_URL": "https://user:private-pass@ntfy.example/private-topic"}
+            )
+            self.assertGreaterEqual(changed, 1)
+            self.assertEqual(errors, [])
+            stored = AppSetting.objects.get(key="NTFY_URL").value
+            self.assertTrue(is_encrypted_secret(stored))
+            self.assertNotIn("private-pass", stored)
+            self.assertEqual(
+                get_setting("NTFY_URL"),
+                "https://user:private-pass@ntfy.example/private-topic",
+            )
+
+    def test_encryption_key_rotation_requires_backup_and_reencrypts_atomically(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from saves.models import AppSetting
+        from saves.services.crypto import decrypt_secret, encrypt_secret, is_encrypted_secret
+
+        old_key = "old-settings-encryption-key-material-0123456789"
+        new_key = "new-settings-encryption-key-material-9876543210"
+        with override_settings(
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            SETTINGS_ENCRYPTION_KEY=old_key,
+        ):
+            row = AppSetting.objects.create(
+                key="NTFY_TOKEN",
+                value=encrypt_secret("private-ntfy-token"),
+            )
+            with patch.dict(os.environ, {"NEW_SETTINGS_ENCRYPTION_KEY": new_key}):
+                with self.assertRaises(CommandError):
+                    call_command("rotate_settings_encryption_key")
+
+                output = StringIO()
+                call_command(
+                    "rotate_settings_encryption_key",
+                    backup_confirmed=True,
+                    stdout=output,
+                )
+            row.refresh_from_db()
+            self.assertTrue(is_encrypted_secret(row.value))
+            self.assertNotIn("private-ntfy-token", row.value)
+            self.assertIn("1 segredo(s) recriptografado(s)", output.getvalue())
+
+        with override_settings(
+            SECRET_KEY="random-production-secret-key-with-at-least-fifty-characters-012345",
+            SETTINGS_ENCRYPTION_KEY=new_key,
+        ):
+            self.assertEqual(decrypt_secret(row.value), "private-ntfy-token")

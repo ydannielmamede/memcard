@@ -10,6 +10,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from saves.models import AlertState, Conflict, Game, SaveVersion, ScanRun
+from saves.services.redaction import redact_sensitive_text
 from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,10 @@ def send_telegram_message(text: str) -> bool:
         resp.raise_for_status()
         return True
     except Exception as exc:
-        logger.warning("Falha ao enviar alerta para o Telegram: %s", exc)
+        logger.warning(
+            "Falha ao enviar alerta para o Telegram: %s",
+            redact_sensitive_text(exc, token, url),
+        )
         return False
 
 
@@ -83,7 +87,10 @@ def send_discord_message(text: str) -> bool:
         resp.raise_for_status()
         return True
     except Exception as exc:
-        logger.warning("Falha ao enviar alerta para o Discord: %s", exc)
+        logger.warning(
+            "Falha ao enviar alerta para o Discord: %s",
+            redact_sensitive_text(exc, webhook_url),
+        )
         return False
 
 
@@ -110,7 +117,10 @@ def send_ntfy_message(text: str, *, title: str = "MemCard") -> bool:
         resp.raise_for_status()
         return True
     except Exception as exc:
-        logger.warning("Falha ao enviar alerta para o ntfy: %s", exc)
+        logger.warning(
+            "Falha ao enviar alerta para o ntfy: %s",
+            redact_sensitive_text(exc, ntfy_url, token),
+        )
         return False
 
 

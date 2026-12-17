@@ -94,6 +94,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         section="notifications",
         label="ntfy URL do tópico",
         description="Opcional. URL completa no ntfy.sh ou servidor ntfy próprio.",
+        secret=True,
         placeholder="https://ntfy.sh/memcard-meu-topico",
     ),
     SettingSpec(

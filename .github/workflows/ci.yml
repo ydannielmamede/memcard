@@ -50,13 +50,13 @@ jobs:
         env:
           WEBDAV_USER: ciuser
           WEBDAV_PASS: cipass12345
-          SECRET_KEY: ci-test-secret-key-0123456789
+          SECRET_KEY: ci-test-secret-key-with-at-least-fifty-characters-0123456789
         run: docker compose config -q
 
       - name: Run Django checks
         working-directory: panel
         env:
-          SECRET_KEY: ci-test-secret-key-0123456789
+          SECRET_KEY: ci-test-secret-key-with-at-least-fifty-characters-0123456789
           DEBUG: "False"
           ALLOWED_HOSTS: localhost,127.0.0.1
           CSRF_TRUSTED_ORIGINS: http://localhost:8000
@@ -66,11 +66,12 @@ jobs:
           uv run --locked python manage.py makemigrations --check --dry-run
           uv run --locked python -m compileall -q config saves
           uv run --locked python manage.py check --deploy
+          uv run --locked python manage.py check_memcard_deploy --fail-on-critical
 
       - name: Run Django test suite with coverage
         working-directory: panel
         env:
-          SECRET_KEY: ci-test-secret-key-0123456789
+          SECRET_KEY: ci-test-secret-key-with-at-least-fifty-characters-0123456789
           DEBUG: "False"
         run: |
           uv run --locked coverage run --source=saves manage.py test saves --verbosity=2

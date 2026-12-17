@@ -168,6 +168,11 @@ Depois que o servidor estiver rodando, você pode ativar o que quiser editando o
   BACKUP_DEST="remoto:memcard-backup" ./scripts/backup-server.sh
   ```
 
+Para cenários de proxy/HTTPS, headers confiados, rotação de chaves e diagnóstico
+de deployment, siga o [runbook de proxy e segredos](docs/deployment-proxy.md).
+O comando `docker compose exec panel python manage.py check_memcard_deploy`
+exibe alertas configuracionais também disponíveis na aba **Segurança & Auditoria**.
+
 ---
 
 ## Resolução de conflitos

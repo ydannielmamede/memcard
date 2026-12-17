@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from saves.models import AlertState, SaveVersion, ScanRun
 from saves.services.archive import read_blob_bytes
+from saves.services.redaction import redact_sensitive_text
 from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -338,6 +339,7 @@ def run_external_backup(*, progress_cb=None) -> dict:
     import tempfile
 
     dest = str(get_setting("BACKUP_DEST", "") or "").strip().rstrip("/")
+    safe_dest = redact_sensitive_text(dest)
     if not dest:
         raise ValueError(
             "BACKUP_DEST não configurado. Defina o destino do backup na aba Backup ou no .env."
@@ -371,13 +373,13 @@ def run_external_backup(*, progress_cb=None) -> dict:
             timeout=3600,
         )
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()[-800:]
+            err = redact_sensitive_text((proc.stderr or proc.stdout or "").strip())[-800:]
             raise RuntimeError(f"Falha em '{step_label}': {err or f'rclone retornou código {proc.returncode}'}")
 
     try:
         # 1/4: Saves
         if progress_cb:
-            progress_cb(15, f"1/4 — Enviando saves para {dest}/current/saves...")
+            progress_cb(15, f"1/4 — Enviando saves para {safe_dest}/current/saves...")
         if saves_dir.is_dir():
             _run_rclone(
                 [
@@ -458,11 +460,11 @@ def run_external_backup(*, progress_cb=None) -> dict:
         finished_at = datetime.now(dt_timezone.utc).isoformat()
         payload = {
             "status": "ok",
-            "dest": dest,
+            "dest": safe_dest,
             "started_at": started_at,
             "finished_at": finished_at,
             "archive_stamp": stamp,
-            "detail": f"Backup concluído com sucesso para {dest} (archive={stamp}).",
+            "detail": f"Backup concluído com sucesso para {safe_dest} (archive={stamp}).",
         }
         _write_backup_status(payload)
         if progress_cb:
@@ -472,15 +474,15 @@ def run_external_backup(*, progress_cb=None) -> dict:
         finished_at = datetime.now(dt_timezone.utc).isoformat()
         payload = {
             "status": "error",
-            "dest": dest,
+            "dest": safe_dest,
             "started_at": started_at,
             "finished_at": finished_at,
             "archive_stamp": stamp,
-            "detail": str(exc)[-1000:],
+            "detail": redact_sensitive_text(exc)[-1000:],
         }
         _write_backup_status(payload)
         if progress_cb:
-            progress_cb(100, f"Falha no backup: {str(exc)[:180]}")
+            progress_cb(100, f"Falha no backup: {redact_sensitive_text(exc)[:180]}")
         raise
 
 

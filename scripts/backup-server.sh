@@ -39,8 +39,32 @@ write_status() {
   finished_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [[ -d "${PANEL_DATA_DIR}" ]]; then
     python3 - "${STATUS_FILE}" "${state}" "${BACKUP_DEST}" "${STARTED_ISO}" "${finished_iso}" "${STAMP}" "${msg}" <<'PY' || true
-import json, sys
+import json, re, sys
 out, state, dest, started, finished, stamp, msg = sys.argv[1:8]
+def redact(value):
+    value = re.sub(r"(?i)(https?://)[^/@\s]+@", r"\1[REDACTED]@", value)
+    value = re.sub(
+        r"(?i)([?&](?:access[_-]?token|refresh[_-]?token|api[_-]?key|"
+        r"client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|"
+        r"access[_-]?key(?:[_-]?id)?|password|passwd|secret|token)=)[^&#\s]*",
+        r"\1[REDACTED]",
+        value,
+    )
+    value = re.sub(r"(?i)(https?://api\.telegram\.org/bot)[^/\s]+", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)(/api/webhooks/)[^/\s]+/[^/\s]+", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/-]+=*", r"\1[REDACTED]", value)
+    value = re.sub(
+        r"(?i)\b(password|passwd|(?:access|refresh)[_-]?token|token|"
+        r"client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|"
+        r"access[_-]?key(?:[_-]?id)?|api[_-]?key|webdav_pass|"
+        r"settings_encryption_key|secret_key)(\s*[=:]\s*)[^\s,;]+",
+        r"\1\2[REDACTED]",
+        value,
+    )
+    return value
+
+dest = redact(dest)
+msg = redact(msg)
 payload = {
     "status": state,
     "dest": dest,

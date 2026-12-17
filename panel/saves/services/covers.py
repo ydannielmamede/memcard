@@ -16,6 +16,7 @@ from PIL import Image
 
 from saves.models import Game
 from saves.services.parser import search_query_name
+from saves.services.redaction import redact_sensitive_text
 from saves.services.runtime_settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,11 @@ def _sgdb_get_json(
                 continue
             return None
         except Exception as exc:
-            logger.warning("Erro HTTP SteamGridDB (%s): %s", url, exc)
+            logger.warning(
+                "Erro HTTP SteamGridDB (%s): %s",
+                redact_sensitive_text(url),
+                redact_sensitive_text(exc),
+            )
             return None
     return None
 
@@ -263,7 +268,11 @@ def apply_cover_from_url(
         )
         img_resp.raise_for_status()
     except Exception as exc:
-        logger.warning("Falha ao baixar capa selecionada %s: %s", image_url, exc)
+        logger.warning(
+            "Falha ao baixar capa selecionada %s: %s",
+            redact_sensitive_text(image_url),
+            redact_sensitive_text(exc),
+        )
         return False
 
     content = img_resp.content
@@ -377,7 +386,11 @@ def fetch_cover_for_game(game: Game, *, force: bool = False) -> bool:
         )
         img_resp.raise_for_status()
     except Exception as exc:
-        logger.warning("Falha ao baixar imagem %s: %s", image_url, exc)
+        logger.warning(
+            "Falha ao baixar imagem %s: %s",
+            redact_sensitive_text(image_url),
+            redact_sensitive_text(exc),
+        )
         return False
 
     ext = Path(urlparse(image_url).path).suffix.lower()

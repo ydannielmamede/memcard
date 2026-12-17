@@ -14,6 +14,7 @@ from saves.models import BackgroundJob, Game
 from saves.services.covers import fetch_cover_for_game, fetch_missing_covers
 from saves.services.maintenance import run_external_backup, verify_snapshots
 from saves.services.notifications import check_stale_sync_alert, notify_open_conflicts
+from saves.services.redaction import redact_sensitive_text
 from saves.services.retention import prune_old_versions
 from saves.services.runtime_settings import get_setting
 from saves.services.scanner import is_scan_locked, scan_saves
@@ -175,11 +176,12 @@ def execute_job(job: BackgroundJob) -> BackgroundJob:
             ]
         )
     except Exception as exc:
-        logger.warning("BackgroundJob #%s (%s) falhou: %s", job.pk, job.job_type, exc)
+        safe_error = redact_sensitive_text(exc)
+        logger.warning("BackgroundJob #%s (%s) falhou: %s", job.pk, job.job_type, safe_error)
         job.status = BackgroundJob.Status.ERROR
         job.progress_pct = 100
         job.progress_message = "Erro"
-        job.error_message = str(exc)[:2000]
+        job.error_message = safe_error[:2000]
         job.finished_at = timezone.now()
         job.save(
             update_fields=[
