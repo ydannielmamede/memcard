@@ -147,7 +147,8 @@
         "cat <<'" + tmrDelim + "' > ~/.config/systemd/user/switch-sync.timer\n" +
         tmr + "\n" + tmrDelim + "\n\n" +
         "systemctl --user daemon-reload\n" +
-        "systemctl --user enable --now switch-sync.timer\n"
+        "systemctl --user disable --now switch-sync.timer 2>/dev/null || true\n" +
+        "echo 'Timer periódico desativado; execute ~/.local/bin/memcard-switch-sync quando quiser sincronizar.'\n"
       );
     }
     if (key === "ludusavi_rclone") {
@@ -300,7 +301,7 @@
         cfgText,
         cfgDelim,
         "",
-        "echo '[4/5] Criando e ativando timer (5 min) + monitor instantâneo (2s)...'",
+        "echo '[4/5] Configurando sincronização manual + monitor de saves configurados...'",
         "cat <<'MEMCARD_SVC_EOF' > ~/.config/systemd/user/switch-sync.service",
         "[Unit]",
         "Description=Sincronização bidirecional Switch (JKSV) <-> PC (MemCard)",
@@ -341,13 +342,15 @@
         "MEMCARD_WATCH_EOF",
         "",
         "systemctl --user daemon-reload",
-        "systemctl --user enable --now switch-sync.timer switch-sync-watch.service",
+        "systemctl --user disable --now switch-sync.timer 2>/dev/null || true",
+        "systemctl --user enable --now switch-sync-watch.service",
         "systemctl --user restart switch-sync-watch.service",
+        "echo 'Sincronização periódica desativada; monitor local de saves configurados ativo.'",
         "",
         "echo '[5/5] Descobrindo jogos e executando 1ª sincronização...'",
         "~/.local/bin/memcard-switch-sync --scan || true",
         "~/.local/bin/memcard-switch-sync || true",
-        "echo 'Tudo pronto e sincronizado!'",
+        "echo 'Tudo pronto! A sincronização periódica está desativada.'",
       ].join("\n");
     }
 
@@ -917,7 +920,7 @@
       state_dir: "~/.local/state/memcard/switch-sync",
       pc_prefix: "PC - ",
       jksv_profile: "",
-      auto_discover_recomps: true,
+      auto_discover_recomps: false,
       auto_scan_mounted_drives: true,
       recomp_scan_roots: ["~/.local/share", "~/.config", "~/Games", "~/.var/app"],
       recomp_exclude_dirs: [],

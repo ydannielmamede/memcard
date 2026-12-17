@@ -1047,7 +1047,7 @@ class WebViewsTests(TestCase):
         self.assertIn('filename="switch-sync.json"', dl_cfg["Content-Disposition"])
         cfg = json.loads(dl_cfg.content.decode("utf-8"))
         self.assertEqual(cfg["remote"], "memcard-jksv:")
-        self.assertTrue(cfg["auto_discover_recomps"])
+        self.assertFalse(cfg["auto_discover_recomps"])
         self.assertEqual(cfg["games"], [])
 
         dl_rclone = self.client.post(
@@ -1062,7 +1062,7 @@ class WebViewsTests(TestCase):
         )
         self.assertEqual(dl_inst.status_code, 200)
         self.assertIn(
-            "systemctl --user enable --now switch-sync.timer",
+            "systemctl --user disable --now switch-sync.timer",
             dl_inst.content.decode("utf-8"),
         )
 
@@ -1157,7 +1157,9 @@ class WebViewsTests(TestCase):
         self.assertIn("switch-sync-watch.service", installer_body)
         self.assertIn("rclone config create memcard-jksv webdav", installer_body)
         self.assertIn("~/.local/share/eden/nand/user/save/0000000000000000", installer_body)
-        self.assertIn("systemctl --user enable --now switch-sync.timer", installer_body)
+        self.assertIn("systemctl --user disable --now switch-sync.timer", installer_body)
+        self.assertNotIn("enable --now switch-sync.timer", installer_body)
+        self.assertIn("systemctl --user enable --now switch-sync-watch.service", installer_body)
 
         # Android (Termux) installer download + parser device_hint="android"
         self.assertContains(page3, 'id="switch-android-section"')
@@ -1672,7 +1674,8 @@ class ClientScriptsTests(TestCase):
             b"TOTK-PROGRESS-FROM-SWITCH",
         )
 
-    def test_switch_pc_sync_auto_discovers_recomps_by_signature_and_wraps_desktop(self):
+    def test_switch_pc_sync_manual_scan_discovers_recomps_by_signature_and_wraps_desktop(self):
+        from dataclasses import replace
         import shutil
         import tempfile
         import zipfile
@@ -1781,12 +1784,14 @@ class ClientScriptsTests(TestCase):
             state_dir=state_dir,
             pc_prefix="PC - ",
             games=(),
-            auto_discover_recomps=True,
+            auto_discover_recomps=False,
+            auto_scan_mounted_drives=False,
             recomp_scan_roots=(scan_root,),
         )
         state: dict = {"games": {}}
+        self.assertEqual(mod.discover_recomp_games(config, backend, state), [])
         discovered = mod.discover_recomp_games(
-            config, backend, state, desktop_dirs=(desktop_dir,)
+            config, backend, state, desktop_dirs=(desktop_dir,), force_rescan=True
         )
         by_folder = {g.jksv_folder: g for g in discovered}
         self.assertEqual(
@@ -1808,7 +1813,10 @@ class ClientScriptsTests(TestCase):
 
         backend.download_file = _counting_dl
         discovered_cached = mod.discover_recomp_games(
-            config, backend, state, desktop_dirs=(desktop_dir,)
+            replace(config, auto_discover_recomps=True),
+            backend,
+            state,
+            desktop_dirs=(desktop_dir,),
         )
         self.assertEqual(len(discovered_cached), 2)
         self.assertEqual(downloads_called, [])
@@ -1992,8 +2000,10 @@ class ClientScriptsTests(TestCase):
         from saves.services.providers import default_switch_sync_payload
 
         default_payload = default_switch_sync_payload()
+        self.assertFalse(default_payload["auto_discover_recomps"])
         self.assertTrue(default_payload["auto_scan_mounted_drives"])
         self.assertTrue(default_payload["auto_wrap_desktop"])
+        self.assertFalse(mod.SyncConfig.from_dict({}).auto_discover_recomps)
         self.assertTrue(mod.SyncConfig.from_dict({}).auto_wrap_desktop)
 
         # Verify .desktop matching on secondary drive matches TotK and never false-matches unrelated app on same drive
@@ -3900,7 +3910,8 @@ class SwitchAgentCycle2Tests(TestCase):
             {"origin": "http://192.168.0.10:8080", "username": "memcard", "use_env_password": "1"},
         )
         self.assertEqual(win_dl.status_code, 200)
-        self.assertIn("Register-ScheduledTask", win_dl.content.decode("utf-8"))
+        self.assertIn("Unregister-ScheduledTask", win_dl.content.decode("utf-8"))
+        self.assertNotIn("Register-ScheduledTask", win_dl.content.decode("utf-8"))
         self.assertIn("memcard-switch-sync.cmd", win_dl.content.decode("utf-8"))
 
         mac_dl = self.client.post(
@@ -3908,8 +3919,9 @@ class SwitchAgentCycle2Tests(TestCase):
             {"origin": "http://192.168.0.10:8080", "username": "memcard", "use_env_password": "1"},
         )
         self.assertEqual(mac_dl.status_code, 200)
-        self.assertIn("com.memcard.switch-sync.plist", mac_dl.content.decode("utf-8"))
-        self.assertIn("launchctl load", mac_dl.content.decode("utf-8"))
+        self.assertIn("launchctl unload -w", mac_dl.content.decode("utf-8"))
+        self.assertIn("com.memcard.switch-sync-watch.plist", mac_dl.content.decode("utf-8"))
+        self.assertNotIn("<key>StartInterval</key>", mac_dl.content.decode("utf-8"))
 
     def test_publish_agent_command_and_webdav_auto_update(self):
         import hashlib

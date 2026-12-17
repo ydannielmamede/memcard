@@ -711,7 +711,7 @@ class SyncConfig:
     pc_prefix: str
     games: tuple[GameMapping, ...]
     emulator_save_roots: tuple[EmulatorSaveRoot, ...] = ()
-    auto_discover_recomps: bool = True
+    auto_discover_recomps: bool = False
     auto_scan_mounted_drives: bool = True
     recomp_scan_roots: tuple[Path, ...] = tuple(
         _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
@@ -753,7 +753,7 @@ class SyncConfig:
         state_dir = _expand_path(str(raw.get("state_dir") or DEFAULT_STATE_DIR))
         pc_prefix = str(raw.get("pc_prefix", DEFAULT_PC_PREFIX))
 
-        auto_discover_recomps = bool(raw.get("auto_discover_recomps", True))
+        auto_discover_recomps = bool(raw.get("auto_discover_recomps", False))
         auto_scan_mounted_drives = bool(raw.get("auto_scan_mounted_drives", True))
         raw_scan_roots = raw.get("recomp_scan_roots")
         if isinstance(raw_scan_roots, list) and raw_scan_roots:
@@ -2565,7 +2565,7 @@ def discover_recomp_games(
     unmatched_ttl_seconds: float = 3600.0,
 ) -> list[GameMapping]:
     """Descobre automaticamente recomps/apps nativos no PC pela assinatura de arquivos dos `.zip` de `/jksv/`."""
-    if not config.auto_discover_recomps:
+    if not config.auto_discover_recomps and not force_rescan:
         return []
 
     mapped_lower = {g.jksv_folder.lower() for g in config.games}
@@ -2813,7 +2813,13 @@ def refresh_config_from_remote(
             for local_keep in ("remote", "state_dir", "device_id", "agent_url"):
                 if local_raw.get(local_keep):
                     merged[local_keep] = local_raw[local_keep]
-            for local_bool in ("remote_config_sync", "notify_on_sync", "wrap_emulators", "auto_update"):
+            for local_bool in (
+                "remote_config_sync",
+                "notify_on_sync",
+                "wrap_emulators",
+                "auto_update",
+                "auto_discover_recomps",
+            ):
                 if local_bool in local_raw:
                     merged[local_bool] = local_raw[local_bool]
 

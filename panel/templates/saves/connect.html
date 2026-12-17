@@ -100,7 +100,7 @@
           {% endif %}
         </div>
         <div class="wizard-choice-title">Switch ↔ PC</div>
-        <div class="wizard-choice-desc">Sincronização automática de saves do Switch (JKSV) com recomps e emuladores no PC.</div>
+        <div class="wizard-choice-desc">Sincronize manualmente ou via wrapper os saves do Switch (JKSV) com recomps e emuladores no PC.</div>
       </button>
 
       <button type="button" class="wizard-choice" data-wizard-target="switch-console">
@@ -439,7 +439,7 @@
             <div style="display:flex;flex-direction:column;gap:0.45rem;font-size:0.82rem;">
               <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
                 <input type="checkbox" id="chk-auto-discover-recomps">
-                <span>Detectar recomps de PC automaticamente pela assinatura dos arquivos do <span class="mono">.zip</span></span>
+                <span>Detectar recomps de PC automaticamente pela assinatura dos arquivos do <span class="mono">.zip</span> (desativado por padrão; use <span class="mono">--scan</span> para varrer manualmente)</span>
               </label>
               <label style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
                 <input type="checkbox" id="chk-auto-scan-mounted-drives">
@@ -599,7 +599,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
                 </div>
                 <div class="code-block" style="margin-bottom:0;" data-editor-block="switch_sync_timer">
                   <div class="code-block-header">
-                    <span class="mono">switch-sync.timer</span>
+                    <span class="mono">switch-sync.timer (opcional, agenda a cada 5 min)</span>
                     <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-sync-timer">Copiar</button>
                   </div>
                   <textarea id="code-switch-sync-timer" class="code-editor" rows="7" spellcheck="false" data-editor-key="switch_sync_timer">{{ snippets.switch_sync_timer }}</textarea>
@@ -608,7 +608,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
 
               <div class="code-block" style="margin-bottom:0;" data-editor-block="switch_sync_install">
                 <div class="code-block-header">
-                  <span class="mono">Instalar timer systemd em 1 comando</span>
+                  <span class="mono">Configurar sincronização manual em 1 comando</span>
                   <button type="button" class="btn btn-sm copy-btn" data-copy-target="code-switch-sync-install">Copiar</button>
                 </div>
                 <textarea id="code-switch-sync-install" class="code-editor" rows="10" spellcheck="false" data-editor-key="switch_sync_install">{{ snippets.switch_sync_install }}</textarea>

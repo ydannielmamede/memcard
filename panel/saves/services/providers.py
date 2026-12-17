@@ -793,7 +793,7 @@ def default_switch_sync_payload() -> dict:
         "cleanup_old_pc_zips": True,
         "jksv_profile": "",
         "game_profiles": {},
-        "auto_discover_recomps": True,
+        "auto_discover_recomps": False,
         "auto_scan_mounted_drives": True,
         "recomp_scan_roots": [
             "~/.local/share",
@@ -1100,7 +1100,8 @@ def render_switch_sync_systemd_install_cmd(
         f"{tmr}\n"
         f"{tmr_delim}\n\n"
         "systemctl --user daemon-reload\n"
-        "systemctl --user enable --now switch-sync.timer\n"
+        "systemctl --user disable --now switch-sync.timer 2>/dev/null || true\n"
+        "echo 'Timer periódico desativado; execute ~/.local/bin/memcard-switch-sync quando quiser sincronizar.'\n"
     )
 
 
@@ -1208,7 +1209,7 @@ def render_switch_sync_all_in_one_installer(
         f"cat <<'{cfg_delim}' > ~/.config/memcard/switch-sync.json\n"
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
-        "echo '[4/5] Instalando e ativando timer (5 min) + monitor instantâneo de perfis ...'\n"
+        "echo '[4/5] Instalando sincronização manual + monitor de saves configurados ...'\n"
         f"cat <<'{svc_delim}' > ~/.config/systemd/user/switch-sync.service\n"
         f"{svc_src}\n"
         f"{svc_delim}\n\n"
@@ -1220,11 +1221,12 @@ def render_switch_sync_all_in_one_installer(
         f"{watch_delim}\n\n"
         "if command -v systemctl >/dev/null 2>&1; then\n"
         "  systemctl --user daemon-reload\n"
-        "  systemctl --user enable --now switch-sync.timer switch-sync-watch.service\n"
+        "  systemctl --user disable --now switch-sync.timer 2>/dev/null || true\n"
+        "  systemctl --user enable --now switch-sync-watch.service\n"
         "  systemctl --user restart switch-sync-watch.service\n"
-        "  echo 'Timer e monitor instantâneo (switch-sync-watch.service) ativos!'\n"
+        "  echo 'Sincronização periódica desativada; monitor local de saves configurados ativo.'\n"
         "else\n"
-        "  echo 'Aviso: systemctl não encontrado; agende ~/.local/bin/memcard-switch-sync pelo cron.'\n"
+        "  echo 'Aviso: systemctl não encontrado; execute ~/.local/bin/memcard-switch-sync manualmente.'\n"
         "fi\n\n"
         "echo '[5/5] Descobrindo jogos e executando a 1ª sincronização agora ...'\n"
         "~/.local/bin/memcard-switch-sync --scan || true\n"
@@ -1444,11 +1446,8 @@ def render_switch_sync_windows_installer(
         "Write-Host '[3/5] Gravando configuração em ' $configPath\n"
         f"$cfgBytes = [Convert]::FromBase64String('{cfg_b64}')\n"
         "[IO.File]::WriteAllBytes($configPath, $cfgBytes)\n\n"
-        "Write-Host '[4/5] Registrando Tarefa Agendada (MemCardSwitchSync a cada 5 minutos) ...'\n"
-        "$action = New-ScheduledTaskAction -Execute $agentCmd\n"
-        "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)\n"
-        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
-        "Register-ScheduledTask -TaskName 'MemCardSwitchSync' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null\n\n"
+        "Write-Host '[4/5] Desativando sincronização agendada ...'\n"
+        "Unregister-ScheduledTask -TaskName 'MemCardSwitchSync' -Confirm:$false -ErrorAction SilentlyContinue\n\n"
         "Write-Host '[5/5] Executando descoberta e 1ª sincronização ...'\n"
         "& $agentCmd --scan\n"
         "& $agentCmd\n"
@@ -1466,7 +1465,7 @@ def render_switch_sync_macos_installer(
     config_json: str | None = None,
     agent_url: str = "",
 ) -> str:
-    """Gera instalador auto-contido para macOS com `LaunchAgent` (timer 5 min + monitor `--watch`)."""
+    """Gera instalador auto-contido para macOS com monitor `--watch` e sincronização manual."""
     base = normalize_origin(origin)
     saved_panel = load_saved_switch_sync_payload()
     if config_json and config_json.strip():
@@ -1529,16 +1528,6 @@ def render_switch_sync_macos_installer(
         f"{cfg_src}\n"
         f"{cfg_delim}\n\n"
         "echo '[4/5] Criando LaunchAgents em ~/Library/LaunchAgents/ ...'\n"
-        "cat <<PLIST_EOF > \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\"\n"
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-        "<plist version=\"1.0\"><dict>\n"
-        "  <key>Label</key><string>com.memcard.switch-sync</string>\n"
-        "  <key>ProgramArguments</key><array><string>$HOME/.local/bin/memcard-switch-sync</string></array>\n"
-        "  <key>StartInterval</key><integer>300</integer>\n"
-        "  <key>RunAtLoad</key><true/>\n"
-        "</dict></plist>\n"
-        "PLIST_EOF\n\n"
         "cat <<WATCH_PLIST_EOF > \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\"\n"
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
@@ -1552,10 +1541,11 @@ def render_switch_sync_macos_installer(
         "  <key>RunAtLoad</key><true/>\n"
         "</dict></plist>\n"
         "WATCH_PLIST_EOF\n\n"
-        "launchctl unload \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\" 2>/dev/null || true\n"
-        "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\"\n"
+        "launchctl unload -w \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\" 2>/dev/null || true\n"
+        "rm -f \"$HOME/Library/LaunchAgents/com.memcard.switch-sync.plist\"\n"
         "launchctl unload \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\" 2>/dev/null || true\n"
         "launchctl load -w \"$HOME/Library/LaunchAgents/com.memcard.switch-sync-watch.plist\"\n\n"
+        "echo 'Sincronização periódica desativada; use o agente ou wrappers para sincronizar manualmente.'\n"
         "echo '[5/5] Descobrindo jogos e executando a 1ª sincronização ...'\n"
         "~/.local/bin/memcard-switch-sync --scan || true\n"
         "~/.local/bin/memcard-switch-sync || true\n"

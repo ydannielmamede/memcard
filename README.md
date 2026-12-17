@@ -134,9 +134,9 @@ Abra a aba **Conectar** no painel web (`http://<IP-DO-SERVIDOR>:8000/connect/`) 
   - URL WebDAV: `http://<IP-DO-SERVIDOR>:8080/retroarch/` (ou seu domínio HTTPS para celular).
   - Baixe o `retroarch.cfg.snippet` pela aba **Conectar** (edite sempre com o RetroArch **fechado**).
   - Deixe *Write Saves/States to Content Directory* **desligado**, organização por core **ligada**, *Destructive Cloud Sync* **desligado** e `cloud_sync_sync_mode = "0"`. No muOS, desligue *Auto Load State*.
-- **Nintendo Switch (JKSV) + Sync automático Switch ↔ PC (Recomps, Eden, Ryujinx):**
+- **Nintendo Switch (JKSV) + Sync Switch ↔ PC (Recomps, Eden, Ryujinx):**
   - Baixe o `webdav.json` na aba **Conectar** → **Switch (JKSV)** e copie para `sdmc:/config/JKSV/webdav.json`.
-  - Para sincronizar automaticamente os `.zip` de `/jksv/` com recomps/emuladores no PC (ex.: *Super Mario Odyssey* PC Recomp), use `scripts/switch-pc-sync.py` com `~/.config/memcard/switch-sync.json` e o `systemd` timer gerados na mesma aba (ou o modo `--wrap -- <comando>` estilo Steam Cloud).
+  - A descoberta de recomps e a sincronização periódica ficam desativadas por padrão para evitar varreduras durante a gameplay. Execute `~/.local/bin/memcard-switch-sync --scan` para descobrir jogos manualmente e `~/.local/bin/memcard-switch-sync` para sincronizar quando quiser. O monitor local continua observando saves dos jogos já configurados; wrappers ainda sincronizam ao abrir/fechar o jogo.
 - **PC moderno (Ludusavi + rclone):**
   - Na aba **Conectar** → **PC (Ludusavi + rclone)**, instale o agente MemCard. Cada backup alterado é enviado como um ZIP por jogo, com timestamp `DD-MM-AAAA_HH-MM-SS`; o painel guarda cada ZIP como uma versão única.
   - A descoberta de jogos instalados é manual para evitar varreduras durante a gameplay. Execute `memcard-pc-sync --scan` quando quiser detectar jogos novos; o monitor em segundo plano continua sincronizando os jogos já configurados.
