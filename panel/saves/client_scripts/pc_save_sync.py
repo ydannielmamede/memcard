@@ -212,7 +212,7 @@ class PcSyncConfig:
     device_id: str = ""
     agent_url: str = ""
     auto_update: bool = True
-    auto_discover: bool = True
+    auto_discover: bool = False
     auto_wrap: bool = True
     notify_on_sync: bool = True
     save_debounce_seconds: float = 5.0
@@ -277,7 +277,7 @@ class PcSyncConfig:
             device_id=str(raw.get("device_id") or "").strip(),
             agent_url=str(raw.get("agent_url") or "").strip(),
             auto_update=bool(raw.get("auto_update", True)),
-            auto_discover=bool(raw.get("auto_discover", True)),
+            auto_discover=bool(raw.get("auto_discover", False)),
             auto_wrap=bool(raw.get("auto_wrap", True)),
             notify_on_sync=bool(raw.get("notify_on_sync", True)),
             save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),

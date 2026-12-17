@@ -6452,9 +6452,9 @@ class Section6PcSteamCloudTests(TestCase):
         mod = self._load_pc_agent()
         sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
 
-        # Defaults devem ativar descoberta e auto-wrap automaticamente
+        # A descoberta é manual por padrão; o auto-wrap continua habilitado.
         cfg = mod.PcSyncConfig.from_dict({})
-        self.assertTrue(cfg.auto_discover)
+        self.assertFalse(cfg.auto_discover)
         self.assertTrue(cfg.auto_wrap)
 
         # Steam userdata localconfig.vdf
