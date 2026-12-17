@@ -1,6 +1,6 @@
 services:
   webdav:
-    image: rclone/rclone:latest
+    image: rclone/rclone@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
     container_name: saves-webdav
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"

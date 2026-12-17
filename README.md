@@ -214,10 +214,19 @@ Qualquer operação destrutiva exige primeiro um backup externo confirmado e a v
 
 ```bash
 cd panel
-uv venv .venv
-uv pip install --python .venv/bin/python -r requirements.txt pytest pytest-django
-.venv/bin/python manage.py migrate
-.venv/bin/python manage.py createsuperuser
-.venv/bin/python manage.py scan_saves
-DEBUG=True .venv/bin/python manage.py runserver
+uv sync --locked --group dev
+uv run python manage.py migrate
+uv run python manage.py createsuperuser
+uv run python manage.py scan_saves
+DEBUG=True uv run python manage.py runserver
 ```
+
+O `pyproject.toml` é a fonte de verdade das dependências. `uv.lock` fixa a resolução completa e `requirements.txt` é o manifesto runtime gerado a partir dele:
+
+```bash
+cd panel
+uv lock
+uv export --frozen --format requirements-txt --no-dev --output-file requirements.txt
+```
+
+Não edite `requirements.txt` manualmente. Para atualizar dependências e imagens, revise primeiro o diff de `uv.lock`, execute os testes e valide um build Docker limpo.
