@@ -10,7 +10,10 @@
 </a>
 
 <section class="card">
-  <div class="detail-header">
+  <div
+    class="detail-header{% if game.banner %} has-game-banner{% endif %}"
+    {% if game.banner %}style="--game-banner: url('{% url 'saves:game_banner' game.pk %}')"{% endif %}
+  >
     <div class="detail-cover">
       {% if game.cover %}
         <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}">
@@ -48,6 +51,16 @@
                   {% if game.cover %}Atualizar capa automática{% else %}Buscar capa automática{% endif %}
                 </button>
               </form>
+              {% if not user_is_readonly %}
+              <button
+                type="button"
+                class="action-menu-item"
+                id="btn-fetch-banner"
+                data-url="{% url 'saves:game_fetch_banner' game.pk %}"
+              >
+                {% if game.banner %}Atualizar banner{% else %}Buscar banner{% endif %}
+              </button>
+              {% endif %}
               {% endif %}
               <button type="button" class="action-menu-item" id="btn-toggle-manage">
                 Renomear, mesclar, retenção ou upload
@@ -84,6 +97,9 @@
         </button>
         {% endif %}
       </div>
+      {% if has_steamgriddb_key and not user_is_readonly %}
+      <div id="game-banner-status" class="muted" style="font-size:0.78rem;" aria-live="polite"></div>
+      {% endif %}
 
       {% if jksv_sync %}
       <div class="jksv-profile-box" id="game-jksv-profile-box">
@@ -590,6 +606,56 @@
   const selectUrl = "{% url 'saves:game_cover_select' game.pk %}";
   const csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
   const csrfToken = csrfInput ? csrfInput.value : "";
+
+  const bannerButton = document.getElementById("btn-fetch-banner");
+  const bannerStatus = document.getElementById("game-banner-status");
+  const detailHeader = document.querySelector(".detail-header");
+
+  function fetchBanner(force) {
+    if (!bannerButton || !bannerStatus) return;
+    bannerStatus.textContent = "Buscando banner no SteamGridDB...";
+    bannerButton.disabled = true;
+    fetch(bannerButton.dataset.url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "X-CSRFToken": csrfToken
+      },
+      body: new URLSearchParams({ force: force ? "1" : "0" })
+    })
+      .then(async (response) => {
+        const data = await response.json();
+      if (detailHeader && data.banner_url) {
+        detailHeader.classList.add("has-game-banner");
+        detailHeader.style.setProperty(
+          "--game-banner",
+          "url('" + data.banner_url + "')"
+        );
+      }
+      if (!response.ok || !data.ok) {
+        throw new Error(data.detail || "Erro ao buscar banner.");
+      }
+      bannerStatus.textContent = data.updated ? "Banner atualizado." : "Banner carregado.";
+    })
+    .catch((error) => {
+      bannerStatus.textContent =
+        error.message || "Erro ao consultar o SteamGridDB.";
+    })
+      .finally(() => { bannerButton.disabled = false; });
+  }
+
+  if (bannerButton) {
+    bannerButton.addEventListener("click", function () {
+      if (actionsMenu) actionsMenu.open = false;
+      fetchBanner(true);
+    });
+  }
+
+  {% if has_steamgriddb_key and not game.banner and not game.banner_checked_at and not user_is_readonly %}
+  fetchBanner(false);
+  {% endif %}
 
   function loadCovers() {
     if (!statusEl || !gridEl) return;

@@ -71,6 +71,7 @@ from .services.converters import (
 from .services.covers import (
     apply_cover_from_url,
     apply_uploaded_cover,
+    fetch_banner_for_game,
     fetch_cover_for_game,
 )
 from .services.crypto import (
@@ -1219,6 +1220,66 @@ def game_cover(request, game_id: int):
         content_type=content_type or "image/png",
     )
     response["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
+@login_required
+@require_GET
+def game_banner(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    if not game.banner:
+        raise Http404("Banner não encontrado")
+    banner_path = Path(game.banner.path)
+    if not banner_path.is_file():
+        raise Http404("Arquivo de banner ausente")
+    content_type, _ = mimetypes.guess_type(str(banner_path))
+    response = FileResponse(
+        banner_path.open("rb"),
+        content_type=content_type or "image/png",
+    )
+    response["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
+@login_required
+@write_access_required
+@require_POST
+def game_fetch_banner(request, game_id: int):
+    game = get_object_or_404(Game, pk=game_id)
+    if not get_setting("STEAMGRIDDB_API_KEY", ""):
+        return JsonResponse(
+            {"ok": False, "detail": "Configure STEAMGRIDDB_API_KEY para buscar banners."},
+            status=400,
+        )
+
+    force = request.POST.get("force") == "1"
+    updated = fetch_banner_for_game(game, force=force)
+    game.refresh_from_db()
+    if not game.banner:
+        return JsonResponse(
+            {"ok": False, "detail": "Nenhum banner encontrado para este jogo."},
+            status=404,
+        )
+    if force and not updated:
+        response = JsonResponse(
+            {
+                "ok": False,
+                "banner_url": reverse("saves:game_banner", args=[game.pk]),
+                "detail": "Não foi possível atualizar o banner; a imagem anterior foi mantida.",
+            },
+            status=502,
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+    response = JsonResponse(
+        {
+            "ok": True,
+            "updated": updated,
+            "banner_url": reverse("saves:game_banner", args=[game.pk]),
+        }
+    )
+    response["Cache-Control"] = "no-store"
     return response
 
 

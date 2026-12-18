@@ -66,6 +66,16 @@ urlpatterns = [
     path("games/<int:game_id>/rename/", dashboard_views.game_rename, name="game_rename"),
     path("games/<int:game_id>/merge/", dashboard_views.game_merge, name="game_merge"),
     path(
+        "games/<int:game_id>/banner/",
+        dashboard_views.game_banner,
+        name="game_banner",
+    ),
+    path(
+        "games/<int:game_id>/fetch-banner/",
+        dashboard_views.game_fetch_banner,
+        name="game_fetch_banner",
+    ),
+    path(
         "games/<int:game_id>/upload-save/",
         version_views.game_upload_save,
         name="game_upload_save",

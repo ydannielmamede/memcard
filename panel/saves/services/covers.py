@@ -407,6 +407,93 @@ def fetch_cover_for_game(game: Game, *, force: bool = False) -> bool:
     return True
 
 
+def fetch_banner_for_game(game: Game, *, force: bool = False) -> bool:
+    """Busca e salva localmente o banner de um jogo na API do SteamGridDB."""
+    api_key = get_setting("STEAMGRIDDB_API_KEY", "")
+    if not api_key or (game.banner and not force):
+        return False
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "MemCard/1.0",
+        "Accept": "application/json",
+    }
+    query = search_query_name(game.name)
+    search_url = f"{SGDB_API_BASE}/search/autocomplete/{quote(query, safe='')}"
+    payload = _sgdb_get_json(search_url, headers=headers)
+    if payload is None:
+        return False
+
+    results = rank_sgdb_results(payload.get("data") or [], query, game.platform)
+    if not results:
+        game.banner_checked_at = timezone.now()
+        game.save(update_fields=["banner_checked_at"])
+        return False
+
+    sgdb_game_id = results[0].get("id")
+    if not sgdb_game_id:
+        game.banner_checked_at = timezone.now()
+        game.save(update_fields=["banner_checked_at"])
+        return False
+
+    heroes_url = f"{SGDB_API_BASE}/heroes/game/{sgdb_game_id}"
+    hero_payload = _sgdb_get_json(heroes_url, headers=headers)
+    if hero_payload is None:
+        return False
+
+    heroes = hero_payload.get("data") or []
+    image_url = next(
+        (hero.get("url") for hero in heroes if hero.get("url")),
+        None,
+    )
+    if not image_url:
+        game.banner_checked_at = timezone.now()
+        game.save(update_fields=["banner_checked_at"])
+        return False
+    if not _is_allowed_cover_url(image_url):
+        logger.warning("URL de banner inválida retornada pelo SteamGridDB.")
+        return False
+
+    try:
+        img_resp = requests.get(
+            image_url, headers={"User-Agent": "MemCard/1.0"}, timeout=20
+        )
+        img_resp.raise_for_status()
+    except Exception as exc:
+        logger.warning(
+            "Falha ao baixar banner selecionado %s: %s",
+            redact_sensitive_text(image_url),
+            redact_sensitive_text(exc),
+        )
+        return False
+
+    content = img_resp.content
+    if not content or len(content) > MAX_COVER_UPLOAD_BYTES:
+        logger.warning("Banner SteamGridDB vazio ou excede o limite de 8 MB.")
+        return False
+    try:
+        ext = _detect_valid_image_ext(content, fallback_url=image_url)
+    except ValueError as exc:
+        logger.warning(
+            "Banner SteamGridDB inválido: %s", redact_sensitive_text(exc)
+        )
+        return False
+
+    filename = f"{game.canonical_key}-{game.pk}-banner{ext}"
+    game.banner_source_id = str(sgdb_game_id)
+    game.banner_checked_at = timezone.now()
+    game.banner.save(filename, ContentFile(content), save=False)
+    game.save(
+        update_fields=[
+            "banner",
+            "banner_source_id",
+            "banner_checked_at",
+            "updated_at",
+        ]
+    )
+    return True
+
+
 def fetch_missing_covers(*, force: bool = False, limit: int = 25) -> tuple[int, int]:
     """Busca capas para jogos sem capa salva. Retorna (baixadas, verificadas)."""
     if not get_setting("STEAMGRIDDB_API_KEY", ""):

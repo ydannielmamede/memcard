@@ -215,7 +215,7 @@ Depois que o servidor estiver rodando, você pode ativar o que quiser editando o
 
 - **Sincronizar fora de casa (Tailscale):** defina `WEBDAV_TAILSCALE_IP=100.x.y.z` no `.env` e descomente a linha correspondente em `docker-compose.yml`.
 - **Domínio com HTTPS (Nginx Proxy Manager):** crie um Proxy Host apontando para a porta `8000` do container `memcard-panel` (os arquivos estáticos já são servidos pelo próprio container).
-- **Capas automáticas dos jogos:** crie uma chave gratuita no SteamGridDB e preencha `STEAMGRIDDB_API_KEY`.
+- **Capas e banners dos jogos:** crie uma chave gratuita no SteamGridDB e preencha `STEAMGRIDDB_API_KEY`. As capas podem ser buscadas pelo painel; o banner é carregado automaticamente ao abrir a página do jogo.
 - **Alertas no Telegram (conflitos e falta de sync):** preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`.
 - **Restaurar saves direto pelo painel:** por segurança, o painel monta `/srv/saves` em modo somente leitura (`SAVES_MOUNT_MODE=ro`). Se quiser liberar o botão **Usar esta versão**, mude no `.env`:
   ```env

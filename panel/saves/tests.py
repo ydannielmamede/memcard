@@ -2736,6 +2736,86 @@ class OrganizationCoversAndSerialsTests(TestCase):
         Image.new("RGB", (32, 48), color=(91, 140, 255)).save(buf, format="PNG")
         return buf.getvalue()
 
+    @patch("saves.services.covers.requests.get")
+    def test_banner_fetches_hero_from_steamgriddb(self, mock_get):
+        from saves.services.covers import fetch_banner_for_game
+
+        game = Game.objects.create(
+            name="Hades II",
+            canonical_key="hades-ii",
+            platform="PC",
+        )
+
+        class DummyResp:
+            status_code = 200
+
+            def __init__(self, payload=None, content=b""):
+                self._payload = payload
+                self.content = content
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self._payload
+
+        image_bytes = self._make_png_bytes()
+        mock_get.side_effect = [
+            DummyResp(payload={"data": [{"id": 1234, "name": "Hades II"}]}),
+            DummyResp(
+                payload={
+                    "data": [
+                        {"url": "https://cdn2.steamgriddb.com/hero/hades-ii.png"}
+                    ]
+                }
+            ),
+            DummyResp(content=image_bytes),
+        ]
+
+        with override_settings(STEAMGRIDDB_API_KEY="test-key"):
+            self.assertTrue(fetch_banner_for_game(game))
+
+        game.refresh_from_db()
+        self.assertTrue(bool(game.banner))
+        self.assertEqual(game.banner_source_id, "1234")
+        self.assertTrue(game.banner_checked_at)
+        self.assertEqual(mock_get.call_args_list[1].args[0].rsplit("/", 1)[-1], "1234")
+
+    def test_game_detail_shows_saved_banner_and_fetch_endpoint(self):
+        from django.core.files.base import ContentFile
+
+        game = Game.objects.create(
+            name="Hades II",
+            canonical_key="hades-ii",
+            platform="PC",
+        )
+        game.banner.save(
+            "hades-ii-banner.png",
+            ContentFile(self._make_png_bytes()),
+            save=True,
+        )
+        banner_url = reverse("saves:game_banner", args=[game.pk])
+
+        detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
+        self.assertContains(detail, "has-game-banner")
+        self.assertContains(detail, banner_url)
+
+        with (
+            override_settings(STEAMGRIDDB_API_KEY="test-key"),
+            patch("saves.views_legacy.fetch_banner_for_game", return_value=True),
+        ):
+            response = self.client.post(
+                reverse("saves:game_fetch_banner", args=[game.pk]),
+                {"force": "1"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["banner_url"], banner_url)
+        self.assertEqual(
+            self.client.get(banner_url)["Content-Type"],
+            "image/png",
+        )
+
     def test_expanded_core_platform_map_and_libretro_suffixes(self):
         from saves.services.parser import infer_platform
 

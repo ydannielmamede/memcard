@@ -29,7 +29,7 @@ O MemCard funciona 100% offline em rede local. Integrações externas só são u
 - **Revogação:** você pode revogar o acesso a qualquer momento nas configurações de segurança da sua conta Google/Microsoft e removendo a configuração do `rclone` no seu servidor.
 
 ### SteamGridDB (opcional)
-- Se você configurar uma chave de API (`STEAMGRIDDB_API_KEY`), o painel envia apenas o nome do jogo para buscar e baixar imagens de capa.
+- Se você configurar uma chave de API (`STEAMGRIDDB_API_KEY`), o painel envia apenas o nome do jogo ao SteamGridDB para buscar capas e banners. Os banners encontrados são baixados e armazenados localmente para aparecer no fundo da página do jogo.
 
 ### Notificações (Telegram, Discord, ntfy — opcional)
 - Se você configurar um canal de notificação, o servidor envia apenas alertas operacionais definidos por você (conflitos de save, atraso de backup ou pouco espaço em disco).

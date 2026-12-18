@@ -1258,6 +1258,24 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.detail-header.has-game-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 1rem;
+  border-radius: var(--radius);
+}
+
+.detail-header.has-game-banner::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background:
+    linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 82%, transparent) 58%, color-mix(in srgb, var(--surface) 55%, transparent) 100%),
+    var(--game-banner) center / cover no-repeat;
+}
+
 /* Full 2:3 SteamGridDB cover in detail view */
 .detail-cover {
   width: 192px;
