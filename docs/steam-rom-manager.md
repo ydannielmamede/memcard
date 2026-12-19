@@ -8,6 +8,11 @@ O preset não instala nem executa scripts e não configura timers. A descoberta 
 manual no SRM. Ele também não cria arquivos `.desktop` individuais no menu do
 Linux; os atalhos gerados ficam na biblioteca da Steam.
 
+Antes de começar, instale o Steam ROM Manager e a Steam no computador onde os
+jogos estão instalados. Para buscar imagens no SteamGridDB, configure a chave da
+API nas configurações locais do SRM; não inclua essa chave no preset nem a
+compartilhe.
+
 ## Importar o preset
 
 1. Na página **Conectar** do MemCard, escolha PC/Linux e baixe **Preset do Steam
@@ -41,7 +46,8 @@ principais podem exigir revisão da seleção no SRM antes de salvar.
 O preset habilita SteamGridDB e Steam CDN como provedores de imagens. A
 disponibilidade depende do título e dos provedores configurados no SRM; quando
 uma imagem não for encontrada, é possível selecioná-la manualmente na revisão
-do parse.
+do parse. Capas, banners, logos e ícones disponíveis podem ser revisados nos
+slots de imagem correspondentes antes de salvar.
 
 Essas imagens são as artes dos atalhos dentro da Steam. O preset não cria
 launchers `.desktop` nem define um ícone de aplicativo individual no menu do
