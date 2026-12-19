@@ -1,8 +1,9 @@
 # Steam ROM Manager no Linux
 
-O MemCard disponibiliza um preset importável do Steam ROM Manager (SRM) para
-encontrar executáveis `.exe` em uma pasta escolhida pela própria pessoa, registrar
-os jogos como atalhos não-Steam e buscar artes para a biblioteca da Steam.
+O MemCard disponibiliza uma referência JSON de configuração para criar um parser
+no Steam ROM Manager (SRM). O SRM não oferece um botão para importar um parser
+JSON arbitrário pela interface; portanto, os campos precisam ser configurados no
+editor de parsers.
 
 O preset não instala nem executa scripts e não configura timers. A descoberta é
 manual no SRM. Ele também não cria arquivos `.desktop` individuais no menu do
@@ -13,29 +14,37 @@ jogos estão instalados. Para buscar imagens no SteamGridDB, configure a chave d
 API nas configurações locais do SRM; não inclua essa chave no preset nem a
 compartilhe.
 
-## Importar o preset
+## Criar o parser
 
-1. Na página **Conectar** do MemCard, escolha PC/Linux e baixe **Preset do Steam
-   ROM Manager**. O arquivo também está versionado em
+1. Na página **Conectar** do MemCard, escolha PC/Linux e baixe a **referência de
+   configuração SRM**. O arquivo também está versionado em
    `panel/saves/presets/steam-rom-manager-memcard.json`.
-2. No SRM, use a opção de importar preset/configuração e selecione o JSON baixado.
-3. Abra o parser **MemCard — Jogos Windows** e escolha, em **ROMs directory**, a
-   pasta onde seus jogos estão instalados. Não use a pasta de saves do MemCard.
-4. Confirme que o parser está habilitado e que a compatibilidade está definida
-   para Proton Experimental. Se preferir outra versão do Proton, altere a opção
-   no SRM.
-5. Feche completamente a Steam antes de gravar os atalhos.
-6. No SRM, clique em **Parse**. Revise os jogos e as artes encontrados; se
+2. No SRM, crie um parser do tipo **Glob-regex**.
+3. Configure os campos principais conforme a tabela:
+
+   | Campo no SRM | Valor |
+   |---|---|
+   | Parser title | `MemCard — Jogos Windows` |
+   | ROMs directory | A pasta escolhida pela pessoa onde os jogos estão instalados |
+   | Glob / regex | `**/${/^(?!(?:CrashReportClient|netImguiServer|UnityCrashHandler64|unins000|dxwebsetup|QuickSFV|vc_redist\.x(?:86|64))$)(.+)$/i}.exe` |
+   | Compatibility tool | Proton Experimental |
+   | Image providers | SteamGridDB e Steam CDN |
+   | Online image query | `${fuzzyTitle}` |
+
+   Deixe o Steam directory no valor padrão do SRM. Não use a pasta de saves do
+   MemCard como diretório de jogos.
+4. Salve e habilite o parser. Feche completamente a Steam antes de gravar os
+   atalhos.
+5. No SRM, clique em **Parse**. Revise os jogos e as artes encontrados; se
    necessário, corrija títulos ou imagens nessa etapa.
-7. Clique em **Save to Steam**. Reabra a Steam e confira os jogos na biblioteca.
+6. Clique em **Save to Steam**. Reabra a Steam e confira os jogos na biblioteca.
 
 ## Atualizar depois de instalar outro jogo
 
 Instale ou extraia o jogo em qualquer subpasta dentro do diretório configurado
 no parser. Quando a instalação terminar, feche a Steam, abra o SRM, clique em
 **Parse**, revise o resultado e clique em **Save to Steam**. Essa etapa precisa
-ser repetida após novas instalações; importar o preset não inicia uma varredura
-automática.
+ser repetida após novas instalações.
 
 O parser procura executáveis `.exe` recursivamente e ignora alguns instaladores
 e componentes auxiliares conhecidos. Jogos que incluem vários executáveis
@@ -60,6 +69,5 @@ Linux.
 - O parser direciona os atalhos para Proton Experimental por padrão.
 - O SRM recomenda manter a Steam fechada durante **Save to Steam**; se ela
   estiver aberta, a atualização de coleções pode não aparecer corretamente.
-- Para importar novamente ou restaurar o parser, baixe o preset atualizado no
-  painel. Verifique a opção de importação do SRM para preservar os demais
-  parsers já configurados.
+- O JSON baixado é uma referência dos valores do parser, não um arquivo
+  importável pela interface do SRM.

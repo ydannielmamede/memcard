@@ -756,21 +756,22 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
         <div data-ludusavi-os-view="linux">
           <div class="wizard-action-row">
             <div>
-              <strong>Preset do Steam ROM Manager</strong>
-              <div class="muted" style="font-size:0.82rem;">Importa um parser para jogos Windows com Proton, capas e artes. Você escolhe sua pasta de jogos no SRM; a varredura continua manual.</div>
+              <strong>Configuração para Steam ROM Manager</strong>
+              <div class="muted" style="font-size:0.82rem;">Referência JSON para criar um parser de jogos Windows com Proton e busca de artes. O SRM não importa este arquivo pela interface; configure o parser manualmente.</div>
             </div>
             <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-preset' %}" class="download-config-form">
               {% csrf_token %}
-              <button type="submit" class="btn btn-primary">Baixar preset SRM (.json)</button>
+              <button type="submit" class="btn btn-primary">Baixar referência SRM (.json)</button>
             </form>
           </div>
           <ol class="steps-list">
-            <li>Importe o arquivo JSON no Steam ROM Manager e edite o parser <strong>MemCard — Jogos Windows</strong>.</li>
-            <li>Escolha a pasta onde você instala seus jogos e confirme que o parser está habilitado.</li>
+            <li>No SRM, crie um parser do tipo <strong>Glob-regex</strong> e use o JSON baixado como referência dos campos.</li>
+            <li>Defina o nome <strong>MemCard — Jogos Windows</strong>, escolha sua pasta de jogos e configure a busca <code class="mono">**/&lt;nome do jogo&gt;/*.exe</code> recursivamente.</li>
+            <li>Ative Proton Experimental e os provedores SteamGridDB e Steam CDN; ajuste o padrão de busca para <code class="mono">${fuzzyTitle}</code>.</li>
             <li>Com a Steam fechada, clique em <strong>Parse</strong>, revise a lista e as imagens e então clique em <strong>Save to Steam</strong>.</li>
           </ol>
           <div class="alert alert-info" style="margin-top:0.75rem;">
-            O preset não instala scripts nem timers: após instalar jogos novos, repita Parse e Save to Steam. Os atalhos são adicionados à biblioteca da Steam; arquivos .desktop individuais no menu Linux não são criados.
+            O SRM não tem importação de parser JSON pela interface. Este fluxo não instala scripts nem timers: após instalar jogos novos, repita Parse e Save to Steam. Os atalhos são adicionados à biblioteca da Steam; arquivos .desktop individuais no menu Linux não são criados.
           </div>
           <div class="wizard-action-row">
             <div>

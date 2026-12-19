@@ -803,7 +803,8 @@ class WebViewsTests(TestCase):
         page = self.client.get(reverse("saves:connect_hub"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Steam ROM Manager")
-        self.assertContains(page, "Baixar preset SRM (.json)")
+        self.assertContains(page, "Baixar referência SRM (.json)")
+        self.assertContains(page, "O SRM não importa este arquivo pela interface")
 
         download = self.client.post(
             reverse("saves:connect_download", args=["steam-rom-manager-preset"])
