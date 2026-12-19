@@ -796,6 +796,35 @@ class WebViewsTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/accounts/login/", resp["Location"])
 
+    def test_steam_rom_manager_preset_is_downloadable_from_connect_hub(self):
+        import json
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Steam ROM Manager")
+        self.assertContains(page, "Baixar preset SRM (.json)")
+
+        download = self.client.post(
+            reverse("saves:connect_download", args=["steam-rom-manager-preset"])
+        )
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download["Cache-Control"], "no-store")
+        self.assertEqual(download["X-Content-Type-Options"], "nosniff")
+        self.assertIn(
+            'filename="memcard-steam-rom-manager.json"',
+            download["Content-Disposition"],
+        )
+
+        configs = json.loads(download.content.decode("utf-8"))
+        self.assertEqual(len(configs), 1)
+        parser = configs[0]
+        self.assertEqual(parser["parserType"], "Glob-regex")
+        self.assertEqual(parser["configTitle"], "MemCard — Jogos Windows")
+        self.assertEqual(parser["romDirectory"], "")
+        self.assertEqual(parser["compatToolName"], "proton_experimental")
+        self.assertEqual(parser["imageProviders"], ["sgdb", "steamCDN"])
+
     def test_dashboard_download_and_conflict_restore_flow(self):
         rel = "retroarch/saves/Snes9x/Donkey Kong Country 2 (USA).srm"
         target = self.tmp_root / rel
