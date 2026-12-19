@@ -2099,6 +2099,10 @@ def connect_reveal_password(request):
 
 
 CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
+    "steam-rom-manager-preset": (
+        "memcard-steam-rom-manager.json",
+        "application/json; charset=utf-8",
+    ),
     "jksv": ("webdav.json", "application/json; charset=utf-8"),
     "jksv-pc-rclone": ("jksv-pc-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "switch-sync-config": ("switch-sync.json", "application/json; charset=utf-8"),
@@ -2132,7 +2136,14 @@ def connect_download(request, artifact: str):
         raise Http404("Arquivo de configuração não suportado.")
     filename, content_type = spec
 
-    custom_content = request.POST.get("custom_content")
+    if artifact == "steam-rom-manager-preset":
+        custom_content = (
+            Path(__file__).parent
+            / "presets"
+            / "steam-rom-manager-memcard.json"
+        ).read_text(encoding="utf-8")
+    else:
+        custom_content = request.POST.get("custom_content")
     if custom_content is not None and custom_content.strip():
         normalized = custom_content.replace("\r\n", "\n").replace("\r", "\n")
         if len(normalized.encode("utf-8")) > MAX_CUSTOM_CONFIG_BYTES:

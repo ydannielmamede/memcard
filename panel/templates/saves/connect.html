@@ -756,6 +756,24 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
         <div data-ludusavi-os-view="linux">
           <div class="wizard-action-row">
             <div>
+              <strong>Preset do Steam ROM Manager</strong>
+              <div class="muted" style="font-size:0.82rem;">Importa um parser para jogos Windows com Proton, capas e artes. Você escolhe sua pasta de jogos no SRM; a varredura continua manual.</div>
+            </div>
+            <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-preset' %}" class="download-config-form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-primary">Baixar preset SRM (.json)</button>
+            </form>
+          </div>
+          <ol class="steps-list">
+            <li>Importe o arquivo JSON no Steam ROM Manager e edite o parser <strong>MemCard — Jogos Windows</strong>.</li>
+            <li>Escolha a pasta onde você instala seus jogos e confirme que o parser está habilitado.</li>
+            <li>Com a Steam fechada, clique em <strong>Parse</strong>, revise a lista e as imagens e então clique em <strong>Save to Steam</strong>.</li>
+          </ol>
+          <div class="alert alert-info" style="margin-top:0.75rem;">
+            O preset não instala scripts nem timers: após instalar jogos novos, repita Parse e Save to Steam. Os atalhos são adicionados à biblioteca da Steam; arquivos .desktop individuais no menu Linux não são criados.
+          </div>
+          <div class="wizard-action-row">
+            <div>
               <strong>Assistente para criar atalhos standalone</strong>
               <div class="muted" style="font-size:0.82rem;">Cria um .desktop MemCard sem editar arquivos à mão: seleciona o jogo, executável, prefixo Wine e argumentos. Não usa Steam, Heroic nem Lutris.</div>
             </div>

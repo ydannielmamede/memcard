@@ -1,0 +1,130 @@
+[
+  {
+    "parserType": "Glob-regex",
+    "configTitle": "MemCard — Jogos Windows",
+    "group": "",
+    "steamDirectory": "${steamdirglobal}",
+    "romDirectory": "",
+    "steamCategories": [],
+    "executableArgs": "",
+    "executableModifier": "",
+    "startInDirectory": "",
+    "titleModifier": "",
+    "steamInputEnabled": "1",
+    "compatToolName": "proton_experimental",
+    "compatToolNameCustom": "",
+    "imageProviders": [
+      "sgdb",
+      "steamCDN"
+    ],
+    "onlineImageQueries": [
+      "${fuzzyTitle}"
+    ],
+    "imagePool": "",
+    "drmProtect": false,
+    "userAccounts": {
+      "specifiedAccounts": [
+        "Global"
+      ]
+    },
+    "parserInputs": {
+      "glob-regex": "**/${/^(?!(?:CrashReportClient|netImguiServer|UnityCrashHandler64|unins000|dxwebsetup|QuickSFV|vc_redist\\.x(?:86|64))$)(.+)$/i}.exe"
+    },
+    "executable": {
+      "path": "",
+      "shortcutPassthrough": false,
+      "appendArgsToExecutable": false
+    },
+    "titleFromVariable": {
+      "limitToGroups": [],
+      "caseInsensitiveVariables": false,
+      "skipFileIfVariableWasNotFound": false
+    },
+    "sortAsFromVariable": {
+      "limitToGroups": []
+    },
+    "fuzzyMatch": {
+      "replaceDiacritics": true,
+      "removeCharacters": true,
+      "removeBrackets": true
+    },
+    "controllers": {
+      "gamecube": null,
+      "wii": null,
+      "ps3": null,
+      "ps4": null,
+      "ps5": null,
+      "ps5_edge": null,
+      "xbox360": null,
+      "xboxone": null,
+      "xboxelite": null,
+      "switch_joycon_left": null,
+      "switch_joycon_right": null,
+      "switch_joycon_pair": null,
+      "switch_pro": null,
+      "switch2_pro": null,
+      "neptune": null,
+      "triton": null,
+      "steamcontroller_gordon": null,
+      "generic": null,
+      "8bitdo": null,
+      "rog_ally": null,
+      "legion_go_s": null
+    },
+    "scriptWrapper": {
+      "enabled": false,
+      "preLaunch": {
+        "script": "",
+        "delay": 0
+      },
+      "postLaunch": {
+        "script": "",
+        "delay": 0
+      },
+      "postExit": {
+        "script": "",
+        "delay": 0
+      }
+    },
+    "imageProviderAPIs": {
+      "sgdb": {
+        "nsfw": false,
+        "humor": false,
+        "styles": [],
+        "stylesHero": [],
+        "stylesLogo": [],
+        "stylesIcon": [],
+        "imageMotionTypes": [
+          "static"
+        ],
+        "sizes": [],
+        "sizesHero": [],
+        "sizesIcon": []
+      }
+    },
+    "overlayImages": {
+      "tall": null,
+      "long": null,
+      "hero": null,
+      "logo": null,
+      "icon": null
+    },
+    "defaultImage": {
+      "tall": null,
+      "long": null,
+      "hero": null,
+      "logo": null,
+      "icon": null
+    },
+    "localImages": {
+      "tall": null,
+      "long": null,
+      "hero": null,
+      "logo": null,
+      "icon": null
+    },
+    "parserId": "179768919582479927",
+    "disabled": false,
+    "version": 31
+  }
+]

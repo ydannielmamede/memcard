@@ -57,6 +57,7 @@ As integrações variam conforme o aparelho: o RetroArch usa o Cloud Sync nativo
 ## Documentação
 
 - [Clientes e compatibilidade](docs/clients.md)
+- [Preset do Steam ROM Manager](docs/steam-rom-manager.md)
 - [Operação e manutenção](docs/operations.md)
 - [Segurança, HTTPS e segredos](docs/security.md)
 - [Backup e recuperação](docs/backup-recovery.md)

@@ -5,6 +5,7 @@
 | RetroArch 1.22+ | Cloud Sync/formatos RetroArch | Arquivos em `retroarch/saves/` | Configuração WebDAV pelo painel |
 | JKSV Nintendo Switch | WebDAV/ZIPs JKSV | Manual ou payload configurado | Agente publicado em `.memcard-agent/` |
 | PC Ludusavi/rclone | ZIP por jogo | `--scan` manual | Auto-update com SHA-256 |
+| Steam ROM Manager (Linux) | Atalhos não-Steam e artes na biblioteca Steam | `Parse` manual | `Save to Steam` manual usando o preset MemCard |
 | Standalone/Linux | rclone e wrappers | Configuração manual | Wrapper criado pelo painel |
 | Android/iPhone | WebDAV compatível | Conforme cliente | Sem agente instalado |
 
