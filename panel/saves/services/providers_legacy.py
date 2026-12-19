@@ -1867,11 +1867,14 @@ def publish_pc_conflict_resolution(
 
 def render_pc_sync_config_json(*, agent_url: str = "") -> str:
     payload = {
+        "config_version": 2,
         "remote": "memcard-pc:",
         "ludusavi_bin": "ludusavi",
         "rclone_bin": "rclone",
         "agent_url": agent_url,
         "auto_update": True,
+        "auto_discover": True,
+        "auto_wrap": True,
         "notify_on_sync": True,
         "save_debounce_seconds": 5,
         "conflict_policy": "ask",

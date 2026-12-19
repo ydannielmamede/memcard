@@ -63,9 +63,7 @@ class ParserTests(TestCase):
         self.assertEqual(jksv.kind, SaveVersion.Kind.JKSV)
         self.assertEqual(jksv.device_hint, "switch")
 
-        jksv_pc = parse_save_path(
-            "jksv/Super Mario Odyssey/PC - 2026-12-13_12-30-00.zip"
-        )
+        jksv_pc = parse_save_path("jksv/Super Mario Odyssey/PC - 2026-12-13_12-30-00.zip")
         self.assertEqual(jksv_pc.platform, "Nintendo Switch")
         self.assertEqual(jksv_pc.kind, SaveVersion.Kind.JKSV)
         self.assertEqual(jksv_pc.device_hint, "pc")
@@ -100,30 +98,19 @@ class ParserTests(TestCase):
             )
         )
         self.assertIsNone(
-            parse_save_path(
-                "pc/Lego Harry Potter Years 5-7/CACHEDSHADERS/0xffe582f6.shader"
-            )
+            parse_save_path("pc/Lego Harry Potter Years 5-7/CACHEDSHADERS/0xffe582f6.shader")
         )
         self.assertIsNotNone(
-            parse_save_path(
-                "pc/Lego Harry Potter Years 5-7/Lego_17-12-2026_10-00-00.zip"
-            )
+            parse_save_path("pc/Lego Harry Potter Years 5-7/Lego_17-12-2026_10-00-00.zip")
         )
 
     def test_pc_ludusavi_mapping_metadata_is_ignored(self):
+        self.assertIsNone(parse_save_path("pc/Lego Harry Potter Years 5-7/mapping.yaml"))
         self.assertIsNone(
-            parse_save_path("pc/Lego Harry Potter Years 5-7/mapping.yaml")
-        )
-        self.assertIsNone(
-            parse_save_path(
-                "pc/Lego Harry Potter Years 5-7/drive-0/home/user/mapping.yaml"
-            )
+            parse_save_path("pc/Lego Harry Potter Years 5-7/drive-0/home/user/mapping.yaml")
         )
         self.assertIsNotNone(
-            parse_save_path(
-                "pc/Lego Harry Potter Years 5-7/"
-                "Lego_17-12-2026_10-00-00.zip"
-            )
+            parse_save_path("pc/Lego Harry Potter Years 5-7/Lego_17-12-2026_10-00-00.zip")
         )
 
     def test_pc_ludusavi_hidden_save_directories_are_scanned(self):
@@ -134,32 +121,22 @@ class ParserTests(TestCase):
             self.assertIsNotNone(parsed)
             self.assertEqual(parsed.game_name, "Test Game")
 
-        self.assertIsNone(
-            parse_save_path(
-                "pc/Test Game/drive-0/home/user/.cache/game/save.dat"
-            )
-        )
+        self.assertIsNone(parse_save_path("pc/Test Game/drive-0/home/user/.cache/game/save.dat"))
 
     def test_pc_timestamped_zip_is_parsed_as_one_game_save(self):
-        parsed = parse_save_path(
-            "pc/Far Far West/Far Far West_16-12-2026_19-52-41.zip"
-        )
+        parsed = parse_save_path("pc/Far Far West/Far Far West_16-12-2026_19-52-41.zip")
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed.game_name, "Far Far West")
         self.assertEqual(parsed.kind, SaveVersion.Kind.PC)
 
     def test_sync_conflict_and_ignored_screenshots(self):
-        self.assertIsNone(
-            parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png")
-        )
+        self.assertIsNone(parse_save_path("state/Snes9x/Super Mario World (USA).state.auto.png"))
         parsed = parse_save_path(
             "file/gpSP/Metroid Fusion (USA, Australia).sync-conflict-20240730-000540-RWYEDED.srm"
         )
         self.assertTrue(parsed.is_sync_conflict)
         self.assertTrue(parsed.is_deleted_copy)
-        self.assertEqual(
-            parsed.origin_path, "file/gpSP/Metroid Fusion (USA, Australia).srm"
-        )
+        self.assertEqual(parsed.origin_path, "file/gpSP/Metroid Fusion (USA, Australia).srm")
 
     def test_retroarch_cloud_sync_manifests_are_ignored(self):
         for rel in (
@@ -357,7 +334,6 @@ class ScannerConflictAndRetentionTests(TestCase):
         self.assertEqual(fourth_run.conflicts_opened, 0)
         self.assertEqual(Conflict.objects.count(), 1)
 
-
     def test_normal_consecutive_syncs_do_not_open_conflict(self):
         rel = "retroarch/saves/gpSP/Golden Sun (USA).srm"
         self._write_save(rel, b"SESSION-1-PROGRESS", mtime=1700000000)
@@ -502,9 +478,7 @@ class ScannerConflictAndRetentionTests(TestCase):
         from django.apps import apps as django_apps
         from django.utils import timezone
 
-        migration_mod = import_module(
-            "saves.migrations.0003_cleanup_retroarch_manifests"
-        )
+        migration_mod = import_module("saves.migrations.0003_cleanup_retroarch_manifests")
         now = timezone.now()
 
         # Real game save (must remain intact)
@@ -601,9 +575,7 @@ class ScannerConflictAndRetentionTests(TestCase):
 
         from django.apps import apps as django_apps
 
-        migration_mod = import_module(
-            "saves.migrations.0005_cleanup_retroarch_non_save_files"
-        )
+        migration_mod = import_module("saves.migrations.0005_cleanup_retroarch_non_save_files")
         now = timezone.now()
 
         # Real game save + an unwanted .opt attached to the same game
@@ -803,8 +775,8 @@ class WebViewsTests(TestCase):
         page = self.client.get(reverse("saves:connect_hub"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Steam ROM Manager")
-        self.assertContains(page, "Baixar referência SRM (.json)")
-        self.assertContains(page, "O SRM não importa este arquivo pela interface")
+        self.assertContains(page, "Baixar memcard-srm.sh")
+        self.assertContains(page, "sem CLI")
 
         download = self.client.post(
             reverse("saves:connect_download", args=["steam-rom-manager-preset"])
@@ -825,6 +797,345 @@ class WebViewsTests(TestCase):
         self.assertEqual(parser["romDirectory"], "")
         self.assertEqual(parser["compatToolName"], "proton_experimental")
         self.assertEqual(parser["imageProviders"], ["sgdb", "steamCDN"])
+
+        import subprocess
+        import tempfile
+
+        script_download = self.client.post(
+            reverse("saves:connect_download", args=["steam-rom-manager-script"])
+        )
+        self.assertEqual(script_download.status_code, 200)
+        self.assertIn('filename="memcard-srm.sh"', script_download["Content-Disposition"])
+        self.assertNotIn("__MEMCARD_PRESET_JSON__", script_download.content.decode("utf-8"))
+        with tempfile.TemporaryDirectory(prefix="memcard-srm-config-") as temp_dir:
+            root = Path(temp_dir)
+            user_data = root / "userData"
+            user_data.mkdir()
+            config_path = user_data / "userConfigurations.json"
+            existing_other = {"parserId": "other", "configTitle": "Other parser"}
+            current_memcard = {
+                **parser,
+                "parserId": "existing-memcard-id",
+                "romDirectory": "/games/previous",
+            }
+            config_path.write_text(
+                json.dumps([existing_other, current_memcard]),
+                encoding="utf-8",
+            )
+            script = root / "memcard-srm.sh"
+            script.write_bytes(script_download.content)
+            env = os.environ.copy()
+            env["HOME"] = str(root / "home")
+            run = subprocess.run(
+                ["bash", str(script), str(user_data)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            updated = json.loads(config_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(updated), 2)
+            self.assertEqual(updated[0], existing_other)
+            self.assertEqual(updated[1]["parserId"], "existing-memcard-id")
+            self.assertEqual(updated[1]["romDirectory"], "/games/previous")
+            backups = list(user_data.glob("userConfigurations.json.memcard-backup-*"))
+            self.assertEqual(len(backups), 1)
+
+    def test_srm_desktop_script_download_and_shortcut_sync(self):
+        import importlib.util
+        import struct
+        import tempfile
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("saves:connect_hub"))
+        self.assertContains(page, "Baixar memcard-srm-desktop.py")
+        self.assertContains(page, "steam://rungameid/ID")
+        self.assertContains(page, "SteamGridDB")
+
+        download = self.client.post(
+            reverse("saves:connect_download", args=["steam-rom-manager-desktop"])
+        )
+        self.assertEqual(download.status_code, 200)
+        self.assertIn(
+            'filename="memcard-srm-desktop.py"',
+            download["Content-Disposition"],
+        )
+        source = download.content.decode("utf-8")
+        self.assertIn("steam://rungameid/", source)
+        compile(source, "memcard-srm-desktop.py", "exec")
+
+        script_path = Path(__file__).parent / "client_scripts" / "memcard_srm_desktop.py"
+        spec = importlib.util.spec_from_file_location("memcard_srm_desktop_test", script_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        with tempfile.TemporaryDirectory(prefix="memcard-srm-desktop-") as temp_dir:
+            root = Path(temp_dir)
+            steam = root / "steam"
+            config = steam / "userdata" / "123" / "config"
+            grid = config / "grid"
+            grid.mkdir(parents=True)
+            app_id = 0x80000001
+            signed_app_id = app_id - 0x100000000
+            (grid / f"{app_id}_icon.png").write_bytes(b"\x89PNG\r\n\x1a\nmemcard-icon")
+
+            def binary_shortcuts(game_name: str) -> bytes:
+                item = (
+                    b"\x00"
+                    + b"0\0"
+                    + b"\x01appname\0"
+                    + game_name.encode("utf-8")
+                    + b"\0"
+                    + b"\x02appid\0"
+                    + struct.pack("<i", signed_app_id)
+                    + b"\x01icon\0\0"
+                    + b"\x08"
+                )
+                return b"\x00shortcuts\0" + item + b"\x08"
+
+            shortcuts_file = config / "shortcuts.vdf"
+            shortcuts_file.write_bytes(binary_shortcuts("Hollow Knight Silksong"))
+            applications = root / "xdg-data" / "applications"
+            desktop = root / "Desktop"
+
+            with (
+                patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "xdg-data")}),
+                patch.object(script, "desktop_dir", return_value=desktop),
+                patch.object(script.shutil, "which", return_value=None),
+            ):
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                launcher = applications / f"memcard-srm-{app_id}.desktop"
+                desktop_launcher = desktop / launcher.name
+                contents = launcher.read_text(encoding="utf-8")
+                self.assertIn("Name=Hollow Knight Silksong", contents)
+                self.assertIn(f"Exec=xdg-open steam://rungameid/{app_id}", contents)
+                expected_icon = (
+                    root / "xdg-data" / "icons" / "memcard-srm" / f"memcard-srm-icon-{app_id}.png"
+                )
+                self.assertIn(
+                    f"Icon={expected_icon}",
+                    contents,
+                )
+                self.assertTrue(desktop_launcher.is_file())
+                (grid / f"{app_id}_icon.png").unlink()
+                library_cache = steam / "appcache" / "librarycache"
+                library_cache.mkdir(parents=True)
+                signed_icon = library_cache / f"{signed_app_id}_icon.jpg"
+                signed_icon.write_bytes(b"\xff\xd8\xffmemcard-jpeg-icon")
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                cached_launcher = launcher.read_text(encoding="utf-8")
+                expected_cached_icon = (
+                    root / "xdg-data" / "icons" / "memcard-srm" / f"memcard-srm-icon-{app_id}.jpg"
+                )
+                self.assertIn(f"Icon={expected_cached_icon}", cached_launcher)
+                self.assertEqual(expected_cached_icon.read_bytes(), signed_icon.read_bytes())
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                self.assertEqual(launcher.read_text(encoding="utf-8"), cached_launcher)
+
+                launcher.write_text("Personal launcher\n", encoding="utf-8")
+                shortcuts_file.write_bytes(binary_shortcuts("Silksong Updated"))
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                self.assertEqual(
+                    launcher.read_text(encoding="utf-8"),
+                    "Personal launcher\n",
+                )
+                self.assertIn(
+                    "Name=Silksong Updated",
+                    desktop_launcher.read_text(encoding="utf-8"),
+                )
+
+            self.assertEqual(
+                script.parse_shortcuts(shortcuts_file)[0]["app_id"],
+                str(app_id),
+            )
+
+    def test_srm_desktop_service_install_and_uninstall(self):
+        import importlib.util
+        import tempfile
+
+        script_path = Path(__file__).parent / "client_scripts" / "memcard_srm_desktop.py"
+        spec = importlib.util.spec_from_file_location(
+            "memcard_srm_desktop_service_test", script_path
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        with tempfile.TemporaryDirectory(prefix="memcard-srm-service-") as temp_dir:
+            root = Path(temp_dir)
+            desktop = root / "Desktop"
+            desktop.mkdir()
+            existing_launcher = desktop / "memcard-srm-123.desktop"
+            existing_launcher.write_text("Keep this launcher\n", encoding="utf-8")
+            service_dir = root / ".config" / "systemd" / "user"
+
+            with (
+                patch.object(script.Path, "home", return_value=root),
+                patch.object(script, "steam_roots", return_value=[]),
+                patch.object(script, "sync_shortcuts", return_value=0),
+                patch.object(script.subprocess, "run") as run_systemctl,
+            ):
+                self.assertEqual(script.install_service(), 0)
+                service = service_dir / "memcard-srm-desktop-sync.service"
+                timer = service_dir / "memcard-srm-desktop-sync.timer"
+                installed_script = root / ".local" / "bin" / "memcard-srm-desktop.py"
+                self.assertIn("%h/.local/bin/memcard-srm-desktop.py", service.read_text())
+                self.assertIn("OnUnitActiveSec=60s", timer.read_text())
+                self.assertIn(
+                    b"MemCard SRM Desktop shortcut sync",
+                    installed_script.read_bytes()[:256],
+                )
+                self.assertEqual(run_systemctl.call_count, 2)
+
+                self.assertEqual(script.uninstall_service(), 0)
+                self.assertFalse(service.exists())
+                self.assertFalse(timer.exists())
+                self.assertFalse(installed_script.exists())
+                self.assertTrue(existing_launcher.exists())
+                self.assertEqual(run_systemctl.call_count, 4)
+
+    def test_srm_desktop_sync_is_one_shot_by_default(self):
+        import importlib.util
+        import tempfile
+
+        script_path = Path(__file__).parent / "client_scripts" / "memcard_srm_desktop.py"
+        spec = importlib.util.spec_from_file_location(
+            "memcard_srm_desktop_default_test", script_path
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        with tempfile.TemporaryDirectory(prefix="memcard-srm-default-") as temp_dir:
+            steam_dir = Path(temp_dir)
+            with (
+                patch.object(script, "steam_roots", return_value=[]),
+                patch.object(script.subprocess, "run") as run_systemctl,
+            ):
+                self.assertEqual(
+                    script.main(["--steam-dir", str(steam_dir)]),
+                    0,
+                )
+            run_systemctl.assert_not_called()
+
+        self.assertFalse(script.parse_args([]).install_service)
+
+    def test_srm_desktop_downloads_and_caches_missing_sgdb_icons(self):
+        import importlib.util
+        import struct
+        import tempfile
+
+        script_path = Path(__file__).parent / "client_scripts" / "memcard_srm_desktop.py"
+        spec = importlib.util.spec_from_file_location("memcard_srm_desktop_sgdb_test", script_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        class FakeResponse:
+            def __init__(self, url, content):
+                self.url = url
+                self.content = content
+                self.headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def geturl(self):
+                return self.url
+
+            def read(self, _limit):
+                return self.content
+
+        game_search_url = f"{script.SGDB_API_BASE}/search/autocomplete/Test%20Game"
+        icons_url = f"{script.SGDB_API_BASE}/icons/game/123"
+        image_url = "https://cdn2.steamgriddb.com/icon/test.ico"
+        ico_icon = b"\x00\x00\x01\x00\x01\x00icon-data"
+        responses = [
+            FakeResponse(game_search_url, b'{"data":[{"id":123,"name":"Test Game"}]}'),
+            FakeResponse(icons_url, b'{"data":[{"url":"' + image_url.encode() + b'"}]}'),
+            FakeResponse(image_url, ico_icon),
+        ]
+        with patch.object(script, "urlopen", side_effect=responses) as request:
+            self.assertEqual(script.download_sgdb_icon("Test Game"), ico_icon)
+        self.assertTrue(script.is_image_bytes(ico_icon))
+        self.assertFalse(script.is_image_bytes(b"\x00\x00\x01\x00\x00\x00bad-ico"))
+        self.assertTrue(script.is_image_bytes(b"RIFF\x10\x00\x00\x00WEBPsteamgriddb-icon"))
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(
+            request.call_args_list[0].args[0].get_header("Authorization"),
+            f"Bearer {script.SGDB_API_KEY}",
+        )
+        self.assertIsNone(request.call_args_list[2].args[0].get_header("Authorization"))
+
+        with tempfile.TemporaryDirectory(prefix="memcard-srm-sgdb-") as temp_dir:
+            root = Path(temp_dir)
+            steam = root / "steam"
+            config = steam / "userdata" / "123" / "config"
+            config.mkdir(parents=True)
+            grid = config / "grid"
+            grid.mkdir()
+            signed_app_id = -2147483647
+            unsigned_app_id = str(signed_app_id & 0xFFFFFFFF)
+            (grid / f"{unsigned_app_id}.png").write_bytes(
+                b"\x89PNG\r\n\x1a\nnot-a-desktop-icon-cover"
+            )
+            item = (
+                b"\x00"
+                + b"0\0"
+                + b"\x01appname\0Test Game\0"
+                + b"\x02appid\0"
+                + struct.pack("<i", signed_app_id)
+                + b"\x01icon\0\0"
+                + b"\x08"
+            )
+            (config / "shortcuts.vdf").write_bytes(b"\x00shortcuts\0" + item + b"\x08")
+            desktop = root / "Desktop"
+            icon_bytes = ico_icon
+            xdg_data = root / "xdg-data"
+            legacy_icon = xdg_data / "icons" / "memcard-srm" / f"memcard-srm-{unsigned_app_id}.png"
+            legacy_icon.parent.mkdir(parents=True)
+            legacy_icon.write_bytes(b"\x89PNG\r\n\x1a\nlegacy-cover")
+            old_launcher = xdg_data / "applications" / f"memcard-srm-{unsigned_app_id}.desktop"
+            old_launcher.parent.mkdir(parents=True)
+            old_launcher.write_text(
+                f"[Desktop Entry]\nIcon={legacy_icon}\n{script.MANAGED_MARKER}\n",
+                encoding="utf-8",
+            )
+
+            with (
+                patch.dict(os.environ, {"XDG_DATA_HOME": str(xdg_data)}),
+                patch.object(script, "desktop_dir", return_value=desktop),
+                patch.object(script.shutil, "which", return_value=None),
+                patch.object(script, "download_sgdb_icon", return_value=icon_bytes) as fetch,
+            ):
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                app_id = str(signed_app_id & 0xFFFFFFFF)
+                launcher = root / "xdg-data" / "applications" / f"memcard-srm-{app_id}.desktop"
+                cached_icon = (
+                    root / "xdg-data" / "icons" / "memcard-srm" / f"memcard-srm-icon-{app_id}.ico"
+                )
+                self.assertEqual(cached_icon.read_bytes(), icon_bytes)
+                self.assertIn(f"Icon={cached_icon}", launcher.read_text())
+                self.assertEqual(fetch.call_count, 1)
+                self.assertNotIn(str(legacy_icon), launcher.read_text())
+                self.assertTrue(script.is_image(cached_icon))
+                self.assertIsNone(
+                    script.find_icon(
+                        script.parse_shortcuts(config / "shortcuts.vdf")[0] | {"icon_dirs": [grid]}
+                    )
+                )
+
+                self.assertEqual(script.sync_shortcuts([steam]), 0)
+                self.assertEqual(fetch.call_count, 1)
 
     def test_dashboard_download_and_conflict_restore_flow(self):
         rel = "retroarch/saves/Snes9x/Donkey Kong Country 2 (USA).srm"
@@ -997,9 +1308,7 @@ class WebViewsTests(TestCase):
                 },
             )
             self.assertEqual(dl_ra.status_code, 200)
-            self.assertIn(
-                'filename="retroarch.cfg.snippet"', dl_ra["Content-Disposition"]
-            )
+            self.assertIn('filename="retroarch.cfg.snippet"', dl_ra["Content-Disposition"])
             body = dl_ra.content.decode("utf-8")
             self.assertIn('webdav_url = "https://dav.example.com/retroarch/"', body)
             self.assertIn('webdav_username = "player1"', body)
@@ -1008,24 +1317,18 @@ class WebViewsTests(TestCase):
             self.assertIn('cloud_sync_sync_mode = "0"', body)
 
             # Download systemd service/timer and reject unknown artifacts
-            dl_svc = self.client.post(
-                reverse("saves:connect_download", args=["ludusavi-service"])
-            )
+            dl_svc = self.client.post(reverse("saves:connect_download", args=["ludusavi-service"]))
             self.assertEqual(dl_svc.status_code, 200)
             svc_body = dl_svc.content.decode("utf-8")
             self.assertIn("ludusavi backup --force", svc_body)
             self.assertIn("rclone copy %h/ludusavi-backup memcard-pc:", svc_body)
             self.assertIn("flatpak run com.github.mtkennerly.ludusavi", svc_body)
 
-            dl_tmr = self.client.post(
-                reverse("saves:connect_download", args=["ludusavi-timer"])
-            )
+            dl_tmr = self.client.post(reverse("saves:connect_download", args=["ludusavi-timer"]))
             self.assertEqual(dl_tmr.status_code, 200)
             self.assertIn("OnCalendar=hourly", dl_tmr.content.decode("utf-8"))
 
-            bad = self.client.post(
-                reverse("saves:connect_download", args=["invalid-provider"])
-            )
+            bad = self.client.post(reverse("saves:connect_download", args=["invalid-provider"]))
             self.assertEqual(bad.status_code, 404)
 
     def test_connect_download_accepts_edited_custom_content_and_enforces_limit(self):
@@ -1089,9 +1392,7 @@ class WebViewsTests(TestCase):
         self.assertContains(page, "ludusavi-sync.timer")
         self.assertContains(page, "systemctl --user enable --now ludusavi-sync.timer")
 
-        dl_install = self.client.post(
-            reverse("saves:connect_download", args=["ludusavi-install"])
-        )
+        dl_install = self.client.post(reverse("saves:connect_download", args=["ludusavi-install"]))
         self.assertEqual(dl_install.status_code, 200)
         self.assertIn(
             'filename="install-ludusavi-timer.sh"',
@@ -1120,9 +1421,7 @@ class WebViewsTests(TestCase):
         self.assertContains(page, 'id="code-switch-sync-install"')
         self.assertContains(page, "rclone bisync")
 
-        dl_cfg = self.client.post(
-            reverse("saves:connect_download", args=["switch-sync-config"])
-        )
+        dl_cfg = self.client.post(reverse("saves:connect_download", args=["switch-sync-config"]))
         self.assertEqual(dl_cfg.status_code, 200)
         self.assertIn('filename="switch-sync.json"', dl_cfg["Content-Disposition"])
         cfg = json.loads(dl_cfg.content.decode("utf-8"))
@@ -1137,9 +1436,7 @@ class WebViewsTests(TestCase):
         self.assertEqual(dl_rclone.status_code, 200)
         self.assertIn("memcard-jksv webdav", dl_rclone.content.decode("utf-8"))
 
-        dl_inst = self.client.post(
-            reverse("saves:connect_download", args=["switch-sync-install"])
-        )
+        dl_inst = self.client.post(reverse("saves:connect_download", args=["switch-sync-install"]))
         self.assertEqual(dl_inst.status_code, 200)
         self.assertIn(
             "systemctl --user disable --now switch-sync.timer",
@@ -1149,10 +1446,19 @@ class WebViewsTests(TestCase):
         # Auto-discover multiple JKSV folders and profiles in datalist/chips + save + all-in-one installer
         (self.tmp_root / "jksv" / "Super Mario Odyssey").mkdir(parents=True, exist_ok=True)
         (self.tmp_root / "jksv" / "Metroid Dread").mkdir(parents=True, exist_ok=True)
-        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "Daniel - 2026-12-13.zip").write_bytes(b"zip")
-        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "MarioWonde - 2026-12-13.zip").write_bytes(b"zip")
+        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "Daniel - 2026-12-13.zip").write_bytes(
+            b"zip"
+        )
+        (
+            self.tmp_root / "jksv" / "Super Mario Odyssey" / "MarioWonde - 2026-12-13.zip"
+        ).write_bytes(b"zip")
         (self.tmp_root / "jksv" / "Super Mario Odyssey" / "PC - 2026-12-13.zip").write_bytes(b"zip")
-        (self.tmp_root / "jksv" / "Super Mario Odyssey" / "AUTO - Odyssey - 2026-12-13_19-27-12.zip").write_bytes(b"zip")
+        (
+            self.tmp_root
+            / "jksv"
+            / "Super Mario Odyssey"
+            / "AUTO - Odyssey - 2026-12-13_19-27-12.zip"
+        ).write_bytes(b"zip")
         page2 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page2, "Metroid Dread")
         self.assertContains(page2, 'id="input-jksv-profile"')
@@ -1268,7 +1574,9 @@ class WebViewsTests(TestCase):
             },
         )
         self.assertEqual(dl_android.status_code, 200)
-        self.assertIn('filename="instalar-switch-sync-android.sh"', dl_android["Content-Disposition"])
+        self.assertIn(
+            'filename="instalar-switch-sync-android.sh"', dl_android["Content-Disposition"]
+        )
         and_body = dl_android.content.decode("utf-8")
         self.assertIn('"pc_prefix": "Android - "', and_body)
         self.assertIn('"preserve_local_paths": true', and_body)
@@ -1798,7 +2106,9 @@ class ClientScriptsTests(TestCase):
         (longshot_save / "option.sav").write_bytes(b"LONGSHOT-OPT")
         (longshot_save / "slot_00" / "progress.sav").write_bytes(b"LONGSHOT-OOT")
 
-        totk_zip = remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        totk_zip = (
+            remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        )
         totk_zip.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(totk_zip, "w") as zf:
             zf.writestr("account.sav", b"TOTK-ACC")
@@ -1990,7 +2300,9 @@ class ClientScriptsTests(TestCase):
         (steam_dir / "progress.sav").write_bytes(b"IGNORE")
 
         remote_root = tmp / "remote"
-        totk_zip = remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        totk_zip = (
+            remote_root / "The Legend of Zelda Tears of the Kingdom" / "Switch - 2026-12-13.zip"
+        )
         totk_zip.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(totk_zip, "w") as zf:
             zf.writestr("slot_00/progress.sav", b"SW-TOTK")
@@ -2285,7 +2597,9 @@ class ClientScriptsTests(TestCase):
             os.utime(path, (ts, ts))
 
         _mkzip(game_remote / "Daniel - 2026-12-13_10-00-00.zip", b"SAVE-DANIEL-V1", 1700000100)
-        _mkzip(game_remote / "MarioWonde - 2026-12-13_11-00-00.zip", b"SAVE-MARIOWONDE-V1", 1700000200)
+        _mkzip(
+            game_remote / "MarioWonde - 2026-12-13_11-00-00.zip", b"SAVE-MARIOWONDE-V1", 1700000200
+        )
         _mkzip(game_remote / "PC - 2026-12-13_12-00-00.zip", b"SAVE-GENERIC-PC", 1700000300)
 
         # PC already has a freshly created test save
@@ -2330,7 +2644,9 @@ class ClientScriptsTests(TestCase):
                 (self.root / jksv_folder / filename).unlink(missing_ok=True)
 
         # Also seed an older legacy timestamped PC zip for Daniel to confirm auto-cleanup
-        _mkzip(game_remote / "PC - Daniel - 2026-12-13_09-00-00.zip", b"LEGACY-PC-DANIEL", 1700000050)
+        _mkzip(
+            game_remote / "PC - Daniel - 2026-12-13_09-00-00.zip", b"LEGACY-PC-DANIEL", 1700000050
+        )
 
         backend = ProfFakeBackend(remote_root)
         game = mod.GameMapping(
@@ -2370,8 +2686,14 @@ class ClientScriptsTests(TestCase):
 
         # 3. Even if MarioWonde makes a newer backup (or JKSV uploads an AUTO pre-restore backup),
         #    profile "daniel" stays up_to_date AND unprofiled mode also ignores AUTO backups!
-        _mkzip(game_remote / "MarioWonde - 2026-12-14_10-00-00.zip", b"SAVE-MARIOWONDE-V2", 1700001000)
-        _mkzip(game_remote / "AUTO - Daniel - 2026-12-14_11-00-00.zip", b"OLD-PRE-RESTORE-SAVE", 1700002000)
+        _mkzip(
+            game_remote / "MarioWonde - 2026-12-14_10-00-00.zip", b"SAVE-MARIOWONDE-V2", 1700001000
+        )
+        _mkzip(
+            game_remote / "AUTO - Daniel - 2026-12-14_11-00-00.zip",
+            b"OLD-PRE-RESTORE-SAVE",
+            1700002000,
+        )
         res3 = mod.sync_game(
             game, config=cfg_daniel, backend=backend, state=state, process_checker=lambda _: []
         )
@@ -2494,7 +2816,10 @@ class ClientScriptsTests(TestCase):
         self.assertEqual(merged_bytes[0x28800 : 0x28800 + 8], b"ZELDA64!")
 
         # Word swap 32-bit
-        self.assertEqual(mod.swap_words_32(b"\x01\x02\x03\x04\xaa\xbb\xcc\xdd"), b"\x04\x03\x02\x01\xdd\xcc\xbb\xaa")
+        self.assertEqual(
+            mod.swap_words_32(b"\x01\x02\x03\x04\xaa\xbb\xcc\xdd"),
+            b"\x04\x03\x02\x01\xdd\xcc\xbb\xaa",
+        )
 
 
 class ReliabilityAndWatcherTests(TestCase):
@@ -2609,7 +2934,9 @@ class ReliabilityAndWatcherTests(TestCase):
             platform="SNES",
         )
 
-        with patch("saves.views.enqueue_scan", return_value=(True, "Iniciada em background")) as m_scan:
+        with patch(
+            "saves.views.enqueue_scan", return_value=(True, "Iniciada em background")
+        ) as m_scan:
             resp = self.client.post(
                 reverse("saves:trigger_scan"),
                 {"full": "1", "next": "/scans/"},
@@ -2619,10 +2946,10 @@ class ReliabilityAndWatcherTests(TestCase):
             m_scan.assert_called_once_with(full=True, async_mode=None)
 
         with override_settings(STEAMGRIDDB_API_KEY="key-123"):
-            with patch("saves.views.enqueue_cover_fetch", return_value=(True, "Capa em background")) as m_cov:
-                resp_cov = self.client.post(
-                    reverse("saves:game_fetch_cover", args=[game.pk])
-                )
+            with patch(
+                "saves.views.enqueue_cover_fetch", return_value=(True, "Capa em background")
+            ) as m_cov:
+                resp_cov = self.client.post(reverse("saves:game_fetch_cover", args=[game.pk]))
                 self.assertEqual(resp_cov.status_code, 302)
                 m_cov.assert_called_once_with(game.pk, force=True)
 
@@ -2793,11 +3120,7 @@ class OrganizationCoversAndSerialsTests(TestCase):
         mock_get.side_effect = [
             DummyResp(payload={"data": [{"id": 1234, "name": "Hades II"}]}),
             DummyResp(
-                payload={
-                    "data": [
-                        {"url": "https://cdn2.steamgriddb.com/hero/hades-ii.png"}
-                    ]
-                }
+                payload={"data": [{"url": "https://cdn2.steamgriddb.com/hero/hades-ii.png"}]}
             ),
             DummyResp(content=image_bytes),
         ]
@@ -3070,9 +3393,7 @@ class OrganizationCoversAndSerialsTests(TestCase):
             canonical_key="lego-harry-potter-years-5-7",
             platform="PC",
         )
-        rel = (
-            "pc/Lego Harry Potter Years 5-7/CachedShaders/engineHash.dat"
-        )
+        rel = "pc/Lego Harry Potter Years 5-7/CachedShaders/engineHash.dat"
         cache_file = self.tmp_root / rel
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_bytes(b"cache")
@@ -3171,7 +3492,7 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
 
         # First write from user 'pc' (Combined Log Format)
         self.tmp_log.write_text(
-            '192.168.0.12 - pc [13/Dec/2026:12:00:00 -0300] '
+            "192.168.0.12 - pc [13/Dec/2026:12:00:00 -0300] "
             '"PUT /retroarch/saves/Snes9x/Chrono%20Trigger%20(USA).srm HTTP/1.1" 201 0 "-" "RetroArch"\n',
             encoding="utf-8",
         )
@@ -3246,9 +3567,7 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
         self.assertContains(page, 'name="cleanup_sync_conflicts"')
 
         # Download all candidates bundle
-        bundle_resp = self.client.get(
-            reverse("saves:conflict_download_bundle", args=[conflict.pk])
-        )
+        bundle_resp = self.client.get(reverse("saves:conflict_download_bundle", args=[conflict.pk]))
         self.assertEqual(bundle_resp.status_code, 200)
         zbytes = b"".join(bundle_resp.streaming_content)
         with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
@@ -3607,7 +3926,9 @@ class SecurityNotificationsAndOpsTests(TestCase):
             DISK_ALERT_COOLDOWN_HOURS=24,
             SCAN_ERROR_COOLDOWN_MINUTES=60,
         ):
-            with patch("saves.services.notifications.requests.post", return_value=DummyResp()) as m_post:
+            with patch(
+                "saves.services.notifications.requests.post", return_value=DummyResp()
+            ) as m_post:
                 self.assertTrue(send_notification("Teste multi-canal", title="MemCard"))
                 self.assertEqual(m_post.call_count, 2)  # Discord + ntfy
 
@@ -3790,7 +4111,9 @@ class SwitchAgentCycle2Tests(TestCase):
         validator = _shutil.which("desktop-file-validate")
         if validator:
             proc = subprocess.run([validator, str(desk)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, f"desktop-file-validate failed: {proc.stdout} {proc.stderr}")
+            self.assertEqual(
+                proc.returncode, 0, f"desktop-file-validate failed: {proc.stdout} {proc.stderr}"
+            )
 
         # Verify quote_desktop_exec_arg escapes special characters cleanly
         quoted_special = mod.quote_desktop_exec_arg('Game "HD" 100% $1')
@@ -3880,7 +4203,7 @@ class SwitchAgentCycle2Tests(TestCase):
         )
         self.assertEqual(len(wrapped), 1)
         self.assertIn(
-            '--emulator Eden --wrap -- /usr/bin/eden %f',
+            "--emulator Eden --wrap -- /usr/bin/eden %f",
             eden_desk.read_text(encoding="utf-8"),
         )
 
@@ -4158,11 +4481,11 @@ class SwitchAgentCycle2Tests(TestCase):
         backend = AutoUpdateBackend(self.tmp_root / "jksv")
         fake_installed = self.tmp_data / "local-bin" / "memcard-switch-sync"
         fake_installed.parent.mkdir(parents=True, exist_ok=True)
-        fake_installed.write_text("#!/usr/bin/env python3\nAGENT_VERSION = '1.0.0'\n", encoding="utf-8")
-
-        updated, msg = mod.check_and_apply_remote_agent_update(
-            backend, target_path=fake_installed
+        fake_installed.write_text(
+            "#!/usr/bin/env python3\nAGENT_VERSION = '1.0.0'\n", encoding="utf-8"
         )
+
+        updated, msg = mod.check_and_apply_remote_agent_update(backend, target_path=fake_installed)
         self.assertTrue(updated)
         self.assertIn(mod.AGENT_VERSION, msg)
         self.assertEqual(
@@ -4171,22 +4494,20 @@ class SwitchAgentCycle2Tests(TestCase):
         )
 
         # Second call sees identical SHA-256 and skips cleanly
-        updated2, _ = mod.check_and_apply_remote_agent_update(
-            backend, target_path=fake_installed
-        )
+        updated2, _ = mod.check_and_apply_remote_agent_update(backend, target_path=fake_installed)
         self.assertFalse(updated2)
 
         # Tampered script must be rejected by SHA-256 check
         (agent_dir / "switch-pc-sync.py").write_text("# tampered\n", encoding="utf-8")
         with self.assertRaises(RuntimeError):
-            mod.check_and_apply_remote_agent_update(
-                backend, target_path=fake_installed, force=True
-            )
+            mod.check_and_apply_remote_agent_update(backend, target_path=fake_installed, force=True)
 
         # Guard: running from inside MemCard git checkout must never overwrite repo source,
         # while installed copies under a user's dotfiles/.git (GNU Stow) ARE allowed to auto-update
         self.assertTrue(mod._is_running_from_git_checkout(Path(__file__).resolve()))
-        fake_dotfiles_bin = self.tmp_data / "dotfiles" / "scripts" / ".local" / "bin" / "memcard-switch-sync"
+        fake_dotfiles_bin = (
+            self.tmp_data / "dotfiles" / "scripts" / ".local" / "bin" / "memcard-switch-sync"
+        )
         (self.tmp_data / "dotfiles" / ".git").mkdir(parents=True, exist_ok=True)
         fake_dotfiles_bin.parent.mkdir(parents=True, exist_ok=True)
         fake_dotfiles_bin.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
@@ -4367,9 +4688,7 @@ class PanelUxCycle2Tests(TestCase):
         self.assertTrue(insp_data["ok"])
         self.assertEqual(insp_data["total_files"], 3)
 
-        diff = self.client.get(
-            f"{reverse('saves:version_diff_zip')}?a={vers[0].pk}&b={vers[1].pk}"
-        )
+        diff = self.client.get(f"{reverse('saves:version_diff_zip')}?a={vers[0].pk}&b={vers[1].pk}")
         self.assertEqual(diff.status_code, 200)
         d = diff.json()
         self.assertTrue(d["ok"])
@@ -4530,10 +4849,7 @@ class Section3IntegrityConvertersGfsTests(TestCase):
         import sys
 
         script_path = (
-            Path(__file__).resolve().parents[1]
-            / "saves"
-            / "client_scripts"
-            / "switch_pc_sync.py"
+            Path(__file__).resolve().parents[1] / "saves" / "client_scripts" / "switch_pc_sync.py"
         )
         spec = importlib.util.spec_from_file_location("switch_pc_sync_sec3", script_path)
         mod = importlib.util.module_from_spec(spec)
@@ -4874,7 +5190,7 @@ class Section3IntegrityConvertersGfsTests(TestCase):
         rel = "retroarch/saves/Snes9x/EarthBound.srm"
         p = self.tmp_root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        payload = (b"EARTHBOUND-COMPRESSIBLE-BLOCK-0123456789" * 100)
+        payload = b"EARTHBOUND-COMPRESSIBLE-BLOCK-0123456789" * 100
         p.write_bytes(payload)
         scan_saves(self.tmp_root)
 
@@ -5141,9 +5457,7 @@ class Section4SecurityWebdavAuthTests(TestCase):
         ht_path = self.tmp_data / "webdav.htpasswd"
         self.assertTrue(ht_path.is_file())
         lines = dict(
-            ln.split(":", 1)
-            for ln in ht_path.read_text(encoding="utf-8").splitlines()
-            if ":" in ln
+            ln.split(":", 1) for ln in ht_path.read_text(encoding="utf-8").splitlines() if ":" in ln
         )
         # Preserva usuário padrão do .env + novo usuário do dispositivo
         self.assertIn("memcard", lines)
@@ -5265,9 +5579,7 @@ class Section4SecurityWebdavAuthTests(TestCase):
                 self.client.get(agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_scan}").status_code,
                 401,
             )
-            r_agent = self.client.get(
-                agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_agent}"
-            )
+            r_agent = self.client.get(agent_url, HTTP_AUTHORIZATION=f"Bearer {raw_agent}")
             self.assertEqual(r_agent.status_code, 200)
             self.assertIn("AGENT_VERSION", r_agent.content.decode("utf-8"))
 
@@ -5369,9 +5681,7 @@ class Section4SecurityWebdavAuthTests(TestCase):
         self.assertEqual(
             self.client.post(reverse("saves:connect_reveal_password")).status_code, 200
         )
-        g = Game.objects.create(
-            name="Chrono", canonical_key="chrono", platform="SNES"
-        )
+        g = Game.objects.create(name="Chrono", canonical_key="chrono", platform="SNES")
         self.assertEqual(
             self.client.post(
                 reverse("saves:game_rename", args=[g.pk]), {"name": "Chrono Trigger"}
@@ -5541,9 +5851,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         self.assertEqual(games_r.json()["total"], 1)
         self.assertEqual(games_r.json()["games"][0]["name"], "Metroid Fusion")
 
-        detail_r = self.client.get(
-            reverse("saves:api_v1_game_detail", args=[game.pk]), **headers
-        )
+        detail_r = self.client.get(reverse("saves:api_v1_game_detail", args=[game.pk]), **headers)
         self.assertEqual(detail_r.status_code, 200)
         self.assertEqual(len(detail_r.json()["versions"]), 1)
 
@@ -5715,9 +6023,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 json.dumps({"status": "error", "detail": "disk full"}), encoding="utf-8"
             )
             with override_settings(BACKUP_DEST=str(dest_dir), BACKUP_MAX_AGE_HOURS=24):
-                with patch(
-                    "saves.services.notifications.send_notification", return_value=True
-                ):
+                with patch("saves.services.notifications.send_notification", return_value=True):
                     self.assertTrue(check_backup_stale_alert(force=True))
 
     def test_granular_notification_routing_direct_links_and_weekly_summary(self):
@@ -5809,9 +6115,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         zstd_unreadable.write_bytes(b"not-a-valid-zstd-frame")
         rep_zstd = verify_snapshots()
         self.assertFalse(rep_zstd["ok"])
-        self.assertTrue(
-            any(item["path"].endswith(".zst") for item in rep_zstd["corrupt_blobs"])
-        )
+        self.assertTrue(any(item["path"].endswith(".zst") for item in rep_zstd["corrupt_blobs"]))
 
         blob_path.unlink()
         rep_missing = verify_snapshots()
@@ -5885,9 +6189,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             with patch("saves.services.jobs.is_scanner_worker_alive", return_value=True):
                 self.assertTrue(maybe_enqueue_periodic_snapshot_verification())
                 self.assertFalse(maybe_enqueue_periodic_snapshot_verification())
-                job = BackgroundJob.objects.get(
-                    job_type=BackgroundJob.JobType.VERIFY_SNAPSHOTS
-                )
+                job = BackgroundJob.objects.get(job_type=BackgroundJob.JobType.VERIFY_SNAPSHOTS)
                 job.delete()
 
             status_path = self.tmp_data / "snapshot-verify-status.json"
@@ -5912,7 +6214,9 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         save_path.parent.mkdir(parents=True, exist_ok=True)
         save_path.write_bytes(b"NOTIFICATION-CHECK")
         scan_saves()
-        version = SaveVersion.objects.get(relative_path="retroarch/saves/Snes9x/NotifyIntegrity.srm")
+        version = SaveVersion.objects.get(
+            relative_path="retroarch/saves/Snes9x/NotifyIntegrity.srm"
+        )
         blob_path = self.tmp_data / "snapshots" / version.archived_path
         blob_bytes = blob_path.read_bytes()
         blob_path.write_bytes(blob_bytes[:-1] + bytes([blob_bytes[-1] ^ 0xFF]))
@@ -5935,9 +6239,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 self.assertEqual(len(sent), 2)
 
                 blob_path.write_bytes(blob_bytes)
-                AlertState.objects.filter(key="snapshot_verify").update(
-                    last_sent_at=timezone.now()
-                )
+                AlertState.objects.filter(key="snapshot_verify").update(last_sent_at=timezone.now())
                 recovered = verify_snapshots(notify=True)
                 self.assertTrue(recovered["ok"])
                 self.assertEqual(len(sent), 2)
@@ -5958,9 +6260,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         old_ok2 = ScanRun.objects.create(status=ScanRun.Status.OK)
         ScanRun.objects.filter(pk=old_ok2.pk).update(started_at=now - timedelta(days=40))
         recent_ok = ScanRun.objects.create(status=ScanRun.Status.OK)
-        old_err = ScanRun.objects.create(
-            status=ScanRun.Status.ERROR, error_message="falha"
-        )
+        old_err = ScanRun.objects.create(status=ScanRun.Status.ERROR, error_message="falha")
         ScanRun.objects.filter(pk=old_err.pk).update(started_at=now - timedelta(days=60))
 
         deleted = cleanup_old_scan_runs(keep_days=30, keep_min=1)
@@ -5990,9 +6290,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             self.assertIn("memcard_agents_online", body)
 
         with override_settings(METRICS_TOKEN="prom-secret-123"):
-            self.assertEqual(
-                self.client.get(reverse("saves:metrics_prometheus")).status_code, 401
-            )
+            self.assertEqual(self.client.get(reverse("saves:metrics_prometheus")).status_code, 401)
             m_auth = self.client.get(
                 reverse("saves:metrics_prometheus"),
                 HTTP_AUTHORIZATION="Bearer prom-secret-123",
@@ -6013,9 +6311,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
         (self.tmp_data / "snapshots").mkdir(exist_ok=True)
         (self.tmp_data / "media").mkdir(exist_ok=True)
         (self.tmp_data / "cache").mkdir(exist_ok=True)
-        save_path = (
-            self.tmp_root / "retroarch" / "saves" / "Snes9x" / "Telemetry.srm"
-        )
+        save_path = self.tmp_root / "retroarch" / "saves" / "Snes9x" / "Telemetry.srm"
         save_path.parent.mkdir(parents=True, exist_ok=True)
         save_bytes = b"telemetry-save-content"
         save_path.write_bytes(save_bytes)
@@ -6060,9 +6356,9 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             self.assertIn("files_hashed", report["metrics"]["scan_24h"])
             self.assertEqual(report["metrics"]["scan_24h"]["files_hashed"], 1)
             self.assertEqual(
-                report["metrics"]["jobs"][BackgroundJob.JobType.BACKUP][
-                    "results_30d"
-                ][BackgroundJob.Status.OK],
+                report["metrics"]["jobs"][BackgroundJob.JobType.BACKUP]["results_30d"][
+                    BackgroundJob.Status.OK
+                ],
                 1,
             )
             webdav_probe.assert_called_once_with(
@@ -6086,9 +6382,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
             self.assertEqual(payload["metrics"]["scan_24h"]["bytes_processed"], len(save_bytes))
 
         self.client.logout()
-        self.assertEqual(
-            self.client.get(reverse("saves:diagnostics_api")).status_code, 302
-        )
+        self.assertEqual(self.client.get(reverse("saves:diagnostics_api")).status_code, 302)
 
     def test_operational_diagnostics_report_db_disk_webdav_and_scanner_failures(self):
         from django.db import OperationalError
@@ -6179,10 +6473,7 @@ class Section6PcSteamCloudTests(TestCase):
         import sys
 
         script_path = (
-            Path(__file__).resolve().parents[1]
-            / "saves"
-            / "client_scripts"
-            / "pc_save_sync.py"
+            Path(__file__).resolve().parents[1] / "saves" / "client_scripts" / "pc_save_sync.py"
         )
         spec = importlib.util.spec_from_file_location("pc_save_sync_sec6", script_path)
         mod = importlib.util.module_from_spec(spec)
@@ -6233,28 +6524,28 @@ class Section6PcSteamCloudTests(TestCase):
             sync_bin = bin_dir / "memcard-pc-sync"
             sync_bin.write_text(
                 "#!/bin/sh\n"
-                "printf '%s\\0' \"$@\" > \"$SYNC_CALL_LOG\"\n"
-                "while [ \"$#\" -gt 0 ] && [ \"$1\" != '--' ]; do shift; done\n"
-                "[ \"$#\" -gt 0 ] && shift\n"
-                "exec \"$@\"\n",
+                'printf \'%s\\0\' "$@" > "$SYNC_CALL_LOG"\n'
+                'while [ "$#" -gt 0 ] && [ "$1" != \'--\' ]; do shift; done\n'
+                '[ "$#" -gt 0 ] && shift\n'
+                'exec "$@"\n',
                 encoding="utf-8",
             )
             sync_bin.chmod(0o755)
             wine_bin = fake_bin / "wine"
             wine_bin.write_text(
-                "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$WINE_CALL_LOG\"\n",
+                '#!/bin/sh\nprintf \'%s\\0\' "$@" > "$WINE_CALL_LOG"\n',
                 encoding="utf-8",
             )
             wine_bin.chmod(0o755)
             zenity = fake_bin / "zenity"
             zenity.write_text(
                 "#!/bin/sh\n"
-                "case \"$1\" in\n"
+                'case "$1" in\n'
                 "  --list) printf '%s\\n' 'Test Game' ;;\n"
                 "  --file-selection) printf '%s\\n' \"$GAME_EXE\" ;;\n"
                 "  --entry)\n"
-                "    if [ ! -e \"$ZENITY_ENTRY_COUNTER\" ]; then\n"
-                "      touch \"$ZENITY_ENTRY_COUNTER\"\n"
+                '    if [ ! -e "$ZENITY_ENTRY_COUNTER" ]; then\n'
+                '      touch "$ZENITY_ENTRY_COUNTER"\n'
                 "      printf '%s\\n' '--windowed --profile \"Profile One\"'\n"
                 "    else\n"
                 "      printf '%s\\n' \"$TEST_WINE_PREFIX\"\n"
@@ -6440,9 +6731,7 @@ class Section6PcSteamCloudTests(TestCase):
 
         self.assertEqual(result.action, "up_to_date")
         resolution = json.loads(
-            backend.root_files[
-                f"{mod.REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"
-            ]
+            backend.root_files[f"{mod.REMOTE_CONFLICTS_DIR}/{game.slug}.resolved.json"]
         )
         self.assertEqual(resolution["chosen_side"], "remote")
         self.assertEqual(resolution["resolution_reason"], "converged")
@@ -6454,12 +6743,33 @@ class Section6PcSteamCloudTests(TestCase):
         game_dir = self.tmp_data / "cuphead-backup"
         crash_dir = game_dir / "drive-0" / "home" / "user" / ".wine" / "Crashes"
         crash_dir.mkdir(parents=True)
-        save_file = game_dir / "drive-0" / "home" / "user" / ".wine" / "AppData" / "Roaming" / "Cuphead" / "slot_0.sav"
+        save_file = (
+            game_dir
+            / "drive-0"
+            / "home"
+            / "user"
+            / ".wine"
+            / "AppData"
+            / "Roaming"
+            / "Cuphead"
+            / "slot_0.sav"
+        )
         save_file.parent.mkdir(parents=True)
         save_file.write_bytes(b"VALID-CUPHEAD-SAVE")
         mapping = game_dir / "mapping.yaml"
         mapping.write_text("name: Cuphead\n", encoding="utf-8")
-        output_log = game_dir / "drive-0" / "home" / "user" / ".wine" / "AppData" / "LocalLow" / "Studio MDHR" / "Cuphead" / "output_log.txt"
+        output_log = (
+            game_dir
+            / "drive-0"
+            / "home"
+            / "user"
+            / ".wine"
+            / "AppData"
+            / "LocalLow"
+            / "Studio MDHR"
+            / "Cuphead"
+            / "output_log.txt"
+        )
         output_log.parent.mkdir(parents=True)
         output_log.write_text("first session log", encoding="utf-8")
         (crash_dir / "error.log").write_text("crash details", encoding="utf-8")
@@ -6501,9 +6811,7 @@ class Section6PcSteamCloudTests(TestCase):
             def backup(self, game_name: str, dest_root: Path):
                 game_dir = dest_root / game_name
                 game_dir.mkdir(parents=True, exist_ok=True)
-                (game_dir / "mapping.yaml").write_text(
-                    f"name: {game_name}\n", encoding="utf-8"
-                )
+                (game_dir / "mapping.yaml").write_text(f"name: {game_name}\n", encoding="utf-8")
                 shutil.copy2(local_dir / "save.dat", game_dir / "save.dat")
 
             def restore(self, game_name: str, src_root: Path):
@@ -6518,9 +6826,7 @@ class Section6PcSteamCloudTests(TestCase):
                 return False
 
             def push_game_dir(self, src_dir: Path, game_name: str):
-                archive_path = self.root / game_name / (
-                    f"{game_name}_16-12-2026_19-52-41.zip"
-                )
+                archive_path = self.root / game_name / (f"{game_name}_16-12-2026_19-52-41.zip")
                 mod.pack_dir_to_zip(src_dir, archive_path)
 
         game = mod.PcGameEntry(
@@ -6646,10 +6952,11 @@ class Section6PcSteamCloudTests(TestCase):
                 files = sorted(
                     path.relative_to(directory).as_posix()
                     for path in directory.rglob("*")
-                    if path.is_file()
-                    and (recursive or path.parent == directory)
+                    if path.is_file() and (recursive or path.parent == directory)
                 )
-                return subprocess.CompletedProcess(args, 0, stdout="".join(f"{p}\n" for p in files), stderr="")
+                return subprocess.CompletedProcess(
+                    args, 0, stdout="".join(f"{p}\n" for p in files), stderr=""
+                )
             if operation == "copyto":
                 source, destination = args[-2:]
                 if source.startswith("memcard-pc:"):
@@ -6657,7 +6964,9 @@ class Section6PcSteamCloudTests(TestCase):
                     Path(destination).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source_path, destination)
                 else:
-                    destination_path = remote_root / destination.removeprefix("memcard-pc:").lstrip("/")
+                    destination_path = remote_root / destination.removeprefix("memcard-pc:").lstrip(
+                        "/"
+                    )
                     destination_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source, destination_path)
                 return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -6762,9 +7071,7 @@ class Section6PcSteamCloudTests(TestCase):
                         for archive in src.glob("*.zip")
                         if mod._pc_archive_datetime(archive.name, game_name)
                     ),
-                    key=lambda archive: mod._pc_archive_datetime(
-                        archive.name, game_name
-                    ),
+                    key=lambda archive: mod._pc_archive_datetime(archive.name, game_name),
                 )
                 if archives:
                     mod.extract_game_zip(archives[-1], dest_dir)
@@ -6929,6 +7236,7 @@ class Section6PcSteamCloudTests(TestCase):
 
     def test_pc_save_sync_auto_discovery_steam_heroic_lutris_and_ludusavi(self):
         import json
+        import struct
 
         mod = self._load_pc_agent()
         # Mock Steam library
@@ -6941,6 +7249,24 @@ class Section6PcSteamCloudTests(TestCase):
         (steam_root / "steamapps" / "appmanifest_1245620.acf").write_text(
             '"AppState"\n{\n  "appid" "1245620"\n  "name" "Elden Ring"\n}\n',
             encoding="utf-8",
+        )
+        (steam_root / "steamapps" / "appmanifest_1030300.acf").write_text(
+            '"AppState"\n{\n  "appid" "1030300"\n  "name" "Hollow Knight: Silksong"\n}\n',
+            encoding="utf-8",
+        )
+        shortcuts_vdf = steam_root / "userdata" / "12345" / "config" / "shortcuts.vdf"
+        shortcuts_vdf.parent.mkdir(parents=True)
+        shortcut_app_id = 7654321
+        shortcuts_vdf.write_bytes(
+            b"\x00shortcuts\0"
+            + b"\x00"
+            + b"0\0"
+            + b"\x01"
+            + b"appname\0Hollow Knight Silksong\0"
+            + b"\x02"
+            + b"appid\0"
+            + struct.pack("<i", shortcut_app_id)
+            + b"\x08\x08"
         )
 
         # Mock Heroic
@@ -6962,6 +7288,9 @@ class Section6PcSteamCloudTests(TestCase):
             {
                 "games": {
                     "Elden Ring": {"files": {"/saves/elden/ER0000.sl2": {"bytes": 100}}},
+                    "Hollow Knight: Silksong": {
+                        "files": {"/saves/silksong/save.dat": {"bytes": 200}}
+                    },
                     "The Witcher 3": {"files": {"/saves/w3/save.sav": {"bytes": 200}}},
                     "Celeste": {"files": {"/saves/celeste/0.celeste": {"bytes": 50}}},
                 }
@@ -6980,6 +7309,11 @@ class Section6PcSteamCloudTests(TestCase):
         by_name = {g.name: g for g in found}
         self.assertEqual(by_name["Elden Ring"].launcher, "steam")
         self.assertEqual(by_name["Elden Ring"].app_id, "1245620")
+        self.assertEqual(by_name["Hollow Knight: Silksong"].launcher, "steam")
+        self.assertEqual(
+            by_name["Hollow Knight: Silksong"].app_ids,
+            ["1030300", str(shortcut_app_id)],
+        )
         self.assertEqual(by_name["The Witcher 3"].launcher, "heroic")
         self.assertEqual(by_name["Celeste"].launcher, "lutris")
 
@@ -7027,9 +7361,7 @@ class Section6PcSteamCloudTests(TestCase):
         # Lutris YAML
         lyml = self.tmp_data / "celeste.yml"
         lyml.write_text("name: Celeste\nsystem:\n  reset_desktop: false\n", encoding="utf-8")
-        self.assertTrue(
-            mod.wrap_lutris_game_config(lyml, game_name="Celeste", sync_bin=sync_bin)
-        )
+        self.assertTrue(mod.wrap_lutris_game_config(lyml, game_name="Celeste", sync_bin=sync_bin))
         self.assertIn("memcard-pc-sync", lyml.read_text(encoding="utf-8"))
         self.assertTrue(mod.unwrap_lutris_game_config(lyml))
         self.assertNotIn("memcard-pc-sync", lyml.read_text(encoding="utf-8"))
@@ -7043,17 +7375,26 @@ class Section6PcSteamCloudTests(TestCase):
         mod = self._load_pc_agent()
         sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
 
-        # A descoberta é manual por padrão; o auto-wrap continua habilitado.
+        # A descoberta periódica e o auto-wrap ficam habilitados por padrão.
         cfg = mod.PcSyncConfig.from_dict({})
-        self.assertFalse(cfg.auto_discover)
+        self.assertTrue(cfg.auto_discover)
         self.assertTrue(cfg.auto_wrap)
+        legacy_cfg = mod.PcSyncConfig.from_dict({"auto_discover": False})
+        self.assertTrue(legacy_cfg.auto_discover)
+        opt_out_cfg = mod.PcSyncConfig.from_dict(
+            {"config_version": mod.PC_CONFIG_VERSION, "auto_discover": False}
+        )
+        self.assertFalse(opt_out_cfg.auto_discover)
 
         # Steam userdata localconfig.vdf
         steam_root = self.tmp_data / "Steam"
         vdf = steam_root / "userdata" / "12345" / "config" / "localconfig.vdf"
         vdf.parent.mkdir(parents=True, exist_ok=True)
         vdf.write_text(
-            '"apps"\n{\n\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n}\n',
+            '"apps"\n{\n'
+            '\t"1245620"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n'
+            '\t"7654321"\n\t{\n\t\t"LastPlayed"\t\t"1700000000"\n\t}\n'
+            "}\n",
             encoding="utf-8",
         )
 
@@ -7075,9 +7416,18 @@ class Section6PcSteamCloudTests(TestCase):
         )
 
         games = [
-            mod.PcGameEntry(name="Elden Ring", launcher="steam", app_id="1245620"),
-            mod.PcGameEntry(name="Hades", launcher="heroic", app_id="hades-epic", config_path=str(heroic_cfg)),
-            mod.PcGameEntry(name="Celeste", launcher="lutris", app_id="celeste", config_path=str(lutris_yml)),
+            mod.PcGameEntry(
+                name="Elden Ring",
+                launcher="steam",
+                app_id="1245620",
+                app_ids=["1245620", "7654321"],
+            ),
+            mod.PcGameEntry(
+                name="Hades", launcher="heroic", app_id="hades-epic", config_path=str(heroic_cfg)
+            ),
+            mod.PcGameEntry(
+                name="Celeste", launcher="lutris", app_id="celeste", config_path=str(lutris_yml)
+            ),
             mod.PcGameEntry(name="Hollow Knight", launcher="ludusavi"),
         ]
 
@@ -7092,6 +7442,7 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertFalse(pending)
         self.assertTrue(all(g.wrapped for g in games))
         self.assertIn("memcard-pc-sync", vdf.read_text(encoding="utf-8"))
+        self.assertEqual(vdf.read_text(encoding="utf-8").count("memcard-pc-sync"), 2)
         self.assertTrue(heroic_cfg.is_file())
         self.assertIn("memcard-pc-sync", heroic_cfg.read_text(encoding="utf-8"))
         self.assertIn("memcard-pc-sync", lutris_yml.read_text(encoding="utf-8"))
@@ -7202,7 +7553,9 @@ class Section6PcSteamCloudTests(TestCase):
         )
         # Apenas SuperWonders e Ship of Harkinian devem ser envolvidos
         self.assertEqual(changed, 2)
-        self.assertIn('--game "Super Mario Bros. Wonder" --wrap --', super_wonders.read_text(encoding="utf-8"))
+        self.assertIn(
+            '--game "Super Mario Bros. Wonder" --wrap --', super_wonders.read_text(encoding="utf-8")
+        )
         self.assertIn(
             '--game "The Legend of Zelda: Ocarina of Time (Ship of Harkinian)" --wrap --',
             soh_desk.read_text(encoding="utf-8"),
@@ -7334,6 +7687,7 @@ class Section6PcSteamCloudTests(TestCase):
         for artifact, expected_snippet, validate_bash in (
             ("pc-sync-all-in-one", "memcard-pc-sync-watch.service", True),
             ("pc-desktop-assistant", "zenity --file-selection", True),
+            ("steam-rom-manager-script", "userConfigurations.json", True),
             ("pc-sync-windows", "Register-ScheduledTask", False),
             ("pc-sync-macos", "com.memcard.pc-sync.plist", True),
             ("pc-sync-config", '"remote": "memcard-pc:"', False),
@@ -7349,6 +7703,10 @@ class Section6PcSteamCloudTests(TestCase):
             self.assertEqual(r.status_code, 200, artifact)
             text = r.content.decode("utf-8")
             self.assertIn(expected_snippet, text, artifact)
+            if artifact == "pc-sync-config":
+                payload = json.loads(text)
+                self.assertTrue(payload["auto_discover"])
+                self.assertEqual(payload["config_version"], 2)
             if artifact == "pc-sync-windows":
                 self.assertIn("Add-Member -NotePropertyName agent_url", text)
                 self.assertIn("--mode sync", text)
@@ -7662,7 +8020,9 @@ class Stage10ConflictUxTests(TestCase):
         )
         self.client.force_login(self.user)
 
-        self.game = Game.objects.create(name="Stage10 Game", canonical_key="stage10", platform="SNES")
+        self.game = Game.objects.create(
+            name="Stage10 Game", canonical_key="stage10", platform="SNES"
+        )
         self.conflict = Conflict.objects.create(
             game=self.game,
             relative_path="retroarch/saves/Snes9x/Stage10.srm",
@@ -7728,7 +8088,9 @@ class Stage10ConflictUxTests(TestCase):
         if profile is None:
             from saves.models import UserAccessProfile
 
-            profile = UserAccessProfile.objects.create(user=readonly, role=UserAccessProfile.Role.READONLY)
+            profile = UserAccessProfile.objects.create(
+                user=readonly, role=UserAccessProfile.Role.READONLY
+            )
         else:
             profile.role = "readonly"
             profile.save(update_fields=["role"])
@@ -7892,7 +8254,11 @@ class Stage8AgentReleaseTests(TestCase):
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
 
-        archive = self.tmp_data / "unsafe.zip" if hasattr(self, "tmp_data") else Path("/tmp/unsafe-stage8.zip")
+        archive = (
+            self.tmp_data / "unsafe.zip"
+            if hasattr(self, "tmp_data")
+            else Path("/tmp/unsafe-stage8.zip")
+        )
         with zipfile.ZipFile(archive, "w") as zf:
             zf.writestr("../escape.dat", b"unsafe")
         with self.assertRaisesRegex(ValueError, "Caminho inválido"):
@@ -7997,9 +8363,7 @@ class DeploymentSecurityDiagnosticsTests(TestCase):
             WEBDAV_TAILSCALE_IP="",
             TRUSTED_PROXIES=["0.0.0.0/0", "not-an-ip"],
         ):
-            codes = {
-                diagnostic["code"] for diagnostic in get_deployment_diagnostics()
-            }
+            codes = {diagnostic["code"] for diagnostic in get_deployment_diagnostics()}
         self.assertTrue(
             {
                 "insecure-panel-cookies",
@@ -8031,18 +8395,14 @@ class DeploymentSecurityDiagnosticsTests(TestCase):
             **base_settings,
             CSRF_TRUSTED_ORIGINS=["https://*.example.com:8443"],
         ):
-            codes = {
-                item["code"] for item in get_deployment_diagnostics()
-            }
+            codes = {item["code"] for item in get_deployment_diagnostics()}
         self.assertNotIn("csrf-public-url-mismatch", codes)
 
         with override_settings(
             **base_settings,
             CSRF_TRUSTED_ORIGINS=["https://saves.example.com"],
         ):
-            codes = {
-                item["code"] for item in get_deployment_diagnostics()
-            }
+            codes = {item["code"] for item in get_deployment_diagnostics()}
         self.assertIn("csrf-public-url-mismatch", codes)
 
     def test_deployment_diagnostics_are_visible_to_admin_and_command(self):
@@ -8082,9 +8442,7 @@ class DeploymentSecurityDiagnosticsTests(TestCase):
             SECURE_HSTS_PRELOAD=False,
         ):
             response = self.client.get(reverse("saves:healthz"), secure=True)
-        self.assertEqual(
-            response["Referrer-Policy"], "strict-origin-when-cross-origin"
-        )
+        self.assertEqual(response["Referrer-Policy"], "strict-origin-when-cross-origin")
         self.assertEqual(response["Cross-Origin-Opener-Policy"], "same-origin")
         self.assertEqual(response["Strict-Transport-Security"], "max-age=31536000")
 

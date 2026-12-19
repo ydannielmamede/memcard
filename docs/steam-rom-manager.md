@@ -1,43 +1,56 @@
 # Steam ROM Manager no Linux
 
-O MemCard disponibiliza uma referência JSON de configuração para criar um parser
-no Steam ROM Manager (SRM). O SRM não oferece um botão para importar um parser
-JSON arbitrário pela interface; portanto, os campos precisam ser configurados no
-editor de parsers.
+O MemCard disponibiliza uma referência JSON e o script `memcard-srm.sh`, que
+instala o parser diretamente no arquivo de configuração local do Steam ROM
+Manager (SRM). Assim não é necessário instalar o CLI do SRM nem preencher os
+campos do parser manualmente.
 
-O preset não instala nem executa scripts e não configura timers. A descoberta é
-manual no SRM. Ele também não cria arquivos `.desktop` individuais no menu do
-Linux; os atalhos gerados ficam na biblioteca da Steam.
+O script cria um backup, preserva os outros parsers e não adiciona jogos à
+Steam. Feche o SRM antes de executá-lo. O preset não cria arquivos `.desktop`;
+o script separado `memcard-srm-desktop.py` pode criar e manter esses launchers.
 
 Antes de começar, instale o Steam ROM Manager e a Steam no computador onde os
 jogos estão instalados. Para buscar imagens no SteamGridDB, configure a chave da
 API nas configurações locais do SRM; não inclua essa chave no preset nem a
 compartilhe.
 
-## Criar o parser
+## Configuração rápida pelo script
 
-1. Na página **Conectar** do MemCard, escolha PC/Linux e baixe a **referência de
-   configuração SRM**. O arquivo também está versionado em
-   `panel/saves/presets/steam-rom-manager-memcard.json`.
-2. No SRM, crie um parser do tipo **Glob-regex**.
-3. Configure os campos principais conforme a tabela:
+1. Abra e feche o SRM pelo menos uma vez para que ele crie a pasta de
+   configurações. Feche-o completamente antes de continuar.
+2. Na página **Conectar**, baixe **memcard-srm.sh** e execute:
 
-   | Campo no SRM | Valor |
-   |---|---|
-   | Parser title | `MemCard — Jogos Windows` |
-   | ROMs directory | A pasta escolhida pela pessoa onde os jogos estão instalados |
-   | Glob / regex | `**/${/^(?!(?:CrashReportClient|netImguiServer|UnityCrashHandler64|unins000|dxwebsetup|QuickSFV|vc_redist\.x(?:86|64))$)(.+)$/i}.exe` |
-   | Compatibility tool | Proton Experimental |
-   | Image providers | SteamGridDB e Steam CDN |
-   | Online image query | `${fuzzyTitle}` |
+   ```bash
+   bash ~/Downloads/memcard-srm.sh
+   ```
 
-   Deixe o Steam directory no valor padrão do SRM. Não use a pasta de saves do
-   MemCard como diretório de jogos.
-4. Salve e habilite o parser. Feche completamente a Steam antes de gravar os
-   atalhos.
-5. No SRM, clique em **Parse**. Revise os jogos e as artes encontrados; se
-   necessário, corrija títulos ou imagens nessa etapa.
-6. Clique em **Save to Steam**. Reabra a Steam e confira os jogos na biblioteca.
+   O script detecta a pasta de configuração padrão do SRM e cria ou atualiza o
+   parser `MemCard — Jogos Windows`. Para uma instalação em caminho
+   personalizado, passe a pasta `userData` como primeiro argumento.
+3. Abra o SRM, selecione a pasta de jogos no campo **ROMs directory**, clique
+   em **Parse** e revise o resultado. Quando estiver pronto, clique em
+   **Save to Steam**.
+
+O script grava o arquivo `userConfigurations.json` dentro de
+`~/.config/steam-rom-manager/userData`. Se essa pasta não for encontrada, abra
+o SRM uma vez e feche-o; também é possível informar a pasta manualmente:
+
+```bash
+bash ~/Downloads/memcard-srm.sh "/caminho/para/steam-rom-manager/userData"
+```
+
+O caminho também pode ser definido por `SRM_USER_DATA_DIR`. Antes de modificar
+um arquivo existente, o script cria uma cópia com o sufixo
+`.memcard-backup-<data-hora>`. Ele atualiza somente o parser com o nome
+`MemCard — Jogos Windows`, preserva o ID e uma pasta de jogos já configurada,
+e mantém os demais parsers intactos.
+
+## Configuração manual (opcional)
+
+Se preferir não executar o script, baixe a referência JSON e preencha os campos
+manualmente. O tipo do parser é **Glob-regex**; escolha a pasta de jogos na
+interface do SRM. O padrão de busca recursiva termina em `*.exe` e exclui
+instaladores e componentes auxiliares conhecidos.
 
 ## Atualizar depois de instalar outro jogo
 
@@ -50,6 +63,67 @@ O parser procura executáveis `.exe` recursivamente e ignora alguns instaladores
 e componentes auxiliares conhecidos. Jogos que incluem vários executáveis
 principais podem exigir revisão da seleção no SRM antes de salvar.
 
+## Criar atalhos .desktop sincronizados com a Steam
+
+Na página **Conectar**, baixe `memcard-srm-desktop.py`. Depois de salvar os
+atalhos pelo SRM, execute:
+
+```bash
+python3 ~/Downloads/memcard-srm-desktop.py --sync
+```
+
+O script cria launchers no menu de aplicativos e na pasta Desktop. Eles usam
+`steam://rungameid/<ID>` para chamar a própria entrada da biblioteca Steam;
+não iniciam o executável diretamente. Portanto, o botão **Play** e o launcher
+`.desktop` usam o mesmo AppID não-Steam, as mesmas opções de inicialização e a
+mesma configuração/prefixo Proton. O script também copia o ícone associado ao
+atalho no SRM/Steam, procurando primeiro apenas arquivos de ícone explícitos
+(`*_icon.ico`, `.png`, `.jpg` ou `.webp`) em `userdata/<conta>/config/grid` e
+`appcache/librarycache`. Não usa capas, banners ou outras artes retangulares
+como ícone do desktop. Se não houver um ícone local, consulta a categoria
+**Icons** da API do SteamGridDB pelo título, baixa o primeiro ícone disponível
+(inclusive ICO e WebP) e o mantém em cache para reutilização. Arquivos de cache
+antigos que poderiam conter capas são ignorados e substituídos por um cache
+com nome próprio de ícone. É necessária conexão com a internet na primeira
+sincronização de cada ícone ausente; falhas da API são avisadas e não impedem
+a criação do launcher.
+
+Essa execução é manual e termina ao concluir; não instala timers nem deixa
+processos em segundo plano. Repita `--sync` depois de salvar novos atalhos no
+SRM. O script possui uma opção separada `--install-service` para quem decidir
+explicitamente habilitar um timer `systemd --user` de um minuto; ela não é
+usada pelo comando padrão nem recomendada como parte da configuração normal.
+Para remover um timer instalado anteriormente:
+
+```bash
+python3 ~/.local/bin/memcard-srm-desktop.py --uninstall-service
+```
+
+Os `.desktop` já criados permanecem. O formato `shortcuts.vdf` não identifica
+de forma confiável quais entradas vieram do SRM, então o script cria launchers
+para todas as entradas não-Steam encontradas. Ele não apaga atalhos
+automaticamente e preserva arquivos com o mesmo nome que não tenham sido
+criados pelo MemCard. Se não houver imagem em nenhuma fonte local e o
+SteamGridDB não disponibilizar um ícone, o launcher é criado sem ícone próprio;
+uma capa nunca é usada como substituto.
+
+## Mesmo save entre atalhos SRM e Steam
+
+Cada atalho não-Steam do SRM pode receber um prefixo Proton próprio. Para usar o
+mesmo progresso ao abrir o jogo pela Steam ou pelo atalho SRM, instale o agente
+**PC/Linux (Ludusavi)** do MemCard. O agente lê os atalhos Steam não-Steam, os
+associa ao nome de jogo do Ludusavi e envolve os IDs encontrados com sync antes
+e depois de cada sessão. Assim, os prefixos permanecem separados, mas os saves
+são sincronizados pelo MemCard. Não abra o mesmo jogo simultaneamente pelos
+dois atalhos.
+
+Após atualizar o agente, execute `~/.local/bin/memcard-pc-sync --scan` uma vez
+com a Steam fechada para envolver atalhos já existentes. Novos jogos são
+descobertos automaticamente a cada cinco minutos quando `auto_discover` está
+habilitado na configuração do agente (habilitado por padrão em instalações
+novas). O nome do atalho SRM precisa corresponder ao título reconhecido pelo
+Ludusavi; verifique o resultado com `~/.local/bin/memcard-pc-sync --status`.
+
 ## Capas, ícones e imagens
 
 O preset habilita SteamGridDB e Steam CDN como provedores de imagens. A
@@ -58,9 +132,9 @@ uma imagem não for encontrada, é possível selecioná-la manualmente na revis�
 do parse. Capas, banners, logos e ícones disponíveis podem ser revisados nos
 slots de imagem correspondentes antes de salvar.
 
-Essas imagens são as artes dos atalhos dentro da Steam. O preset não cria
-launchers `.desktop` nem define um ícone de aplicativo individual no menu do
-Linux.
+As imagens selecionadas no SRM são as artes dos atalhos dentro da Steam. Para
+o launcher do Linux, o script seleciona especificamente o ícone do SRM/Steam ou
+a categoria **Icons** do SteamGridDB; não reaproveita a capa como ícone.
 
 ## Observações
 

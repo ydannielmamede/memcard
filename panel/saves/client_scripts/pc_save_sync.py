@@ -51,7 +51,8 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.5"
+AGENT_VERSION = "1.2.6"
+PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
@@ -175,6 +176,7 @@ class PcGameEntry:
     enabled: bool = True
     wrapped: bool = False
     config_path: str = ""
+    app_ids: list[str] = field(default_factory=list)
 
     @property
     def slug(self) -> str:
@@ -189,6 +191,7 @@ class PcGameEntry:
             "enabled": self.enabled,
             "wrapped": self.wrapped,
             "config_path": self.config_path,
+            "app_ids": list(self.app_ids),
         }
 
     @classmethod
@@ -201,6 +204,13 @@ class PcGameEntry:
             enabled=bool(raw.get("enabled", True)),
             wrapped=bool(raw.get("wrapped", False)),
             config_path=str(raw.get("config_path") or "").strip(),
+            app_ids=list(
+                dict.fromkeys(
+                    str(app_id).strip()
+                    for app_id in (raw.get("app_ids") or [])
+                    if str(app_id).strip().isdigit()
+                )
+            ),
         )
 
 
@@ -214,7 +224,7 @@ class PcSyncConfig:
     device_id: str = ""
     agent_url: str = ""
     auto_update: bool = True
-    auto_discover: bool = False
+    auto_discover: bool = True
     auto_wrap: bool = True
     notify_on_sync: bool = True
     save_debounce_seconds: float = 5.0
@@ -227,6 +237,7 @@ class PcSyncConfig:
 
     def to_dict(self) -> dict:
         return {
+            "config_version": PC_CONFIG_VERSION,
             "remote": self.remote,
             "state_dir": str(self.state_dir),
             "staging_dir": str(self.effective_staging_dir),
@@ -252,6 +263,10 @@ class PcSyncConfig:
 
     @classmethod
     def from_dict(cls, raw: dict) -> "PcSyncConfig":
+        try:
+            config_version = int(raw.get("config_version", 1))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("config_version inválida na configuração PC Sync.") from exc
         state_dir = (
             _expand_path(str(raw["state_dir"]))
             if raw.get("state_dir")
@@ -279,7 +294,11 @@ class PcSyncConfig:
             device_id=str(raw.get("device_id") or "").strip(),
             agent_url=str(raw.get("agent_url") or "").strip(),
             auto_update=bool(raw.get("auto_update", True)),
-            auto_discover=bool(raw.get("auto_discover", False)),
+            auto_discover=(
+                True
+                if config_version < PC_CONFIG_VERSION
+                else bool(raw.get("auto_discover", True))
+            ),
             auto_wrap=bool(raw.get("auto_wrap", True)),
             notify_on_sync=bool(raw.get("notify_on_sync", True)),
             save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),
@@ -470,6 +489,113 @@ def _pc_archive_datetime(filename: str, game_name: str) -> tuple[datetime, int] 
 # ---------------------------------------------------------------------------
 
 
+def _read_vdf_cstring(data: bytes, offset: int) -> tuple[str, int]:
+    end = data.find(b"\0", offset)
+    if end < 0:
+        raise ValueError("String VDF binária sem terminador.")
+    return data[offset:end].decode("utf-8", errors="replace"), end + 1
+
+
+def _parse_steam_binary_vdf(data: bytes) -> dict:
+    """Lê os tipos usados por `shortcuts.vdf` sem depender de bibliotecas externas."""
+
+    def parse_object(offset: int, depth: int) -> tuple[dict, int]:
+        if depth > 32:
+            raise ValueError("Profundidade excessiva em shortcuts.vdf.")
+        values: dict = {}
+        while offset < len(data):
+            kind = data[offset]
+            offset += 1
+            if kind == 8:
+                return values, offset
+            key, offset = _read_vdf_cstring(data, offset)
+            if kind == 0:
+                value, offset = parse_object(offset, depth + 1)
+            elif kind == 1:
+                value, offset = _read_vdf_cstring(data, offset)
+            elif kind in {2, 3, 4, 6}:
+                if offset + 4 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                value = struct.unpack_from("<i", data, offset)[0]
+                offset += 4
+            elif kind == 5:
+                end = offset
+                while end + 1 < len(data) and data[end : end + 2] != b"\0\0":
+                    end += 2
+                if end + 1 >= len(data):
+                    raise ValueError("String UTF-16 VDF binária sem terminador.")
+                value = data[offset:end].decode("utf-16-le", errors="replace")
+                offset = end + 2
+            elif kind == 7:
+                if offset + 8 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                value = struct.unpack_from("<Q", data, offset)[0]
+                offset += 8
+            else:
+                raise ValueError(f"Tipo VDF binário desconhecido: {kind}.")
+            values[key] = value
+        raise ValueError("Objeto VDF binário sem terminador.")
+
+    if not data or data[0] != 0:
+        raise ValueError("Cabeçalho shortcuts.vdf inválido.")
+    root_key, offset = _read_vdf_cstring(data, 1)
+    root, _offset = parse_object(offset, 0)
+    return {root_key: root}
+
+
+def discover_steam_shortcuts(steam_roots: list[Path] | None = None) -> list[dict]:
+    """Descobre atalhos não-Steam, incluindo os criados pelo Steam ROM Manager."""
+    if steam_roots is None:
+        steam_roots = [
+            path
+            for path in (
+                Path.home() / ".local" / "share" / "Steam",
+                Path.home() / ".steam" / "steam",
+                Path.home()
+                / ".var"
+                / "app"
+                / "com.valvesoftware.Steam"
+                / ".local"
+                / "share"
+                / "Steam",
+            )
+            if path.is_dir()
+        ]
+
+    shortcuts: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for root in steam_roots:
+        for path in sorted((root / "userdata").glob("*/config/shortcuts.vdf")):
+            try:
+                payload = _parse_steam_binary_vdf(path.read_bytes())
+            except (OSError, ValueError) as exc:
+                logger.warning("Não foi possível ler atalhos Steam em %s: %s", path, exc)
+                continue
+            rows = payload.get("shortcuts", payload)
+            if not isinstance(rows, dict):
+                continue
+            for shortcut in rows.values():
+                if not isinstance(shortcut, dict):
+                    continue
+                name = str(shortcut.get("appname") or "").strip()
+                raw_app_id = shortcut.get("appid")
+                if not name or not isinstance(raw_app_id, int):
+                    continue
+                app_id = str(raw_app_id & 0xFFFFFFFF)
+                key = (slugify_name(name), app_id)
+                if not app_id.isdigit() or app_id == "0" or key in seen:
+                    continue
+                seen.add(key)
+                shortcuts.append(
+                    {
+                        "name": name,
+                        "launcher": "steam",
+                        "app_id": app_id,
+                    }
+                )
+    return shortcuts
+
+
 def discover_steam_installed(steam_roots: list[Path] | None = None) -> list[dict]:
     """Lê `libraryfolders.vdf` e `appmanifest_*.acf` para descobrir jogos Steam instalados."""
     if steam_roots is None:
@@ -533,6 +659,7 @@ def discover_steam_installed(steam_roots: list[Path] | None = None) -> list[dict
                     "compatdata_dir": str(compat) if compat.is_dir() else "",
                 }
             )
+    games.extend(discover_steam_shortcuts(steam_roots=steam_roots))
     return games
 
 
@@ -839,21 +966,28 @@ def scan_installed_pc_games(
     heroic_list = discover_heroic_installed(heroic_dir=heroic_dir)
     lutris_list = discover_lutris_installed(lutris_dir=lutris_dir)
 
-    launcher_index: dict[str, dict] = {}
+    launcher_index: dict[str, list[dict]] = {}
     for entry in steam_list + heroic_list + lutris_list:
-        launcher_index[slugify_name(entry["name"])] = entry
+        launcher_index.setdefault(slugify_name(entry["name"]), []).append(entry)
 
     entries: list[PcGameEntry] = []
     for lg in ludusavi_games:
         name = lg["name"]
         slug = slugify_name(name)
-        meta = launcher_index.get(slug)
+        exact_matches = launcher_index.get(slug, [])
+        steam_matches = [
+            item
+            for item in exact_matches
+            if item.get("launcher") == "steam" and str(item.get("app_id", "")).isdigit()
+        ]
+        meta = steam_matches[0] if steam_matches else (exact_matches[0] if exact_matches else None)
         if meta is None:
             # Tenta match parcial por prefixo/subconjunto de palavras
             for k, cand in launcher_index.items():
                 if k in slug or slug in k:
-                    meta = cand
+                    meta = cand[0]
                     break
+        app_ids = list(dict.fromkeys(str(item["app_id"]) for item in steam_matches))
         entries.append(
             PcGameEntry(
                 name=name,
@@ -861,6 +995,7 @@ def scan_installed_pc_games(
                 app_id=meta.get("app_id", "") if meta else "",
                 save_dirs=list(lg.get("save_dirs") or []),
                 config_path=meta.get("config_path", "") if meta else "",
+                app_ids=app_ids,
             )
         )
     return entries
@@ -976,6 +1111,20 @@ def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
                         return body_start, i
             i += 1
     return None
+
+
+def _steam_app_has_memcard_wrapper(localconfig_vdf: Path, app_id: str) -> bool:
+    if not localconfig_vdf.is_file():
+        return False
+    try:
+        text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    span = _find_vdf_app_block(text, app_id)
+    if span is None:
+        return False
+    body = text[span[0] : span[1]]
+    return WRAPPER_MARKER in body.split("{", 1)[0]
 
 
 def wrap_steam_launch_options(
@@ -1681,7 +1830,11 @@ def apply_wrappers_to_games(
     for g in games:
         if not g.enabled:
             continue
-        if g.launcher == "steam" and g.app_id:
+        if g.launcher == "steam" and (g.app_id or g.app_ids):
+            app_ids = list(dict.fromkeys([g.app_id, *g.app_ids]))
+            app_ids = [app_id for app_id in app_ids if app_id.isdigit()]
+            if not app_ids:
+                continue
             if steam_running is None:
                 steam_running = _is_steam_running() if check_steam_running else False
             if steam_running:
@@ -1691,22 +1844,21 @@ def apply_wrappers_to_games(
             if steam_vdfs is None:
                 steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
             applied_here = False
-            already_wrapped = False
-            for vdf in steam_vdfs:
-                if dry_run:
-                    continue
-                if wrap_steam_launch_options(vdf, app_id=g.app_id, game_name=g.name, sync_bin=sync_bin):
-                    applied_here = True
-                else:
-                    try:
-                        if WRAPPER_MARKER in vdf.read_text(encoding="utf-8", errors="ignore"):
-                            already_wrapped = True
-                    except OSError:
-                        pass
+            wrapped_app_ids: set[str] = set()
+            for app_id in app_ids:
+                for vdf in steam_vdfs:
+                    if dry_run:
+                        continue
+                    if wrap_steam_launch_options(
+                        vdf, app_id=app_id, game_name=g.name, sync_bin=sync_bin
+                    ):
+                        applied_here = True
+                        wrapped_app_ids.add(app_id)
+                    elif _steam_app_has_memcard_wrapper(vdf, app_id):
+                        wrapped_app_ids.add(app_id)
             if applied_here:
-                g.wrapped = True
                 changed += 1
-            elif already_wrapped and not g.wrapped:
+            if len(wrapped_app_ids) == len(app_ids):
                 g.wrapped = True
         elif g.launcher == "heroic" and g.config_path:
             if not dry_run and wrap_heroic_game_config(
@@ -1745,11 +1897,15 @@ def remove_wrappers_from_games(
     changed = 0
     steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
     for g in games:
-        if g.launcher == "steam" and g.app_id:
+        if g.launcher == "steam" and (g.app_id or g.app_ids):
             removed_any = False
-            for vdf in steam_vdfs:
-                if unwrap_steam_launch_options(vdf, app_id=g.app_id):
-                    removed_any = True
+            app_ids = list(dict.fromkeys([g.app_id, *g.app_ids]))
+            for app_id in app_ids:
+                if not app_id.isdigit():
+                    continue
+                for vdf in steam_vdfs:
+                    if unwrap_steam_launch_options(vdf, app_id=app_id):
+                        removed_any = True
             if removed_any:
                 g.wrapped = False
                 changed += 1
@@ -2892,7 +3048,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--scan",
         action="store_true",
-        help="Descobre automaticamente jogos instalados via Ludusavi + Steam/Heroic/Lutris.",
+        help="Descobre jogos via Ludusavi + Steam/SRM/Heroic/Lutris e aplica wrappers.",
     )
     parser.add_argument(
         "--install-wrappers",
@@ -2964,6 +3120,7 @@ def main(argv: list[str] | None = None) -> int:
                 if entry.launcher != "ludusavi":
                     existing_map[entry.slug].launcher = entry.launcher
                     existing_map[entry.slug].app_id = entry.app_id
+                    existing_map[entry.slug].app_ids = entry.app_ids
                     existing_map[entry.slug].config_path = entry.config_path
             else:
                 config.games.append(entry)

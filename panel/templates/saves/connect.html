@@ -216,7 +216,7 @@
       <div class="wizard-panel-head">
         <div>
           <h2 class="card-title">Escolha o sistema do seu PC</h2>
-          <div class="card-desc">O agente <span class="mono">memcard-pc-sync</span> v{{ pc_agent_info.version }} usa o Ludusavi para descobrir saves da Steam, Proton, Heroic, Lutris e GOG automaticamente.</div>
+          <div class="card-desc">O agente <span class="mono">memcard-pc-sync</span> v{{ pc_agent_info.version }} usa o Ludusavi para descobrir saves da Steam, Proton, Heroic, Lutris e GOG. Ele também reconhece atalhos não-Steam do SRM e sincroniza o mesmo título entre os IDs da Steam.</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-wizard-goto="1">← Voltar</button>
       </div>
@@ -757,21 +757,38 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
           <div class="wizard-action-row">
             <div>
               <strong>Configuração para Steam ROM Manager</strong>
-              <div class="muted" style="font-size:0.82rem;">Referência JSON para criar um parser de jogos Windows com Proton e busca de artes. O SRM não importa este arquivo pela interface; configure o parser manualmente.</div>
+              <div class="muted" style="font-size:0.82rem;">Script simples que instala o parser MemCard diretamente na configuração local do SRM, sem CLI. Depois escolha a pasta dos jogos na interface.</div>
             </div>
-            <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-preset' %}" class="download-config-form">
+            <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-script' %}" class="download-config-form">
               {% csrf_token %}
-              <button type="submit" class="btn btn-primary">Baixar referência SRM (.json)</button>
+              <button type="submit" class="btn btn-primary">Baixar memcard-srm.sh</button>
             </form>
           </div>
           <ol class="steps-list">
-            <li>No SRM, crie um parser do tipo <strong>Glob-regex</strong> e use o JSON baixado como referência dos campos.</li>
-            <li>Defina o nome <strong>MemCard — Jogos Windows</strong>, escolha sua pasta de jogos e configure a busca <code class="mono">**/&lt;nome do jogo&gt;/*.exe</code> recursivamente.</li>
-            <li>Ative Proton Experimental e os provedores SteamGridDB e Steam CDN; ajuste o padrão de busca para <code class="mono">${fuzzyTitle}</code>.</li>
-            <li>Com a Steam fechada, clique em <strong>Parse</strong>, revise a lista e as imagens e então clique em <strong>Save to Steam</strong>.</li>
+            <li>Feche o Steam ROM Manager e baixe o script. Ele cria um backup automático da configuração existente e só altera o parser MemCard.</li>
+            <li>Execute <code class="mono">bash ~/Downloads/memcard-srm.sh</code>. Se os dados do SRM estiverem em um caminho personalizado, informe esse caminho como argumento.</li>
+            <li>Abra o SRM, escolha o diretório de jogos no parser <strong>MemCard — Jogos Windows</strong>, clique em <strong>Parse</strong> e revise o resultado.</li>
           </ol>
           <div class="alert alert-info" style="margin-top:0.75rem;">
-            O SRM não tem importação de parser JSON pela interface. Este fluxo não instala scripts nem timers: após instalar jogos novos, repita Parse e Save to Steam. Os atalhos são adicionados à biblioteca da Steam; arquivos .desktop individuais no menu Linux não são criados.
+            O script não instala software nem adiciona jogos à Steam. Mantenha o SRM fechado ao executá-lo. Se preferir, baixe a <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-preset' %}" class="download-config-form" style="display:inline;">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm">referência JSON (.json)</button></form>.
+          </div>
+          <div class="wizard-action-row">
+            <div>
+              <strong>Atalhos .desktop sincronizados com a Steam</strong>
+              <div class="muted" style="font-size:0.82rem;">Cria atalhos do menu e da área de trabalho que abrem o mesmo ID da biblioteca Steam. Usa ícones quadrados do SRM/Steam ou busca a categoria Icons no SteamGridDB; capas não são usadas como ícone.</div>
+            </div>
+            <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-desktop' %}" class="download-config-form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-primary">Baixar memcard-srm-desktop.py</button>
+            </form>
+          </div>
+          <ol class="steps-list">
+            <li>Depois de clicar em <strong>Save to Steam</strong>, execute <code class="mono">python3 ~/Downloads/memcard-srm-desktop.py --sync</code>. Isso cria/atualiza os atalhos uma vez e encerra; não instala timer nem deixa processo rodando em segundo plano.</li>
+            <li>Os atalhos usam <code class="mono">steam://rungameid/ID</code>; não iniciam o executável diretamente. Assim, Play na Steam e o .desktop chamam a mesma entrada, com o mesmo prefixo Proton, saves locais e launch options.</li>
+            <li>A sincronização é manual: execute novamente <code class="mono">--sync</code> depois de salvar novos jogos no SRM. O timer existe somente como opção explícita <code class="mono">--install-service</code> e não é habilitado pelo comando padrão.</li>
+          </ol>
+          <div class="alert alert-info" style="margin-top:0.75rem;">
+            Para compartilhar saves entre o jogo Steam e o atalho SRM (que podem usar prefixos Proton separados), instale o agente PC/Linux do MemCard. Ele envolve os atalhos reconhecidos pelo título do Ludusavi e sincroniza antes e depois de cada sessão; em instalações existentes, feche a Steam e execute <code class="mono">~/.local/bin/memcard-pc-sync --scan</code> uma vez após atualizar o agente.
           </div>
           <div class="wizard-action-row">
             <div>

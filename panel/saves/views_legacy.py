@@ -2103,6 +2103,14 @@ CONNECT_DOWNLOAD_SPECS: dict[str, tuple[str, str]] = {
         "memcard-steam-rom-manager.json",
         "application/json; charset=utf-8",
     ),
+    "steam-rom-manager-script": (
+        "memcard-srm.sh",
+        "text/x-shellscript; charset=utf-8",
+    ),
+    "steam-rom-manager-desktop": (
+        "memcard-srm-desktop.py",
+        "text/x-python; charset=utf-8",
+    ),
     "jksv": ("webdav.json", "application/json; charset=utf-8"),
     "jksv-pc-rclone": ("jksv-pc-rclone.sh", "text/x-shellscript; charset=utf-8"),
     "switch-sync-config": ("switch-sync.json", "application/json; charset=utf-8"),
@@ -2141,6 +2149,31 @@ def connect_download(request, artifact: str):
             Path(__file__).parent
             / "presets"
             / "steam-rom-manager-memcard.json"
+        ).read_text(encoding="utf-8")
+    elif artifact == "steam-rom-manager-script":
+        script = (
+            Path(__file__).parent
+            / "client_scripts"
+            / "memcard_srm.sh"
+        ).read_text(encoding="utf-8")
+        parsers = json.loads(
+            (
+                Path(__file__).parent
+                / "presets"
+                / "steam-rom-manager-memcard.json"
+            ).read_text(encoding="utf-8")
+        )
+        if not isinstance(parsers, list) or len(parsers) != 1:
+            raise ValueError("O preset SRM do MemCard deve conter exatamente um parser.")
+        custom_content = script.replace(
+            "__MEMCARD_PRESET_JSON__",
+            json.dumps(parsers[0], ensure_ascii=False, indent=2),
+        )
+    elif artifact == "steam-rom-manager-desktop":
+        custom_content = (
+            Path(__file__).parent
+            / "client_scripts"
+            / "memcard_srm_desktop.py"
         ).read_text(encoding="utf-8")
     else:
         custom_content = request.POST.get("custom_content")
