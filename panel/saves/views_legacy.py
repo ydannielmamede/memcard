@@ -131,20 +131,18 @@ from .services.providers import (
     build_steam_cloud_game_map,
     build_webdav_presets,
     extract_jksv_profile_from_relpath,
-    get_game_jksv_profile_info,
     get_pc_save_sync_agent_info,
     get_provider_folder_status,
     get_switch_pc_sync_agent_info,
     list_jksv_game_folders,
     list_jksv_profiles,
+    list_jksv_profiles_for_folder,
     load_pc_save_sync_script,
-    load_saved_switch_sync_payload,
     load_switch_pc_sync_script,
     normalize_origin,
     publish_pc_conflict_resolution,
     publish_switch_conflict_resolution,
     read_all_client_statuses,
-    read_pc_sync_status,
     render_curl_test_cmd,
     render_jksv_pc_rclone_cmd,
     render_jksv_webdav_json,
@@ -170,7 +168,6 @@ from .services.providers import (
     render_switch_sync_windows_installer,
     resolve_game_jksv_folder,
     save_switch_sync_payload,
-    set_game_jksv_profile,
     trigger_remote_switch_scan,
 )
 from .services.redaction import redact_sensitive_text
@@ -515,15 +512,12 @@ def dashboard(request):
     paginator = Paginator(games, 24)
     page_obj = paginator.get_page(request.GET.get("page"))
 
-    switch_payload = load_saved_switch_sync_payload()
     connected_clients = read_all_client_statuses()
     steam_cloud_map = build_steam_cloud_game_map(connected_clients)
 
     for g in page_obj.object_list:
-        g.jksv_sync = get_game_jksv_profile_info(g, switch_payload)
-        sc_info = None
-        if g.jksv_sync and g.jksv_sync.get("jksv_folder"):
-            sc_info = steam_cloud_map.get(g.jksv_sync["jksv_folder"].lower())
+        jksv_folder = resolve_game_jksv_folder(g)
+        sc_info = steam_cloud_map.get(jksv_folder.lower()) if jksv_folder else None
         if sc_info is None:
             sc_info = steam_cloud_map.get(g.name.lower())
         g.steam_cloud = sc_info
@@ -749,12 +743,13 @@ def game_detail(request, game_id: int):
         if is_zip_version(v)
     ]
 
-    jksv_sync_info = get_game_jksv_profile_info(game)
+    jksv_folder = resolve_game_jksv_folder(game)
+    jksv_profiles = (
+        list_jksv_profiles_for_folder(jksv_folder, game=game) if jksv_folder else []
+    )
     connected_clients = read_all_client_statuses()
     steam_cloud_map = build_steam_cloud_game_map(connected_clients)
-    steam_cloud = None
-    if jksv_sync_info and jksv_sync_info.get("jksv_folder"):
-        steam_cloud = steam_cloud_map.get(jksv_sync_info["jksv_folder"].lower())
+    steam_cloud = steam_cloud_map.get(jksv_folder.lower()) if jksv_folder else None
     if steam_cloud is None:
         steam_cloud = steam_cloud_map.get(game.name.lower())
 
@@ -802,151 +797,13 @@ def game_detail(request, game_id: int):
             "aliases": game.aliases.all(),
             "merge_candidates": same_platform_games + other_platform_games,
             "active_save_paths": active_save_paths,
-            "jksv_sync": jksv_sync_info,
+            "jksv_profiles": jksv_profiles,
             "steam_cloud": steam_cloud,
             "zip_versions": zip_versions,
             "default_keep_saves": get_setting("RETENTION_KEEP_SAVES", 20),
             "retention_policy": get_setting("RETENTION_POLICY", "gfs"),
         },
     )
-
-
-@login_required
-@write_access_required
-@require_POST
-def game_set_jksv_profile(request, game_id: int):
-    game = get_object_or_404(Game, pk=game_id)
-    jksv_folder = resolve_game_jksv_folder(game)
-    wants_json = (
-        "application/json" in (request.META.get("HTTP_ACCEPT") or "")
-        or request.META.get("HTTP_X_REQUESTED_WITH") == "XMLHttpRequest"
-    )
-    if not jksv_folder:
-        msg = "Este jogo não possui pasta de backups JKSV (Nintendo Switch)."
-        if wants_json:
-            return JsonResponse({"ok": False, "detail": msg}, status=400)
-        messages.warning(request, msg)
-        return redirect("saves:game_detail", game_id=game.pk)
-
-    profile = request.POST.get("profile", "").strip()
-    if len(profile) > 80:
-        msg = "Nome do perfil excede 80 caracteres."
-        if wants_json:
-            return JsonResponse({"ok": False, "detail": msg}, status=400)
-        messages.error(request, msg)
-        return redirect("saves:game_detail", game_id=game.pk)
-
-    presets = build_webdav_presets(request_host=request.get_host())
-    origin = presets[0]["url"] if presets else None
-    username = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
-    password = settings.WEBDAV_PASS or None
-
-    published, method, requested_at = set_game_jksv_profile(
-        jksv_folder,
-        profile,
-        origin=origin,
-        username=username,
-        password=password,
-    )
-    label = f"'{profile}'" if profile else "padrão (mais recente)"
-    if published:
-        detail = (
-            f"Perfil de {game.name} definido para {label} — aplicando no PC..."
-        )
-    else:
-        detail = f"Perfil de {game.name} definido para {label} no painel."
-
-    if wants_json:
-        resp = JsonResponse(
-            {
-                "ok": True,
-                "game_id": game.pk,
-                "jksv_folder": jksv_folder,
-                "profile": profile,
-                "published": published,
-                "method": method,
-                "requested_at": requested_at,
-                "status_url": reverse(
-                    "saves:game_jksv_profile_status", args=[game.pk]
-                ),
-                "detail": detail,
-            }
-        )
-        resp["Cache-Control"] = "no-store"
-        return resp
-
-    messages.success(request, detail)
-    next_url = request.POST.get("next") or ""
-    if next_url.startswith("/"):
-        return redirect(next_url)
-    return redirect("saves:game_detail", game_id=game.pk)
-
-
-@login_required
-@require_GET
-def game_jksv_profile_status(request, game_id: int):
-    game = get_object_or_404(Game, pk=game_id)
-    jksv_folder = resolve_game_jksv_folder(game)
-    if not jksv_folder:
-        return JsonResponse({"applied": False, "ok": False}, status=400)
-
-    since = request.GET.get("since", "").strip()
-    presets = build_webdav_presets(request_host=request.get_host())
-    origin = presets[0]["url"] if presets else None
-    username = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
-    password = settings.WEBDAV_PASS or None
-
-    status_data = read_pc_sync_status(
-        origin=origin, username=username, password=password
-    )
-    if not status_data:
-        resp = JsonResponse({"applied": False, "ok": True})
-        resp["Cache-Control"] = "no-store"
-        return resp
-
-    games_map = status_data.get("games") or {}
-    entry = games_map.get(jksv_folder.lower()) if isinstance(games_map, dict) else None
-    if not isinstance(entry, dict):
-        resp = JsonResponse({"applied": False, "ok": True})
-        resp["Cache-Control"] = "no-store"
-        return resp
-
-    entry_cfg_ts = str(entry.get("config_updated_at") or "")
-    entry_synced_at = str(entry.get("synced_at") or "")
-    if since and entry_cfg_ts != since and entry_synced_at < since:
-        resp = JsonResponse({"applied": False, "ok": True})
-        resp["Cache-Control"] = "no-store"
-        return resp
-
-    action = str(entry.get("action") or "")
-    prof = str(entry.get("profile") or "").strip()
-    remote_zip = str(entry.get("remote_zip") or "").strip()
-    prof_label = f"'{prof}'" if prof else "padrão (mais recente)"
-
-    if action in {"pulled", "up_to_date"}:
-        zip_note = f" ({remote_zip})" if remote_zip else ""
-        msg = f"Save atualizado para o perfil {prof_label}{zip_note}."
-        ok = True
-    elif action == "skipped_running":
-        msg = f"Jogo aberto no PC — feche para aplicar o perfil {prof_label}."
-        ok = False
-    else:
-        msg = str(entry.get("detail") or f"Falha ao aplicar perfil {prof_label} no PC.")
-        ok = False
-
-    resp = JsonResponse(
-        {
-            "applied": True,
-            "ok": ok,
-            "action": action,
-            "profile": prof,
-            "remote_zip": remote_zip,
-            "synced_at": entry_synced_at,
-            "message": msg,
-        }
-    )
-    resp["Cache-Control"] = "no-store"
-    return resp
 
 
 @login_required

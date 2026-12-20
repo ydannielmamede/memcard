@@ -11,6 +11,7 @@ import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GamesPageDto } from "../../services/types";
 import { GameCard } from "./components/GameCard";
 import { GameCover } from "./components/GameCover";
+import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
@@ -90,6 +91,24 @@ export function GamesPage({ variant }: { variant?: string }) {
     const base = data?.games ?? [];
     return conflictsOnly ? base.filter((g) => g.openConflicts > 0) : base;
   }, [conflictsOnly, data]);
+
+  const getSwitchProfileBadge = useCallback(
+    (gameName: string, platformName: string): string | null => {
+      const sw = backend.switchAgent;
+      if (!sw) return null;
+      const isSwitch = platformName.toLowerCase().includes("switch");
+      const matched = sw.games.find(
+        (g) =>
+          g.name.trim().toLowerCase() === gameName.trim().toLowerCase() ||
+          g.jksvFolder.trim().toLowerCase() === gameName.trim().toLowerCase(),
+      );
+      if (!isSwitch && !matched) return null;
+      const folder = matched?.jksvFolder ?? gameName;
+      const selected = findSelectedJksvProfile(sw, folder);
+      return selected || sw.jksvProfile || null;
+    },
+    [backend.switchAgent],
+  );
 
   if (!backend.isTauri) {
     return (
@@ -301,7 +320,11 @@ export function GamesPage({ variant }: { variant?: string }) {
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
                       {formatShortTimestamp(game.lastModified) || "—"}
                     </span>
-                    <span role="cell">
+                    <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {(() => {
+                        const prof = getSwitchProfileBadge(game.name, game.platform);
+                        return prof ? <Tag tone="neutral">{`Perfil: ${prof}`}</Tag> : null;
+                      })()}
                       {game.openConflicts > 0 ? (
                         <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
                       ) : (
@@ -354,12 +377,18 @@ export function GamesPage({ variant }: { variant?: string }) {
                     {game.lastModified ? ` · ${formatShortTimestamp(game.lastModified)}` : ""}
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "space-between", marginTop: "auto" }}>
-                  {game.openConflicts > 0 ? (
-                    <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
-                  ) : (
-                    <Tag tone="success">OK</Tag>
-                  )}
+                <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", marginTop: "auto" }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    {game.openConflicts > 0 ? (
+                      <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
+                    ) : (
+                      <Tag tone="success">OK</Tag>
+                    )}
+                    {(() => {
+                      const prof = getSwitchProfileBadge(game.name, game.platform);
+                      return prof ? <Tag tone="neutral">{`Perfil: ${prof}`}</Tag> : null;
+                    })()}
+                  </div>
                   <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-primary)" }}>
                     Abrir →
                   </span>

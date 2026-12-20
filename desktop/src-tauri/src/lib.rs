@@ -94,6 +94,8 @@ pub fn run() {
             commands::switch_sync::switch_agent_install_wrappers,
             commands::switch_sync::switch_agent_remove_wrappers,
             commands::switch_sync::switch_agent_set_watch_service,
+            commands::switch_sync::switch_agent_list_game_profiles,
+            commands::switch_sync::switch_agent_set_game_profile,
             // srm
             commands::srm::srm_detect,
             commands::srm::srm_list_parsers,

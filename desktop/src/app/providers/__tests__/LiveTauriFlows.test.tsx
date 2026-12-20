@@ -142,6 +142,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             remoteName: "memcard-jksv",
             rcloneRemoteConfigured: true,
             jksvProfile: "Daniel",
+            gameProfiles: {},
             autoDiscoverRecomps: true,
             wrapEmulators: false,
             initialConflictPolicy: "newest",
@@ -198,6 +199,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             remoteName: "memcard-jksv",
             rcloneRemoteConfigured: true,
             jksvProfile: "Daniel",
+            gameProfiles: {},
             autoDiscoverRecomps: true,
             wrapEmulators: false,
             initialConflictPolicy: "newest",
@@ -262,6 +264,22 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             progressPct: 100,
             stage: "Concluído",
             message: "Wrappers ativados.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            updatedAt: "2026-12-20T11:00:01Z",
+            finishedAt: "2026-12-20T11:00:01Z",
+          };
+        case "switch_agent_list_game_profiles":
+          return ["Daniel", "Maria"];
+        case "switch_agent_set_game_profile":
+          return {
+            id: "op-sw-prof",
+            kind: "switch_agent_sync",
+            resourceKey: "switch-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Perfil 'Maria' aplicado.",
             errorCode: null,
             createdAt: "2026-12-20T11:00:00Z",
             updatedAt: "2026-12-20T11:00:01Z",
@@ -1064,6 +1082,61 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_install_wrappers", {
         includeEmulators: true,
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Trocar perfil" }));
+    await user.click(await screen.findByRole("button", { name: "Maria" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_set_game_profile", {
+        jksvFolder: "Zelda BOTW",
+        profile: "Maria",
+        syncNow: true,
+      });
+    });
+  });
+
+  it("GameDetailPage renders SwitchProfilePicker for JKSV games and switches profile", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          name: "Zelda BOTW",
+          platform: "Nintendo Switch",
+          versions: [
+            {
+              id: 201,
+              filename: "Daniel - 2026-12-13.zip",
+              relativePath: "jksv/Zelda BOTW/Daniel - 2026-12-13.zip",
+              kind: "jksv",
+              size: 1200,
+              sha256: "a".repeat(64),
+              device: "Switch",
+              pinned: false,
+              note: "",
+              integrityStatus: "ok",
+              integrityDetail: "",
+              modifiedAt: "2026-12-20T10:00:00Z",
+              detectedAt: "2026-12-20T10:00:00Z",
+              pruned: false,
+            },
+          ],
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/games/7");
+    expect(await screen.findByTestId("switch-profile-picker")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Maria" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_set_game_profile", {
+        jksvFolder: "Zelda BOTW",
+        profile: "Maria",
+        syncNow: true,
       });
     });
   });

@@ -101,39 +101,6 @@
       <div id="game-banner-status" class="muted" style="font-size:0.78rem;" aria-live="polite"></div>
       {% endif %}
 
-      {% if jksv_sync %}
-      <div class="jksv-profile-box" id="game-jksv-profile-box">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
-          <strong style="font-size:0.84rem;">Perfil Switch ↔ PC</strong>
-          <span class="muted mono" style="font-size:0.74rem;">{{ jksv_sync.jksv_folder }}</span>
-        </div>
-        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="js-detail-jksv-form" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="profile" value="">
-            <button type="submit" class="btn btn-sm js-detail-jksv-btn {% if not jksv_sync.selected %}btn-primary{% endif %}" data-profile="">
-              {% if jksv_sync.global_profile %}Padrão ({{ jksv_sync.global_profile }}){% else %}Auto{% endif %}
-            </button>
-          </form>
-          {% for prof in jksv_sync.profiles %}
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="js-detail-jksv-form" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="profile" value="{{ prof }}">
-            <button type="submit" class="btn btn-sm js-detail-jksv-btn {% if jksv_sync.selected|lower == prof|lower %}btn-primary{% endif %}" data-profile="{{ prof }}">
-              {{ prof }}
-            </button>
-          </form>
-          {% endfor %}
-          <form method="post" action="{% url 'saves:game_set_jksv_profile' game.pk %}" class="inline-form js-detail-jksv-form" style="margin-left:auto;">
-            {% csrf_token %}
-            <input type="text" name="profile" class="input" style="max-width:140px;padding:0.25rem 0.5rem;font-size:0.78rem;" value="{{ jksv_sync.selected }}" placeholder="Outro perfil..." maxlength="80">
-            <button type="submit" class="btn btn-sm">Aplicar</button>
-          </form>
-        </div>
-        <div id="game-jksv-profile-live-status" class="muted" style="font-size:0.78rem;" aria-live="polite"></div>
-      </div>
-      {% endif %}
-
       {% if steam_cloud %}
       <div class="manage-box" style="margin-top:0.8rem;padding:0.65rem 0.85rem;font-size:0.8rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.3rem;">
@@ -284,11 +251,11 @@
     {% endfor %}
   </div>
 
-  {% if jksv_sync and jksv_sync.profiles %}
+  {% if jksv_profiles %}
   <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">
     <span class="muted" style="font-size:0.78rem;">Perfil:</span>
     <a class="btn btn-sm {% if not profile_filter %}btn-primary{% endif %}" href="{% url 'saves:game_detail' game.pk %}{% if kind_filter %}?kind={{ kind_filter|urlencode }}{% endif %}">Todos</a>
-    {% for prof in jksv_sync.profiles %}
+    {% for prof in jksv_profiles %}
     <a class="btn btn-sm {% if profile_filter|lower == prof|lower %}btn-primary{% endif %}" href="?{% if kind_filter %}kind={{ kind_filter|urlencode }}&amp;{% endif %}profile={{ prof|urlencode }}">{{ prof }}</a>
     {% endfor %}
   </div>
@@ -465,64 +432,6 @@
     manageBtn.addEventListener("click", function () {
       managePanel.hidden = !managePanel.hidden;
       if (actionsMenu) actionsMenu.open = false;
-    });
-  }
-
-  // JKSV live profile switch
-  const box = document.getElementById("game-jksv-profile-box");
-  const jksvStatusEl = document.getElementById("game-jksv-profile-live-status");
-  if (box && jksvStatusEl) {
-    function highlightActive(chosen) {
-      const low = (chosen || "").trim().toLowerCase();
-      box.querySelectorAll(".js-detail-jksv-btn").forEach(function (b) {
-        b.classList.toggle("btn-primary", (b.getAttribute("data-profile") || "").trim().toLowerCase() === low);
-      });
-    }
-    function pollStatus(statusUrl, since, chosen) {
-      let attempts = 0;
-      const label = chosen ? ("'" + chosen + "'") : "padrão";
-      function tick() {
-        attempts += 1;
-        fetch(statusUrl + "?since=" + encodeURIComponent(since || ""), { headers: { "Accept": "application/json" }, credentials: "same-origin" })
-          .then((r) => r.json())
-          .then((st) => {
-            if (st && st.applied) {
-              jksvStatusEl.textContent = st.ok ? ("✓ " + (st.message || ("Aplicado: " + label))) : ("⚠ " + (st.message || "Falha ao aplicar."));
-              jksvStatusEl.style.color = st.ok ? "var(--ok)" : "var(--danger)";
-              return;
-            }
-            if (attempts < 20) setTimeout(tick, 1500);
-            else { jksvStatusEl.textContent = "✓ Salvo no painel — aguardando sync no PC."; jksvStatusEl.style.color = "var(--ok)"; }
-          })
-          .catch(() => { if (attempts < 20) setTimeout(tick, 1500); });
-      }
-      setTimeout(tick, 1000);
-    }
-    box.querySelectorAll(".js-detail-jksv-form").forEach(function (form) {
-      form.addEventListener("submit", function (ev) {
-        ev.preventDefault();
-        const csrf = form.querySelector("input[name='csrfmiddlewaretoken']");
-        const profField = form.querySelector("input[name='profile']");
-        const chosen = profField ? profField.value.trim() : "";
-        const body = new URLSearchParams();
-        body.set("profile", chosen);
-        jksvStatusEl.textContent = "Aplicando perfil...";
-        jksvStatusEl.style.color = "var(--accent)";
-        fetch(form.action, {
-          method: "POST",
-          headers: { "X-CSRFToken": csrf ? csrf.value : "", "Accept": "application/json", "X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded" },
-          credentials: "same-origin",
-          body: body.toString(),
-        })
-          .then((r) => r.json())
-          .then((data) => {
-            if (!data.ok) { jksvStatusEl.textContent = data.detail || "Erro ao salvar."; jksvStatusEl.style.color = "var(--danger)"; return; }
-            highlightActive(chosen);
-            if (data.published && data.status_url) pollStatus(data.status_url, data.requested_at, chosen);
-            else { jksvStatusEl.textContent = "✓ " + (data.detail || "Perfil salvo."); jksvStatusEl.style.color = "var(--ok)"; }
-          })
-          .catch(() => { jksvStatusEl.textContent = "Erro de conexão."; jksvStatusEl.style.color = "var(--danger)"; });
-      });
     });
   }
 

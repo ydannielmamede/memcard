@@ -1250,7 +1250,7 @@ def render_switch_sync_all_in_one_installer(
         "~/.local/bin/memcard-switch-sync || true\n\n"
         "echo ''\n"
         "echo 'Tudo pronto e sincronizado! Nenhum passo extra necessário.'\n"
-        "echo 'Troque os perfis de cada jogo diretamente na tela inicial (Jogos) do painel.'\n"
+        "echo 'Troque os perfis de cada jogo diretamente no MemCard Desktop (Jogos ou Switch e JKSV).'\n"
     )
 
 

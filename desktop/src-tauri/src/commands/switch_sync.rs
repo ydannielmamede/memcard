@@ -101,3 +101,30 @@ pub async fn switch_agent_set_watch_service(
         .await
         .map_err(Into::into)
 }
+
+#[tauri::command]
+pub async fn switch_agent_list_game_profiles(
+    state: State<'_, Arc<AppState>>,
+    jksv_folder: String,
+) -> Result<Vec<String>, CommandErrorDto> {
+    use_cases_switch::switch_agent_list_game_profiles(&state, &jksv_folder)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn switch_agent_set_game_profile(
+    state: State<'_, Arc<AppState>>,
+    jksv_folder: String,
+    profile: String,
+    sync_now: Option<bool>,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases_switch::switch_agent_set_game_profile(
+        &state,
+        &jksv_folder,
+        &profile,
+        sync_now.unwrap_or(true),
+    )
+    .await
+    .map_err(Into::into)
+}

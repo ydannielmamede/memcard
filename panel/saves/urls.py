@@ -132,16 +132,6 @@ urlpatterns = [
         dashboard_views.game_set_retention,
         name="game_set_retention",
     ),
-    path(
-        "games/<int:game_id>/jksv-profile/",
-        dashboard_views.game_set_jksv_profile,
-        name="game_set_jksv_profile",
-    ),
-    path(
-        "games/<int:game_id>/jksv-profile/status/",
-        dashboard_views.game_jksv_profile_status,
-        name="game_jksv_profile_status",
-    ),
     path("games/<int:game_id>/rename/", dashboard_views.game_rename, name="game_rename"),
     path("games/<int:game_id>/merge/", dashboard_views.game_merge, name="game_merge"),
     path(

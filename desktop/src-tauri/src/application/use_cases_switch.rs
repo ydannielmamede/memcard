@@ -9,9 +9,9 @@ use crate::domain::models::{
 use crate::infrastructure::local::switch_agent::{
     default_switch_agent_binary_path, default_switch_agent_config_path,
     default_switch_agent_state_dir, inspect_switch_agent_with_resources,
-    install_persistent_switch_agent, provision_rclone_jksv_remote, read_switch_remote_name,
-    run_switch_agent_command, run_switch_agent_resolved, set_switch_watch_service_enabled,
-    write_switch_sync_config,
+    install_persistent_switch_agent, list_switch_game_profiles, provision_rclone_jksv_remote,
+    read_switch_remote_name, run_switch_agent_command, run_switch_agent_resolved,
+    set_switch_game_profile, set_switch_watch_service_enabled, write_switch_sync_config,
 };
 
 async fn blocking<T, F>(f: F) -> AppResult<T>
@@ -372,4 +372,106 @@ pub async fn switch_agent_set_watch_service(
     let msg = blocking(move || set_switch_watch_service_enabled(&bin_clone, enabled)).await?;
     state.logger.info(None, &msg);
     Ok(switch_agent_status(state))
+}
+
+pub async fn switch_agent_list_game_profiles(
+    _state: &AppState,
+    jksv_folder: &str,
+) -> AppResult<Vec<String>> {
+    let cfg_path = default_switch_agent_config_path();
+    let folder = jksv_folder.trim().to_string();
+    blocking(move || list_switch_game_profiles(&cfg_path, &folder)).await
+}
+
+pub async fn switch_agent_set_game_profile(
+    state: &AppState,
+    jksv_folder: &str,
+    profile: &str,
+    sync_now: bool,
+) -> AppResult<OperationRecordDto> {
+    let clean_folder = jksv_folder.trim().trim_matches('/').to_string();
+    let clean_profile = profile.trim().to_string();
+    if clean_folder.is_empty() {
+        return Err(DomainError::Validation(
+            "Informe a pasta JKSV do jogo.".to_string(),
+        ));
+    }
+
+    let ops = state.operations.clone();
+    let label_prof = if clean_profile.is_empty() {
+        "padrão/auto".to_string()
+    } else {
+        clean_profile.clone()
+    };
+    let start_msg = format!("Trocando perfil de '{clean_folder}' para '{label_prof}'");
+    let guard = blocking(move || {
+        ops.begin("switch_agent_sync", Some("switch-agent"), &start_msg)
+    })
+    .await?;
+
+    let cfg_path = default_switch_agent_config_path();
+    let folder_for_cfg = clean_folder.clone();
+    let profile_for_cfg = clean_profile.clone();
+    let effective_profile = match blocking(move || {
+        set_switch_game_profile(&cfg_path, &folder_for_cfg, &profile_for_cfg)
+    })
+    .await
+    {
+        Ok(eff) => eff,
+        Err(err) => {
+            guard.fail(&err);
+            return Err(err);
+        }
+    };
+
+    if !sync_now {
+        let msg = format!(
+            "Perfil de '{clean_folder}' salvo como '{label_prof}' (sem sincronizar agora)."
+        );
+        state.logger.info(None, &msg);
+        return Ok(guard.complete("Perfil salvo", Some(msg)));
+    }
+
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let args: Vec<&str> = if effective_profile.is_empty() {
+        vec![
+            "--game",
+            &clean_folder,
+            "--force-pull",
+            "--no-remote-config",
+            "--no-auto-update",
+        ]
+    } else {
+        vec![
+            "--game",
+            &clean_folder,
+            "--no-remote-config",
+            "--no-auto-update",
+        ]
+    };
+
+    match run_switch_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &args,
+        Duration::from_secs(180),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => {
+            let msg = if output.trim().is_empty() {
+                format!("Perfil '{label_prof}' aplicado em '{clean_folder}'.")
+            } else {
+                output
+            };
+            state.logger.info(None, &msg);
+            Ok(guard.complete("Concluído", Some(msg)))
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
 }

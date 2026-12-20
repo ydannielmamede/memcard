@@ -10,6 +10,11 @@ import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameDetailDto } from "../../services/types";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
+import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
+import {
+  extractJksvFolderFromVersions,
+  extractJksvProfilesFromVersions,
+} from "../switch-sync/jksvProfiles";
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
@@ -160,6 +165,21 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   );
   const canForcePullLocal = Boolean(isPcGame && backend.pcAgent?.installed);
   const localPcGameName = matchedPcGame?.name ?? detail?.name ?? "";
+
+  const versionJksvFolder = detail ? extractJksvFolderFromVersions(detail.versions) : null;
+  const matchedSwitchGame = detail
+    ? (backend.switchAgent?.games.find((g) => {
+        const nameLow = detail.name.trim().toLowerCase();
+        const folderLow = versionJksvFolder?.toLowerCase() ?? "";
+        return (
+          (folderLow && g.jksvFolder.trim().toLowerCase() === folderLow) ||
+          g.name.trim().toLowerCase() === nameLow ||
+          g.jksvFolder.trim().toLowerCase() === nameLow
+        );
+      }) ?? null)
+    : null;
+  const jksvFolder = versionJksvFolder ?? matchedSwitchGame?.jksvFolder ?? null;
+  const jksvVersionProfiles = detail ? extractJksvProfilesFromVersions(detail.versions) : [];
 
   const fetchMediaFromSgdb = useCallback(
     async (gameId: number, kind: "cover" | "banner", force: boolean) => {
@@ -615,6 +635,14 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
       {detail ? (
         <>
+          {jksvFolder ? (
+            <Panel>
+              <SwitchProfilePicker
+                jksvFolder={jksvFolder}
+                initialProfiles={jksvVersionProfiles}
+              />
+            </Panel>
+          ) : null}
 
             <Panel>
               <h2 className={styles.versionsTitle}>Linha do tempo ({detail.versions.length})</h2>

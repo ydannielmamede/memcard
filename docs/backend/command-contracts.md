@@ -69,6 +69,8 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `switch_agent_install_wrappers({ includeEmulators })` → `OperationRecordDto` (instala/atualiza agente fixo e executa `--install-wrappers [--wrap-emulators] --no-auto-update`)
 - `switch_agent_remove_wrappers()` → `OperationRecordDto` (executa `--unwrap`)
 - `switch_agent_set_watch_service({ enabled })` → `SwitchAgentStatusDto` (gerencia unit opcional `systemd --user` `switch-sync-watch.service`, desligado por padrão)
+- `switch_agent_list_game_profiles({ jksvFolder })` → `string[]` (lista perfis JKSV encontrados em `<remote>:<jksvFolder>` via `rclone lsf`)
+- `switch_agent_set_game_profile({ jksvFolder, profile, syncNow? })` → `OperationRecordDto` (atualiza `game_profiles` em `switch-sync.json` com `remote_config_sync=false` e, se `syncNow=true`, executa `switch-pc-sync` para trocar automaticamente o save local no PC com backup do anterior)
 
 ## Steam e SRM (`commands/srm.rs`)
 - `srm_detect({ extraSteamRoots?, extraSrmDir? })` → `SrmDetectionDto`

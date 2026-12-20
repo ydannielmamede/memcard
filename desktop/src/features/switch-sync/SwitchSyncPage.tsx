@@ -7,6 +7,7 @@ import { Tag } from "../../components/ui/Tag";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { SwitchAgentConfigInputDto } from "../../services/types";
 import { SwitchConfigCard } from "./components/SwitchConfigCard";
+import { SwitchProfilePicker } from "./components/SwitchProfilePicker";
 import styles from "./SwitchSyncPage.module.css";
 
 export function SwitchSyncPage() {
@@ -17,6 +18,7 @@ export function SwitchSyncPage() {
     game: string;
     kind: "pull" | "push";
   } | null>(null);
+  const [profileOpenGame, setProfileOpenGame] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -277,8 +279,25 @@ export function SwitchSyncPage() {
                       >
                         Enviar do PC
                       </Button>
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          setProfileOpenGame(
+                            profileOpenGame === row.jksvFolder ? null : row.jksvFolder,
+                          )
+                        }
+                      >
+                        Trocar perfil
+                      </Button>
                     </span>
                   </div>
+                  {profileOpenGame === row.jksvFolder ? (
+                    <SwitchProfilePicker
+                      jksvFolder={row.jksvFolder}
+                      initialProfiles={row.profile ? [row.profile] : []}
+                      compact
+                    />
+                  ) : null}
                   {confirmAction?.game === row.name ? (
                     <div className={styles.confirmBar}>
                       <span>

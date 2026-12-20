@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -359,7 +359,7 @@ fn default_switch_sync_object() -> Map<String, Value> {
     );
     obj.insert("recomp_exclude_dirs".into(), json!([]));
     obj.insert("initial_conflict_policy".into(), json!("newest"));
-    obj.insert("remote_config_sync".into(), json!(true));
+    obj.insert("remote_config_sync".into(), json!(false));
     obj.insert("auto_wrap_desktop".into(), json!(true));
     obj.insert("wrap_emulators".into(), json!(false));
     obj.insert("notify_on_sync".into(), json!(true));
@@ -478,6 +478,7 @@ pub fn write_switch_sync_config(
     );
     base.insert("emulator_save_roots".into(), Value::Array(emu_values));
     base.insert("games".into(), Value::Array(game_values));
+    base.insert("remote_config_sync".into(), Value::Bool(false));
 
     let serialized = serde_json::to_string_pretty(&Value::Object(base))
         .map_err(|err| DomainError::Unexpected(format!("Falha ao serializar switch-sync.json: {err}")))?;
@@ -893,6 +894,23 @@ pub fn inspect_switch_agent_with_resources(
 
     let wrapped_count = games.iter().filter(|g| g.wrapped).count();
 
+    let mut game_profiles_dto: BTreeMap<String, String> = BTreeMap::new();
+    for (k, v) in &game_profiles {
+        let key = k.trim();
+        if let Some(val) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if !key.is_empty() {
+                game_profiles_dto.insert(key.to_string(), val.to_string());
+            }
+        }
+    }
+    for g in &games {
+        if g.source == "manual" && !g.profile.trim().is_empty() && g.profile.trim() != jksv_profile {
+            game_profiles_dto
+                .entry(g.jksv_folder.clone())
+                .or_insert_with(|| g.profile.trim().to_string());
+        }
+    }
+
     let message = if !installed {
         if source == "bundled" && !python3_available {
             "Agente Switch/JKSV embutido disponível, mas 'python3' não foi encontrado no sistema."
@@ -932,6 +950,7 @@ pub fn inspect_switch_agent_with_resources(
         remote_name,
         rclone_remote_configured,
         jksv_profile,
+        game_profiles: game_profiles_dto,
         auto_discover_recomps,
         wrap_emulators,
         initial_conflict_policy,
@@ -947,6 +966,171 @@ pub fn inspect_switch_agent_with_resources(
     }
 }
 
+pub fn extract_jksv_profile_from_entry(entry_name: &str) -> Option<String> {
+    let trimmed = entry_name.trim();
+    if trimmed.is_empty() || trimmed.starts_with('.') {
+        return None;
+    }
+    if let Some(dir_name) = trimmed.strip_suffix('/') {
+        let clean = dir_name.trim();
+        if clean.is_empty()
+            || clean.eq_ignore_ascii_case("deleted")
+            || clean.eq_ignore_ascii_case("pc")
+        {
+            return None;
+        }
+        return Some(clean.to_string());
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if !low.ends_with(".zip") {
+        return None;
+    }
+    let mut stem = trimmed[..trimmed.len() - 4].trim();
+    if stem.len() >= 7 && stem[..7].eq_ignore_ascii_case("auto - ") {
+        return None;
+    }
+    let mut had_device_prefix = false;
+    for prefix in ["PC - ", "Android - "] {
+        if stem.len() >= prefix.len() && stem[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            stem = stem[prefix.len()..].trim();
+            had_device_prefix = true;
+            break;
+        }
+    }
+    if stem.is_empty() {
+        return None;
+    }
+    if let Some((first, _)) = stem.split_once(" - ") {
+        let prof = first.trim();
+        return if prof.is_empty() {
+            None
+        } else {
+            Some(prof.to_string())
+        };
+    }
+    if had_device_prefix {
+        return Some(stem.to_string());
+    }
+    None
+}
+
+pub fn list_switch_game_profiles(config_path: &Path, jksv_folder: &str) -> AppResult<Vec<String>> {
+    let folder = validate_jksv_folder(jksv_folder)?;
+    let remote_name = read_switch_remote_name(config_path);
+    let Some(rclone) = find_host_binary("rclone") else {
+        return Err(DomainError::Validation(
+            "Comando 'rclone' não encontrado no sistema.".to_string(),
+        ));
+    };
+
+    let target = format!("{remote_name}:{folder}");
+    let mut cmd = std::process::Command::new(rclone);
+    cmd.args(["lsf", &target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    sanitize_std_command(&mut cmd);
+
+    let output = cmd
+        .output()
+        .map_err(|err| DomainError::Unexpected(format!("Falha ao executar rclone: {err}")))?;
+    if !output.status.success() {
+        if output.status.code() == Some(3) {
+            return Ok(Vec::new());
+        }
+        let scrubbed = redact_secrets(&String::from_utf8_lossy(&output.stderr));
+        return Err(DomainError::Unexpected(format!(
+            "Falha ao listar perfis de '{folder}': {}",
+            scrubbed.trim()
+        )));
+    }
+
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(prof) = extract_jksv_profile_from_entry(line) {
+            found.entry(prof.to_ascii_lowercase()).or_insert(prof);
+        }
+    }
+    let mut profiles: Vec<String> = found.into_values().collect();
+    profiles.sort_by_key(|a| a.to_ascii_lowercase());
+    Ok(profiles)
+}
+
+pub fn set_switch_game_profile(
+    config_path: &Path,
+    jksv_folder: &str,
+    profile: &str,
+) -> AppResult<String> {
+    let folder = validate_jksv_folder(jksv_folder)?;
+    let clean_profile = validate_no_control(profile, "Perfil JKSV")?;
+    if clean_profile.len() > 80 {
+        return Err(DomainError::Validation(
+            "Nome do perfil excede 80 caracteres.".to_string(),
+        ));
+    }
+
+    let mut base = default_switch_sync_object();
+    if let Some(existing) = read_json_object_bounded(config_path, MAX_CONFIG_BYTES) {
+        for (k, v) in existing {
+            base.insert(k, v);
+        }
+    }
+
+    let mut game_profiles = base
+        .get("game_profiles")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    game_profiles.retain(|k, _| !k.trim().eq_ignore_ascii_case(&folder));
+    if !clean_profile.is_empty() {
+        game_profiles.insert(folder.clone(), Value::String(clean_profile.clone()));
+    }
+    base.insert("game_profiles".into(), Value::Object(game_profiles));
+
+    if let Some(games_arr) = base.get_mut("games").and_then(Value::as_array_mut) {
+        for item in games_arr {
+            if let Some(obj) = item.as_object_mut() {
+                let matches = obj
+                    .get("jksv_folder")
+                    .or_else(|| obj.get("name"))
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().trim_matches('/').eq_ignore_ascii_case(&folder))
+                    .unwrap_or(false);
+                if matches {
+                    obj.insert("jksv_profile".into(), Value::String(clean_profile.clone()));
+                }
+            }
+        }
+    }
+
+    base.insert("remote_config_sync".into(), Value::Bool(false));
+
+    let serialized = serde_json::to_string_pretty(&Value::Object(base)).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao serializar switch-sync.json: {err}"))
+    })?;
+    atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
+
+    let global_profile = config_obj_str(&Value::String(
+        base_str_field(&serialized, "jksv_profile"),
+    ));
+    if !clean_profile.is_empty() {
+        Ok(clean_profile)
+    } else {
+        Ok(global_profile)
+    }
+}
+
+fn config_obj_str(v: &Value) -> String {
+    v.as_str().unwrap_or("").trim().to_string()
+}
+
+fn base_str_field(serialized: &str, key: &str) -> String {
+    serde_json::from_str::<Value>(serialized)
+        .ok()
+        .and_then(|v| v.get(key).and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+}
+
 pub fn validate_switch_agent_args(args: &[&str]) -> AppResult<()> {
     match args {
         ["--scan", "--no-auto-update"]
@@ -960,7 +1144,11 @@ pub fn validate_switch_agent_args(args: &[&str]) -> AppResult<()> {
         | ["--game", name, "--pull", "--no-auto-update"]
         | ["--game", name, "--push", "--no-auto-update"]
         | ["--game", name, "--force-pull", "--no-auto-update"]
-        | ["--game", name, "--force-push", "--no-auto-update"] => validate_game_name_arg(name),
+        | ["--game", name, "--force-push", "--no-auto-update"]
+        | ["--game", name, "--no-remote-config", "--no-auto-update"]
+        | ["--game", name, "--force-pull", "--no-remote-config", "--no-auto-update"] => {
+            validate_game_name_arg(name)
+        }
         _ => Err(DomainError::Validation(
             "Argumentos não permitidos para o agente Switch/JKSV.".to_string(),
         )),
@@ -1337,5 +1525,54 @@ mod tests {
 
         let unit = render_switch_watch_unit(Path::new("/home/deck/.local/bin/memcard-switch-sync"));
         assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-switch-sync\" --watch"));
+        assert!(validate_switch_agent_args(&["--game", "Odyssey", "--no-remote-config", "--no-auto-update"]).is_ok());
+        assert!(validate_switch_agent_args(&["--game", "Odyssey", "--force-pull", "--no-remote-config", "--no-auto-update"]).is_ok());
+    }
+
+    #[test]
+    fn extract_profile_and_set_game_profile_update_config_atomically() {
+        assert_eq!(extract_jksv_profile_from_entry("Daniel - 2026-12-13.zip").as_deref(), Some("Daniel"));
+        assert_eq!(extract_jksv_profile_from_entry("PC - Daniel.zip").as_deref(), Some("Daniel"));
+        assert_eq!(extract_jksv_profile_from_entry("Android - Maria - 2026-12-13.zip").as_deref(), Some("Maria"));
+        assert_eq!(extract_jksv_profile_from_entry("AUTO - Daniel - 2026-12-13.zip"), None);
+        assert_eq!(extract_jksv_profile_from_entry("Daniel/").as_deref(), Some("Daniel"));
+        assert_eq!(extract_jksv_profile_from_entry("deleted/"), None);
+        assert_eq!(extract_jksv_profile_from_entry("pc/"), None);
+        assert_eq!(extract_jksv_profile_from_entry(".hidden.zip"), None);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("switch-sync.json");
+        fs::write(
+            &cfg_path,
+            serde_json::to_string(&json!({
+                "remote": "memcard-jksv:",
+                "jksv_profile": "GlobalP",
+                "remote_config_sync": true,
+                "game_profiles": { "super mario bros. wonder": "Old" },
+                "games": [{
+                    "name": "Wonder",
+                    "jksv_folder": "Super Mario Bros. Wonder",
+                    "local_dir": "/tmp/wonder",
+                    "jksv_profile": "Old"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let eff = set_switch_game_profile(&cfg_path, "Super Mario Bros. Wonder", "Daniel").unwrap();
+        assert_eq!(eff, "Daniel");
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(saved["remote_config_sync"], false);
+        assert_eq!(saved["game_profiles"]["Super Mario Bros. Wonder"], "Daniel");
+        assert!(saved["game_profiles"].get("super mario bros. wonder").is_none());
+        assert_eq!(saved["games"][0]["jksv_profile"], "Daniel");
+
+        // Clearing falls back to global profile
+        let eff_clear = set_switch_game_profile(&cfg_path, "Super Mario Bros. Wonder", "").unwrap();
+        assert_eq!(eff_clear, "GlobalP");
+        let cleared: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(cleared["game_profiles"].get("Super Mario Bros. Wonder").is_none());
+        assert_eq!(cleared["games"][0]["jksv_profile"], "");
     }
 }

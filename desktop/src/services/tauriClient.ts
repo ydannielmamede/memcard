@@ -252,6 +252,14 @@ export const tauriClient = {
     call<OperationRecordDto>("switch_agent_remove_wrappers"),
   setSwitchAgentWatchService: (enabled: boolean) =>
     call<SwitchAgentStatusDto>("switch_agent_set_watch_service", { enabled }),
+  listSwitchGameProfiles: (jksvFolder: string) =>
+    call<string[]>("switch_agent_list_game_profiles", { jksvFolder }),
+  setSwitchGameProfile: (jksvFolder: string, profile: string, syncNow = true) =>
+    call<OperationRecordDto>("switch_agent_set_game_profile", {
+      jksvFolder,
+      profile,
+      syncNow,
+    }),
   listAutomations: () => call<LocalAutomationDto[]>("automations_list"),
   setAutomation: (key: string, enabled: boolean) =>
     call<LocalAutomationDto>("automation_set", { key, enabled }),

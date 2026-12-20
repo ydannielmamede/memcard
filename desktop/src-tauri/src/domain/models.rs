@@ -580,6 +580,8 @@ pub struct SwitchAgentStatusDto {
     #[serde(default)]
     pub jksv_profile: String,
     #[serde(default)]
+    pub game_profiles: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
     pub auto_discover_recomps: bool,
     #[serde(default)]
     pub wrap_emulators: bool,

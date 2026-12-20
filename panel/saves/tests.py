@@ -1647,55 +1647,26 @@ class WebViewsTests(TestCase):
             sha256="b" * 64,
         )
 
-        # Dashboard displays JKSV profile dropdown for Switch games only
+        # Dashboard must NOT render JKSV profile switcher (moved to MemCard Desktop)
         dash = self.client.get(reverse("saves:dashboard"))
         self.assertEqual(dash.status_code, 200)
-        self.assertContains(dash, f'id="card-prof-{wonder.pk}"')
-        self.assertContains(dash, f'id="card-prof-{odyssey.pk}"')
-        self.assertContains(dash, "js-card-jksv-confirm")
+        self.assertNotContains(dash, f'id="card-prof-{wonder.pk}"')
+        self.assertNotContains(dash, f'id="card-prof-{odyssey.pk}"')
+        self.assertNotContains(dash, "js-card-jksv-confirm")
+        self.assertNotContains(dash, "game-card-profile-popover")
         self.assertNotContains(dash, f'id="card-prof-{gba.pk}"')
-        self.assertContains(dash, "MarioWonde")
-        self.assertContains(dash, "Visitante")
 
-        # Set different profile per game via AJAX POST
+        # Profile switch endpoints were removed from the web panel
         r1 = self.client.post(
-            reverse("saves:game_set_jksv_profile", args=[wonder.pk]),
+            f"/games/{wonder.pk}/jksv-profile/",
             {"profile": "Daniel"},
             HTTP_ACCEPT="application/json",
         )
-        self.assertEqual(r1.status_code, 200)
-        self.assertTrue(r1.json()["ok"])
-        self.assertTrue(r1.json()["published"])
+        self.assertEqual(r1.status_code, 404)
+        r_status = self.client.get(f"/games/{wonder.pk}/jksv-profile/status/")
+        self.assertEqual(r_status.status_code, 404)
 
-        r2 = self.client.post(
-            reverse("saves:game_set_jksv_profile", args=[odyssey.pk]),
-            {"profile": "Odyssey"},
-            HTTP_ACCEPT="application/json",
-        )
-        self.assertEqual(r2.status_code, 200)
-        self.assertTrue(r2.json()["ok"])
-
-        # Non-JKSV game rejects cleanly
-        r_gba = self.client.post(
-            reverse("saves:game_set_jksv_profile", args=[gba.pk]),
-            {"profile": "Daniel"},
-            HTTP_ACCEPT="application/json",
-        )
-        self.assertEqual(r_gba.status_code, 400)
-
-        # Published remote config contains separate per-game profiles
-        cfg_file = self.tmp_root / "jksv" / ".memcard-switch-sync.json"
-        self.assertTrue(cfg_file.is_file())
-        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
-        self.assertEqual(
-            cfg_data["game_profiles"],
-            {
-                "Super Mario Bros. Wonder": "Daniel",
-                "SUPER MARIO ODYSSEY": "Odyssey",
-            },
-        )
-
-        # Game detail displays the profile selector box and filters timeline by ?profile=
+        # Game detail does NOT display the profile switcher box, but keeps read-only ?profile= filter
         SaveVersion.objects.create(
             game=wonder,
             relative_path="jksv/Super Mario Bros. Wonder/MarioWonde - 2026-12-13.zip",
@@ -1714,7 +1685,8 @@ class WebViewsTests(TestCase):
         )
         detail = self.client.get(reverse("saves:game_detail", args=[wonder.pk]))
         self.assertEqual(detail.status_code, 200)
-        self.assertContains(detail, 'id="game-jksv-profile-box"')
+        self.assertNotContains(detail, 'id="game-jksv-profile-box"')
+        self.assertNotContains(detail, "js-detail-jksv-form")
         self.assertContains(detail, "Daniel")
         self.assertContains(detail, "MarioWonde")
 
@@ -1728,10 +1700,22 @@ class WebViewsTests(TestCase):
             {"PC - Daniel.zip", "Daniel - 2026-12-13.zip"},
         )
 
-        # Verify switch-pc-sync SyncConfig resolves per-game profiles independently
+        # Verify switch-pc-sync SyncConfig still resolves per-game profiles independently
         import importlib.util
         import sys
 
+        cfg_file = self.tmp_root / "jksv" / ".memcard-switch-sync.json"
+        cfg_file.write_text(
+            json.dumps(
+                {
+                    "game_profiles": {
+                        "Super Mario Bros. Wonder": "Daniel",
+                        "SUPER MARIO ODYSSEY": "Odyssey",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         repo_root = Path(__file__).resolve().parents[2]
         spec = importlib.util.spec_from_file_location(
             "switch_pc_sync_cfg_check", repo_root / "scripts" / "switch-pc-sync.py"
@@ -1745,53 +1729,6 @@ class WebViewsTests(TestCase):
         self.assertEqual(parsed_cfg.profile_for_folder("Super Mario Bros. Wonder"), "Daniel")
         self.assertEqual(parsed_cfg.profile_for_folder("super mario odyssey"), "Odyssey")
         self.assertEqual(parsed_cfg.profile_for_folder("Other Game"), "")
-
-        # Live confirmation status flow (pending -> PC publishes receipt -> applied!)
-        from saves.services.parser import is_ignored_file
-
-        self.assertTrue(is_ignored_file("jksv/.memcard-pc-status.json"))
-        r1_data = r1.json()
-        requested_at = r1_data["requested_at"]
-        status_url = r1_data["status_url"]
-
-        st_pending = self.client.get(f"{status_url}?since={requested_at}")
-        self.assertEqual(st_pending.status_code, 200)
-        self.assertFalse(st_pending.json()["applied"])
-
-        class ReceiptBackend:
-            def upload_root_file(self_b, src: Path, filename: str):
-                import shutil
-
-                shutil.copy2(src, self.tmp_root / "jksv" / filename)
-
-        wonder_mapping = mod.GameMapping(
-            name="Super Mario Bros. Wonder",
-            jksv_folder="Super Mario Bros. Wonder",
-            local_dir=self.tmp_root / "pc-wonder",
-        )
-        wonder_res = mod.GameSyncResult(
-            game="Super Mario Bros. Wonder",
-            action="pulled",
-            detail="Aplicado",
-            remote_zip="Daniel - 2026-12-13.zip",
-        )
-        mod.publish_pc_sync_status(
-            ReceiptBackend(),
-            [(wonder_mapping, wonder_res, "Daniel")],
-            config=mod.SyncConfig(
-                remote="memcard-jksv:",
-                state_dir=self.tmp_root / "st",
-                pc_prefix="PC - ",
-                games=(),
-                config_updated_at=requested_at,
-            ),
-        )
-        st_done = self.client.get(f"{status_url}?since={requested_at}")
-        self.assertEqual(st_done.status_code, 200)
-        done_json = st_done.json()
-        self.assertTrue(done_json["applied"])
-        self.assertTrue(done_json["ok"])
-        self.assertIn("Save atualizado para o perfil 'Daniel'", done_json["message"])
 
 
 class ClientScriptsTests(TestCase):

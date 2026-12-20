@@ -604,6 +604,7 @@ export type SwitchAgentStatusDto = {
   remoteName: string;
   rcloneRemoteConfigured: boolean;
   jksvProfile: string;
+  gameProfiles: Record<string, string>;
   autoDiscoverRecomps: boolean;
   wrapEmulators: boolean;
   initialConflictPolicy: "newest" | "switch" | "pc" | "ask" | string;
