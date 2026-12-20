@@ -58,6 +58,24 @@ export function PcSyncPage(_props: { variant?: string }) {
     }
   };
 
+  const runStatusAction = async (
+    fn: () => Promise<unknown>,
+    successMsg: string,
+  ) => {
+    setBusy(true);
+    setErrorMsg(null);
+    setMessage(null);
+    try {
+      await fn();
+      setMessage(successMsg);
+      await backend.refresh();
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -106,7 +124,8 @@ export function PcSyncPage(_props: { variant?: string }) {
 
           {backend.activeProgress &&
           (backend.activeProgress.kind === "pc_agent_scan" ||
-            backend.activeProgress.kind === "pc_agent_sync") ? (
+            backend.activeProgress.kind === "pc_agent_sync" ||
+            backend.activeProgress.kind === "pc_agent_wrappers") ? (
             <p role="status" style={{ fontSize: 13 }}>
               Em andamento: {backend.activeProgress.stage}
               {backend.activeProgress.message ? ` — ${backend.activeProgress.message}` : ""}
@@ -141,6 +160,69 @@ export function PcSyncPage(_props: { variant?: string }) {
             <Button disabled={busy} onClick={() => void backend.refreshPcAgent()}>
               Atualizar status
             </Button>
+            {pc?.needsInstallOrUpdate ? (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runStatusAction(
+                    () => tauriClient.installPcAgentPersistent(),
+                    "Agente PC instalado/atualizado em ~/.local/bin/memcard-pc-sync.",
+                  )
+                }
+              >
+                {pc.persistentInstalled
+                  ? "Atualizar agente em ~/.local/bin"
+                  : "Instalar agente em ~/.local/bin"}
+              </Button>
+            ) : null}
+          </div>
+        </Panel>
+
+        <Panel className={styles.agentPanel}>
+          <div className={styles.agentHeader}>
+            <div className={styles.agentIdentity}>
+              <h2 className={styles.sectionTitle}>
+                Sync automático ao abrir e fechar jogos (Wrappers)
+              </h2>
+              <p className={styles.sectionDescription}>
+                Gravado diretamente nos launchers (<code>LaunchOptions</code> na Steam, Heroic,
+                Lutris e <code>.desktop</code> standalone) com backup <code>.memcard.bak</code> —{" "}
+                <strong>zero serviço em segundo plano</strong>. Exibe notificação ao abrir o jogo
+                (<em>MemCard ativo</em>) e ao fechar (<em>Save enviado para o servidor</em>).
+              </p>
+            </div>
+            <Tag tone={(pc?.wrappedCount ?? 0) > 0 ? "success" : "neutral"}>
+              {`${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} jogo(s)`}
+            </Tag>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <Tag tone={pc?.steamRunning ? "warning" : "success"}>
+              {pc?.steamRunning
+                ? "△ Steam aberta — feche antes de editar"
+                : "✓ Steam fechada — pronto"}
+            </Tag>
+            <Tag tone={pc?.persistentInstalled ? "success" : "warning"}>
+              {pc?.persistentInstalled
+                ? "✓ ~/.local/bin/memcard-pc-sync"
+                : "⚠ Será instalado em ~/.local/bin"}
+            </Tag>
+          </div>
+
+          <div className={styles.agentActions}>
+            <Button
+              tone="accent"
+              disabled={busy || Boolean(pc?.steamRunning) || (pc?.games.length ?? 0) === 0}
+              onClick={() => void runAction(() => tauriClient.installPcAgentWrappers())}
+            >
+              Ativar wrappers (--install-wrappers)
+            </Button>
+            <Button
+              disabled={busy || Boolean(pc?.steamRunning) || (pc?.wrappedCount ?? 0) === 0}
+              onClick={() => void runAction(() => tauriClient.removePcAgentWrappers())}
+            >
+              Remover wrappers (--unwrap)
+            </Button>
           </div>
         </Panel>
 
@@ -168,7 +250,10 @@ export function PcSyncPage(_props: { variant?: string }) {
                     <span className={styles.cellMono} role="cell">
                       {row.path ?? "—"}
                     </span>
-                    <span role="cell" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span role="cell" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <Tag tone={row.wrapped ? "success" : "neutral"}>
+                        {row.wrapped ? "☁ Wrapper ativo" : "Manual"}
+                      </Tag>
                       <Tag tone={row.accessible ? "success" : "warning"}>
                         {row.accessible ? "Acessível" : "Caminho ausente"}
                       </Tag>
@@ -192,6 +277,56 @@ export function PcSyncPage(_props: { variant?: string }) {
               Abrir fila de conflitos
             </LinkButton>
             <Tag tone="neutral">No servidor</Tag>
+          </div>
+        </Panel>
+
+        <Panel className={styles.agentPanel}>
+          <div className={styles.agentHeader}>
+            <div className={styles.agentIdentity}>
+              <h2 className={styles.sectionTitle}>
+                Serviço em segundo plano (opcional · desativado por padrão)
+              </h2>
+              <p className={styles.sectionDescription}>
+                O serviço <code>memcard-pc-watch.service</code> (<code>systemd --user</code>{" "}
+                executando <code>--watch</code>) é totalmente opcional e começa desligado. Ative
+                apenas se quiser enviar saves durante a partida ou aplicar wrappers pendentes
+                automaticamente quando a Steam fechar.
+              </p>
+            </div>
+            <Tag tone={pc?.watchServiceActive ? "success" : "neutral"}>
+              {pc?.watchServiceActive ? "Ativo (systemd --user)" : "Desligado (padrão)"}
+            </Tag>
+          </div>
+
+          <div className={styles.agentActions}>
+            {pc?.watchServiceActive ? (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runStatusAction(
+                    () => tauriClient.setPcAgentWatchService(false),
+                    "Serviço opcional memcard-pc-watch.service parado e desativado.",
+                  )
+                }
+              >
+                Parar e desativar serviço
+              </Button>
+            ) : (
+              <Button
+                disabled={busy || !pc?.systemdAvailable}
+                onClick={() =>
+                  void runStatusAction(
+                    () => tauriClient.setPcAgentWatchService(true),
+                    "Serviço opcional memcard-pc-watch.service ativado.",
+                  )
+                }
+              >
+                Ativar serviço em segundo plano
+              </Button>
+            )}
+            {!pc?.systemdAvailable ? (
+              <Tag tone="warning">systemd --user indisponível</Tag>
+            ) : null}
           </div>
         </Panel>
 

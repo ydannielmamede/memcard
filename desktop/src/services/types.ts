@@ -409,6 +409,13 @@ export type PcAgentStatusDto = {
   python3Available?: boolean;
   ludusaviAvailable?: boolean;
   rcloneAvailable?: boolean;
+  persistentInstalled?: boolean;
+  installedVersion?: string | null;
+  needsInstallOrUpdate?: boolean;
+  steamRunning?: boolean;
+  wrappedCount?: number;
+  systemdAvailable?: boolean;
+  watchServiceActive?: boolean;
   message: string;
 };
 

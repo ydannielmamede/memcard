@@ -217,6 +217,14 @@ export const tauriClient = {
   runPcAgentScan: () => call<OperationRecordDto>("pc_agent_run_scan"),
   runPcAgentSync: (gameName?: string) =>
     call<OperationRecordDto>("pc_agent_run_sync", { gameName }),
+  installPcAgentPersistent: () =>
+    call<PcAgentStatusDto>("pc_agent_install_persistent"),
+  installPcAgentWrappers: () =>
+    call<OperationRecordDto>("pc_agent_install_wrappers"),
+  removePcAgentWrappers: () =>
+    call<OperationRecordDto>("pc_agent_remove_wrappers"),
+  setPcAgentWatchService: (enabled: boolean) =>
+    call<PcAgentStatusDto>("pc_agent_set_watch_service", { enabled }),
   listAutomations: () => call<LocalAutomationDto[]>("automations_list"),
   setAutomation: (key: string, enabled: boolean) =>
     call<LocalAutomationDto>("automation_set", { key, enabled }),

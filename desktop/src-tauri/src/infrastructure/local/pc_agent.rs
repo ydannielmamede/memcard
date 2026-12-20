@@ -11,6 +11,9 @@ use tokio_util::sync::CancellationToken;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{PcAgentStatusDto, PcConfiguredGameDto};
 use crate::domain::redaction::redact_secrets;
+use crate::infrastructure::filesystem::atomic::atomic_write_bytes;
+
+const WATCH_UNIT_NAME: &str = "memcard-pc-watch.service";
 
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
@@ -202,6 +205,268 @@ pub fn find_in_path(bin_name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Verifica se o cliente Steam está em execução lendo `/proc/<pid>/comm` sem shell.
+pub fn is_steam_running() -> bool {
+    let my_pid = std::process::id();
+    let Ok(proc_dir) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in proc_dir.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = name_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == my_pid {
+            continue;
+        }
+        if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
+            let trimmed = comm.trim().to_ascii_lowercase();
+            if trimmed == "steam" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Lê `AGENT_VERSION = "..."` nos primeiros 8 KiB de um script do agente PC.
+pub fn read_script_agent_version(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut buf = String::new();
+    let _ = file.take(8192).read_to_string(&mut buf);
+    for line in buf.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("AGENT_VERSION") {
+            let rest = rest.trim_start();
+            if let Some(rest) = rest.strip_prefix('=') {
+                let val = rest.trim().trim_matches('"').trim_matches('\'').trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Instala ou atualiza o script embutido `pc-save-sync.py` em um caminho fixo (`~/.local/bin/memcard-pc-sync`).
+pub fn install_persistent_pc_agent(
+    binary_path: &Path,
+    resource_dir: Option<&Path>,
+) -> AppResult<String> {
+    let Some(bundled) = find_bundled_pc_agent_script(resource_dir) else {
+        return Err(DomainError::AgentNotInstalled(
+            "Script embutido pc-save-sync.py não encontrado neste pacote.".to_string(),
+        ));
+    };
+    let src_meta = fs::symlink_metadata(&bundled).map_err(|err| {
+        DomainError::AgentNotInstalled(format!("Script embutido inacessível: {err}"))
+    })?;
+    if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+        return Err(DomainError::PermissionDenied(
+            "Script embutido inválido ou é link simbólico.".to_string(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if src_meta.permissions().mode() & 0o022 != 0 {
+            return Err(DomainError::PermissionDenied(
+                "Script embutido gravável por grupo/outros; instalação bloqueada.".to_string(),
+            ));
+        }
+    }
+    if let Ok(dst_meta) = fs::symlink_metadata(binary_path) {
+        if dst_meta.file_type().is_symlink() {
+            return Err(DomainError::PermissionDenied(
+                "Destino ~/.local/bin/memcard-pc-sync é um link simbólico; instalação bloqueada."
+                    .to_string(),
+            ));
+        }
+    }
+    let bytes = fs::read(&bundled)
+        .map_err(|err| DomainError::Unexpected(format!("Falha ao ler script embutido: {err}")))?;
+    atomic_write_bytes(binary_path, &bytes, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(binary_path, fs::Permissions::from_mode(0o755)).map_err(|err| {
+            DomainError::Unexpected(format!("Falha ao definir permissão executável: {err}"))
+        })?;
+    }
+    let version = read_script_agent_version(binary_path)
+        .or_else(|| read_bundled_agent_version(resource_dir))
+        .unwrap_or_else(|| "desconhecida".to_string());
+    Ok(format!(
+        "Agente PC v{version} instalado em {}.",
+        binary_path.display()
+    ))
+}
+
+pub fn watch_unit_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"));
+    base.join("systemd/user").join(WATCH_UNIT_NAME)
+}
+
+pub fn is_systemd_user_available() -> bool {
+    Path::new("/run/systemd/system").is_dir() && find_in_path("systemctl").is_some()
+}
+
+fn sanitize_std_command(cmd: &mut std::process::Command) {
+    let appdir = std::env::var("APPDIR").ok();
+    let venv_bin = std::env::var("VIRTUAL_ENV")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| Path::new(&v).join("bin"));
+    for key in POISONED_CHILD_ENV_VARS {
+        cmd.env_remove(key);
+    }
+    if let Ok(ld_lib) = std::env::var("LD_LIBRARY_PATH") {
+        match filter_colon_env(&ld_lib, appdir.as_deref(), None) {
+            Some(clean) => {
+                cmd.env("LD_LIBRARY_PATH", clean);
+            }
+            None => {
+                cmd.env_remove("LD_LIBRARY_PATH");
+            }
+        }
+    }
+    if let Ok(xdg_data) = std::env::var("XDG_DATA_DIRS") {
+        match filter_colon_env(&xdg_data, appdir.as_deref(), None) {
+            Some(clean) => {
+                cmd.env("XDG_DATA_DIRS", clean);
+            }
+            None => {
+                cmd.env_remove("XDG_DATA_DIRS");
+            }
+        }
+    }
+    if let Ok(path_val) = std::env::var("PATH") {
+        if let Some(clean) = filter_colon_env(&path_val, appdir.as_deref(), venv_bin.as_deref()) {
+            cmd.env("PATH", clean);
+        }
+    }
+}
+
+pub fn is_watch_service_active() -> bool {
+    if !is_systemd_user_available() || !watch_unit_path().is_file() {
+        return false;
+    }
+    let Some(systemctl) = find_in_path("systemctl") else {
+        return false;
+    };
+    let mut cmd = std::process::Command::new(systemctl);
+    cmd.args(["--user", "is-active", "--quiet", WATCH_UNIT_NAME])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    sanitize_std_command(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+pub fn render_watch_unit(binary_path: &Path) -> String {
+    let bin = binary_path.to_string_lossy().replace('"', "\\\"");
+    format!(
+        "[Unit]\n\
+         Description=MemCard PC Save Sync (monitoramento opcional)\n\
+         After=network-online.target\n\
+         \n\
+         [Service]\n\
+         Type=simple\n\
+         ExecStart=\"{bin}\" --watch\n\
+         Restart=on-failure\n\
+         RestartSec=10\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n"
+    )
+}
+
+fn run_systemctl(args: &[&str]) -> AppResult<()> {
+    let systemctl = find_in_path("systemctl").ok_or_else(|| {
+        DomainError::Validation("Comando systemctl não encontrado no sistema.".to_string())
+    })?;
+    let mut cmd = std::process::Command::new(systemctl);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    sanitize_std_command(&mut cmd);
+    let output = cmd
+        .output()
+        .map_err(|err| DomainError::Unexpected(format!("Falha ao executar systemctl: {err}")))?;
+    if !output.status.success() {
+        let stderr = redact_secrets(&String::from_utf8_lossy(&output.stderr));
+        return Err(DomainError::Unexpected(format!(
+            "systemctl --user falhou: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// Ativa ou desativa o serviço opcional `systemd --user` (`memcard-pc-watch.service`).
+pub fn set_watch_service_enabled(binary_path: &Path, enabled: bool) -> AppResult<String> {
+    if !is_systemd_user_available() {
+        return Err(DomainError::Validation(
+            "systemd --user não disponível neste sistema.".to_string(),
+        ));
+    }
+    let unit_path = watch_unit_path();
+    if enabled {
+        let meta = fs::symlink_metadata(binary_path).map_err(|_| {
+            DomainError::AgentNotInstalled(format!(
+                "Agente fixo não encontrado em {}.",
+                binary_path.display()
+            ))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() || !is_executable(binary_path) {
+            return Err(DomainError::AgentNotInstalled(
+                "Agente fixo inválido ou sem permissão de execução.".to_string(),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o022 != 0 {
+                return Err(DomainError::PermissionDenied(
+                    "Agente fixo gravável por grupo/outros; serviço bloqueado.".to_string(),
+                ));
+            }
+        }
+        let unit = render_watch_unit(binary_path);
+        atomic_write_bytes(&unit_path, unit.as_bytes(), false)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&unit_path, fs::Permissions::from_mode(0o644));
+        }
+        run_systemctl(&["--user", "daemon-reload"])?;
+        run_systemctl(&["--user", "enable", "--now", WATCH_UNIT_NAME])?;
+        Ok("Serviço opcional memcard-pc-watch.service ativado.".to_string())
+    } else {
+        let _ = run_systemctl(&["--user", "disable", "--now", WATCH_UNIT_NAME]);
+        if let Ok(meta) = fs::symlink_metadata(&unit_path) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                let _ = fs::remove_file(&unit_path);
+            }
+        }
+        let _ = run_systemctl(&["--user", "daemon-reload"]);
+        Ok("Serviço opcional memcard-pc-watch.service parado e removido.".to_string())
+    }
+}
+
 fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
     let dir = resource_dir?;
     let candidates = [
@@ -374,7 +639,20 @@ pub fn inspect_pc_agent_with_resources(
     let ludusavi_available = find_in_path("ludusavi").is_some();
     let rclone_available = find_in_path("rclone").is_some();
     let bundled_script = find_bundled_pc_agent_script(resource_dir);
-    let agent_version = read_bundled_agent_version(resource_dir);
+    let bundled_version = read_bundled_agent_version(resource_dir);
+    let installed_version = if user_installed {
+        read_script_agent_version(binary_path)
+    } else {
+        None
+    };
+    let agent_version = installed_version
+        .clone()
+        .or_else(|| bundled_version.clone());
+    let needs_install_or_update = bundled_script.is_some()
+        && (!user_installed || (bundled_version.is_some() && installed_version != bundled_version));
+    let steam_running = is_steam_running();
+    let systemd_available = is_systemd_user_available();
+    let watch_service_active = is_watch_service_active();
     let (last_sync_at, pending_count, last_error) = read_agent_state_summary(state_dir);
 
     let (installed, source, resolved_binary) = if user_installed {
@@ -474,6 +752,8 @@ pub fn inspect_pc_agent_with_resources(
         )
     };
 
+    let wrapped_count = games.iter().filter(|g| g.wrapped).count();
+
     PcAgentStatusDto {
         installed,
         source,
@@ -489,14 +769,28 @@ pub fn inspect_pc_agent_with_resources(
         python3_available,
         ludusavi_available,
         rclone_available,
+        persistent_installed: user_installed,
+        installed_version,
+        needs_install_or_update,
+        steam_running,
+        wrapped_count,
+        systemd_available,
+        watch_service_active,
         message,
     }
 }
 
 fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
     match args {
-        ["--status"] | ["--scan"] | ["--mode", "sync"] => Ok(()),
-        ["--game", name, "--mode", "sync"] => {
+        ["--status"]
+        | ["--scan"]
+        | ["--scan", "--no-auto-wrap"]
+        | ["--mode", "sync"]
+        | ["--mode", "sync", "--no-auto-wrap"]
+        | ["--install-wrappers"]
+        | ["--unwrap"] => Ok(()),
+        ["--game", name, "--mode", "sync"]
+        | ["--game", name, "--mode", "sync", "--no-auto-wrap"] => {
             if name.trim().is_empty() {
                 return Err(DomainError::Validation(
                     "Nome do jogo não pode ser vazio.".into(),
@@ -820,14 +1114,25 @@ mod tests {
     fn allowlist_rejects_forbidden_arguments() {
         assert!(validate_pc_agent_args(&["--status"]).is_ok());
         assert!(validate_pc_agent_args(&["--scan"]).is_ok());
+        assert!(validate_pc_agent_args(&["--scan", "--no-auto-wrap"]).is_ok());
         assert!(validate_pc_agent_args(&["--mode", "sync"]).is_ok());
+        assert!(validate_pc_agent_args(&["--mode", "sync", "--no-auto-wrap"]).is_ok());
+        assert!(validate_pc_agent_args(&["--install-wrappers"]).is_ok());
+        assert!(validate_pc_agent_args(&["--unwrap"]).is_ok());
         assert!(validate_pc_agent_args(&["--game", "Hades II", "--mode", "sync"]).is_ok());
+        assert!(validate_pc_agent_args(&[
+            "--game",
+            "Hades II",
+            "--mode",
+            "sync",
+            "--no-auto-wrap"
+        ])
+        .is_ok());
 
         for bad in [
             &[][..],
             &["--sync"],
             &["--watch"],
-            &["--install-wrappers"],
             &["--status", "--extra"],
             &["--game", "-bad", "--mode", "sync"],
             &["--game", "Hades\nII", "--mode", "sync"],
@@ -913,5 +1218,35 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok::");
+    }
+
+    #[test]
+    fn install_persistent_pc_agent_copies_bundled_script_with_0755() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let res_dir = dir.path().join("resources");
+        fs::create_dir_all(&res_dir).unwrap();
+        let bundled = res_dir.join("pc-save-sync.py");
+        fs::write(
+            &bundled,
+            "#!/usr/bin/env python3\nAGENT_VERSION = \"1.2.7\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bundled, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let target = dir.path().join("bin").join("memcard-pc-sync");
+        let msg = install_persistent_pc_agent(&target, Some(&res_dir)).expect("install ok");
+        assert!(msg.contains("1.2.7"));
+        assert!(is_executable(&target));
+        assert_eq!(read_script_agent_version(&target).as_deref(), Some("1.2.7"));
+    }
+
+    #[test]
+    fn render_watch_unit_contains_execstart_watch() {
+        let unit = render_watch_unit(Path::new("/home/deck/.local/bin/memcard-pc-sync"));
+        assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch"));
+        assert!(unit.contains("WantedBy=default.target"));
     }
 }

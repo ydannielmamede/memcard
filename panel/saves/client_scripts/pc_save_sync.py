@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.6"
+AGENT_VERSION = "1.2.7"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -99,18 +99,65 @@ def get_client_device_id(device_id: str = "") -> str:
     return slugify_name(host)
 
 
-def send_desktop_notification(title: str, body: str, *, enabled: bool = True) -> None:
+def send_desktop_notification(
+    title: str,
+    body: str,
+    *,
+    enabled: bool = True,
+    icon: str = "emblem-synchronizing",
+    urgency: str = "normal",
+) -> None:
     if not enabled:
         return
     try:
-        if sys.platform.startswith("linux") and shutil.which("notify-send"):
-            subprocess.run(
-                ["notify-send", "-a", "MemCard", title, body],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-            )
+        if sys.platform.startswith("linux"):
+            if shutil.which("notify-send"):
+                subprocess.run(
+                    [
+                        "notify-send",
+                        "-a",
+                        "MemCard",
+                        "-i",
+                        icon,
+                        "-u",
+                        urgency,
+                        "-t",
+                        "5000",
+                        "--",
+                        title,
+                        body,
+                    ],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
+            elif shutil.which("gdbus"):
+                subprocess.run(
+                    [
+                        "gdbus",
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.freedesktop.Notifications",
+                        "--object-path",
+                        "/org/freedesktop/Notifications",
+                        "--method",
+                        "org.freedesktop.Notifications.Notify",
+                        "MemCard",
+                        "0",
+                        icon,
+                        title,
+                        body,
+                        "[]",
+                        "{}",
+                        "5000",
+                    ],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
         elif sys.platform == "darwin" and shutil.which("osascript"):
             t = title.replace('"', "'")
             b = body.replace('"', "'")
@@ -123,6 +170,34 @@ def send_desktop_notification(title: str, body: str, *, enabled: bool = True) ->
             )
     except Exception:
         pass
+
+
+def _is_ephemeral_mount_path(path: Path) -> bool:
+    raw = str(path)
+    if "/.mount_" in raw:
+        return True
+    appdir = os.environ.get("APPDIR", "").strip().rstrip("/")
+    if appdir and (raw == appdir or raw.startswith(f"{appdir}/")):
+        return True
+    return False
+
+
+def resolve_persistent_sync_bin(current: Path) -> Path | None:
+    """Retorna um caminho permanente do agente (rejeita montagens temporárias de AppImage)."""
+    if not _is_ephemeral_mount_path(current):
+        return current
+    fallback = Path.home() / ".local" / "bin" / "memcard-pc-sync"
+    try:
+        if (
+            fallback.is_file()
+            and not fallback.is_symlink()
+            and os.access(fallback, os.X_OK)
+            and not _is_ephemeral_mount_path(fallback)
+        ):
+            return fallback
+    except OSError:
+        return None
+    return None
 
 
 @contextmanager
@@ -2794,21 +2869,39 @@ def run_wrapped_game(
     )
     if pre.action == "pulled":
         send_desktop_notification(
-            f"MemCard — {game.name}",
-            "Save baixado da nuvem antes de abrir o jogo.",
+            f"MemCard ativo — {game.name}",
+            "✓ Save mais recente baixado da nuvem. Abrindo o jogo...",
             enabled=config.notify_on_sync,
+            icon="document-save",
+        )
+    elif pre.action == "pushed":
+        send_desktop_notification(
+            f"MemCard ativo — {game.name}",
+            "✓ Save local sincronizado com o servidor. Abrindo o jogo...",
+            enabled=config.notify_on_sync,
+            icon="emblem-default",
         )
     elif pre.action == "offline_local":
         send_desktop_notification(
-            f"MemCard — {game.name}",
-            "Modo offline: abrindo com o save local.",
+            f"MemCard ativo (offline) — {game.name}",
+            "Servidor indisponível; abrindo com o save local.",
             enabled=config.notify_on_sync,
+            icon="network-offline",
         )
     elif pre.action == "conflict":
         send_desktop_notification(
             f"MemCard — Conflito em {game.name}",
             "Save divergiu entre máquinas. Resolva no painel MemCard.",
             enabled=config.notify_on_sync,
+            icon="dialog-warning",
+            urgency="critical",
+        )
+    else:
+        send_desktop_notification(
+            f"MemCard ativo — {game.name}",
+            "✓ Wrapper ativo · save sincronizado com o servidor. Bom jogo!",
+            enabled=config.notify_on_sync,
+            icon="emblem-default",
         )
     _save_state(config.state_dir, state)
 
@@ -2821,14 +2914,47 @@ def run_wrapped_game(
     if post.action == "pushed":
         send_desktop_notification(
             f"MemCard — {game.name}",
-            "Save sincronizado para a nuvem após fechar o jogo.",
+            "✓ Save enviado para o servidor com sucesso.",
             enabled=config.notify_on_sync,
+            icon="emblem-default",
         )
     elif post.action == "skipped_corrupt":
         send_desktop_notification(
             f"MemCard — Envio bloqueado ({game.name})",
             post.detail,
             enabled=config.notify_on_sync,
+            icon="dialog-error",
+            urgency="critical",
+        )
+    elif post.action == "conflict":
+        send_desktop_notification(
+            f"MemCard — Conflito ao salvar ({game.name})",
+            "Save divergiu entre máquinas. Resolva no painel MemCard.",
+            enabled=config.notify_on_sync,
+            icon="dialog-warning",
+            urgency="critical",
+        )
+    elif post.action == "offline_local":
+        send_desktop_notification(
+            f"MemCard — {game.name} (offline)",
+            "Jogo encerrado sem conexão; save preservado localmente.",
+            enabled=config.notify_on_sync,
+            icon="network-offline",
+        )
+    elif post.action == "noop":
+        send_desktop_notification(
+            f"MemCard — {game.name}",
+            "✓ Jogo encerrado · save já está atualizado no servidor.",
+            enabled=config.notify_on_sync,
+            icon="emblem-default",
+        )
+    else:
+        send_desktop_notification(
+            f"MemCard — Falha ao enviar ({game.name})",
+            post.detail or "Não foi possível enviar o save ao servidor.",
+            enabled=config.notify_on_sync,
+            icon="dialog-error",
+            urgency="critical",
         )
     _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, [post], dry_run=dry_run)
@@ -3075,6 +3201,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Verifica e aplica atualização do agente em /pc/.memcard-agent/.",
     )
+    parser.add_argument(
+        "--no-auto-wrap",
+        action="store_true",
+        help="Não injeta wrappers automaticamente durante --scan ou sync padrão.",
+    )
     parser.add_argument("--force-pull", action="store_true", help="Força restauração do save remoto.")
     parser.add_argument("--force-push", action="store_true", help="Força envio do save local.")
     parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
@@ -3111,7 +3242,12 @@ def main(argv: list[str] | None = None) -> int:
         print(msg)
         return 0 if ok or "mais recente" in msg else 1
 
-    def _merge_discovered_and_autowrap(*, sync_bin: Path, dry_run: bool = False) -> tuple[list[PcGameEntry], int, bool]:
+    def _merge_discovered_and_autowrap(
+        *,
+        sync_bin: Path,
+        dry_run: bool = False,
+        allow_auto_wrap: bool = True,
+    ) -> tuple[list[PcGameEntry], int, bool]:
         found = scan_installed_pc_games(ludusavi_bin=config.ludusavi_bin)
         existing_map = {g.slug: g for g in config.games}
         for entry in found:
@@ -3127,9 +3263,10 @@ def main(argv: list[str] | None = None) -> int:
                 existing_map[entry.slug] = entry
         wrapped_now = 0
         steam_pending = False
-        if config.auto_wrap:
+        persistent_bin = resolve_persistent_sync_bin(sync_bin) if (allow_auto_wrap and config.auto_wrap) else None
+        if persistent_bin is not None:
             wrapped_now, steam_pending = apply_wrappers_to_games(
-                config.games, sync_bin=sync_bin, dry_run=dry_run
+                config.games, sync_bin=persistent_bin, dry_run=dry_run
             )
         if not dry_run:
             config.save(cfg_path)
@@ -3139,7 +3276,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.scan:
         found, wrapped_now, steam_pending = _merge_discovered_and_autowrap(
-            sync_bin=sync_bin, dry_run=args.dry_run
+            sync_bin=sync_bin,
+            dry_run=args.dry_run,
+            allow_auto_wrap=not args.no_auto_wrap,
         )
         print(
             f"Descobertos {len(found)} jogo(s) de PC via Ludusavi "
@@ -3164,8 +3303,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.install_wrappers or args.unwrap:
         if args.install_wrappers:
+            persistent_bin = resolve_persistent_sync_bin(sync_bin)
+            if persistent_bin is None:
+                print(
+                    "Instale o agente em ~/.local/bin/memcard-pc-sync antes de aplicar wrappers "
+                    "(caminho temporário de AppImage não pode ser gravado em launchers).",
+                    file=sys.stderr,
+                )
+                return 1
             changed, steam_pending = apply_wrappers_to_games(
-                config.games, sync_bin=sync_bin, dry_run=args.dry_run
+                config.games, sync_bin=persistent_bin, dry_run=args.dry_run
             )
             if steam_pending:
                 print("[info] Feche a Steam para aplicar os wrappers pendentes em localconfig.vdf.")
@@ -3225,7 +3372,12 @@ def main(argv: list[str] | None = None) -> int:
                 if config.auto_wrap and (now_m - last_check >= 15.0):
                     steam_now = _is_steam_running()
                     if was_steam_running and not steam_now:
-                        w_cnt, _ = apply_wrappers_to_games(config.games, sync_bin=sync_bin, check_steam_running=False)
+                        persistent_bin = resolve_persistent_sync_bin(sync_bin)
+                        w_cnt = 0
+                        if persistent_bin is not None:
+                            w_cnt, _ = apply_wrappers_to_games(
+                                config.games, sync_bin=persistent_bin, check_steam_running=False
+                            )
                         if w_cnt:
                             config.save(cfg_path)
                             publish_pc_client_status(backend, config, [])
@@ -3265,12 +3417,21 @@ def main(argv: list[str] | None = None) -> int:
     # Sync padrão (um jogo ou todos configurados)
     if not args.game and (config.auto_discover or config.auto_wrap):
         try:
+            allow_wrap = not args.no_auto_wrap
             if config.auto_discover:
-                _merge_discovered_and_autowrap(sync_bin=sync_bin, dry_run=args.dry_run)
-            elif config.auto_wrap:
-                w_cnt, _ = apply_wrappers_to_games(config.games, sync_bin=sync_bin, dry_run=args.dry_run)
-                if w_cnt and not args.dry_run:
-                    config.save(cfg_path)
+                _merge_discovered_and_autowrap(
+                    sync_bin=sync_bin,
+                    dry_run=args.dry_run,
+                    allow_auto_wrap=allow_wrap,
+                )
+            elif allow_wrap and config.auto_wrap:
+                persistent_bin = resolve_persistent_sync_bin(sync_bin)
+                if persistent_bin is not None:
+                    w_cnt, _ = apply_wrappers_to_games(
+                        config.games, sync_bin=persistent_bin, dry_run=args.dry_run
+                    )
+                    if w_cnt and not args.dry_run:
+                        config.save(cfg_path)
         except Exception as exc:
             logger.debug("Auto-discover/auto-wrap ignorado neste ciclo: %s", exc)
 

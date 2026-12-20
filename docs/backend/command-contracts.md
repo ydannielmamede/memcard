@@ -45,9 +45,13 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 
 ## Operações locais (`commands/local.rs`)
 - `credentials_status()` → `CredentialStoreStatusDto`
-- `pc_agent_status()` → `PcAgentStatusDto`
-- `pc_agent_run_scan()` → `OperationRecordDto`
-- `pc_agent_run_sync({ gameName? })` → `OperationRecordDto`
+- `pc_agent_status()` → `PcAgentStatusDto` (inclui `persistentInstalled`, `installedVersion`, `needsInstallOrUpdate`, `steamRunning`, `wrappedCount`, `systemdAvailable`, `watchServiceActive`)
+- `pc_agent_run_scan()` → `OperationRecordDto` (executa `--scan --no-auto-wrap`)
+- `pc_agent_run_sync({ gameName? })` → `OperationRecordDto` (executa `--mode sync --no-auto-wrap`)
+- `pc_agent_install_persistent()` → `PcAgentStatusDto` (instala/atualiza `pc-save-sync.py` embutido em `~/.local/bin/memcard-pc-sync` com `0755`)
+- `pc_agent_install_wrappers()` → `OperationRecordDto` (exige Steam fechada; instala/atualiza agente fixo e executa `--install-wrappers`)
+- `pc_agent_remove_wrappers()` → `OperationRecordDto` (exige Steam fechada; executa `--unwrap`)
+- `pc_agent_set_watch_service({ enabled })` → `PcAgentStatusDto` (gerencia unit opcional `systemd --user` `memcard-pc-watch.service`, desligado por padrão)
 - `automations_list()` → `LocalAutomationDto[]`
 - `automation_set({ key, enabled })` → `LocalAutomationDto`
 - `conflict_download_copy({ sourcePath, gameName, expectedSha256? })` → `DownloadCopyResultDto`

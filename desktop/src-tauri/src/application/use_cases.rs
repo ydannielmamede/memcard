@@ -15,7 +15,8 @@ use crate::domain::models::{
 use crate::infrastructure::filesystem::{copy_isolated_for_testing, ensure_within_root};
 use crate::infrastructure::local::pc_agent::{
     default_pc_agent_binary_path, default_pc_agent_config_path, default_pc_agent_state_dir,
-    inspect_pc_agent_with_resources, run_pc_agent_resolved,
+    inspect_pc_agent_with_resources, install_persistent_pc_agent, is_steam_running,
+    run_pc_agent_command, run_pc_agent_resolved, set_watch_service_enabled,
 };
 use crate::infrastructure::local::retroarch::{
     detect_retroarch_saves_dir, scan_retroarch_saves_readonly,
@@ -593,7 +594,7 @@ pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto
     match run_pc_agent_resolved(
         &binary,
         res_dir.as_deref(),
-        &["--scan"],
+        &["--scan", "--no-auto-wrap"],
         Duration::from_secs(60),
         guard.cancel.clone(),
     )
@@ -623,8 +624,8 @@ pub async fn pc_agent_run_sync(
     let binary = default_pc_agent_binary_path();
     let res_dir = state.resource_dir();
     let args: Vec<&str> = match game_name.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => vec!["--game", name, "--mode", "sync"],
-        None => vec!["--mode", "sync"],
+        Some(name) => vec!["--game", name, "--mode", "sync", "--no-auto-wrap"],
+        None => vec!["--mode", "sync", "--no-auto-wrap"],
     };
     match run_pc_agent_resolved(
         &binary,
@@ -641,6 +642,141 @@ pub async fn pc_agent_run_sync(
             Err(err)
         }
     }
+}
+
+pub fn pc_agent_install_persistent(state: &AppState) -> AppResult<PcAgentStatusDto> {
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let msg = install_persistent_pc_agent(&binary, res_dir.as_deref())?;
+    state.logger.info(None, &msg);
+    Ok(pc_agent_status(state))
+}
+
+pub async fn pc_agent_install_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
+    if is_steam_running() {
+        return Err(DomainError::Validation(
+            "A Steam está aberta. Feche a Steam antes de ativar os wrappers em localconfig.vdf."
+                .to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_wrappers",
+            Some("pc-agent"),
+            "Ativando wrappers nos launchers",
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let status = inspect_pc_agent_with_resources(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    if status.needs_install_or_update {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        if let Err(err) = blocking(move || {
+            install_persistent_pc_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await
+        {
+            guard.fail(&err);
+            return Err(err);
+        }
+    }
+    match run_pc_agent_command(
+        &binary,
+        &["--install-wrappers"],
+        Duration::from_secs(60),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn pc_agent_remove_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
+    if is_steam_running() {
+        return Err(DomainError::Validation(
+            "A Steam está aberta. Feche a Steam antes de remover os wrappers em localconfig.vdf."
+                .to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_wrappers",
+            Some("pc-agent"),
+            "Removendo wrappers dos launchers",
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    if !binary.is_file() {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        if let Err(err) = blocking(move || {
+            install_persistent_pc_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await
+        {
+            guard.fail(&err);
+            return Err(err);
+        }
+    }
+    match run_pc_agent_command(
+        &binary,
+        &["--unwrap"],
+        Duration::from_secs(60),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn pc_agent_set_watch_service(
+    state: &AppState,
+    enabled: bool,
+) -> AppResult<PcAgentStatusDto> {
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    if enabled {
+        let status = inspect_pc_agent_with_resources(
+            &default_pc_agent_config_path(),
+            &default_pc_agent_state_dir(),
+            &binary,
+            res_dir.as_deref(),
+        );
+        if status.needs_install_or_update {
+            let bin_clone = binary.clone();
+            let res_clone = res_dir.clone();
+            blocking(move || {
+                install_persistent_pc_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+            })
+            .await?;
+        }
+    }
+    let bin_clone = binary.clone();
+    let msg = blocking(move || set_watch_service_enabled(&bin_clone, enabled)).await?;
+    let _ = state.repo.set_automation("save_monitoring", enabled);
+    state.logger.info(None, &msg);
+    Ok(pc_agent_status(state))
 }
 
 pub fn automations_list(state: &AppState) -> AppResult<Vec<LocalAutomationDto>> {

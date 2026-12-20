@@ -44,6 +44,41 @@ pub async fn pc_agent_run_sync(
 }
 
 #[tauri::command]
+pub fn pc_agent_install_persistent(
+    state: State<'_, Arc<AppState>>,
+) -> Result<PcAgentStatusDto, CommandErrorDto> {
+    use_cases::pc_agent_install_persistent(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn pc_agent_install_wrappers(
+    state: State<'_, Arc<AppState>>,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::pc_agent_install_wrappers(&state)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn pc_agent_remove_wrappers(
+    state: State<'_, Arc<AppState>>,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::pc_agent_remove_wrappers(&state)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn pc_agent_set_watch_service(
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<PcAgentStatusDto, CommandErrorDto> {
+    use_cases::pc_agent_set_watch_service(&state, enabled)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn automations_list(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<LocalAutomationDto>, CommandErrorDto> {

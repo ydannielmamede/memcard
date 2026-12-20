@@ -98,7 +98,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           return {
             installed: true,
             source: "bundled",
-            agentVersion: "1.2.6",
+            agentVersion: "1.2.7",
             binaryPath: "/app/resources/pc-save-sync.py",
             configPath: "/tmp/config.json",
             configExists: true,
@@ -116,7 +116,84 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             python3Available: true,
             ludusaviAvailable: true,
             rcloneAvailable: true,
+            persistentInstalled: true,
+            installedVersion: "1.2.7",
+            needsInstallOrUpdate: false,
+            steamRunning: false,
+            wrappedCount: 0,
+            systemdAvailable: true,
+            watchServiceActive: false,
             message: "Agente PC (embutido) pronto.",
+          };
+        case "pc_agent_install_persistent":
+          return {
+            installed: true,
+            source: "installed",
+            agentVersion: "1.2.7",
+            binaryPath: "/home/user/.local/bin/memcard-pc-sync",
+            configPath: "/tmp/config.json",
+            configExists: true,
+            stateDir: "/tmp/state",
+            games: [],
+            python3Available: true,
+            ludusaviAvailable: true,
+            rcloneAvailable: true,
+            persistentInstalled: true,
+            installedVersion: "1.2.7",
+            needsInstallOrUpdate: false,
+            steamRunning: false,
+            wrappedCount: 0,
+            systemdAvailable: true,
+            watchServiceActive: false,
+            message: "Instalado.",
+          };
+        case "pc_agent_install_wrappers":
+          return {
+            id: "op-wrap-1",
+            kind: "pc_agent_wrappers",
+            resourceKey: "pc-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "1 wrapper(s) aplicado(s).",
+            errorCode: null,
+            createdAt: "2026-12-20T00:00:00Z",
+            updatedAt: "2026-12-20T00:00:00Z",
+          };
+        case "pc_agent_remove_wrappers":
+          return {
+            id: "op-unwrap-1",
+            kind: "pc_agent_wrappers",
+            resourceKey: "pc-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "1 wrapper(s) removido(s).",
+            errorCode: null,
+            createdAt: "2026-12-20T00:00:00Z",
+            updatedAt: "2026-12-20T00:00:00Z",
+          };
+        case "pc_agent_set_watch_service":
+          return {
+            installed: true,
+            source: "installed",
+            agentVersion: "1.2.7",
+            binaryPath: "/home/user/.local/bin/memcard-pc-sync",
+            configPath: "/tmp/config.json",
+            configExists: true,
+            stateDir: "/tmp/state",
+            games: [],
+            python3Available: true,
+            ludusaviAvailable: true,
+            rcloneAvailable: true,
+            persistentInstalled: true,
+            installedVersion: "1.2.7",
+            needsInstallOrUpdate: false,
+            steamRunning: false,
+            wrappedCount: 0,
+            systemdAvailable: true,
+            watchServiceActive: true,
+            message: "Ativo.",
           };
         case "srm_detect":
           return {
@@ -534,5 +611,41 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         force: false,
       });
     });
+  });
+
+  it("PcSyncPage manages wrappers with Steam-closed guard and optional watch service off by default", async () => {
+    const user = userEvent.setup();
+    renderLive("/pc-sync");
+    await waitFor(() =>
+      expect(screen.getByText(/Sync automático ao abrir e fechar jogos/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Desligado (padrão)")).toBeInTheDocument();
+
+    const installBtn = screen.getByRole("button", { name: "Ativar wrappers (--install-wrappers)" });
+    expect(installBtn).toBeEnabled();
+    await user.click(installBtn);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("pc_agent_install_wrappers", undefined));
+
+    const watchBtn = screen.getByRole("button", { name: "Ativar serviço em segundo plano" });
+    await user.click(watchBtn);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true }),
+    );
+  });
+
+  it("PcSyncPage disables wrapper activation when Steam is running", async () => {
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "pc_agent_status") {
+        const base = await prevImpl?.(cmd, args);
+        return { ...(base as Record<string, unknown>), steamRunning: true };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/pc-sync");
+    await waitFor(() =>
+      expect(screen.getByText(/Steam aberta — feche antes de editar/)).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Ativar wrappers (--install-wrappers)" })).toBeDisabled();
   });
 });

@@ -497,6 +497,20 @@ pub struct PcAgentStatusDto {
     pub ludusavi_available: bool,
     #[serde(default)]
     pub rclone_available: bool,
+    #[serde(default)]
+    pub persistent_installed: bool,
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    #[serde(default)]
+    pub needs_install_or_update: bool,
+    #[serde(default)]
+    pub steam_running: bool,
+    #[serde(default)]
+    pub wrapped_count: usize,
+    #[serde(default)]
+    pub systemd_available: bool,
+    #[serde(default)]
+    pub watch_service_active: bool,
     pub message: String,
 }
 
