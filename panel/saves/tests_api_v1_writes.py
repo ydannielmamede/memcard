@@ -448,3 +448,61 @@ class ApiV1WritesTests(TestCase):
             self.assertTrue(g["cover_checked"])
             self.assertTrue(g["banner_checked"])
             self.assertTrue(g["steamgriddb_configured"])
+
+    def test_restore_pc_zip_creates_newer_timestamped_archive(self):
+        import re
+        from datetime import datetime
+
+        mega_dir = self.saves_root / "pc" / "Megabonk"
+        mega_dir.mkdir(parents=True, exist_ok=True)
+        old_bytes = b"PK\x03\x04OLD-MEGABONK-SAVE"
+        new_bytes = b"PK\x03\x04NEW-MEGABONK-SAVE"
+        old_rel = "pc/Megabonk/Megabonk_19-12-2026_01-49-32.zip"
+        new_rel = "pc/Megabonk/Megabonk_20-12-2026_23-59-59.zip"
+        (self.saves_root / old_rel).write_bytes(old_bytes)
+        (self.saves_root / new_rel).write_bytes(new_bytes)
+
+        game_pc = Game.objects.create(name="Megabonk", canonical_key="megabonk", platform="PC")
+        old_ver = SaveVersion.objects.create(
+            game=game_pc,
+            device=self.device,
+            relative_path=old_rel,
+            sha256=hashlib.sha256(old_bytes).hexdigest(),
+            size=len(old_bytes),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.PC,
+            integrity_status=SaveVersion.IntegrityStatus.OK,
+        )
+        SaveVersion.objects.create(
+            game=game_pc,
+            device=self.device,
+            relative_path=new_rel,
+            sha256=hashlib.sha256(new_bytes).hexdigest(),
+            size=len(new_bytes),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.PC,
+            integrity_status=SaveVersion.IntegrityStatus.OK,
+        )
+
+        with override_settings(
+            ALLOW_RESTORE=True,
+            SAVES_ROOT=self.saves_root,
+            ARCHIVE_DIR=self.archive_dir,
+        ):
+            resp = self.client.post(
+                f"/api/v1/versions/{old_ver.pk}/restore/",
+                data=json.dumps({"confirm_text": "CONFIRMAR"}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+        self.assertEqual(resp.status_code, 200)
+        restored_path = resp.json()["restored_path"]
+        self.assertTrue(restored_path.startswith("pc/Megabonk/Megabonk_"))
+        self.assertNotEqual(restored_path, old_rel)
+        self.assertNotEqual(restored_path, new_rel)
+        m = re.fullmatch(r"pc/Megabonk/Megabonk_(\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2})(?:-\d+)?\.zip", restored_path)
+        self.assertIsNotNone(m)
+        restored_dt = datetime.strptime(m.group(1), "%d-%m-%Y_%H-%M-%S")
+        newer_dt = datetime.strptime("20-12-2026_23-59-59", "%d-%m-%Y_%H-%M-%S")
+        self.assertGreater(restored_dt, newer_dt)
+        self.assertEqual((self.saves_root / restored_path).read_bytes(), old_bytes)

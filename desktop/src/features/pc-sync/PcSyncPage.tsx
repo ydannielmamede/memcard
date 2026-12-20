@@ -15,6 +15,7 @@ import styles from "./PcSyncPage.module.css";
 export function PcSyncPage(_props: { variant?: string }) {
   const backend = useBackend();
   const [busy, setBusy] = useState(false);
+  const [confirmPullGame, setConfirmPullGame] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -265,8 +266,50 @@ export function PcSyncPage(_props: { variant?: string }) {
                       >
                         Sincronizar
                       </Button>
+                      <Button
+                        disabled={busy || !pc.installed}
+                        onClick={() =>
+                          setConfirmPullGame(confirmPullGame === row.name ? null : row.name)
+                        }
+                      >
+                        Puxar do servidor
+                      </Button>
                     </span>
                   </div>
+                  {confirmPullGame === row.name ? (
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        border: "1px solid var(--accent-primary)",
+                        background: "var(--surface-server)",
+                        fontSize: 12,
+                      }}
+                    >
+                      <span>
+                        Sobrescrever save local de <strong>{row.name}</strong> com o do servidor?
+                        (Feche o jogo antes.)
+                      </span>
+                      <Button
+                        tone="accent"
+                        disabled={busy}
+                        onClick={() => {
+                          const target = row.name;
+                          setConfirmPullGame(null);
+                          void runAction(() => tauriClient.forcePullPcGame(target));
+                        }}
+                      >
+                        Confirmar pull
+                      </Button>
+                      <Button disabled={busy} onClick={() => setConfirmPullGame(null)}>
+                        Cancelar
+                      </Button>
+                    </div>
+                  ) : null}
                 </Fragment>
               ))}
             </div>

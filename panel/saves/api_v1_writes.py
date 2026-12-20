@@ -517,7 +517,11 @@ def api_v1_version_restore(request, version_id: int):
         )
     version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
     try:
-        restore_version_to_active(version)
+        restored_abs = restore_version_to_active(version)
+        try:
+            restored_rel = restored_abs.relative_to(Path(settings.SAVES_ROOT)).as_posix()
+        except ValueError:
+            restored_rel = version.canonical_target_path
         scan_saves(wait_for_lock=True)
     except PermissionError as exc:
         return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
@@ -532,7 +536,7 @@ def api_v1_version_restore(request, version_id: int):
     record_audit(
         request,
         AuditEvent.Action.SAVE_RESTORE,
-        target=version.canonical_target_path,
+        target=restored_rel,
         detail=f"API v1 ({ctx['user_name']}) · Jogo: {version.game.name} · versão {version.short_hash}",
     )
     return _no_store(
@@ -541,7 +545,7 @@ def api_v1_version_restore(request, version_id: int):
                 "ok": True,
                 "version_id": version.pk,
                 "game_id": version.game_id,
-                "restored_path": version.canonical_target_path,
+                "restored_path": restored_rel,
                 "short_hash": version.short_hash,
             }
         )

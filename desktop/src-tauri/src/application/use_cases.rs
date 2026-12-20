@@ -779,6 +779,50 @@ pub async fn pc_agent_set_watch_service(
     Ok(pc_agent_status(state))
 }
 
+pub async fn pc_agent_force_pull(
+    state: &AppState,
+    game_name: &str,
+    archive_name: Option<&str>,
+) -> AppResult<OperationRecordDto> {
+    let trimmed = game_name.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Informe o nome do jogo para carregar o save neste PC.".to_string(),
+        ));
+    }
+    let archive_clean = archive_name.map(str::trim).filter(|s| !s.is_empty());
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_sync",
+            Some("pc-agent"),
+            "Carregando save do servidor para este PC",
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let args: Vec<&str> = match archive_clean {
+        Some(arch) => vec!["--game", trimmed, "--force-pull", "--archive", arch, "--no-auto-wrap"],
+        None => vec!["--game", trimmed, "--force-pull", "--no-auto-wrap"],
+    };
+    match run_pc_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &args,
+        Duration::from_secs(120),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
 pub fn automations_list(state: &AppState) -> AppResult<Vec<LocalAutomationDto>> {
     state.repo.list_automations()
 }

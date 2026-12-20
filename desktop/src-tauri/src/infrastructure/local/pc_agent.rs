@@ -18,6 +18,7 @@ const WATCH_UNIT_NAME: &str = "memcard-pc-watch.service";
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_GAME_NAME_LEN: usize = 200;
+const MAX_ARCHIVE_NAME_LEN: usize = 255;
 
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
@@ -780,6 +781,92 @@ pub fn inspect_pc_agent_with_resources(
     }
 }
 
+fn validate_archive_name(archive: &str) -> AppResult<()> {
+    let trimmed = archive.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Nome do arquivo ZIP não pode ser vazio.".into(),
+        ));
+    }
+    if trimmed.len() > MAX_ARCHIVE_NAME_LEN {
+        return Err(DomainError::Validation(
+            "Nome do arquivo ZIP excede o limite permitido.".into(),
+        ));
+    }
+    if trimmed.starts_with('-') {
+        return Err(DomainError::Validation(
+            "Nome do arquivo ZIP não pode iniciar com '-'.".into(),
+        ));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err(DomainError::Validation(
+            "Nome do arquivo ZIP não pode conter caminhos ou '..'.".into(),
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(DomainError::Validation(
+            "Nome do arquivo ZIP contém caracteres de controle inválidos.".into(),
+        ));
+    }
+    if !trimmed.to_ascii_lowercase().ends_with(".zip") {
+        return Err(DomainError::Validation(
+            "O arquivo informado deve terminar com .zip.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_game_name_arg(name: &str) -> AppResult<()> {
+    if name.trim().is_empty() {
+        return Err(DomainError::Validation(
+            "Nome do jogo não pode ser vazio.".into(),
+        ));
+    }
+    if name.len() > MAX_GAME_NAME_LEN {
+        return Err(DomainError::Validation(
+            "Nome do jogo excede o limite permitido.".into(),
+        ));
+    }
+    if name.starts_with('-') {
+        return Err(DomainError::Validation(
+            "Nome do jogo não pode iniciar com '-'.".into(),
+        ));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(DomainError::Validation(
+            "Nome do jogo contém caracteres de controle inválidos.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_version_tuple(version: &str) -> Option<Vec<u64>> {
+    let clean = version.trim().trim_start_matches('v');
+    if clean.is_empty() {
+        return None;
+    }
+    clean
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+fn is_version_newer(candidate: &str, current: &str) -> bool {
+    let (Some(cand), Some(curr)) = (parse_version_tuple(candidate), parse_version_tuple(current))
+    else {
+        return false;
+    };
+    let len = cand.len().max(curr.len());
+    for i in 0..len {
+        let a = cand.get(i).copied().unwrap_or(0);
+        let b = curr.get(i).copied().unwrap_or(0);
+        if a != b {
+            return a > b;
+        }
+    }
+    false
+}
+
 fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
     match args {
         ["--status"]
@@ -790,28 +877,13 @@ fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
         | ["--install-wrappers"]
         | ["--unwrap"] => Ok(()),
         ["--game", name, "--mode", "sync"]
-        | ["--game", name, "--mode", "sync", "--no-auto-wrap"] => {
-            if name.trim().is_empty() {
-                return Err(DomainError::Validation(
-                    "Nome do jogo não pode ser vazio.".into(),
-                ));
-            }
-            if name.len() > MAX_GAME_NAME_LEN {
-                return Err(DomainError::Validation(
-                    "Nome do jogo excede o limite permitido.".into(),
-                ));
-            }
-            if name.starts_with('-') {
-                return Err(DomainError::Validation(
-                    "Nome do jogo não pode iniciar com '-'.".into(),
-                ));
-            }
-            if name.chars().any(char::is_control) {
-                return Err(DomainError::Validation(
-                    "Nome do jogo contém caracteres de controle inválidos.".into(),
-                ));
-            }
-            Ok(())
+        | ["--game", name, "--mode", "sync", "--no-auto-wrap"]
+        | ["--game", name, "--force-pull"]
+        | ["--game", name, "--force-pull", "--no-auto-wrap"] => validate_game_name_arg(name),
+        ["--game", name, "--force-pull", "--archive", archive]
+        | ["--game", name, "--force-pull", "--archive", archive, "--no-auto-wrap"] => {
+            validate_game_name_arg(name)?;
+            validate_archive_name(archive)
         }
         _ => Err(DomainError::Validation(
             "Argumentos não permitidos para o agente de PC.".into(),
@@ -866,7 +938,25 @@ pub async fn run_pc_agent_resolved(
     cancel: CancellationToken,
 ) -> AppResult<String> {
     if is_executable(binary_path) {
-        return run_pc_agent_command(binary_path, args, timeout, cancel).await;
+        let bundled_version = read_bundled_agent_version(resource_dir)
+            .or_else(|| find_bundled_pc_agent_script(resource_dir).and_then(|p| read_script_agent_version(&p)));
+        let installed_version = read_script_agent_version(binary_path);
+        let should_upgrade = matches!(
+            (bundled_version.as_deref(), installed_version.as_deref()),
+            (Some(bundled), Some(installed)) if is_version_newer(bundled, installed)
+        );
+        if should_upgrade {
+            match install_persistent_pc_agent(binary_path, resource_dir) {
+                Ok(_) => {
+                    return run_pc_agent_command(binary_path, args, timeout, cancel).await;
+                }
+                Err(_) => {
+                    // Fallback seguro para o script embutido quando a atualização in-place não é permitida.
+                }
+            }
+        } else {
+            return run_pc_agent_command(binary_path, args, timeout, cancel).await;
+        }
     }
     let Some(script) = find_bundled_pc_agent_script(resource_dir) else {
         return Err(DomainError::AgentNotInstalled(format!(
@@ -1128,6 +1218,11 @@ mod tests {
             "--no-auto-wrap"
         ])
         .is_ok());
+        assert!(validate_pc_agent_args(&["--game", "Megabonk", "--force-pull"]).is_ok());
+        assert!(
+            validate_pc_agent_args(&["--game", "Megabonk", "--force-pull", "--no-auto-wrap"])
+                .is_ok()
+        );
 
         for bad in [
             &[][..],
@@ -1137,6 +1232,8 @@ mod tests {
             &["--game", "-bad", "--mode", "sync"],
             &["--game", "Hades\nII", "--mode", "sync"],
             &["--game", "", "--mode", "sync"],
+            &["--game", "-bad", "--force-pull"],
+            &["--game", "", "--force-pull"],
         ] {
             let err = validate_pc_agent_args(bad).expect_err("forbidden args must fail");
             assert_eq!(err.code(), ErrorCode::ValidationError);
@@ -1248,5 +1345,91 @@ mod tests {
         let unit = render_watch_unit(Path::new("/home/deck/.local/bin/memcard-pc-sync"));
         assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch"));
         assert!(unit.contains("WantedBy=default.target"));
+    }
+
+    #[test]
+    fn validate_pc_agent_args_accepts_safe_archive_and_rejects_traversal() {
+        assert!(validate_pc_agent_args(&[
+            "--game",
+            "Megabonk",
+            "--force-pull",
+            "--archive",
+            "Megabonk_20-12-2026_01-48-40.zip",
+        ])
+        .is_ok());
+        assert!(validate_pc_agent_args(&[
+            "--game",
+            "Megabonk",
+            "--force-pull",
+            "--archive",
+            "Megabonk_20-12-2026_01-48-40.zip",
+            "--no-auto-wrap",
+        ])
+        .is_ok());
+
+        for bad in [
+            "../evil.zip",
+            "a/b.zip",
+            "a\\b.zip",
+            "--flag.zip",
+            "notazip.txt",
+            "bad\nname.zip",
+            "",
+        ] {
+            assert!(
+                validate_pc_agent_args(&[
+                    "--game",
+                    "Megabonk",
+                    "--force-pull",
+                    "--archive",
+                    bad,
+                    "--no-auto-wrap",
+                ])
+                .is_err(),
+                "expected archive {bad:?} to be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn run_pc_agent_resolved_auto_upgrades_outdated_persistent_binary() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let res_dir = dir.path().join("resources");
+        fs::create_dir_all(&res_dir).unwrap();
+        let bundled = res_dir.join("pc-save-sync.py");
+        fs::write(
+            &bundled,
+            "#!/usr/bin/env python3\nAGENT_VERSION = \"1.2.8\"\nprint('upgraded-ok')\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bundled, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+
+        let target = dir.path().join("memcard-pc-sync");
+        fs::write(
+            &target,
+            "#!/usr/bin/env python3\nAGENT_VERSION = \"1.2.7\"\nprint('old')\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let out = run_pc_agent_resolved(
+            &target,
+            Some(&res_dir),
+            &["--status"],
+            Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("auto-upgrade should succeed");
+        assert!(out.contains("upgraded-ok"));
+        assert_eq!(read_script_agent_version(&target).as_deref(), Some("1.2.8"));
     }
 }

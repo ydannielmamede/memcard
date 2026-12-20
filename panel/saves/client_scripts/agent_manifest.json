@@ -14,9 +14,9 @@
       "name": "pc",
       "source": "panel/saves/client_scripts/pc_save_sync.py",
       "artifact": "scripts/pc-save-sync.py",
-      "version": "1.2.7",
-      "sha256": "fc38347ba5272b5e16fc2b203bcbebed1dc4306f09efdfe574026f03517ef146",
-      "size": 134185
+      "version": "1.2.8",
+      "sha256": "2ee4f66e2d6d7a007d2c1b484e8c22465cc72049b05d3982e505953309b9ac8d",
+      "size": 152678
     }
   ]
 }

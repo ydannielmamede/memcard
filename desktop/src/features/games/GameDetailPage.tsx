@@ -42,6 +42,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [noteDraft, setNoteDraft] = useState("");
   const [restoreVersionId, setRestoreVersionId] = useState<number | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [applyToPcAfterRestore, setApplyToPcAfterRestore] = useState(true);
+  const [confirmLocalPull, setConfirmLocalPull] = useState(false);
+  const [pullBusy, setPullBusy] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [uploadTarget, setUploadTarget] = useState("");
   const [uploadLocalPath, setUploadLocalPath] = useState("");
@@ -147,6 +150,16 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
   const canWrite = !backend.isReadOnlySession && !readOnly;
   const canRestore = canWrite && backend.allowRestore;
+  const matchedPcGame = detail
+    ? (backend.pcAgent?.games.find(
+        (g) => g.name.trim().toLowerCase() === detail.name.trim().toLowerCase(),
+      ) ?? null)
+    : null;
+  const isPcGame = Boolean(
+    detail && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"),
+  );
+  const canForcePullLocal = Boolean(isPcGame && backend.pcAgent?.installed);
+  const localPcGameName = matchedPcGame?.name ?? detail?.name ?? "";
 
   const fetchMediaFromSgdb = useCallback(
     async (gameId: number, kind: "cover" | "banner", force: boolean) => {
@@ -319,6 +332,31 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
+  const handleForcePullLocal = async () => {
+    if (!canForcePullLocal || !localPcGameName) return;
+    setPullBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const pullOp = await tauriClient.forcePullPcGame(localPcGameName);
+      const pullDetail = pullOp?.message?.trim();
+      setConfirmLocalPull(false);
+      setFeedback(
+        pullDetail
+          ? `Save ativo de "${localPcGameName}" carregado do servidor neste PC (${pullDetail}) — já pode abrir o jogo!`
+          : `Save ativo de "${localPcGameName}" carregado do servidor neste PC — já pode abrir o jogo!`,
+      );
+      await backend.refreshPcAgent();
+      if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setPullBusy(false);
+    }
+  };
+
   const handleRestoreConfirm = async () => {
     if (!restoreVersionId) return;
     setRestoreBusy(true);
@@ -328,9 +366,31 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       const res = await tauriClient.restoreVersion(restoreVersionId, confirmText.trim());
       setRestoreVersionId(null);
       setConfirmText("");
-      setFeedback(
-        `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}). Para aplicar no PC, sincronize o jogo na aba PC e sincronização (ou use --force-pull).`,
-      );
+      if (applyToPcAfterRestore && canForcePullLocal && localPcGameName) {
+        try {
+          const restoredBase = res.restoredPath.split("/").pop() ?? "";
+          const archiveName = restoredBase.toLowerCase().endsWith(".zip")
+            ? restoredBase
+            : undefined;
+          const pullOp = await tauriClient.forcePullPcGame(localPcGameName, archiveName);
+          const pullDetail = pullOp?.message?.trim();
+          setFeedback(
+            pullDetail
+              ? `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC (${pullDetail}) — já pode abrir o jogo!`
+              : `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC — já pode abrir o jogo!`,
+          );
+          await backend.refreshPcAgent();
+        } catch (pullErr) {
+          setFeedback(
+            `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}), mas não foi possível aplicar automaticamente neste PC.`,
+          );
+          setErrorMsg(normalizeCommandError(pullErr).message);
+        }
+      } else {
+        setFeedback(
+          `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}). Para aplicar no PC, clique em "Carregar neste PC" ou sincronize na aba PC e sincronização.`,
+        );
+      }
       await loadDetail();
       if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -434,6 +494,14 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               <Button disabled={loading} onClick={() => void loadDetail()}>
                 {loading ? "Atualizando..." : "Atualizar"}
               </Button>
+              {canForcePullLocal ? (
+                <Button
+                  disabled={pullBusy || restoreBusy}
+                  onClick={() => setConfirmLocalPull((v) => !v)}
+                >
+                  Carregar neste PC
+                </Button>
+              ) : null}
               {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
             </div>
           </div>
@@ -503,6 +571,31 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           </div>
         </div>
       </section>
+
+      {confirmLocalPull && canForcePullLocal ? (
+        <Panel>
+          <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>
+            Carregar save do servidor neste PC
+          </h3>
+          <p className={styles.meta} style={{ marginTop: 4 }}>
+            Substituir o save local de &ldquo;{localPcGameName}&rdquo; pelo save ativo do servidor?
+            Um backup de segurança local é criado automaticamente pelo MemCard. Feche o jogo antes
+            de confirmar.
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <Button
+              tone="accent"
+              disabled={pullBusy}
+              onClick={() => void handleForcePullLocal()}
+            >
+              {pullBusy ? "Carregando no PC..." : "Confirmar carregamento (--force-pull)"}
+            </Button>
+            <Button disabled={pullBusy} onClick={() => setConfirmLocalPull(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </Panel>
+      ) : null}
 
       {errorMsg || detail?.fromCache ? (
         <DataStateBanner
@@ -637,6 +730,26 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                       <p className={styles.meta}>
                         Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
                       </p>
+                      {canForcePullLocal ? (
+                        <label
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            fontSize: 12,
+                            color: "var(--text-primary)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={applyToPcAfterRestore}
+                            disabled={restoreBusy}
+                            onChange={(e) => setApplyToPcAfterRestore(e.target.checked)}
+                          />
+                          Também aplicar este save neste PC agora (feche o jogo antes)
+                        </label>
+                      ) : null}
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                         <input
                           type="text"

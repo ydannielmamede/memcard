@@ -173,6 +173,19 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             createdAt: "2026-12-20T00:00:00Z",
             updatedAt: "2026-12-20T00:00:00Z",
           };
+        case "pc_agent_force_pull":
+          return {
+            id: "op-pull-1",
+            kind: "pc_agent_sync",
+            resourceKey: "pc-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Save restaurado da nuvem MemCard via Ludusavi.",
+            errorCode: null,
+            createdAt: "2026-12-20T00:00:00Z",
+            updatedAt: "2026-12-20T00:00:00Z",
+          };
         case "pc_agent_set_watch_service":
           return {
             installed: true,
@@ -675,5 +688,89 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(
       await screen.findByText(/restaurada no servidor \(retroarch\/saves\/chrono\.srm\)/),
     ).toBeInTheDocument();
+  });
+
+  it("GameDetailPage restores PC game and automatically calls pc_agent_force_pull when checkbox is enabled", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          name: "Hollow Knight",
+          platform: "PC",
+        };
+      }
+      if (cmd === "server_restore_version") {
+        return {
+          versionId: 99,
+          gameId: 7,
+          restoredPath: "pc/Hollow Knight/Hollow Knight_20-12-2026_01-48-40.zip",
+          shortHash: "aaaaaaaaaaaa",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/games/7");
+    await waitFor(() => expect(screen.getByText("chrono.srm")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Restaurar" }));
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /Também aplicar este save neste PC agora/,
+    });
+    expect(checkbox).toBeChecked();
+
+    await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
+    await user.click(screen.getByRole("button", { name: "Aplicar restauração" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_restore_version", {
+        versionId: 99,
+        confirmText: "CONFIRMAR",
+      });
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
+        gameName: "Hollow Knight",
+        archiveName: "Hollow Knight_20-12-2026_01-48-40.zip",
+      });
+    });
+  });
+
+  it("GameDetailPage Carregar neste PC button confirms and calls pc_agent_force_pull", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          name: "Hollow Knight",
+          platform: "PC",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/games/7");
+    const pullBtn = await screen.findByRole("button", { name: "Carregar neste PC" });
+    await user.click(pullBtn);
+    await user.click(await screen.findByRole("button", { name: /Confirmar carregamento/ }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
+        gameName: "Hollow Knight",
+      });
+    });
+  });
+
+  it("PcSyncPage Puxar do servidor button confirms and calls pc_agent_force_pull", async () => {
+    const user = userEvent.setup();
+    renderLive("/pc-sync");
+    const pullBtn = await screen.findByRole("button", { name: "Puxar do servidor" });
+    await user.click(pullBtn);
+    await user.click(await screen.findByRole("button", { name: "Confirmar pull" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
+        gameName: "Hollow Knight",
+      });
+    });
   });
 });

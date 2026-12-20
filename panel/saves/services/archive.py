@@ -5,9 +5,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import time
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
@@ -329,10 +331,51 @@ def resolve_state_screenshot_path(version: SaveVersion) -> Path | None:
     return None
 
 
+def _next_pc_restored_zip_path(parent_dir: Path, target_name: str) -> Path:
+    """Gera nome `.zip` datado mais recente que todos os existentes na pasta do jogo PC."""
+    folder_name = parent_dir.name
+    if not folder_name or not target_name.lower().endswith(".zip"):
+        return parent_dir / target_name
+    pattern = re.compile(
+        rf"^{re.escape(folder_name)}_(\d{{2}}-\d{{2}}-\d{{4}}_\d{{2}}-\d{{2}}-\d{{2}})(?:-(\d+))?\.zip$",
+        re.IGNORECASE,
+    )
+    latest_dt: datetime | None = None
+    existing_names: set[str] = set()
+    if parent_dir.is_dir():
+        for entry in parent_dir.iterdir():
+            if not entry.is_file():
+                continue
+            existing_names.add(entry.name)
+            m = pattern.match(entry.name)
+            if not m:
+                continue
+            try:
+                dt = datetime.strptime(m.group(1), "%d-%m-%Y_%H-%M-%S")
+            except ValueError:
+                continue
+            if latest_dt is None or dt > latest_dt:
+                latest_dt = dt
+    now_naive = timezone.localtime().replace(tzinfo=None, microsecond=0)
+    if latest_dt is not None and latest_dt >= now_naive:
+        stamp_dt = latest_dt + timedelta(seconds=1)
+    else:
+        stamp_dt = now_naive
+    stamp = stamp_dt.strftime("%d-%m-%Y_%H-%M-%S")
+    candidate = f"{folder_name}_{stamp}.zip"
+    seq = 1
+    while candidate in existing_names:
+        candidate = f"{folder_name}_{stamp}-{seq:02d}.zip"
+        seq += 1
+    return parent_dir / candidate
+
+
 def restore_version_to_active(version: SaveVersion) -> Path:
     """Copia os bytes da versão escolhida de volta para o caminho ativo em SAVES_ROOT.
 
     Requer `ALLOW_RESTORE=True` e permissão de escrita em SAVES_ROOT.
+    Para saves de PC (`.zip` sob `pc/`), gera um novo `.zip` datado mais recente
+    para que o agente `pc_save_sync.py` sempre selecione a versão restaurada.
     Atualiza automaticamente `retroarch/manifest.server` quando aplicável.
     """
     if not settings.ALLOW_RESTORE:
@@ -346,12 +389,25 @@ def restore_version_to_active(version: SaveVersion) -> Path:
             f"Arquivo fonte da versão {version.short_hash} não encontrado."
         )
 
+    saves_root = Path(settings.SAVES_ROOT)
     target_rel = version.canonical_target_path
-    target = safe_resolve_under(Path(settings.SAVES_ROOT), target_rel)
+    target = safe_resolve_under(saves_root, target_rel)
     if target is None:
         raise ValueError(f"Caminho de destino inválido: {target_rel}")
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        version.kind == SaveVersion.Kind.PC
+        and target.suffix.lower() == ".zip"
+        and target_rel.replace("\\", "/").startswith("pc/")
+    ):
+        next_target = _next_pc_restored_zip_path(target.parent, target.name)
+        next_rel = next_target.relative_to(saves_root).as_posix()
+        validated = safe_resolve_under(saves_root, next_rel)
+        if validated is not None:
+            target = validated
+            target_rel = next_rel
+
     prev_mtime = target.stat().st_mtime if target.exists() else None
     fd, tmp_name = tempfile.mkstemp(prefix=".restore-", dir=target.parent)
     tmp_path = Path(tmp_name)

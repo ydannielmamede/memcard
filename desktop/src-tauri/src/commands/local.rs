@@ -79,6 +79,17 @@ pub async fn pc_agent_set_watch_service(
 }
 
 #[tauri::command]
+pub async fn pc_agent_force_pull(
+    state: State<'_, Arc<AppState>>,
+    game_name: String,
+    archive_name: Option<String>,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::pc_agent_force_pull(&state, &game_name, archive_name.as_deref())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn automations_list(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<LocalAutomationDto>, CommandErrorDto> {

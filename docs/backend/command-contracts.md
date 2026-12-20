@@ -52,6 +52,7 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `pc_agent_install_wrappers()` → `OperationRecordDto` (exige Steam fechada; instala/atualiza agente fixo e executa `--install-wrappers`)
 - `pc_agent_remove_wrappers()` → `OperationRecordDto` (exige Steam fechada; executa `--unwrap`)
 - `pc_agent_set_watch_service({ enabled })` → `PcAgentStatusDto` (gerencia unit opcional `systemd --user` `memcard-pc-watch.service`, desligado por padrão)
+- `pc_agent_force_pull({ gameName, archiveName? })` → `OperationRecordDto` (executa `--game <nome> --force-pull [--archive <arquivo.zip>] --no-auto-wrap` para carregar o save ativo — ou um `.zip` recém-restaurado, contornando o cache VFS — com propagação automática cross-prefix entre Wine/Windows/Steam Proton)
 - `automations_list()` → `LocalAutomationDto[]`
 - `automation_set({ key, enabled })` → `LocalAutomationDto`
 - `conflict_download_copy({ sourcePath, gameName, expectedSha256? })` → `DownloadCopyResultDto`

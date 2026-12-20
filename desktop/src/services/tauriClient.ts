@@ -225,6 +225,11 @@ export const tauriClient = {
     call<OperationRecordDto>("pc_agent_remove_wrappers"),
   setPcAgentWatchService: (enabled: boolean) =>
     call<PcAgentStatusDto>("pc_agent_set_watch_service", { enabled }),
+  forcePullPcGame: (gameName: string, archiveName?: string | null) =>
+    call<OperationRecordDto>(
+      "pc_agent_force_pull",
+      archiveName ? { gameName, archiveName } : { gameName },
+    ),
   listAutomations: () => call<LocalAutomationDto[]>("automations_list"),
   setAutomation: (key: string, enabled: boolean) =>
     call<LocalAutomationDto>("automation_set", { key, enabled }),

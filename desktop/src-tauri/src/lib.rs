@@ -78,6 +78,7 @@ pub fn run() {
             commands::local::pc_agent_install_wrappers,
             commands::local::pc_agent_remove_wrappers,
             commands::local::pc_agent_set_watch_service,
+            commands::local::pc_agent_force_pull,
             commands::local::automations_list,
             commands::local::automation_set,
             commands::local::conflict_download_copy,

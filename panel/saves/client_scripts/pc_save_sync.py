@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.7"
+AGENT_VERSION = "1.2.8"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -2042,6 +2042,7 @@ class RclonePcBackend:
         self._http_probe_loaded = False
         self._http_base_url: str | None = None
         self._http_auth_header: str | None = None
+        self.last_pulled_archive: str | None = None
 
     def _remote_path(self, rel: str) -> str:
         clean = rel.lstrip("/")
@@ -2256,14 +2257,31 @@ class RclonePcBackend:
         except Exception:
             return None
 
-    def pull_game_dir(self, game_name: str, dest_dir: Path) -> bool:
+    def pull_game_dir(
+        self,
+        game_name: str,
+        dest_dir: Path,
+        *,
+        archive_name: str | None = None,
+    ) -> bool:
         dest_dir.mkdir(parents=True, exist_ok=True)
+        self.last_pulled_archive = None
+        if archive_name:
+            clean_name = _validate_archive_filename(archive_name)
+            with tempfile.TemporaryDirectory(prefix="memcard-pc-archive-") as tmpdir:
+                archive_path = Path(tmpdir) / clean_name
+                self._download_game_archive(game_name, clean_name, archive_path)
+                extract_game_zip(archive_path, dest_dir)
+            self.last_pulled_archive = clean_name
+            return True
+
         archive_name = self._latest_game_archive(game_name)
         if archive_name:
             with tempfile.TemporaryDirectory(prefix="memcard-pc-archive-") as tmpdir:
                 archive_path = Path(tmpdir) / archive_name
                 self._download_game_archive(game_name, archive_name, archive_path)
                 extract_game_zip(archive_path, dest_dir)
+            self.last_pulled_archive = archive_name
             return True
 
         proc = subprocess.run(
@@ -2525,6 +2543,388 @@ def _resolve_staged_game_dir(stage_root: Path, game_name: str) -> Path:
     return safe
 
 
+def _validate_archive_filename(archive_name: str) -> str:
+    """Valida nome simples de arquivo `.zip` (sem diretórios, traversal ou flags)."""
+    clean = (archive_name or "").strip()
+    if not clean:
+        raise ValueError("Nome do arquivo ZIP não pode ser vazio.")
+    if len(clean) > 255:
+        raise ValueError("Nome do arquivo ZIP excede o limite de 255 caracteres.")
+    if clean.startswith("-"):
+        raise ValueError("Nome do arquivo ZIP não pode iniciar com '-'.")
+    if "/" in clean or "\\" in clean or ".." in clean:
+        raise ValueError(f"Nome do arquivo ZIP inválido: {archive_name!r}")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in clean):
+        raise ValueError("Nome do arquivo ZIP contém caracteres de controle inválidos.")
+    if not clean.lower().endswith(".zip"):
+        raise ValueError("O arquivo informado deve terminar com .zip.")
+    return clean
+
+
+def _split_prefix_relative(path_str: str) -> tuple[str, str, str] | None:
+    """Normaliza um caminho de save em `(kind, prefix_root, rel_under_prefix)` para remapeamento cross-prefix."""
+    norm = (path_str or "").replace("\\", "/").rstrip("/")
+    if not norm:
+        return None
+    m = re.match(r"^(.*?/drive_c/users/[^/]+)/(.+)$", norm, flags=re.IGNORECASE)
+    if m:
+        return ("windows_user", m.group(1), m.group(2))
+    m = re.match(r"^([A-Za-z]:/Users/[^/]+)/(.+)$", norm, flags=re.IGNORECASE)
+    if m:
+        return ("windows_user", m.group(1), m.group(2))
+    m = re.match(r"^(.*?/drive_c/ProgramData)/(.+)$", norm, flags=re.IGNORECASE)
+    if m:
+        return ("windows_programdata", m.group(1), m.group(2))
+    m = re.match(r"^([A-Za-z]:/ProgramData)/(.+)$", norm, flags=re.IGNORECASE)
+    if m:
+        return ("windows_programdata", m.group(1), m.group(2))
+    if "/drive_c/" not in norm.lower():
+        m = re.match(r"^(/home/[^/]+)/(.+)$", norm)
+        if m:
+            return ("linux_home", m.group(1), m.group(2))
+    return None
+
+
+def _iter_ludusavi_stage_files(game_dir: Path) -> list[tuple[str, Path]]:
+    """Lista `(caminho_lógico_absoluto, arquivo_no_stage)` de um diretório Ludusavi extraído."""
+    if not game_dir.is_dir():
+        return []
+    entries: list[tuple[str, Path]] = []
+    for p in sorted(game_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(game_dir).as_posix()
+        name_low = p.name.lower()
+        if (
+            name_low == "mapping.yaml"
+            or name_low.startswith(".memcard-")
+            or _is_ignored_backup_path(rel)
+        ):
+            continue
+        parts = PurePosixPath(rel).parts
+        if len(parts) < 2 or not parts[0].lower().startswith("drive-"):
+            continue
+        drive_token = parts[0]
+        drive_suffix = drive_token[len("drive-") :]
+        tail = "/".join(parts[1:])
+        if drive_suffix == "0":
+            logical = f"/{tail}"
+        elif len(drive_suffix) == 1 and drive_suffix.isalpha():
+            logical = f"{drive_suffix.upper()}:/{tail}"
+        else:
+            continue
+        entries.append((logical, p))
+    return entries
+
+
+def _resolve_case_insensitive_path(base_dir: Path, rel_parts: tuple[str, ...]) -> Path:
+    """Resolve `rel_parts` dentro de `base_dir` reaproveitando casing existente sem permitir traversal/symlinks."""
+    base_resolved = base_dir.resolve()
+    current = base_dir
+    for part in rel_parts:
+        if (
+            not part
+            or part in {".", ".."}
+            or "/" in part
+            or "\\" in part
+            or ":" in part
+        ):
+            raise ValueError(f"Segmento de caminho inválido na restauração: {part!r}")
+        chosen = part
+        if current.is_dir():
+            exact = current / part
+            if exact.exists() or exact.is_symlink():
+                chosen = part
+            else:
+                part_low = part.casefold()
+                try:
+                    for entry in current.iterdir():
+                        if entry.name.casefold() == part_low:
+                            chosen = entry.name
+                            break
+                except OSError:
+                    pass
+        candidate = current / chosen
+        if candidate.is_symlink():
+            raise ValueError(f"Link simbólico não permitido no destino de restauração: {candidate}")
+        current = candidate
+    resolved = current.resolve()
+    try:
+        resolved.relative_to(base_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Caminho fora do diretório permitido na restauração: {current}") from exc
+    return current
+
+
+def _atomic_copy_file(src: Path, dest: Path, allowed_root: Path) -> None:
+    """Copia `src` para `dest` atomicamente, validando contenção dentro de `allowed_root`."""
+    root_resolved = allowed_root.resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    parent_resolved = dest.parent.resolve()
+    try:
+        parent_resolved.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Diretório destino fora do prefixo permitido: {dest.parent}") from exc
+    if dest.is_symlink():
+        raise ValueError(f"Link simbólico não permitido no destino: {dest}")
+    fd, tmp_name = tempfile.mkstemp(prefix=".memcard-rst-", dir=dest.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with src.open("rb") as in_fh, os.fdopen(fd, "wb") as out_fh:
+            shutil.copyfileobj(in_fh, out_fh)
+        os.replace(tmp_path, dest)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
+    """Localiza raízes `compatdata/<app_id>/pfx/drive_c/users/steamuser` existentes para o jogo Steam."""
+    if game.launcher != "steam":
+        return []
+    app_ids = [aid for aid in dict.fromkeys([game.app_id, *game.app_ids]) if aid and aid.isdigit()]
+    if not app_ids:
+        return []
+    home = Path.home()
+    steam_roots: list[Path] = []
+    for candidate in (
+        home / ".local" / "share" / "Steam",
+        home / ".steam" / "steam",
+        home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+    ):
+        if candidate.is_dir():
+            steam_roots.append(candidate)
+    # Inclui bibliotecas Steam listadas em libraryfolders.vdf
+    extra_libs: list[Path] = []
+    for sr in steam_roots:
+        vdf = sr / "steamapps" / "libraryfolders.vdf"
+        if not vdf.is_file():
+            continue
+        try:
+            text = vdf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+            lib_path = Path(match.group(1).replace("\\\\", "/"))
+            if lib_path.is_dir():
+                extra_libs.append(lib_path)
+    # Inclui bibliotecas inferidas de save_dirs existentes
+    for raw_dir in game.save_dirs:
+        norm = raw_dir.replace("\\", "/")
+        idx = norm.lower().find("/steamapps/")
+        if idx > 0:
+            lib_path = Path(norm[:idx])
+            if lib_path.is_dir():
+                extra_libs.append(lib_path)
+
+    all_roots = list(dict.fromkeys([*steam_roots, *extra_libs]))
+    found: list[Path] = []
+    seen: set[str] = set()
+    for sr in all_roots:
+        for aid in app_ids:
+            user_root = sr / "steamapps" / "compatdata" / aid / "pfx" / "drive_c" / "users" / "steamuser"
+            if user_root.is_dir():
+                key = str(user_root.resolve()).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    found.append(user_root)
+    return found
+
+
+def _collect_local_target_dirs(
+    game: PcGameEntry,
+    local_game_dir: Path | None,
+) -> tuple[list[Path], list[Path]]:
+    """Coleta pastas locais de save do jogo e prefixos Steam/Proton extras existentes."""
+    target_dirs: list[Path] = []
+    seen_dirs: set[str] = set()
+
+    def _add_dir(path: Path) -> None:
+        if not path.is_dir():
+            return
+        try:
+            key = str(path.resolve()).casefold()
+        except OSError:
+            return
+        if key not in seen_dirs:
+            seen_dirs.add(key)
+            target_dirs.append(path)
+
+    for raw in game.save_dirs:
+        if raw:
+            _add_dir(Path(raw))
+
+    if local_game_dir is not None and local_game_dir.is_dir():
+        for logical, _staged in _iter_ludusavi_stage_files(local_game_dir):
+            if logical.startswith("/"):
+                _add_dir(Path(logical).parent)
+
+    extra_prefix_roots = _discover_steam_compatdata_user_roots(game)
+    return target_dirs, extra_prefix_roots
+
+
+def propagate_cross_prefix_restore(
+    game: PcGameEntry,
+    remote_game_dir: Path,
+    local_game_dir: Path | None,
+) -> tuple[int, list[str]]:
+    """Propaga arquivos restaurados para prefixos locais diferentes (ex.: Wine/Windows -> Steam Proton).
+
+    Preserva intactos os diretórios que já vieram diretamente no arquivo remoto (evitando
+    sobrescrever arquivos Proton com arquivos Wine em pacotes multi-prefixo).
+    """
+    staged_files = _iter_ludusavi_stage_files(remote_game_dir)
+    if not staged_files:
+        return 0, []
+
+    restored_dirs: set[str] = set()
+    parsed_remote: list[tuple[str, str, str, str, Path]] = []
+    for logical, staged_path in staged_files:
+        if logical.startswith("/"):
+            parent = Path(logical).parent
+            restored_dirs.add(str(parent).replace("\\", "/").rstrip("/").casefold())
+            try:
+                restored_dirs.add(str(parent.resolve()).replace("\\", "/").rstrip("/").casefold())
+            except OSError:
+                pass
+        split = _split_prefix_relative(logical)
+        if split is not None:
+            r_kind, r_prefix, r_rel = split
+            parsed_remote.append((r_kind, r_prefix, r_rel, logical, staged_path))
+
+    if not parsed_remote:
+        return 0, []
+
+    target_save_dirs, extra_prefix_roots = _collect_local_target_dirs(game, local_game_dir)
+    propagated_count = 0
+    written_dirs: set[str] = set()
+    covered_target_norms: set[str] = set(restored_dirs)
+
+    # Passo 1: propagar para pastas de save locais conhecidas (game.save_dirs + local_game_dir)
+    for target_dir in target_save_dirs:
+        raw_norm = str(target_dir).replace("\\", "/").rstrip("/").casefold()
+        try:
+            res_norm = str(target_dir.resolve()).replace("\\", "/").rstrip("/").casefold()
+        except OSError:
+            res_norm = raw_norm
+        if raw_norm in restored_dirs or res_norm in restored_dirs:
+            continue
+        t_split = _split_prefix_relative(str(target_dir))
+        if t_split is None:
+            continue
+        t_kind, _t_prefix, t_rel = t_split
+        t_rel_low = t_rel.rstrip("/").casefold()
+        t_prefix_match = t_rel_low + "/"
+        for r_kind, _r_prefix, r_rel, _logical, staged_path in parsed_remote:
+            if r_kind != t_kind:
+                continue
+            r_rel_norm = r_rel.replace("\\", "/")
+            if not r_rel_norm.casefold().startswith(t_prefix_match):
+                continue
+            tail = r_rel_norm[len(t_prefix_match) :]
+            tail_parts = PurePosixPath(tail).parts
+            if not tail_parts:
+                continue
+            try:
+                dest = _resolve_case_insensitive_path(target_dir, tail_parts)
+                _atomic_copy_file(staged_path, dest, target_dir)
+            except (OSError, ValueError) as exc:
+                logger.warning("[%s] Falha ao propagar save para %s: %s", game.name, target_dir, exc)
+                continue
+            propagated_count += 1
+            written_dirs.add(str(dest.parent))
+            covered_target_norms.add(raw_norm)
+            covered_target_norms.add(res_norm)
+
+    # Passo 2: se o jogo Steam/Proton ainda não tinha pasta de save no compatdata, cria a partir do backup remoto
+    for prefix_root in extra_prefix_roots:
+        prefix_raw_low = str(prefix_root).replace("\\", "/").rstrip("/").casefold()
+        try:
+            prefix_res_low = str(prefix_root.resolve()).replace("\\", "/").rstrip("/").casefold()
+        except OSError:
+            prefix_res_low = prefix_raw_low
+        already_covered = any(
+            norm == prefix_raw_low
+            or norm == prefix_res_low
+            or norm.startswith(prefix_raw_low + "/")
+            or norm.startswith(prefix_res_low + "/")
+            for norm in covered_target_norms
+        )
+        if already_covered:
+            continue
+        for r_kind, _r_prefix, r_rel, _logical, staged_path in parsed_remote:
+            if r_kind != "windows_user":
+                continue
+            rel_parts = PurePosixPath(r_rel.replace("\\", "/")).parts
+            if not rel_parts:
+                continue
+            try:
+                dest = _resolve_case_insensitive_path(prefix_root, rel_parts)
+                _atomic_copy_file(staged_path, dest, prefix_root)
+            except (OSError, ValueError) as exc:
+                logger.warning("[%s] Falha ao propagar save para prefixo Steam %s: %s", game.name, prefix_root, exc)
+                continue
+            propagated_count += 1
+            written_dirs.add(str(dest.parent))
+
+    return propagated_count, sorted(written_dirs)
+
+
+def restore_remote_game_dir(
+    ludusavi: LudusaviRunner,
+    game: PcGameEntry,
+    remote_stage_root: Path,
+    remote_game_dir: Path,
+    local_game_dir: Path | None,
+) -> tuple[int, int, int]:
+    """Restaura via Ludusavi e propaga para prefixos locais divergentes (Wine/Windows/Proton)."""
+    ludusavi_error: RuntimeError | None = None
+    try:
+        ludusavi.restore(game.name, remote_stage_root)
+    except RuntimeError as exc:
+        ludusavi_error = exc
+
+    propagated_files, propagated_dirs = propagate_cross_prefix_restore(
+        game, remote_game_dir, local_game_dir
+    )
+    if ludusavi_error is not None:
+        if propagated_files > 0:
+            logger.warning(
+                "[%s] ludusavi restore retornou aviso (%s), mas %d arquivo(s) foram restaurados via remapeamento de prefixo.",
+                game.name,
+                ludusavi_error,
+                propagated_files,
+            )
+        else:
+            raise ludusavi_error
+
+    staged_files = _iter_ludusavi_stage_files(remote_game_dir)
+    if ludusavi_error is None:
+        native_files = sum(
+            1 for logical, _p in staged_files if logical.startswith("/") and Path(logical).is_file()
+        )
+    else:
+        native_files = 0
+    return native_files, propagated_files, len(propagated_dirs)
+
+
+def _format_restore_detail(
+    base_msg: str,
+    archive_label: str | None,
+    propagated_files: int,
+    propagated_dirs: int,
+) -> str:
+    msg = base_msg
+    if archive_label:
+        msg = f"{msg} ({archive_label})"
+    if propagated_files > 0:
+        msg = (
+            f"{msg} + {propagated_files} arquivo(s) sincronizado(s) "
+            f"para {propagated_dirs} pasta(s) de prefixo local (Steam/Proton)."
+        )
+    return msg
+
+
 def sync_pc_game(
     game: PcGameEntry,
     *,
@@ -2536,6 +2936,7 @@ def sync_pc_game(
     force_pull: bool = False,
     force_push: bool = False,
     dry_run: bool = False,
+    archive_name: str | None = None,
 ) -> PcSyncResult:
     if not game.enabled:
         return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
@@ -2588,9 +2989,19 @@ def sync_pc_game(
             remote_hash = ""
             if mode != "push" or not force_push:
                 try:
-                    has_remote = backend.pull_game_dir(safe_dir_name, remote_game_dir)
+                    if archive_name:
+                        has_remote = backend.pull_game_dir(
+                            safe_dir_name, remote_game_dir, archive_name=archive_name
+                        )
+                    else:
+                        has_remote = backend.pull_game_dir(safe_dir_name, remote_game_dir)
                     if not has_remote and safe_dir_name != game.name:
-                        has_remote = backend.pull_game_dir(game.name, remote_game_dir)
+                        if archive_name:
+                            has_remote = backend.pull_game_dir(
+                                game.name, remote_game_dir, archive_name=archive_name
+                            )
+                        else:
+                            has_remote = backend.pull_game_dir(game.name, remote_game_dir)
                     if has_remote:
                         remote_hash = hash_ludusavi_game_dir(remote_game_dir)
                 except Exception as exc:
@@ -2601,37 +3012,57 @@ def sync_pc_game(
                         local_hash=local_hash,
                     )
 
+            archive_label = archive_name or getattr(backend, "last_pulled_archive", None)
+
             # 4. Modo pull explícito ou force_pull
             if (mode == "pull" or force_pull) and remote_hash:
                 if remote_hash == local_hash and not force_pull:
                     gstate["last_synced_hash"] = remote_hash
                     gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                     return PcSyncResult(game=game.name, action="up_to_date", local_hash=local_hash, remote_hash=remote_hash)
+                propagated_files = 0
+                propagated_dirs = 0
                 if not dry_run:
                     # Backup local de segurança antes de sobrescrever
                     if local_hash:
                         safety_zip = config.state_dir / "safety" / f"{game.slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
                         pack_dir_to_zip(local_game_dir, safety_zip)
-                    ludusavi.restore(game.name, remote_stage_root)
+                    _native, propagated_files, propagated_dirs = restore_remote_game_dir(
+                        ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
+                    )
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
                     game=game.name,
                     action="pulled",
-                    detail="Save restaurado da nuvem MemCard via Ludusavi.",
+                    detail=_format_restore_detail(
+                        "Save restaurado da nuvem MemCard via Ludusavi",
+                        archive_label,
+                        propagated_files,
+                        propagated_dirs,
+                    ),
                     local_hash=remote_hash,
                     remote_hash=remote_hash,
                 )
 
             if mode == "sync" and not local_hash and remote_hash and not force_push:
+                propagated_files = 0
+                propagated_dirs = 0
                 if not dry_run:
-                    ludusavi.restore(game.name, remote_stage_root)
+                    _native, propagated_files, propagated_dirs = restore_remote_game_dir(
+                        ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
+                    )
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
                     game=game.name,
                     action="pulled",
-                    detail="Save remoto restaurado automaticamente: não havia save local.",
+                    detail=_format_restore_detail(
+                        "Save remoto restaurado automaticamente: não havia save local",
+                        archive_label,
+                        propagated_files,
+                        propagated_dirs,
+                    ),
                     local_hash=remote_hash,
                     remote_hash=remote_hash,
                 )
@@ -2728,17 +3159,26 @@ def sync_pc_game(
             remote_changed = bool(remote_hash) and (remote_hash != last_hash)
 
             if remote_changed and not local_changed:
+                propagated_files = 0
+                propagated_dirs = 0
                 if not dry_run:
                     if local_hash:
                         safety_zip = config.state_dir / "safety" / f"{game.slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
                         pack_dir_to_zip(local_game_dir, safety_zip)
-                    ludusavi.restore(game.name, remote_stage_root)
+                    _native, propagated_files, propagated_dirs = restore_remote_game_dir(
+                        ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
+                    )
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
                     game=game.name,
                     action="pulled",
-                    detail="Save atualizado a partir de /pc/.",
+                    detail=_format_restore_detail(
+                        "Save atualizado a partir de /pc/",
+                        archive_label,
+                        propagated_files,
+                        propagated_dirs,
+                    ),
                     local_hash=remote_hash,
                     remote_hash=remote_hash,
                 )
@@ -2767,10 +3207,23 @@ def sync_pc_game(
 
             # Divergência simultânea (conflito multi-máquina)
             if config.conflict_policy == "remote":
+                propagated_files = 0
+                propagated_dirs = 0
                 if not dry_run:
-                    ludusavi.restore(game.name, remote_stage_root)
+                    _native, propagated_files, propagated_dirs = restore_remote_game_dir(
+                        ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
+                    )
                 gstate["last_synced_hash"] = remote_hash
-                return PcSyncResult(game=game.name, action="pulled", detail="Conflito resolvido por política (remoto).")
+                return PcSyncResult(
+                    game=game.name,
+                    action="pulled",
+                    detail=_format_restore_detail(
+                        "Conflito resolvido por política (remoto)",
+                        archive_label,
+                        propagated_files,
+                        propagated_dirs,
+                    ),
+                )
             if config.conflict_policy == "local":
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err:
@@ -3206,6 +3659,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Não injeta wrappers automaticamente durante --scan ou sync padrão.",
     )
+    parser.add_argument(
+        "--archive",
+        type=str,
+        default="",
+        help="Nome do arquivo .zip específico em /pc/<Jogo>/ para restaurar diretamente (requer --game).",
+    )
     parser.add_argument("--force-pull", action="store_true", help="Força restauração do save remoto.")
     parser.add_argument("--force-push", action="store_true", help="Força envio do save local.")
     parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
@@ -3435,6 +3894,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             logger.debug("Auto-discover/auto-wrap ignorado neste ciclo: %s", exc)
 
+    archive_arg = ""
+    if args.archive:
+        if not args.game:
+            parser.error("--archive requer --game.")
+        try:
+            archive_arg = _validate_archive_filename(args.archive)
+        except ValueError as exc:
+            parser.error(str(exc))
+
     targets = (
         [
             next(
@@ -3457,6 +3925,7 @@ def main(argv: list[str] | None = None) -> int:
             force_pull=args.force_pull,
             force_push=args.force_push,
             dry_run=args.dry_run,
+            archive_name=archive_arg or None,
         )
         results.append(r)
         print(f"[{g.name}] {r.action}: {r.detail}")
