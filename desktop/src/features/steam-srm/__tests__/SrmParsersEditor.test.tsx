@@ -1,0 +1,223 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import {
+  SrmParsersEditor,
+  suggestParserTitle,
+  type SrmParserDraft,
+} from "../components/SrmParsersEditor";
+
+const SAVED_HYDRA: SrmParserDraft = {
+  key: "saved-1",
+  parserId: "179768919582479927",
+  configTitle: "MemCard — Jogos Windows",
+  romDirectory: "/home/dannielmamede/hydra-games",
+  disabled: false,
+  saved: {
+    parserId: "179768919582479927",
+    configTitle: "MemCard — Jogos Windows",
+    romDirectory: "/home/dannielmamede/hydra-games",
+    compatToolName: "proton_experimental",
+    disabled: false,
+    directoryExists: true,
+  },
+};
+
+describe("suggestParserTitle", () => {
+  it("builds a title from folder basename and disambiguates collisions", () => {
+    expect(suggestParserTitle("/mnt/hd2/Jogos/", [])).toBe("MemCard — Jogos (Jogos)");
+    expect(suggestParserTitle("/mnt/hd2/Jogos", ["MemCard — Jogos (Jogos)"])).toBe(
+      "MemCard — Jogos (Jogos) (2)",
+    );
+    expect(
+      suggestParserTitle("/mnt/hd2/Jogos", [
+        "MemCard — Jogos (Jogos)",
+        "memcard — jogos (jogos) (2)",
+      ]),
+    ).toBe("MemCard — Jogos (Jogos) (3)");
+    expect(suggestParserTitle("", [])).toBe("MemCard — Jogos Adicionais");
+  });
+});
+
+describe("SrmParsersEditor", () => {
+  it("renders saved parsers, external count and triggers add/remove/pick/reset callbacks", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onAddEmpty = vi.fn();
+    const onPickAndAdd = vi.fn();
+    const onPickForRow = vi.fn();
+    const onRemove = vi.fn();
+    const onReset = vi.fn();
+
+    render(
+      <SrmParsersEditor
+        drafts={[
+          SAVED_HYDRA,
+          {
+            key: "new-2",
+            parserId: null,
+            configTitle: "MemCard — HD2",
+            romDirectory: "/mnt/hd2/Jogos",
+            disabled: false,
+          },
+        ]}
+        externalParsersCount={2}
+        srmUserDataDirs={["/home/dannielmamede/.config/steam-rom-manager/userData"]}
+        disabled={false}
+        isDirty={true}
+        onChange={onChange}
+        onAddEmpty={onAddEmpty}
+        onPickAndAdd={onPickAndAdd}
+        onPickForRow={onPickForRow}
+        onRemove={onRemove}
+        onReset={onReset}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("MemCard — Jogos Windows")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument();
+    expect(screen.getByText("Salvo")).toBeInTheDocument();
+    expect(screen.getByText("Pasta acessível")).toBeInTheDocument();
+    expect(screen.getByText("Novo")).toBeInTheDocument();
+    expect(screen.getByText("2 parser(s) externo(s) serão preservados.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "+ Adicionar diretório" }));
+    expect(onAddEmpty).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
+    expect(onPickAndAdd).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Escolher pasta para parser 2" }));
+    expect(onPickForRow).toHaveBeenCalledWith("new-2", "/mnt/hd2/Jogos");
+
+    await user.click(screen.getByRole("button", { name: "Remover parser MemCard — HD2" }));
+    expect(onRemove).toHaveBeenCalledWith("new-2");
+
+    await user.click(screen.getByRole("button", { name: "Restaurar salvos" }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows inline validation errors for missing MemCard prefix and duplicate entries", () => {
+    render(
+      <SrmParsersEditor
+        drafts={[
+          {
+            key: "a",
+            parserId: null,
+            configTitle: "Jogos HD2",
+            romDirectory: "/mnt/hd2/Jogos",
+            disabled: false,
+          },
+          {
+            key: "b",
+            parserId: null,
+            configTitle: "MemCard — Duplicado",
+            romDirectory: "/mnt/hd2/Jogos/",
+            disabled: false,
+          },
+          {
+            key: "c",
+            parserId: null,
+            configTitle: "memcard — duplicado",
+            romDirectory: "/mnt/hd3/Outros",
+            disabled: false,
+          },
+        ]}
+        externalParsersCount={0}
+        srmUserDataDirs={["/home/user/.config/steam-rom-manager/userData"]}
+        disabled={false}
+        isDirty={true}
+        onChange={vi.fn()}
+        onAddEmpty={vi.fn()}
+        onPickAndAdd={vi.fn()}
+        onPickForRow={vi.fn()}
+        onRemove={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getAllByText(/O nome "Jogos HD2" deve começar com "MemCard"\./).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText(/Diretório duplicado: "\/mnt\/hd2\/Jogos"\./).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText(/Nome duplicado: "MemCard — Duplicado"\./).length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows Flatpak mount hint when SRM is Flatpak and a directory is outside /home", () => {
+    render(
+      <SrmParsersEditor
+        drafts={[
+          {
+            key: "flatpak-hd",
+            parserId: null,
+            configTitle: "MemCard — HD2",
+            romDirectory: "/mnt/hd2/Jogos",
+            disabled: false,
+          },
+        ]}
+        externalParsersCount={0}
+        srmUserDataDirs={[
+          "/home/user/.var/app/com.steamgriddb.steam-rom-manager/config/steam-rom-manager/userData",
+        ]}
+        disabled={false}
+        isDirty={false}
+        onChange={vi.fn()}
+        onAddEmpty={vi.fn()}
+        onPickAndAdd={vi.fn()}
+        onPickForRow={vi.fn()}
+        onRemove={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("note")).toHaveTextContent(/Flatpak/i);
+    expect(screen.getByRole("note")).toHaveTextContent(/Flatseal/i);
+  });
+
+  it("allows renamed legacy default parserId without MemCard prefix", () => {
+    render(
+      <SrmParsersEditor
+        drafts={[
+          {
+            key: "legacy",
+            parserId: "179768919582479927",
+            configTitle: "Hydra Principal",
+            romDirectory: "/home/user/hydra-games",
+            disabled: false,
+            saved: {
+              parserId: "179768919582479927",
+              configTitle: "Hydra Principal",
+              romDirectory: "/home/user/hydra-games",
+              compatToolName: "proton_experimental",
+              disabled: false,
+              directoryExists: true,
+            },
+          },
+          {
+            key: "extra",
+            parserId: null,
+            configTitle: "MemCard — HD2",
+            romDirectory: "/mnt/hd2/Jogos",
+            disabled: false,
+          },
+        ]}
+        externalParsersCount={0}
+        srmUserDataDirs={["/home/user/.config/steam-rom-manager/userData"]}
+        disabled={false}
+        isDirty={true}
+        onChange={vi.fn()}
+        onAddEmpty={vi.fn()}
+        onPickAndAdd={vi.fn()}
+        onPickForRow={vi.fn()}
+        onRemove={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

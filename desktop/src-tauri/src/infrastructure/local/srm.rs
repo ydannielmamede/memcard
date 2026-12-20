@@ -11,15 +11,18 @@ use uuid::Uuid;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     DesktopLauncherApplyResultDto, DesktopLauncherItemDto, DesktopLauncherPreviewDto,
-    ParserApplyResultDto, ParserDiffDto, ParserDiffLineDto, SrmDetectionDto,
+    SrmDetectionDto,
+};
+pub use crate::infrastructure::local::srm_parsers::{
+    apply_parser, list_memcard_parsers, pick_game_directory, preview_parser_diff,
 };
 use crate::infrastructure::local::vdf::{parse_shortcuts_file, ShortcutEntry};
 
 const SRM_PRESET_RAW: &str = include_str!("../../../resources/srm-memcard-preset.json");
-const SRM_CONFIG_FILENAME: &str = "userConfigurations.json";
+pub(crate) const SRM_CONFIG_FILENAME: &str = "userConfigurations.json";
 const MANAGED_MARKER: &str = "X-MemCard-SRM=true";
 const APP_ID_KEY: &str = "X-MemCard-SRM-AppId";
-const MAX_SRM_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_SRM_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 const ICON_EXTENSIONS: &[&str] = &["ico", "png", "jpg", "jpeg", "webp"];
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -28,7 +31,7 @@ const ICO_SIGNATURE: &[u8] = b"\x00\x00\x01\x00";
 const WEBP_RIFF_SIGNATURE: &[u8] = b"RIFF";
 const WEBP_SIGNATURE: &[u8] = b"WEBP";
 
-const DIFF_FIELDS: &[&str] = &[
+pub(crate) const DIFF_FIELDS: &[&str] = &[
     "configTitle",
     "parserType",
     "parserId",
@@ -59,7 +62,7 @@ fn xdg_data_home() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|h| h.join(".local/share")))
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
         if let Some(home) = home_dir() {
             return home.join(rest);
@@ -228,7 +231,7 @@ pub fn detect_steam_and_srm(
     }
 }
 
-fn parse_preset_template() -> AppResult<Map<String, Value>> {
+pub(crate) fn parse_preset_template() -> AppResult<Map<String, Value>> {
     let parsed: Value = serde_json::from_str(SRM_PRESET_RAW)
         .map_err(|err| DomainError::Unexpected(format!("Preset SRM embutido inválido: {err}")))?;
     let first = parsed
@@ -241,7 +244,7 @@ fn parse_preset_template() -> AppResult<Map<String, Value>> {
     Ok(first.clone())
 }
 
-fn resolve_srm_user_data_dir(user_data_dir: Option<&str>) -> AppResult<PathBuf> {
+pub(crate) fn resolve_srm_user_data_dir(user_data_dir: Option<&str>) -> AppResult<PathBuf> {
     if let Some(raw) = user_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
         let dir = expand_tilde(raw);
         if !dir.is_dir() {
@@ -270,7 +273,7 @@ fn resolve_srm_user_data_dir(user_data_dir: Option<&str>) -> AppResult<PathBuf> 
     ))
 }
 
-fn load_user_configurations(config_path: &Path) -> AppResult<(bool, Vec<Value>)> {
+pub(crate) fn load_user_configurations(config_path: &Path) -> AppResult<(bool, Vec<Value>)> {
     let meta = match fs::symlink_metadata(config_path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((false, Vec::new())),
@@ -346,7 +349,7 @@ fn load_user_configurations(config_path: &Path) -> AppResult<(bool, Vec<Value>)>
     Ok((true, items.clone()))
 }
 
-fn format_value_brief(val: Option<&Value>) -> String {
+pub(crate) fn format_value_brief(val: Option<&Value>) -> String {
     match val {
         None | Some(Value::Null) => "<vazio>".to_string(),
         Some(Value::String(s)) if s.is_empty() => "<vazio>".to_string(),
@@ -355,129 +358,7 @@ fn format_value_brief(val: Option<&Value>) -> String {
     }
 }
 
-struct MergedParserPlan {
-    action: String,
-    parser_title: String,
-    configs: Vec<Value>,
-    lines: Vec<ParserDiffLineDto>,
-}
-
-fn build_merged_parser_plan(existing: &[Value]) -> AppResult<MergedParserPlan> {
-    let mut template = parse_preset_template()?;
-    let title = template
-        .get("configTitle")
-        .and_then(Value::as_str)
-        .ok_or_else(|| DomainError::Unexpected("Preset SRM sem campo configTitle.".into()))?
-        .to_string();
-
-    let matches: Vec<usize> = existing
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, item)| {
-            let item_title = item.get("configTitle").and_then(Value::as_str)?;
-            if item_title == title {
-                Some(idx)
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    if matches.len() > 1 {
-        return Err(DomainError::Conflict(format!(
-            "Há {} parsers chamados '{title}'; remova a duplicata manualmente e tente novamente.",
-            matches.len()
-        )));
-    }
-
-    let mut configs = existing.to_vec();
-    let mut lines = Vec::new();
-    let action;
-
-    if let Some(&idx) = matches.first() {
-        action = "update".to_string();
-        let current = configs[idx]
-            .as_object()
-            .ok_or_else(|| DomainError::Validation("Parser existente inválido.".into()))?;
-
-        if let Some(existing_id) = current
-            .get("parserId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            template.insert("parserId".into(), Value::String(existing_id.to_string()));
-        }
-        if let Some(existing_rom_dir) = current
-            .get("romDirectory")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            template.insert(
-                "romDirectory".into(),
-                Value::String(existing_rom_dir.to_string()),
-            );
-        }
-
-        for field in DIFF_FIELDS {
-            let old_val = current.get(*field);
-            let new_val = template.get(*field);
-            if old_val == new_val {
-                lines.push(ParserDiffLineDto {
-                    op: "=".into(),
-                    field: (*field).into(),
-                    detail: format_value_brief(new_val),
-                });
-            } else {
-                lines.push(ParserDiffLineDto {
-                    op: "~".into(),
-                    field: (*field).into(),
-                    detail: format!(
-                        "{} -> {}",
-                        format_value_brief(old_val),
-                        format_value_brief(new_val)
-                    ),
-                });
-            }
-        }
-
-        let other_count = configs.len().saturating_sub(1);
-        if other_count > 0 {
-            lines.push(ParserDiffLineDto {
-                op: "=".into(),
-                field: "outrosParsers".into(),
-                detail: format!("{other_count} parser(s) existente(s) preservado(s)"),
-            });
-        }
-
-        configs[idx] = Value::Object(template);
-    } else {
-        action = "create".to_string();
-        for field in DIFF_FIELDS {
-            lines.push(ParserDiffLineDto {
-                op: "+".into(),
-                field: (*field).into(),
-                detail: format_value_brief(template.get(*field)),
-            });
-        }
-        if !configs.is_empty() {
-            lines.push(ParserDiffLineDto {
-                op: "=".into(),
-                field: "outrosParsers".into(),
-                detail: format!("{} parser(s) existente(s) preservado(s)", configs.len()),
-            });
-        }
-        configs.push(Value::Object(template));
-    }
-
-    Ok(MergedParserPlan {
-        action,
-        parser_title: title,
-        configs,
-        lines,
-    })
-}
-
-fn next_backup_path(config_path: &Path) -> PathBuf {
+pub(crate) fn next_backup_path(config_path: &Path) -> PathBuf {
     let file_name = config_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -493,7 +374,7 @@ fn next_backup_path(config_path: &Path) -> PathBuf {
     candidate
 }
 
-fn write_file_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> AppResult<()> {
+pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> AppResult<()> {
     let parent = path.parent().ok_or_else(|| {
         DomainError::Validation(format!("Caminho sem diretório pai: {}", path.display()))
     })?;
@@ -558,114 +439,6 @@ fn write_file_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> AppResult<
         let _ = fs::remove_file(&temp_path);
     }
     write_result
-}
-
-/// Gera a prévia (diff) do parser MemCard para o Steam ROM Manager sem alterar arquivos.
-pub fn preview_parser_diff(user_data_dir: Option<&str>) -> AppResult<ParserDiffDto> {
-    let dir = resolve_srm_user_data_dir(user_data_dir)?;
-    let config_path = dir.join(SRM_CONFIG_FILENAME);
-    let (exists, existing) = load_user_configurations(&config_path)?;
-    let plan = build_merged_parser_plan(&existing)?;
-    let backup_preview_path = if exists {
-        Some(
-            next_backup_path(&config_path)
-                .to_string_lossy()
-                .into_owned(),
-        )
-    } else {
-        None
-    };
-
-    Ok(ParserDiffDto {
-        config_path: config_path.to_string_lossy().into_owned(),
-        backup_preview_path,
-        action: plan.action,
-        parser_title: plan.parser_title,
-        srm_running: is_srm_running(),
-        lines: plan.lines,
-    })
-}
-
-/// Aplica o parser MemCard ao `userConfigurations.json` com backup e escrita atômica.
-pub fn apply_parser(
-    user_data_dir: Option<&str>,
-    allow_when_running_for_test: bool,
-) -> AppResult<ParserApplyResultDto> {
-    if !allow_when_running_for_test && is_srm_running() {
-        return Err(DomainError::SrmRunning(
-            "O Steam ROM Manager está em execução. Feche-o antes de aplicar o parser.".into(),
-        ));
-    }
-
-    let dir = resolve_srm_user_data_dir(user_data_dir)?;
-    let config_path = dir.join(SRM_CONFIG_FILENAME);
-    let (exists, existing) = load_user_configurations(&config_path)?;
-    let plan = build_merged_parser_plan(&existing)?;
-
-    let mut existing_mode: Option<u32> = None;
-    let backup_path = if exists {
-        let meta = fs::symlink_metadata(&config_path).map_err(|err| {
-            DomainError::Unexpected(format!(
-                "Falha ao inspecionar {}: {err}",
-                config_path.display()
-            ))
-        })?;
-        if meta.file_type().is_symlink() {
-            return Err(DomainError::Validation(format!(
-                "Links simbólicos não são permitidos em {}.",
-                config_path.display()
-            )));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            existing_mode = Some(meta.permissions().mode() & 0o777);
-        }
-        let target = next_backup_path(&config_path);
-        let original_file = File::open(&config_path).map_err(|err| {
-            DomainError::Unexpected(format!(
-                "Falha ao abrir {} para backup: {err}",
-                config_path.display()
-            ))
-        })?;
-        let mut original_bytes = Vec::new();
-        original_file
-            .take(MAX_SRM_CONFIG_BYTES + 1)
-            .read_to_end(&mut original_bytes)
-            .map_err(|err| {
-                DomainError::Unexpected(format!(
-                    "Falha ao ler {} para backup: {err}",
-                    config_path.display()
-                ))
-            })?;
-        if original_bytes.len() as u64 > MAX_SRM_CONFIG_BYTES {
-            return Err(DomainError::Validation(format!(
-                "Arquivo {} excede o limite de 16 MiB.",
-                config_path.display()
-            )));
-        }
-        write_file_atomic(&target, &original_bytes, existing_mode)?;
-        Some(target)
-    } else {
-        None
-    };
-
-    let mut serialized = serde_json::to_string_pretty(&plan.configs)
-        .map_err(|err| DomainError::Unexpected(format!("Falha ao serializar JSON: {err}")))?;
-    serialized.push('\n');
-
-    write_file_atomic(
-        &config_path,
-        serialized.as_bytes(),
-        existing_mode.or(Some(0o644)),
-    )?;
-
-    Ok(ParserApplyResultDto {
-        config_path: config_path.to_string_lossy().into_owned(),
-        backup_path: backup_path.map(|p| p.to_string_lossy().into_owned()),
-        action: plan.action,
-        parser_title: plan.parser_title,
-    })
 }
 
 /// Valida assinaturas mágicas suportadas: PNG, JPEG, ICO (com contagem > 0) e WebP.
@@ -1021,7 +794,6 @@ pub fn apply_desktop_launchers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::errors::ErrorCode;
 
     fn push_cstring(buf: &mut Vec<u8>, s: &str) {
         buf.extend_from_slice(s.as_bytes());
@@ -1048,72 +820,6 @@ mod tests {
         buf.push(8);
         buf.push(8);
         fs::write(cfg_dir.join("shortcuts.vdf"), buf).expect("write vdf");
-    }
-
-    #[test]
-    fn parser_diff_create_then_update_preserves_fields_and_creates_backup() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let user_data = dir.path().to_string_lossy().into_owned();
-
-        // Create flow
-        let create_diff = preview_parser_diff(Some(&user_data)).expect("create diff");
-        assert_eq!(create_diff.action, "create");
-        assert!(create_diff.backup_preview_path.is_none());
-        assert!(create_diff
-            .lines
-            .iter()
-            .any(|l| l.op == "+" && l.field == "configTitle"));
-
-        let applied = apply_parser(Some(&user_data), true).expect("apply create");
-        assert_eq!(applied.action, "create");
-        assert!(applied.backup_path.is_none());
-
-        // Add another parser and customize parserId + romDirectory
-        let cfg_path = dir.path().join(SRM_CONFIG_FILENAME);
-        let mut parsed: Vec<Value> =
-            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
-        parsed[0]["parserId"] = Value::String("custom-parser-id".into());
-        parsed[0]["romDirectory"] = Value::String("/games/windows".into());
-        parsed.push(serde_json::json!({
-            "configTitle": "Outro Parser",
-            "parserId": "other-99"
-        }));
-        fs::write(&cfg_path, serde_json::to_string_pretty(&parsed).unwrap()).unwrap();
-
-        // Update flow
-        let update_diff = preview_parser_diff(Some(&user_data)).expect("update diff");
-        assert_eq!(update_diff.action, "update");
-        assert!(update_diff.backup_preview_path.is_some());
-        assert!(update_diff
-            .lines
-            .iter()
-            .any(|l| l.field == "parserId" && l.op == "=" && l.detail == "custom-parser-id"));
-        assert!(update_diff
-            .lines
-            .iter()
-            .any(|l| l.field == "romDirectory" && l.op == "=" && l.detail == "/games/windows"));
-
-        let updated = apply_parser(Some(&user_data), true).expect("apply update");
-        assert_eq!(updated.action, "update");
-        let backup = PathBuf::from(updated.backup_path.expect("backup must be created"));
-        assert!(backup.is_file());
-
-        let after: Vec<Value> =
-            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
-        assert_eq!(after.len(), 2);
-        assert_eq!(after[0]["parserId"], "custom-parser-id");
-        assert_eq!(after[0]["romDirectory"], "/games/windows");
-        assert_eq!(after[1]["configTitle"], "Outro Parser");
-        assert_eq!(after[1]["parserId"], "other-99");
-    }
-
-    #[test]
-    fn parser_rejects_non_array_json() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        fs::write(dir.path().join(SRM_CONFIG_FILENAME), r#"{"invalid": true}"#).unwrap();
-        let err = preview_parser_diff(Some(&dir.path().to_string_lossy()))
-            .expect_err("non-array must fail");
-        assert_eq!(err.code(), ErrorCode::ValidationError);
     }
 
     #[test]

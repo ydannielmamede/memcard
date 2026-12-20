@@ -35,6 +35,8 @@ import type {
   ServerWhoAmIDto,
   SharedServerSettingsDto,
   SrmDetectionDto,
+  SrmParserSpecDto,
+  SrmParsersListDto,
   StoragePruneResultDto,
   StorageSnapshotDto,
   VersionDownloadResultDto,
@@ -245,10 +247,14 @@ export const tauriClient = {
   // Steam & SRM
   detectSrm: (extraSteamRoots?: string[], extraSrmDir?: string) =>
     call<SrmDetectionDto>("srm_detect", { extraSteamRoots, extraSrmDir }),
-  previewSrmParserDiff: (userDataDir?: string) =>
-    call<ParserDiffDto>("srm_preview_parser_diff", { userDataDir }),
-  applySrmParser: (userDataDir?: string) =>
-    call<ParserApplyResultDto>("srm_apply_parser", { userDataDir }),
+  listSrmParsers: (userDataDir?: string) =>
+    call<SrmParsersListDto>("srm_list_parsers", { userDataDir }),
+  pickSrmDirectory: (initialDir?: string) =>
+    call<string | null>("srm_pick_directory", { initialDir }),
+  previewSrmParserDiff: (userDataDir?: string, parsers?: SrmParserSpecDto[]) =>
+    call<ParserDiffDto>("srm_preview_parser_diff", { userDataDir, parsers }),
+  applySrmParser: (userDataDir?: string, parsers?: SrmParserSpecDto[]) =>
+    call<ParserApplyResultDto>("srm_apply_parser", { userDataDir, parsers }),
   previewSrmDesktopLaunchers: (extraSteamRoots?: string[]) =>
     call<DesktopLauncherPreviewDto>("srm_preview_desktop_launchers", { extraSteamRoots }),
   applySrmDesktopLaunchers: (extraSteamRoots?: string[]) =>

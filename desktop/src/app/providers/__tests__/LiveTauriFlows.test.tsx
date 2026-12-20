@@ -216,6 +216,63 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             srmRunning: false,
             shortcutsFiles: ["/home/deck/.local/share/Steam/userdata/1/config/shortcuts.vdf"],
           };
+        case "srm_list_parsers":
+          return {
+            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
+            configExists: true,
+            srmRunning: false,
+            externalParsersCount: 1,
+            parsers: [
+              {
+                parserId: "179768919582479927",
+                configTitle: "MemCard — Jogos Windows",
+                romDirectory: "/home/dannielmamede/hydra-games",
+                compatToolName: "proton_experimental",
+                disabled: false,
+                directoryExists: true,
+              },
+            ],
+          };
+        case "srm_pick_directory":
+          return "/mnt/hd2/Jogos";
+        case "srm_preview_parser_diff":
+          return {
+            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
+            backupPreviewPath:
+              "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json.memcard-backup-20261220",
+            action: "create",
+            parserTitle: "2 parsers MemCard",
+            srmRunning: false,
+            parsersCount: 2,
+            createdCount: 1,
+            updatedCount: 0,
+            removedCount: 0,
+            unchangedCount: 1,
+            lines: [
+              {
+                op: "=",
+                field: "[MemCard — Jogos Windows]",
+                detail: "sem alterações (/home/dannielmamede/hydra-games)",
+              },
+              {
+                op: "+",
+                field: "[MemCard — Jogos (Jogos)] romDirectory",
+                detail: "/mnt/hd2/Jogos",
+              },
+            ],
+          };
+        case "srm_apply_parser":
+          return {
+            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
+            backupPath:
+              "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json.memcard-backup-20261220",
+            action: "create",
+            parserTitle: "2 parsers MemCard",
+            parsersCount: 2,
+            createdCount: 1,
+            updatedCount: 0,
+            removedCount: 0,
+          };
         case "srm_preview_desktop_launchers":
           return {
             items: [
@@ -521,12 +578,52 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/steam-srm");
     await waitFor(() => expect(screen.getByText("Chrono Trigger (SNES)")).toBeInTheDocument());
     expect(screen.getByText(/01 · Detectar ambiente Steam e SRM/)).toBeInTheDocument();
-    expect(screen.getByText(/02 · Configurar parser MemCard no SRM/)).toBeInTheDocument();
+    expect(screen.getByText(/02 · Configurar parsers MemCard no SRM/)).toBeInTheDocument();
     expect(screen.getByText(/03 · Gerar atalhos na Steam via SRM/)).toBeInTheDocument();
     expect(screen.getByText(/04 · Prévia e publicação de atalhos \.desktop/)).toBeInTheDocument();
     expect(screen.getByText(/12078934098386288640/)).toBeInTheDocument();
     expect(screen.queryByText(/Hollow Knight/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Celeste/)).not.toBeInTheDocument();
+  });
+
+  it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {
+    const user = userEvent.setup();
+    renderLive("/steam-srm");
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
+    await waitFor(() => expect(screen.getByDisplayValue("/mnt/hd2/Jogos")).toBeInTheDocument());
+    expect(screen.getByDisplayValue("MemCard — Jogos (Jogos)")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Revisar diff dos parsers" }));
+    await waitFor(() =>
+      expect(screen.getByText(/\+ \[MemCard — Jogos \(Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/)).toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Aplicar parsers com backup" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Parsers aplicados: 2 parsers MemCard/)).toBeInTheDocument(),
+    );
+
+    expect(invokeMock).toHaveBeenCalledWith("srm_apply_parser", {
+      userDataDir: "/home/deck/.config/steam-rom-manager/userData",
+      parsers: [
+        {
+          parserId: "179768919582479927",
+          configTitle: "MemCard — Jogos Windows",
+          romDirectory: "/home/dannielmamede/hydra-games",
+          disabled: false,
+        },
+        {
+          parserId: null,
+          configTitle: "MemCard — Jogos (Jogos)",
+          romDirectory: "/mnt/hd2/Jogos",
+          disabled: false,
+        },
+      ],
+    });
   });
 
   it("GamesPage fetches real game cover via IPC and renders img element", async () => {

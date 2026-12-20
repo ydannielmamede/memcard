@@ -526,8 +526,40 @@ pub struct SrmDetectionDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SrmParserEntryDto {
+    pub parser_id: String,
+    pub config_title: String,
+    pub rom_directory: String,
+    pub compat_tool_name: String,
+    pub disabled: bool,
+    pub directory_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SrmParsersListDto {
+    pub config_path: String,
+    pub config_exists: bool,
+    pub srm_running: bool,
+    pub parsers: Vec<SrmParserEntryDto>,
+    pub external_parsers_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SrmParserSpecDto {
+    #[serde(default)]
+    pub parser_id: Option<String>,
+    pub config_title: String,
+    pub rom_directory: String,
+    #[serde(default)]
+    pub disabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ParserDiffLineDto {
-    pub op: String, // "+", "~", "="
+    pub op: String, // "+", "~", "-", "="
     pub field: String,
     pub detail: String,
 }
@@ -537,10 +569,20 @@ pub struct ParserDiffLineDto {
 pub struct ParserDiffDto {
     pub config_path: String,
     pub backup_preview_path: Option<String>,
-    pub action: String, // "create" | "update"
+    pub action: String, // "create" | "update" | "noop" | "sync"
     pub parser_title: String,
     pub srm_running: bool,
     pub lines: Vec<ParserDiffLineDto>,
+    #[serde(default)]
+    pub parsers_count: usize,
+    #[serde(default)]
+    pub created_count: usize,
+    #[serde(default)]
+    pub updated_count: usize,
+    #[serde(default)]
+    pub removed_count: usize,
+    #[serde(default)]
+    pub unchanged_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -550,6 +592,14 @@ pub struct ParserApplyResultDto {
     pub backup_path: Option<String>,
     pub action: String,
     pub parser_title: String,
+    #[serde(default)]
+    pub parsers_count: usize,
+    #[serde(default)]
+    pub created_count: usize,
+    #[serde(default)]
+    pub updated_count: usize,
+    #[serde(default)]
+    pub removed_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

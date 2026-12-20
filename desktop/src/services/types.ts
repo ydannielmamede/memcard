@@ -427,8 +427,32 @@ export type SrmDetectionDto = {
   shortcutsFiles: string[];
 };
 
+export type SrmParserEntryDto = {
+  parserId: string;
+  configTitle: string;
+  romDirectory: string;
+  compatToolName: string;
+  disabled: boolean;
+  directoryExists: boolean;
+};
+
+export type SrmParsersListDto = {
+  configPath: string;
+  configExists: boolean;
+  srmRunning: boolean;
+  parsers: SrmParserEntryDto[];
+  externalParsersCount: number;
+};
+
+export type SrmParserSpecDto = {
+  parserId?: string | null;
+  configTitle: string;
+  romDirectory: string;
+  disabled?: boolean;
+};
+
 export type ParserDiffLineDto = {
-  op: "+" | "~" | "=" | string;
+  op: "+" | "~" | "-" | "=" | string;
   field: string;
   detail: string;
 };
@@ -436,10 +460,15 @@ export type ParserDiffLineDto = {
 export type ParserDiffDto = {
   configPath: string;
   backupPreviewPath: string | null;
-  action: "create" | "update" | string;
+  action: "create" | "update" | "noop" | "sync" | string;
   parserTitle: string;
   srmRunning: boolean;
   lines: ParserDiffLineDto[];
+  parsersCount?: number;
+  createdCount?: number;
+  updatedCount?: number;
+  removedCount?: number;
+  unchangedCount?: number;
 };
 
 export type ParserApplyResultDto = {
@@ -447,6 +476,10 @@ export type ParserApplyResultDto = {
   backupPath: string | null;
   action: string;
   parserTitle: string;
+  parsersCount?: number;
+  createdCount?: number;
+  updatedCount?: number;
+  removedCount?: number;
 };
 
 export type DesktopLauncherItemDto = {

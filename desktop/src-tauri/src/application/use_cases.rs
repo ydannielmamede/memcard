@@ -9,8 +9,9 @@ use crate::domain::models::{
     DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, DownloadCopyResultDto, GameDetailDto,
     GamesPageDto, LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto,
     ParserApplyResultDto, ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto,
-    ServerProfileDto, SrmDetectionDto, StorageSnapshotDto, WebDavProfileDto, WebDavTestResultDto,
-    CREDENTIAL_REF_MEMCARD_TOKEN, CREDENTIAL_REF_WEBDAV_PASSWORD,
+    ServerProfileDto, SrmDetectionDto, SrmParserSpecDto, SrmParsersListDto, StorageSnapshotDto,
+    WebDavProfileDto, WebDavTestResultDto, CREDENTIAL_REF_MEMCARD_TOKEN,
+    CREDENTIAL_REF_WEBDAV_PASSWORD,
 };
 use crate::infrastructure::filesystem::{copy_isolated_for_testing, ensure_within_root};
 use crate::infrastructure::local::pc_agent::{
@@ -22,8 +23,8 @@ use crate::infrastructure::local::retroarch::{
     detect_retroarch_saves_dir, scan_retroarch_saves_readonly,
 };
 use crate::infrastructure::local::srm::{
-    apply_desktop_launchers, apply_parser, detect_steam_and_srm, preview_desktop_launchers,
-    preview_parser_diff,
+    apply_desktop_launchers, apply_parser, detect_steam_and_srm, list_memcard_parsers,
+    pick_game_directory, preview_desktop_launchers, preview_parser_diff,
 };
 use crate::infrastructure::network::url_policy::{canonical_base_url, validate_base_url};
 use crate::infrastructure::network::webdav::test_and_list_webdav;
@@ -917,25 +918,39 @@ fn validate_srm_user_data_dir(
     }
 }
 
+pub fn srm_list_parsers(
+    state: &AppState,
+    user_data_dir: Option<&str>,
+) -> AppResult<SrmParsersListDto> {
+    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
+    list_memcard_parsers(safe_dir.as_deref())
+}
+
+pub async fn srm_pick_directory(initial_dir: Option<&str>) -> AppResult<Option<String>> {
+    pick_game_directory(initial_dir).await
+}
+
 pub fn srm_preview_parser_diff(
     state: &AppState,
     user_data_dir: Option<&str>,
+    parsers: Option<&[SrmParserSpecDto]>,
 ) -> AppResult<ParserDiffDto> {
     let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
-    preview_parser_diff(safe_dir.as_deref())
+    preview_parser_diff(safe_dir.as_deref(), parsers)
 }
 
 pub fn srm_apply_parser(
     state: &AppState,
     user_data_dir: Option<&str>,
+    parsers: Option<&[SrmParserSpecDto]>,
 ) -> AppResult<ParserApplyResultDto> {
     let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
     let guard = state.operations.begin(
         "srm_apply_parser",
         Some("srm-parser"),
-        "Aplicando parser MemCard no SRM",
+        "Aplicando parsers MemCard no SRM",
     )?;
-    match apply_parser(safe_dir.as_deref(), false) {
+    match apply_parser(safe_dir.as_deref(), parsers, false) {
         Ok(res) => {
             guard.complete(
                 "Concluído",

@@ -85,6 +85,8 @@ pub fn run() {
             commands::local::retroarch_scan_local,
             // srm
             commands::srm::srm_detect,
+            commands::srm::srm_list_parsers,
+            commands::srm::srm_pick_directory,
             commands::srm::srm_preview_parser_diff,
             commands::srm::srm_apply_parser,
             commands::srm::srm_preview_desktop_launchers,

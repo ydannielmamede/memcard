@@ -60,8 +60,10 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 
 ## Steam e SRM (`commands/srm.rs`)
 - `srm_detect({ extraSteamRoots?, extraSrmDir? })` → `SrmDetectionDto`
-- `srm_preview_parser_diff({ userDataDir? })` → `ParserDiffDto`
-- `srm_apply_parser({ userDataDir? })` → `ParserApplyResultDto`
+- `srm_list_parsers({ userDataDir? })` → `SrmParsersListDto` (lista todos os parsers `MemCard*` e contagem de parsers externos preservados)
+- `srm_pick_directory({ initialDir? })` → `string | null` (seletor nativo de pastas via `zenity`/`kdialog` sem shell)
+- `srm_preview_parser_diff({ userDataDir?, parsers? })` → `ParserDiffDto` (aceita lista `SrmParserSpecDto[]` para múltiplos diretórios/HDs; omitir mantém o modo legado de parser único)
+- `srm_apply_parser({ userDataDir?, parsers? })` → `ParserApplyResultDto` (cria backup, preserva parsers externos e grava `userConfigurations.json` de forma atômica)
 - `srm_preview_desktop_launchers({ extraSteamRoots? })` → `DesktopLauncherPreviewDto` (cada item inclui `appId` 32-bit e `launchId` 64-bit `steam://rungameid/<id64>`)
 - `srm_apply_desktop_launchers({ extraSteamRoots? })` → `DesktopLauncherApplyResultDto` (grava `Exec=xdg-open steam://rungameid/<launchId>` preservando arquivos externos)
 

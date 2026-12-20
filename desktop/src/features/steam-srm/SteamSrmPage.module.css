@@ -149,4 +149,216 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+
+  .parserFields,
+  .dirInputRow {
+    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.parsersEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parsersList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parserCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-window);
+}
+
+.parserCardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.parserBadges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.parserIndex {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.parserFields {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(260px, 2fr);
+  gap: 10px;
+  align-items: end;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.dirInputRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.textInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.textInput:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.textInput:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.monoInput {
+  font-family: var(--font-mono);
+}
+
+.parserToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.externalNote {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-left: auto;
+}
+
+.flatpakHint {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-alert);
+  color: var(--text-warning);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.inlineError {
+  color: var(--text-error);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.targetConfigBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.srmDirSelector {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 680px;
+}
+
+.targetConfigPath {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.draftActionBar,
+.draftActionBarDirty {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+}
+
+.draftActionBar {
+  background: var(--surface-panel);
+}
+
+.draftActionBarDirty {
+  background: var(--surface-alert);
+  border-color: var(--border-selection);
+}
+
+.draftActionText {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  flex: 1 1 260px;
+}
+
+.draftActionBarDirty .draftActionText {
+  color: var(--text-warning);
+}
+
+.diffBox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-server);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.diffHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.diffNoopText {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-success);
+  margin-bottom: 4px;
 }

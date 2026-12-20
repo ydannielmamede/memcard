@@ -130,7 +130,7 @@ fn filter_colon_env(raw: &str, appdir: Option<&str>, venv_bin: Option<&Path>) ->
     }
 }
 
-fn sanitize_child_env(cmd: &mut Command) {
+pub(crate) fn sanitize_child_env(cmd: &mut Command) {
     let appdir = std::env::var("APPDIR").ok();
     let venv_bin = std::env::var("VIRTUAL_ENV")
         .ok()
@@ -193,6 +193,33 @@ pub fn find_host_python3() -> Option<PathBuf> {
         return Some(system_python.to_path_buf());
     }
     find_in_path("python3")
+}
+
+pub(crate) fn find_host_binary(bin_name: &str) -> Option<PathBuf> {
+    let appdir = std::env::var("APPDIR").ok();
+    let venv_bin = std::env::var("VIRTUAL_ENV")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| Path::new(&v).join("bin"));
+    if let Ok(path_val) = std::env::var("PATH") {
+        if let Some(clean_path) =
+            filter_colon_env(&path_val, appdir.as_deref(), venv_bin.as_deref())
+        {
+            for dir in std::env::split_paths(&clean_path) {
+                let candidate = dir.join(bin_name);
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for fixed_dir in ["/usr/bin", "/usr/sbin"] {
+        let candidate = Path::new(fixed_dir).join(bin_name);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    find_in_path(bin_name)
 }
 
 pub fn find_in_path(bin_name: &str) -> Option<PathBuf> {

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -11,14 +11,86 @@ import type {
   ParserApplyResultDto,
   ParserDiffDto,
   SrmDetectionDto,
+  SrmParserEntryDto,
+  SrmParserSpecDto,
 } from "../../services/types";
 import { SetupStepRow } from "./components/SetupStepRow";
+import {
+  normalizeDirKey,
+  SrmParsersEditor,
+  suggestParserTitle,
+  validateParserDrafts,
+  type SrmParserDraft,
+} from "./components/SrmParsersEditor";
 import {
   getSteamSrmSteps,
   STEAM_SRM_HEADER,
   type SteamSrmVariant,
 } from "./mocks/steamSrmData";
 import styles from "./SteamSrmPage.module.css";
+
+const DEFAULT_PARSER_TITLE = "MemCard — Jogos Windows";
+
+function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraft[] {
+  if (entries.length === 0) {
+    return [
+      {
+        key: "default-memcard",
+        parserId: null,
+        configTitle: DEFAULT_PARSER_TITLE,
+        romDirectory: "",
+        disabled: false,
+      },
+    ];
+  }
+  return entries.map((entry, idx) => ({
+    key: entry.parserId ? `saved-${entry.parserId}-${idx}` : `saved-idx-${idx}`,
+    parserId: entry.parserId || null,
+    configTitle: entry.configTitle,
+    romDirectory: entry.romDirectory,
+    disabled: entry.disabled,
+    saved: entry,
+  }));
+}
+
+function specsFromDrafts(drafts: readonly SrmParserDraft[]): SrmParserSpecDto[] {
+  return drafts.map((draft) => ({
+    parserId: draft.parserId ?? null,
+    configTitle: draft.configTitle.trim(),
+    romDirectory: draft.romDirectory.trim(),
+    disabled: draft.disabled,
+  }));
+}
+
+function areDraftsEqualToSaved(
+  drafts: readonly SrmParserDraft[],
+  saved: readonly SrmParserEntryDto[],
+): boolean {
+  if (drafts.length !== saved.length) return false;
+  return drafts.every((draft, index) => {
+    const entry = saved[index];
+    if (!entry) return false;
+    return (
+      (draft.parserId ?? "") === entry.parserId &&
+      draft.configTitle.trim() === entry.configTitle.trim() &&
+      normalizeDirKey(draft.romDirectory) === normalizeDirKey(entry.romDirectory) &&
+      draft.disabled === entry.disabled
+    );
+  });
+}
+
+function diffLineColor(op: string): string {
+  switch (op) {
+    case "+":
+      return "var(--text-success)";
+    case "~":
+      return "var(--text-warning)";
+    case "-":
+      return "var(--text-error)";
+    default:
+      return "var(--text-secondary)";
+  }
+}
 
 function normalizeVariant(variant?: string): SteamSrmVariant {
   return variant === "srm-closed" ? "srm-closed" : "default";
@@ -43,7 +115,14 @@ function launcherActionLabel(action: string): { label: string; tone: "success" |
  */
 export function SteamSrmPage({ variant }: { variant?: string }) {
   const backend = useBackend();
+  const nextDraftKeyRef = useRef(1);
+  const selectedSrmDirRef = useRef<string | null>(null);
   const [detection, setDetection] = useState<SrmDetectionDto | null>(null);
+  const [selectedSrmDir, setSelectedSrmDir] = useState<string | null>(null);
+  const [activeConfigPath, setActiveConfigPath] = useState<string | null>(null);
+  const [savedParsers, setSavedParsers] = useState<SrmParserEntryDto[]>([]);
+  const [externalParsersCount, setExternalParsersCount] = useState(0);
+  const [parserDrafts, setParserDrafts] = useState<SrmParserDraft[]>(() => draftsFromEntries([]));
   const [parserDiff, setParserDiff] = useState<ParserDiffDto | null>(null);
   const [parserResult, setParserResult] = useState<ParserApplyResultDto | null>(null);
   const [launchersPreview, setLaunchersPreview] = useState<DesktopLauncherPreviewDto | null>(null);
@@ -52,33 +131,74 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const loadEnvironment = useCallback(async () => {
-    if (!backend.isTauri) return;
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const det = await tauriClient.detectSrm();
-      setDetection(det);
-      if (det.shortcutsFiles.length > 0) {
+  const loadParsersForDir = useCallback(async (targetDir: string | null) => {
+    if (!targetDir) {
+      setActiveConfigPath(null);
+      setSavedParsers([]);
+      setExternalParsersCount(0);
+      setParserDrafts(draftsFromEntries([]));
+      return;
+    }
+    const listed = await tauriClient.listSrmParsers(targetDir);
+    if (listed) {
+      setActiveConfigPath(listed.configPath);
+      setSavedParsers(listed.parsers);
+      setExternalParsersCount(listed.externalParsersCount);
+      setParserDrafts(draftsFromEntries(listed.parsers));
+    }
+  }, []);
+
+  const loadEnvironment = useCallback(
+    async (preferredDir?: string) => {
+      if (!backend.isTauri) return;
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        const det = await tauriClient.detectSrm();
+        setDetection(det);
+
+        const preferred = preferredDir ?? selectedSrmDirRef.current;
+        const targetDir =
+          preferred && det.srmUserDataDirs.includes(preferred)
+            ? preferred
+            : (det.srmUserDataDirs[0] ?? null);
+        selectedSrmDirRef.current = targetDir;
+        setSelectedSrmDir(targetDir);
+
         try {
-          const prev = await tauriClient.previewSrmDesktopLaunchers();
-          setLaunchersPreview(prev);
+          await loadParsersForDir(targetDir);
         } catch (err) {
           setErrorMsg(normalizeCommandError(err).message);
         }
-      } else {
-        setLaunchersPreview(null);
+
+        if (det.shortcutsFiles.length > 0) {
+          try {
+            const prev = await tauriClient.previewSrmDesktopLaunchers();
+            setLaunchersPreview(prev);
+          } catch (err) {
+            setErrorMsg(normalizeCommandError(err).message);
+          }
+        } else {
+          setLaunchersPreview(null);
+        }
+      } catch (err) {
+        setErrorMsg(normalizeCommandError(err).message);
+      } finally {
+        setBusy(false);
       }
-    } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [backend.isTauri]);
+    },
+    [backend.isTauri, loadParsersForDir],
+  );
 
   useEffect(() => {
     if (backend.isTauri) void loadEnvironment();
   }, [backend.isTauri, loadEnvironment]);
+
+  const draftValidation = useMemo(() => validateParserDrafts(parserDrafts), [parserDrafts]);
+  const isDraftDirty = useMemo(
+    () => !areDraftsEqualToSaved(parserDrafts, savedParsers),
+    [parserDrafts, savedParsers],
+  );
 
   if (!backend.isTauri) {
     const resolvedVariant = normalizeVariant(variant);
@@ -102,12 +222,127 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     );
   }
 
+  const allocateDraftKey = () => {
+    const id = nextDraftKeyRef.current;
+    nextDraftKeyRef.current += 1;
+    return `new-${id}`;
+  };
+
+  const updateDrafts = (updater: (prev: SrmParserDraft[]) => SrmParserDraft[]) => {
+    setParserDrafts(updater);
+    setParserDiff(null);
+    setParserResult(null);
+  };
+
+  const handleDraftChange = (
+    key: string,
+    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "disabled">>,
+  ) => {
+    updateDrafts((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleAddEmptyDraft = () => {
+    updateDrafts((prev) => [
+      ...prev,
+      {
+        key: allocateDraftKey(),
+        parserId: null,
+        configTitle: suggestParserTitle("", prev.map((d) => d.configTitle)),
+        romDirectory: "",
+        disabled: false,
+      },
+    ]);
+  };
+
+  const handlePickForRow = async (key: string, currentDir: string) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const selected = await tauriClient.pickSrmDirectory(currentDir.trim() || undefined);
+      if (!selected) return;
+      updateDrafts((prev) => {
+        const otherTitles = prev.filter((item) => item.key !== key).map((item) => item.configTitle);
+        return prev.map((item) => {
+          if (item.key !== key) return item;
+          const shouldSuggestTitle =
+            !item.saved &&
+            (item.configTitle.trim() === "" ||
+              item.configTitle.startsWith("MemCard — Jogos Adicionais"));
+          return {
+            ...item,
+            romDirectory: selected,
+            configTitle: shouldSuggestTitle
+              ? suggestParserTitle(selected, otherTitles)
+              : item.configTitle,
+          };
+        });
+      });
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickAndAddDraft = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const selected = await tauriClient.pickSrmDirectory();
+      if (!selected) return;
+      updateDrafts((prev) => [
+        ...prev,
+        {
+          key: allocateDraftKey(),
+          parserId: null,
+          configTitle: suggestParserTitle(selected, prev.map((d) => d.configTitle)),
+          romDirectory: selected,
+          disabled: false,
+        },
+      ]);
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveDraft = (key: string) => {
+    updateDrafts((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const handleResetDrafts = () => {
+    updateDrafts(() => draftsFromEntries(savedParsers));
+  };
+
+  const handleSelectSrmDir = async (nextDir: string) => {
+    selectedSrmDirRef.current = nextDir;
+    setSelectedSrmDir(nextDir);
+    setParserDiff(null);
+    setParserResult(null);
+    setErrorMsg(null);
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await loadParsersForDir(nextDir);
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePreviewParser = async () => {
     setBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const diff = await tauriClient.previewSrmParserDiff();
+      const diff = await tauriClient.previewSrmParserDiff(
+        selectedSrmDir ?? undefined,
+        specsFromDrafts(parserDrafts),
+      );
       setParserDiff(diff);
     } catch (err) {
       setErrorMsg(normalizeCommandError(err).message);
@@ -121,13 +356,27 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const res = await tauriClient.applySrmParser();
+      const res = await tauriClient.applySrmParser(
+        selectedSrmDir ?? undefined,
+        specsFromDrafts(parserDrafts),
+      );
       setParserResult(res);
       setParserDiff(null);
+      const summaryParts: string[] = [];
+      if (typeof res.createdCount === "number" && res.createdCount > 0) {
+        summaryParts.push(`${res.createdCount} criado(s)`);
+      }
+      if (typeof res.updatedCount === "number" && res.updatedCount > 0) {
+        summaryParts.push(`${res.updatedCount} atualizado(s)`);
+      }
+      if (typeof res.removedCount === "number" && res.removedCount > 0) {
+        summaryParts.push(`${res.removedCount} removido(s)`);
+      }
+      const countsText = summaryParts.length > 0 ? ` (${summaryParts.join(", ")})` : ` (${res.action})`;
       setFeedback(
-        `Parser "${res.parserTitle}" aplicado (${res.action})${res.backupPath ? ` · backup em ${res.backupPath}` : "."}`,
+        `Parsers aplicados: ${res.parserTitle}${countsText}${res.backupPath ? ` · backup em ${res.backupPath}` : "."}`,
       );
-      await loadEnvironment();
+      await loadEnvironment(selectedSrmDir ?? undefined);
     } catch (err) {
       setErrorMsg(normalizeCommandError(err).message);
     } finally {
@@ -223,61 +472,115 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                  02 · Configurar parser MemCard no SRM
+                  02 · Configurar parsers MemCard no SRM
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Revisa o diff em <code>userConfigurations.json</code> e cria backup automático antes de gravar.
+                  Adicione um parser para cada diretório ou HD de jogos não-Steam. O MemCard revisa o diff em{" "}
+                  <code>userConfigurations.json</code>, preserva parsers externos e cria backup automático.
                 </p>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Tag tone={parserResult ? "success" : srmRunning ? "warning" : hasSrmDir ? "neutral" : "warning"}>
                   {parserResult
-                    ? "✓ Parser aplicado"
+                    ? "✓ Parsers aplicados"
                     : srmRunning
                       ? "Bloqueada (SRM aberto)"
                       : hasSrmDir
-                        ? "Pronta"
+                        ? `${parserDrafts.length} parser(s)`
                         : "SRM não encontrado"}
                 </Tag>
-                <Button disabled={!canEditParser} onClick={() => void handlePreviewParser()}>
-                  Revisar diff do parser
-                </Button>
-                <Button
-                  tone="accent"
-                  disabled={!canEditParser || !parserDiff}
-                  onClick={() => void handleApplyParser()}
-                >
-                  Aplicar parser com backup
-                </Button>
               </div>
             </div>
 
-            {parserDiff ? (
-              <div
-                style={{
-                  padding: 12,
-                  borderRadius: 8,
-                  border: "1px solid var(--border-default)",
-                  background: "var(--surface-server)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                }}
+            {hasSrmDir ? (
+              <div className={styles.targetConfigBar}>
+                {(detection?.srmUserDataDirs.length ?? 0) > 1 ? (
+                  <label className={styles.srmDirSelector}>
+                    <span className={styles.fieldLabel}>Pasta userData do SRM</span>
+                    <select
+                      aria-label="Pasta userData do SRM"
+                      className={`${styles.textInput} ${styles.monoInput}`}
+                      value={selectedSrmDir ?? ""}
+                      disabled={busy}
+                      onChange={(e) => void handleSelectSrmDir(e.target.value)}
+                    >
+                      {(detection?.srmUserDataDirs ?? []).map((dir) => (
+                        <option key={dir} value={dir}>
+                          {dir}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {activeConfigPath ? (
+                  <p className={styles.targetConfigPath}>
+                    Arquivo alvo: <code>{activeConfigPath}</code>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <SrmParsersEditor
+              drafts={parserDrafts}
+              externalParsersCount={externalParsersCount}
+              srmUserDataDirs={selectedSrmDir ? [selectedSrmDir] : (detection?.srmUserDataDirs ?? [])}
+              disabled={busy}
+              isDirty={isDraftDirty}
+              onChange={handleDraftChange}
+              onAddEmpty={handleAddEmptyDraft}
+              onPickAndAdd={() => void handlePickAndAddDraft()}
+              onPickForRow={(key, currentDir) => void handlePickForRow(key, currentDir)}
+              onRemove={handleRemoveDraft}
+              onReset={handleResetDrafts}
+            />
+
+            <div
+              className={isDraftDirty ? styles.draftActionBarDirty : styles.draftActionBar}
+              role={isDraftDirty ? "status" : undefined}
+            >
+              <span className={styles.draftActionText}>
+                {srmRunning
+                  ? "O SRM está aberto. Você pode editar o rascunho agora, mas feche o SRM para revisar e aplicar."
+                  : isDraftDirty
+                    ? "Alterações ainda estão apenas no rascunho local e não foram gravadas em userConfigurations.json."
+                    : "Revise o diff para confirmar ou aplicar a configuração atual no SRM."}
+              </span>
+              <Button
+                disabled={!canEditParser || draftValidation.errors.length > 0}
+                onClick={() => void handlePreviewParser()}
               >
-                <div style={{ marginBottom: 8, color: "var(--text-secondary)" }}>
-                  Ação: <strong>{parserDiff.action}</strong> · Destino: {parserDiff.configPath}
-                  {parserDiff.backupPreviewPath ? ` · Backup: ${parserDiff.backupPreviewPath}` : ""}
+                Revisar diff dos parsers
+              </Button>
+            </div>
+
+            {parserDiff ? (
+              <div className={styles.diffBox}>
+                <div className={styles.diffHeader}>
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    Ação: <strong>{parserDiff.action}</strong> · Destino: {parserDiff.configPath}
+                    {parserDiff.backupPreviewPath ? ` · Backup: ${parserDiff.backupPreviewPath}` : ""}
+                  </span>
+                  {parserDiff.action === "noop" ? (
+                    <Tag tone="success">Sem mudanças pendentes</Tag>
+                  ) : (
+                    <Button
+                      tone="accent"
+                      disabled={!canEditParser}
+                      onClick={() => void handleApplyParser()}
+                    >
+                      Aplicar parsers com backup
+                    </Button>
+                  )}
                 </div>
+                {parserDiff.action === "noop" ? (
+                  <p className={styles.diffNoopText}>
+                    Nenhuma alteração pendente em <code>userConfigurations.json</code>.
+                  </p>
+                ) : null}
                 {parserDiff.lines.map((line, idx) => (
                   <div
                     key={`${line.field}-${idx}`}
-                    style={{
-                      color:
-                        line.op === "+"
-                          ? "var(--text-success)"
-                          : line.op === "~"
-                            ? "var(--text-warning)"
-                            : "var(--text-secondary)",
-                    }}
+                    style={{ color: diffLineColor(line.op) }}
                   >
                     {line.op} {line.field}: {line.detail}
                   </div>
@@ -296,7 +599,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                   03 · Gerar atalhos na Steam via SRM
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Abra o Steam ROM Manager, selecione o parser <strong>MemCard</strong>, clique em{" "}
+                  Abra o Steam ROM Manager, selecione/ative os parsers <strong>MemCard</strong> desejados, clique em{" "}
                   <strong>Parse</strong> e depois em <strong>Save to Steam</strong>. Em seguida, recarregue o{" "}
                   <code>shortcuts.vdf</code> abaixo.
                 </p>
