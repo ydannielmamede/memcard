@@ -18,8 +18,10 @@ pub fn credentials_status(
 }
 
 #[tauri::command]
-pub fn pc_agent_status() -> Result<PcAgentStatusDto, CommandErrorDto> {
-    Ok(use_cases::pc_agent_status())
+pub fn pc_agent_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<PcAgentStatusDto, CommandErrorDto> {
+    Ok(use_cases::pc_agent_status(&state))
 }
 
 #[tauri::command]

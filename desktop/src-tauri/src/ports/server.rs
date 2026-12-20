@@ -2,8 +2,11 @@ use async_trait::async_trait;
 
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
-    BackgroundJobDto, ConflictsListDto, ConnectionTestResultDto, GameDetailDto, GamesPageDto,
-    OverviewSnapshotDto, StorageSnapshotDto,
+    AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictResolveResultDto, ConflictsListDto,
+    ConnectionTestResultDto, FavoriteResultDto, GameDetailDto, GamesPageDto, OverviewSnapshotDto,
+    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, ServerDeviceDto,
+    ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto, StoragePruneResultDto,
+    StorageSnapshotDto, VersionRestoreResultDto,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -30,6 +33,34 @@ pub struct ScanTriggerResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ConflictResolveOptions {
+    pub chosen_version_id: i64,
+    pub action: String, // "mark" | "restore"
+    pub note: Option<String>,
+    pub resolution_reason: Option<String>,
+    pub cleanup_sync_conflicts: bool,
+    pub confirm_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SharedSettingsUpdate {
+    pub retention_policy: Option<String>,
+    pub retention_keep_saves: Option<i64>,
+    pub retention_keep_states: Option<i64>,
+    pub retention_keep_other: Option<i64>,
+    pub retention_gfs_daily_days: Option<i64>,
+    pub retention_gfs_weekly_weeks: Option<i64>,
+    pub conflict_window_minutes: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadedVersion {
+    pub bytes: Vec<u8>,
+    pub sha256_header: Option<String>,
+    pub filename: String,
+}
+
 /// Contrato do servidor pessoal MemCard (REST API v1 + healthz + scan).
 #[async_trait]
 pub trait MemCardServerPort: Send + Sync {
@@ -39,6 +70,13 @@ pub trait MemCardServerPort: Send + Sync {
         token: &str,
         allow_insecure_local_http: bool,
     ) -> AppResult<ConnectionTestResultDto>;
+
+    async fn fetch_me(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<ServerWhoAmIDto>;
 
     async fn fetch_overview(
         &self,
@@ -71,6 +109,14 @@ pub trait MemCardServerPort: Send + Sync {
         status: &str,
     ) -> AppResult<ConflictsListDto>;
 
+    async fn fetch_conflict_detail(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        conflict_id: i64,
+    ) -> AppResult<ConflictDetailDto>;
+
     async fn fetch_storage(
         &self,
         base_url: &str,
@@ -92,4 +138,132 @@ pub trait MemCardServerPort: Send + Sync {
         allow_insecure_local_http: bool,
         options: &ScanTriggerOptions,
     ) -> AppResult<ScanTriggerResult>;
+
+    async fn download_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+    ) -> AppResult<DownloadedVersion>;
+
+    async fn toggle_game_favorite(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        is_favorite: Option<bool>,
+    ) -> AppResult<FavoriteResultDto>;
+
+    async fn set_game_retention(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        retention_keep_override: Option<i64>,
+    ) -> AppResult<RetentionUpdateResultDto>;
+
+    async fn upload_game_save(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        target_path: &str,
+        filename: &str,
+        file_bytes: Vec<u8>,
+        force_corrupt: bool,
+    ) -> AppResult<SaveUploadResultDto>;
+
+    async fn update_version_pin(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        pinned: Option<bool>,
+        note: Option<&str>,
+    ) -> AppResult<PinUpdateResultDto>;
+
+    async fn restore_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<VersionRestoreResultDto>;
+
+    async fn resolve_conflict(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        conflict_id: i64,
+        options: &ConflictResolveOptions,
+    ) -> AppResult<ConflictResolveResultDto>;
+
+    async fn prune_storage(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        dry_run: bool,
+        confirm_text: Option<&str>,
+    ) -> AppResult<StoragePruneResultDto>;
+
+    async fn fetch_devices(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerDeviceDto>>;
+
+    async fn create_device(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        name: &str,
+        notes: &str,
+    ) -> AppResult<ServerDeviceDto>;
+
+    async fn fetch_tokens(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerTokenDto>>;
+
+    async fn revoke_token(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        token_id: i64,
+    ) -> AppResult<()>;
+
+    async fn fetch_shared_settings(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<SharedServerSettingsDto>;
+
+    async fn update_shared_settings(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        update: &SharedSettingsUpdate,
+    ) -> AppResult<SharedServerSettingsDto>;
+
+    async fn fetch_audit_events(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<AuditEventDto>>;
 }

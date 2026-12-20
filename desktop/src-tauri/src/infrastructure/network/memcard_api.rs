@@ -8,12 +8,18 @@ use url::Url;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    AgentEntryDto, BackgroundJobDto, ConflictDto, ConflictsListDto, ConnectionStatus,
-    ConnectionTestResultDto, GameDetailDto, GameSummaryDto, GamesPageDto, OverviewSnapshotDto,
-    SaveVersionDto, StorageSnapshotDto, UsageBucketDto,
+    AgentEntryDto, AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictDto,
+    ConflictResolveResultDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
+    FavoriteResultDto, GameDetailDto, GameSummaryDto, GamesPageDto, OverviewSnapshotDto,
+    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, SaveVersionDto,
+    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    StoragePruneResultDto, StorageSnapshotDto, UsageBucketDto, VersionRestoreResultDto,
 };
 use crate::domain::redaction::redact_secrets;
-use crate::ports::server::{GamesQuery, MemCardServerPort, ScanTriggerOptions, ScanTriggerResult};
+use crate::ports::server::{
+    ConflictResolveOptions, DownloadedVersion, GamesQuery, MemCardServerPort, ScanTriggerOptions,
+    ScanTriggerResult, SharedSettingsUpdate,
+};
 
 use super::url_policy::{
     build_http_client, canonical_base_url, join_endpoint, map_reqwest_error,
@@ -321,18 +327,42 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             .fetch_index(&base, tok, allow_insecure_local_http)
             .await?;
 
+        // Consulta /api/v1/me/ para obter usuário, papel, escopos e ALLOW_RESTORE reais.
+        let me = match self
+            .do_fetch_me(base_url, tok, allow_insecure_local_http)
+            .await
+        {
+            Ok(info) => Some(info),
+            Err(DomainError::NotFound(_)) => None,
+            Err(err) => return Err(err),
+        };
+
         Ok(ConnectionTestResultDto {
             ok: health.db_ok,
             base_url: canonical_base_url(&base),
             https_valid,
-            api_version: index.api,
+            api_version: me.as_ref().map(|m| m.api_version.clone()).or(index.api),
             db_ok: health.db_ok,
             scanner_alive: health.scanner_alive,
-            user_name: index.user_name,
-            user_role: index.user_role,
-            scopes: index.scopes,
+            user_name: me.as_ref().map(|m| m.user_name.clone()).or(index.user_name),
+            user_role: me.as_ref().map(|m| m.user_role.clone()).or(index.user_role),
+            scopes: me
+                .as_ref()
+                .map(|m| m.scopes.clone())
+                .unwrap_or(index.scopes),
+            allow_restore: me.as_ref().map(|m| m.allow_restore).unwrap_or(false),
             checked_at: Utc::now().to_rfc3339(),
         })
+    }
+
+    async fn fetch_me(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<ServerWhoAmIDto> {
+        self.do_fetch_me(base_url, token, allow_insecure_local_http)
+            .await
     }
 
     async fn fetch_overview(
@@ -679,6 +709,236 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             "Falha ao disparar varredura (HTTP {}){detail}",
             status.as_u16()
         )))
+    }
+
+    async fn fetch_conflict_detail(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        conflict_id: i64,
+    ) -> AppResult<ConflictDetailDto> {
+        self.do_fetch_conflict_detail(base_url, token, allow_insecure_local_http, conflict_id)
+            .await
+    }
+
+    async fn download_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+    ) -> AppResult<DownloadedVersion> {
+        self.do_download_version(base_url, token, allow_insecure_local_http, version_id)
+            .await
+    }
+
+    async fn toggle_game_favorite(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        is_favorite: Option<bool>,
+    ) -> AppResult<FavoriteResultDto> {
+        self.do_toggle_game_favorite(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            game_id,
+            is_favorite,
+        )
+        .await
+    }
+
+    async fn set_game_retention(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        retention_keep_override: Option<i64>,
+    ) -> AppResult<RetentionUpdateResultDto> {
+        self.do_set_game_retention(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            game_id,
+            retention_keep_override,
+        )
+        .await
+    }
+
+    async fn upload_game_save(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        target_path: &str,
+        filename: &str,
+        file_bytes: Vec<u8>,
+        force_corrupt: bool,
+    ) -> AppResult<SaveUploadResultDto> {
+        self.do_upload_game_save(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            game_id,
+            target_path,
+            filename,
+            file_bytes,
+            force_corrupt,
+        )
+        .await
+    }
+
+    async fn update_version_pin(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        pinned: Option<bool>,
+        note: Option<&str>,
+    ) -> AppResult<PinUpdateResultDto> {
+        self.do_update_version_pin(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            version_id,
+            pinned,
+            note,
+        )
+        .await
+    }
+
+    async fn restore_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<VersionRestoreResultDto> {
+        self.do_restore_version(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            version_id,
+            confirm_text,
+        )
+        .await
+    }
+
+    async fn resolve_conflict(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        conflict_id: i64,
+        options: &ConflictResolveOptions,
+    ) -> AppResult<ConflictResolveResultDto> {
+        self.do_resolve_conflict(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            conflict_id,
+            options,
+        )
+        .await
+    }
+
+    async fn prune_storage(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        dry_run: bool,
+        confirm_text: Option<&str>,
+    ) -> AppResult<StoragePruneResultDto> {
+        self.do_prune_storage(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            dry_run,
+            confirm_text,
+        )
+        .await
+    }
+
+    async fn fetch_devices(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerDeviceDto>> {
+        self.do_fetch_devices(base_url, token, allow_insecure_local_http)
+            .await
+    }
+
+    async fn create_device(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        name: &str,
+        notes: &str,
+    ) -> AppResult<ServerDeviceDto> {
+        self.do_create_device(base_url, token, allow_insecure_local_http, name, notes)
+            .await
+    }
+
+    async fn fetch_tokens(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerTokenDto>> {
+        self.do_fetch_tokens(base_url, token, allow_insecure_local_http)
+            .await
+    }
+
+    async fn revoke_token(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        token_id: i64,
+    ) -> AppResult<()> {
+        self.do_revoke_token(base_url, token, allow_insecure_local_http, token_id)
+            .await
+    }
+
+    async fn fetch_shared_settings(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<SharedServerSettingsDto> {
+        self.do_fetch_shared_settings(base_url, token, allow_insecure_local_http)
+            .await
+    }
+
+    async fn update_shared_settings(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        update: &SharedSettingsUpdate,
+    ) -> AppResult<SharedServerSettingsDto> {
+        self.do_update_shared_settings(base_url, token, allow_insecure_local_http, update)
+            .await
+    }
+
+    async fn fetch_audit_events(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<AuditEventDto>> {
+        self.do_fetch_audit_events(base_url, token, allow_insecure_local_http)
+            .await
     }
 }
 

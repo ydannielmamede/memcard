@@ -6,7 +6,7 @@ pub mod ports;
 
 use std::sync::Arc;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use application::state::AppState;
 
@@ -22,6 +22,9 @@ pub fn run() {
         .manage(Arc::clone(&app_state))
         .setup(move |app| {
             let handle = app.handle().clone();
+            if let Ok(res_dir) = app.path().resource_dir() {
+                app_state.set_resource_dir(res_dir);
+            }
             app_state.operations.set_emitter(Arc::new(move |event| {
                 let _ = handle.emit(OPERATION_EVENT_NAME, &event);
             }));
@@ -46,6 +49,24 @@ pub fn run() {
             commands::server::server_get_storage,
             commands::server::server_trigger_scan,
             commands::server::server_write_capability_notice,
+            // server writes & admin (API v1)
+            commands::server_writes::server_fetch_me,
+            commands::server_writes::server_get_conflict_detail,
+            commands::server_writes::server_download_version,
+            commands::server_writes::server_toggle_game_favorite,
+            commands::server_writes::server_set_game_retention,
+            commands::server_writes::server_upload_game_save,
+            commands::server_writes::server_update_version_pin,
+            commands::server_writes::server_restore_version,
+            commands::server_writes::server_resolve_conflict,
+            commands::server_writes::server_prune_storage,
+            commands::server_writes::server_list_devices,
+            commands::server_writes::server_create_device,
+            commands::server_writes::server_list_tokens,
+            commands::server_writes::server_revoke_token,
+            commands::server_writes::server_get_shared_settings,
+            commands::server_writes::server_update_shared_settings,
+            commands::server_writes::server_list_audit_events,
             // local
             commands::local::credentials_status,
             commands::local::pc_agent_status,

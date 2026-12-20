@@ -15,6 +15,8 @@ export type BackendErrorCode =
   | "TLS_REQUIRED"
   | "AUTH_INVALID_TOKEN"
   | "AUTH_EXPIRED"
+  | "INSUFFICIENT_SCOPE"
+  | "RESTORE_DISABLED"
   | "RATE_LIMITED"
   | "SERVER_INCOMPATIBLE"
   | "SERVER_WRITE_API_UNAVAILABLE"
@@ -60,6 +62,7 @@ export type ServerProfileDto = {
   userName: string | null;
   userRole: string | null;
   scopes: string[];
+  allowRestore?: boolean;
   status: ConnectionStatus;
   lastTestedAt: string | null;
   lastSyncedAt: string | null;
@@ -75,7 +78,139 @@ export type ConnectionTestResultDto = {
   userName: string | null;
   userRole: string | null;
   scopes: string[];
+  allowRestore?: boolean;
   checkedAt: string;
+};
+
+export type ServerWhoAmIDto = {
+  apiVersion: string;
+  authType: string;
+  userName: string;
+  userRole: string;
+  scopes: string[];
+  allowRestore: boolean;
+  tokenPrefix: string;
+};
+
+export type ConflictCandidateDto = {
+  id: number;
+  filename: string;
+  relativePath: string;
+  sha256: string;
+  size: number;
+  device: string | null;
+  kind: string;
+  isDeletedCopy: boolean;
+  pinned: boolean;
+  note: string;
+  integrityStatus: string;
+  integrityDetail: string;
+  modifiedAt: string | null;
+  detectedAt: string | null;
+};
+
+export type ConflictDetailDto = {
+  conflict: ConflictDto;
+  resolutionNote: string;
+  resolutionReason: string;
+  allowRestore: boolean;
+  candidates: ConflictCandidateDto[];
+  fetchedAt: string;
+};
+
+export type FavoriteResultDto = {
+  gameId: number;
+  isFavorite: boolean;
+};
+
+export type RetentionUpdateResultDto = {
+  gameId: number;
+  retentionKeepOverride: number | null;
+};
+
+export type PinUpdateResultDto = {
+  versionId: number;
+  pinned: boolean;
+  note: string;
+};
+
+export type VersionRestoreResultDto = {
+  versionId: number;
+  gameId: number;
+  restoredPath: string;
+  shortHash: string;
+};
+
+export type VersionDownloadResultDto = {
+  versionId: number;
+  destinationPath: string;
+  bytes: number;
+  sha256: string;
+  verified: boolean;
+};
+
+export type SaveUploadResultDto = {
+  gameId: number;
+  targetPath: string;
+  integrityStatus: string;
+  integrityDetail: string;
+};
+
+export type ConflictResolveResultDto = {
+  conflictId: number;
+  chosenVersionId: number;
+  action: string;
+  resolvedAt: string;
+  cleanedCount: number;
+  directivePublished: boolean;
+};
+
+export type StoragePruneResultDto = {
+  dryRun: boolean;
+  versionsPruned: number;
+  snapshotsRemoved: number;
+  bytesReclaimed: number;
+};
+
+export type ServerDeviceDto = {
+  id: number;
+  name: string;
+  slug: string;
+  notes: string;
+  webdavUsername: string;
+  createdAt: string;
+};
+
+export type ServerTokenDto = {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  isActive: boolean;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+};
+
+export type SharedServerSettingsDto = {
+  retentionPolicy: "gfs" | "linear" | string;
+  retentionKeepSaves: number;
+  retentionKeepStates: number;
+  retentionKeepOther: number;
+  retentionGfsDailyDays: number;
+  retentionGfsWeeklyWeeks: number;
+  conflictWindowMinutes: number;
+  allowRestore: boolean;
+};
+
+export type AuditEventDto = {
+  id: number;
+  actor: string;
+  action: string;
+  actionLabel: string;
+  target: string;
+  detail: string;
+  createdAt: string;
 };
 
 export type GameSummaryDto = {
@@ -247,11 +382,19 @@ export type PcConfiguredGameDto = {
 
 export type PcAgentStatusDto = {
   installed: boolean;
+  source?: "installed" | "bundled" | "missing" | string;
+  agentVersion?: string | null;
   binaryPath: string | null;
   configPath: string;
   configExists: boolean;
   stateDir: string;
   games: PcConfiguredGameDto[];
+  lastSyncAt?: string | null;
+  pendingCount?: number;
+  lastError?: string | null;
+  python3Available?: boolean;
+  ludusaviAvailable?: boolean;
+  rcloneAvailable?: boolean;
   message: string;
 };
 

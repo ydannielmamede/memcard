@@ -15,7 +15,7 @@ use crate::domain::models::{
 use crate::infrastructure::filesystem::{copy_isolated_for_testing, ensure_within_root};
 use crate::infrastructure::local::pc_agent::{
     default_pc_agent_binary_path, default_pc_agent_config_path, default_pc_agent_state_dir,
-    inspect_pc_agent, run_pc_agent_command,
+    inspect_pc_agent_with_resources, run_pc_agent_resolved,
 };
 use crate::infrastructure::local::retroarch::{
     detect_retroarch_saves_dir, scan_retroarch_saves_readonly,
@@ -36,7 +36,7 @@ const CACHE_CONFLICTS_PREFIX: &str = "conflicts:";
 const CACHE_STORAGE: &str = "storage";
 const MAX_EXTRA_STEAM_ROOTS: usize = 10;
 
-async fn blocking<T, F>(f: F) -> AppResult<T>
+pub(super) async fn blocking<T, F>(f: F) -> AppResult<T>
 where
     T: Send + 'static,
     F: FnOnce() -> AppResult<T> + Send + 'static,
@@ -46,7 +46,7 @@ where
     })?
 }
 
-fn ensure_allowed_path(
+pub(super) fn ensure_allowed_path(
     state: &AppState,
     candidate: &Path,
     discovered_roots: &[PathBuf],
@@ -99,10 +99,12 @@ pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
     let keyring = state.credentials.status();
     let server = state.repo.get_server_profile()?;
     let has_cached_overview = state.repo.get_cache(CACHE_OVERVIEW)?.is_some();
-    let pc = inspect_pc_agent(
+    let res_dir = state.resource_dir();
+    let pc = inspect_pc_agent_with_resources(
         &default_pc_agent_config_path(),
         &default_pc_agent_state_dir(),
         &default_pc_agent_binary_path(),
+        res_dir.as_deref(),
     );
     let srm = detect_steam_and_srm(&[], None);
     let retroarch_detected = detect_retroarch_saves_dir(None).is_some();
@@ -190,6 +192,7 @@ pub async fn server_connect(
         user_name: result.user_name,
         user_role: result.user_role,
         scopes: result.scopes,
+        allow_restore: result.allow_restore,
         status: ConnectionStatus::Connected,
         last_tested_at: Some(result.checked_at),
         last_synced_at: None,
@@ -219,7 +222,7 @@ pub fn server_disconnect(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
-async fn load_active_server(state: &AppState) -> AppResult<(ServerProfileDto, String)> {
+pub(super) async fn load_active_server(state: &AppState) -> AppResult<(ServerProfileDto, String)> {
     let repo = state.repo.clone();
     let creds = state.credentials.clone();
     blocking(move || {
@@ -561,11 +564,13 @@ pub fn server_write_capability_notice(action: &str) -> DomainError {
     ))
 }
 
-pub fn pc_agent_status() -> PcAgentStatusDto {
-    inspect_pc_agent(
+pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
+    let res_dir = state.resource_dir();
+    inspect_pc_agent_with_resources(
         &default_pc_agent_config_path(),
         &default_pc_agent_state_dir(),
         &default_pc_agent_binary_path(),
+        res_dir.as_deref(),
     )
 }
 
@@ -580,8 +585,10 @@ pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto
     })
     .await?;
     let binary = default_pc_agent_binary_path();
-    match run_pc_agent_command(
+    let res_dir = state.resource_dir();
+    match run_pc_agent_resolved(
         &binary,
+        res_dir.as_deref(),
         &["--scan"],
         Duration::from_secs(60),
         guard.cancel.clone(),
@@ -610,12 +617,14 @@ pub async fn pc_agent_run_sync(
     })
     .await?;
     let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
     let args: Vec<&str> = match game_name.map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => vec!["--game", name, "--sync"],
         None => vec!["--sync"],
     };
-    match run_pc_agent_command(
+    match run_pc_agent_resolved(
         &binary,
+        res_dir.as_deref(),
         &args,
         Duration::from_secs(120),
         guard.cancel.clone(),

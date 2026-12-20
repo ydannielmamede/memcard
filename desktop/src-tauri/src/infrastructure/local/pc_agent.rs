@@ -71,6 +71,96 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+pub fn find_in_path(bin_name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin_name);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
+    let dir = resource_dir?;
+    let candidates = [
+        dir.join("resources").join("agent-manifest.json"),
+        dir.join("agent-manifest.json"),
+    ];
+    for manifest in candidates {
+        let Ok(meta) = fs::metadata(&manifest) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > 64 * 1024 {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(agents) = val.get("agents").and_then(Value::as_array) {
+            for agent in agents {
+                if agent.get("name").and_then(Value::as_str) == Some("pc") {
+                    if let Some(ver) = agent.get("version").and_then(Value::as_str) {
+                        return Some(ver.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn find_bundled_pc_agent_script(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = resource_dir?;
+    let candidates = [
+        dir.join("resources").join("pc-save-sync.py"),
+        dir.join("pc-save-sync.py"),
+    ];
+    for script in candidates {
+        if let Ok(meta) = fs::symlink_metadata(&script) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                return Some(script);
+            }
+        }
+    }
+    None
+}
+
+fn read_agent_state_summary(state_dir: &Path) -> (Option<String>, usize, Option<String>) {
+    let status_file = state_dir.join("status.json");
+    let mut last_sync_at: Option<String> = None;
+    let mut pending_count: usize = 0;
+    let mut last_error: Option<String> = None;
+
+    if let Ok(meta) = fs::metadata(&status_file) {
+        if meta.is_file() && meta.len() <= 256 * 1024 {
+            if let Ok(raw) = fs::read_to_string(&status_file) {
+                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                    last_sync_at = val
+                        .get("last_sync_at")
+                        .or_else(|| val.get("updated_at"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    pending_count = val
+                        .get("pending_count")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    last_error = val
+                        .get("last_error")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(redact_secrets);
+                }
+            }
+        }
+    }
+    (last_sync_at, pending_count, last_error)
+}
+
 fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
     if let Some(save_dirs) = item.get("save_dirs").and_then(Value::as_array) {
         if let Some(first) = save_dirs
@@ -144,13 +234,52 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
     Ok(out)
 }
 
-/// Inspeciona o agente de PC local em modo somente leitura.
+/// Inspeciona o agente de PC local (instalado ou embutido no AppImage) em modo somente leitura.
 pub fn inspect_pc_agent(
     config_path: &Path,
     state_dir: &Path,
     binary_path: &Path,
 ) -> PcAgentStatusDto {
-    let installed = is_executable(binary_path);
+    inspect_pc_agent_with_resources(config_path, state_dir, binary_path, None)
+}
+
+pub fn inspect_pc_agent_with_resources(
+    config_path: &Path,
+    state_dir: &Path,
+    binary_path: &Path,
+    resource_dir: Option<&Path>,
+) -> PcAgentStatusDto {
+    let user_installed = is_executable(binary_path);
+    let python3_available = find_in_path("python3").is_some();
+    let ludusavi_available = find_in_path("ludusavi").is_some();
+    let rclone_available = find_in_path("rclone").is_some();
+    let bundled_script = find_bundled_pc_agent_script(resource_dir);
+    let agent_version = read_bundled_agent_version(resource_dir);
+    let (last_sync_at, pending_count, last_error) = read_agent_state_summary(state_dir);
+
+    let (installed, source, resolved_binary) = if user_installed {
+        (
+            true,
+            "installed".to_string(),
+            Some(binary_path.to_string_lossy().into_owned()),
+        )
+    } else if let Some(script) = bundled_script {
+        if python3_available {
+            (
+                true,
+                "bundled".to_string(),
+                Some(script.to_string_lossy().into_owned()),
+            )
+        } else {
+            (
+                false,
+                "bundled".to_string(),
+                Some(script.to_string_lossy().into_owned()),
+            )
+        }
+    } else {
+        (false, "missing".to_string(), None)
+    };
     let config_exists = config_path.is_file();
 
     let (games, config_warning) = if config_exists {
@@ -175,12 +304,45 @@ pub fn inspect_pc_agent(
         (Vec::new(), None)
     };
 
+    let mut missing_deps = Vec::new();
+    if source == "bundled" && !python3_available {
+        missing_deps.push("python3");
+    }
+    if !ludusavi_available {
+        missing_deps.push("ludusavi");
+    }
+    if !rclone_available {
+        missing_deps.push("rclone");
+    }
+
     let message = if let Some(warning) = config_warning {
         warning
     } else if !installed {
-        "Agente PC não encontrado ou sem permissão de execução.".to_string()
+        if source == "bundled" && !python3_available {
+            "Agente PC embutido disponível, mas 'python3' não foi encontrado no sistema."
+                .to_string()
+        } else {
+            "Agente PC não encontrado ou sem permissão de execução.".to_string()
+        }
+    } else if !missing_deps.is_empty() {
+        format!(
+            "Agente PC ({}) pronto, mas dependências opcionais ausentes: {}.",
+            if source == "bundled" {
+                "embutido"
+            } else {
+                "instalado"
+            },
+            missing_deps.join(", ")
+        )
     } else if !config_exists {
-        "Agente PC instalado, mas config.json ainda não foi criado.".to_string()
+        format!(
+            "Agente PC ({}) pronto; execute --scan para gerar config.json.",
+            if source == "bundled" {
+                "embutido"
+            } else {
+                "instalado"
+            }
+        )
     } else if games.is_empty() {
         "Agente PC pronto; nenhum jogo configurado.".to_string()
     } else {
@@ -194,15 +356,19 @@ pub fn inspect_pc_agent(
 
     PcAgentStatusDto {
         installed,
-        binary_path: if installed {
-            Some(binary_path.to_string_lossy().into_owned())
-        } else {
-            None
-        },
+        source,
+        agent_version,
+        binary_path: resolved_binary,
         config_path: config_path.to_string_lossy().into_owned(),
         config_exists,
         state_dir: state_dir.to_string_lossy().into_owned(),
         games,
+        last_sync_at,
+        pending_count,
+        last_error,
+        python3_available,
+        ludusavi_available,
+        rclone_available,
         message,
     }
 }
@@ -277,48 +443,67 @@ fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
     s[..end].to_string()
 }
 
-/// Executa o agente PC com allowlist estrita, timeout, cancelamento e redação de segredos.
-pub async fn run_pc_agent_command(
+/// Executa o agente PC (binário instalado ou script embutido via python3) com allowlist estrita.
+pub async fn run_pc_agent_resolved(
     binary_path: &Path,
+    resource_dir: Option<&Path>,
     args: &[&str],
     timeout: Duration,
     cancel: CancellationToken,
 ) -> AppResult<String> {
-    validate_pc_agent_args(args)?;
-
-    let meta = tokio::fs::symlink_metadata(binary_path)
-        .await
-        .map_err(|_| {
-            DomainError::AgentNotInstalled(format!(
-                "Agente PC não instalado ou não executável em: {}",
-                binary_path.display()
-            ))
-        })?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    if is_executable(binary_path) {
+        return run_pc_agent_command(binary_path, args, timeout, cancel).await;
+    }
+    let Some(script) = find_bundled_pc_agent_script(resource_dir) else {
         return Err(DomainError::AgentNotInstalled(format!(
-            "Binário do agente PC inválido ou é link simbólico: {}",
+            "Agente PC não instalado em {} nem encontrado nos recursos embutidos.",
             binary_path.display()
         )));
+    };
+    let Some(python3) = find_in_path("python3") else {
+        return Err(DomainError::AgentNotInstalled(
+            "python3 não encontrado no PATH; instale Python 3 para executar o agente PC embutido."
+                .to_string(),
+        ));
+    };
+    validate_pc_agent_args(args)?;
+    let meta = tokio::fs::symlink_metadata(&script).await.map_err(|_| {
+        DomainError::AgentNotInstalled(format!(
+            "Script embutido do agente PC inacessível em: {}",
+            script.display()
+        ))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(DomainError::AgentNotInstalled(
+            "Script embutido do agente PC inválido ou é link simbólico.".to_string(),
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = meta.permissions().mode();
-        if mode & 0o111 == 0 {
-            return Err(DomainError::AgentNotInstalled(format!(
-                "Agente PC não possui permissão de execução: {}",
-                binary_path.display()
-            )));
-        }
-        if mode & 0o022 != 0 {
+        if meta.permissions().mode() & 0o022 != 0 {
             return Err(DomainError::PermissionDenied(
-                "Binário do agente PC gravável por grupo/outros; execução bloqueada por segurança."
+                "Script embutido do agente PC gravável por grupo/outros; execução bloqueada."
                     .to_string(),
             ));
         }
     }
 
-    let mut child = Command::new(binary_path)
+    let mut full_args: Vec<std::ffi::OsString> = Vec::with_capacity(args.len() + 1);
+    full_args.push(script.into_os_string());
+    for a in args {
+        full_args.push((*a).into());
+    }
+    spawn_and_capture(&python3, &full_args, timeout, cancel).await
+}
+
+async fn spawn_and_capture(
+    program: &Path,
+    args: &[std::ffi::OsString],
+    timeout: Duration,
+    cancel: CancellationToken,
+) -> AppResult<String> {
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -329,7 +514,7 @@ pub async fn run_pc_agent_command(
             std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
                 DomainError::AgentNotInstalled(format!(
                     "Não foi possível executar o agente PC em {}: {err}",
-                    binary_path.display()
+                    program.display()
                 ))
             }
             _ => DomainError::Unexpected(format!(
@@ -413,6 +598,51 @@ pub async fn run_pc_agent_command(
     }
 
     Ok(sanitized)
+}
+
+/// Executa o agente PC com allowlist estrita, timeout, cancelamento e redação de segredos.
+pub async fn run_pc_agent_command(
+    binary_path: &Path,
+    args: &[&str],
+    timeout: Duration,
+    cancel: CancellationToken,
+) -> AppResult<String> {
+    validate_pc_agent_args(args)?;
+
+    let meta = tokio::fs::symlink_metadata(binary_path)
+        .await
+        .map_err(|_| {
+            DomainError::AgentNotInstalled(format!(
+                "Agente PC não instalado ou não executável em: {}",
+                binary_path.display()
+            ))
+        })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(DomainError::AgentNotInstalled(format!(
+            "Binário do agente PC inválido ou é link simbólico: {}",
+            binary_path.display()
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode();
+        if mode & 0o111 == 0 {
+            return Err(DomainError::AgentNotInstalled(format!(
+                "Agente PC não possui permissão de execução: {}",
+                binary_path.display()
+            )));
+        }
+        if mode & 0o022 != 0 {
+            return Err(DomainError::PermissionDenied(
+                "Binário do agente PC gravável por grupo/outros; execução bloqueada por segurança."
+                    .to_string(),
+            ));
+        }
+    }
+
+    let os_args: Vec<std::ffi::OsString> = args.iter().map(|a| (*a).into()).collect();
+    spawn_and_capture(binary_path, &os_args, timeout, cancel).await
 }
 
 #[cfg(test)]

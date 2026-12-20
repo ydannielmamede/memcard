@@ -3,14 +3,18 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettingsDto,
   AppStatusDto,
+  AuditEventDto,
   BackendErrorCode,
   CommandErrorDto,
+  ConflictDetailDto,
+  ConflictResolveResultDto,
   ConflictsListDto,
   ConnectionTestResultDto,
   CredentialStoreStatusDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
   DownloadCopyResultDto,
+  FavoriteResultDto,
   GameDetailDto,
   GamesPageDto,
   LocalAutomationDto,
@@ -20,10 +24,20 @@ import type {
   ParserApplyResultDto,
   ParserDiffDto,
   PcAgentStatusDto,
+  PinUpdateResultDto,
+  RetentionUpdateResultDto,
   RetroArchScanResultDto,
+  SaveUploadResultDto,
+  ServerDeviceDto,
   ServerProfileDto,
+  ServerTokenDto,
+  ServerWhoAmIDto,
+  SharedServerSettingsDto,
   SrmDetectionDto,
+  StoragePruneResultDto,
   StorageSnapshotDto,
+  VersionDownloadResultDto,
+  VersionRestoreResultDto,
   WebDavProfileDto,
   WebDavTestResultDto,
 } from "./types";
@@ -70,7 +84,10 @@ export function mapErrorCodeToDialogId(code: BackendErrorCode): string | null {
     case "AGENT_NOT_INSTALLED":
       return "2:3247"; // × Agente local com falha
     case "AUTH_EXPIRED":
+    case "INSUFFICIENT_SCOPE":
       return "2:3239"; // ⛨ Ação desabilitada
+    case "RESTORE_DISABLED":
+      return "2:3114"; // ⛨ Restauração bloqueada
     default:
       return null;
   }
@@ -132,6 +149,62 @@ export const tauriClient = {
   }) => call<OperationRecordDto>("server_trigger_scan", options),
   notifyWriteApiUnavailable: (action: string) =>
     call<void>("server_write_capability_notice", { action }),
+
+  // Servidor MemCard — escrita, detalhes e administração (API v1)
+  fetchServerMe: () => call<ServerWhoAmIDto>("server_fetch_me"),
+  getConflictDetail: (conflictId: number) =>
+    call<ConflictDetailDto>("server_get_conflict_detail", { conflictId }),
+  downloadVersion: (versionId: number, gameName: string, expectedSha256?: string) =>
+    call<VersionDownloadResultDto>("server_download_version", {
+      versionId,
+      gameName,
+      expectedSha256,
+    }),
+  toggleGameFavorite: (gameId: number, isFavorite?: boolean) =>
+    call<FavoriteResultDto>("server_toggle_game_favorite", { gameId, isFavorite }),
+  setGameRetention: (gameId: number, retentionKeepOverride: number | null) =>
+    call<RetentionUpdateResultDto>("server_set_game_retention", {
+      gameId,
+      retentionKeepOverride,
+    }),
+  uploadGameSave: (
+    gameId: number,
+    targetPath: string,
+    localFilePath: string,
+    forceCorrupt = false,
+  ) =>
+    call<SaveUploadResultDto>("server_upload_game_save", {
+      gameId,
+      targetPath,
+      localFilePath,
+      forceCorrupt,
+    }),
+  updateVersionPin: (versionId: number, pinned?: boolean, note?: string) =>
+    call<PinUpdateResultDto>("server_update_version_pin", { versionId, pinned, note }),
+  restoreVersion: (versionId: number, confirmText: string) =>
+    call<VersionRestoreResultDto>("server_restore_version", { versionId, confirmText }),
+  resolveConflict: (params: {
+    conflictId: number;
+    chosenVersionId: number;
+    action: "mark" | "restore";
+    note?: string;
+    resolutionReason?: string;
+    cleanupSyncConflicts?: boolean;
+    confirmText?: string;
+  }) => call<ConflictResolveResultDto>("server_resolve_conflict", params),
+  pruneStorage: (dryRun = true, confirmText?: string) =>
+    call<StoragePruneResultDto>("server_prune_storage", { dryRun, confirmText }),
+  listServerDevices: () => call<ServerDeviceDto[]>("server_list_devices"),
+  createServerDevice: (name: string, notes?: string) =>
+    call<ServerDeviceDto>("server_create_device", { name, notes }),
+  listServerTokens: () => call<ServerTokenDto[]>("server_list_tokens"),
+  revokeServerToken: (tokenId: number) =>
+    call<void>("server_revoke_token", { tokenId }),
+  getSharedServerSettings: () =>
+    call<SharedServerSettingsDto>("server_get_shared_settings"),
+  updateSharedServerSettings: (update: Partial<Omit<SharedServerSettingsDto, "allowRestore">>) =>
+    call<SharedServerSettingsDto>("server_update_shared_settings", update),
+  listAuditEvents: () => call<AuditEventDto[]>("server_list_audit_events"),
 
   // Operações locais
   getCredentialsStatus: () => call<CredentialStoreStatusDto>("credentials_status"),

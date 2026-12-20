@@ -72,7 +72,9 @@ def create_api_token(
         if s and s.strip().lower() in ApiToken.VALID_SCOPES
     ]
     if not valid_scopes:
-        raise ValueError("Selecione pelo menos um escopo válido (scan, agent, readonly).")
+        raise ValueError(
+            "Selecione pelo menos um escopo válido (scan, agent, readonly, write, admin)."
+        )
     dedup_scopes = list(dict.fromkeys(valid_scopes))
     raw_token = f"mc_{secrets.token_urlsafe(32)}"
     token_obj = ApiToken.objects.create(
@@ -101,6 +103,36 @@ def authenticate_api_token(raw_token: str, required_scope: str) -> ApiToken | No
         return None
     ApiToken.objects.filter(pk=token_obj.pk).update(last_used_at=timezone.now())
     return token_obj
+
+
+def authenticate_api_token_any(
+    raw_token: str, required_scopes: tuple[str, ...] | list[str]
+) -> tuple[ApiToken | None, bool]:
+    """Valida token ativo e informa separadamente se possui algum dos escopos exigidos.
+
+    Retorna `(None, False)` quando o token é ausente/inválido/revogado (HTTP 401),
+    `(token_obj, False)` quando é válido mas sem escopo suficiente (HTTP 403), e
+    `(token_obj, True)` quando autorizado.
+    """
+    cleaned = (raw_token or "").strip()
+    if not cleaned:
+        return None, False
+    digest = hash_api_token(cleaned)
+    try:
+        token_obj = ApiToken.objects.filter(
+            token_hash=digest,
+            revoked_at__isnull=True,
+        ).first()
+    except (OperationalError, ProgrammingError):
+        return None, False
+    if token_obj is None:
+        return None, False
+    normalized_required = {s.strip().lower() for s in required_scopes if s.strip()}
+    token_scopes = set(token_obj.scope_list)
+    if normalized_required and not (token_scopes & normalized_required):
+        return token_obj, False
+    ApiToken.objects.filter(pk=token_obj.pk).update(last_used_at=timezone.now())
+    return token_obj, True
 
 
 def get_or_create_access_profile(user) -> UserAccessProfile:

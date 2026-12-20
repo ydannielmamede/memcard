@@ -39,7 +39,7 @@ def _is_api_v1_authorized(request) -> bool:
     raw = _extract_api_token(request)
     if not raw:
         return False
-    for scope in ("readonly", "scan", "agent"):
+    for scope in ("readonly", "scan", "agent", "write", "admin"):
         if authenticate_api_token(raw, scope) is not None:
             return True
     legacy = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
@@ -79,21 +79,36 @@ def api_v1_index(request):
             "ok": True,
             "api": "memcard-v1",
             "auth": [
-                "Session cookie (Django login)",
-                "Authorization: Bearer <ApiToken> (escopos: readonly, scan, agent)",
+                "Session cookie (Django login; CSRF obrigatório em POST)",
+                "Authorization: Bearer <ApiToken> (escopos: readonly, scan, agent, write, admin)",
                 "X-MemCard-Token: <ApiToken>",
             ],
             "endpoints": {
                 "index": "/api/v1/",
-                "games": "/api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
-                "game_detail": "/api/v1/games/<id>/",
-                "conflicts": "/api/v1/conflicts/?status=open|resolved|all",
-                "storage": "/api/v1/storage/",
-                "agents": "/api/v1/agents/",
-                "jobs": "/api/v1/jobs/",
-                "trigger_scan": "POST /api/scan/",
-                "healthz": "/healthz/",
-                "metrics": "/metrics",
+                "me": "GET /api/v1/me/",
+                "games": "GET /api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
+                "game_detail": "GET /api/v1/games/<id>/",
+                "game_favorite": "POST /api/v1/games/<id>/favorite/ (escopos: write, admin)",
+                "game_retention": "POST /api/v1/games/<id>/retention/ (escopos: write, admin)",
+                "game_upload_save": "POST /api/v1/games/<id>/upload-save/ (escopos: write, admin)",
+                "version_download": "GET /api/v1/versions/<id>/download/",
+                "version_pin": "POST /api/v1/versions/<id>/pin/ (escopos: write, admin)",
+                "version_restore": "POST /api/v1/versions/<id>/restore/ (escopos: write, admin)",
+                "conflicts": "GET /api/v1/conflicts/?status=open|resolved|all",
+                "conflict_detail": "GET /api/v1/conflicts/<id>/",
+                "conflict_resolve": "POST /api/v1/conflicts/<id>/resolve/ (escopos: write, admin)",
+                "storage": "GET /api/v1/storage/",
+                "storage_prune": "POST /api/v1/storage/prune/ (escopos: write, admin)",
+                "agents": "GET /api/v1/agents/",
+                "jobs": "GET /api/v1/jobs/",
+                "devices": "GET|POST /api/v1/devices/ (POST: admin)",
+                "tokens": "GET /api/v1/tokens/ (admin)",
+                "token_revoke": "POST /api/v1/tokens/<id>/revoke/ (admin)",
+                "shared_settings": "GET|POST /api/v1/settings/shared/ (POST: admin)",
+                "audit": "GET /api/v1/audit/",
+                "trigger_scan": "POST /api/scan/ (escopo: scan)",
+                "healthz": "GET /healthz/",
+                "metrics": "GET /metrics",
             },
         }
     )

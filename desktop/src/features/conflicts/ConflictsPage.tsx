@@ -1,7 +1,13 @@
+import { useCallback, useEffect, useState } from "react";
+import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
-import { LinkButton } from "../../components/ui/Button";
+import { Button, LinkButton } from "../../components/ui/Button";
+import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
+import type { ConflictDetailDto, ConflictsListDto } from "../../services/types";
 import { CandidateCard } from "./components/CandidateCard";
 import { ConflictInbox } from "./components/ConflictInbox";
 import { DecisionPanel } from "./components/DecisionPanel";
@@ -15,52 +21,322 @@ import styles from "./ConflictsPage.module.css";
 
 /**
  * Conflitos. Frames Figma: 2:312 (default), 2:2125 (restore-blocked).
+ * Em runtime Tauri, lista conflitos reais do servidor e permite baixar, marcar
+ * como resolvido ou restaurar a versão escolhida.
  */
 export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveConflictsVariant(rawVariant);
+  const backend = useBackend();
   const { openDialog } = useDialog();
   const isBlocked = variant === "restore-blocked";
+
+  const [listData, setListData] = useState<ConflictsListDto | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<ConflictDetailDto | null>(null);
+  const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [confirmText, setConfirmText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const loadConflicts = useCallback(async () => {
+    if (!backend.isTauri) return;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await tauriClient.listConflicts("open");
+      setListData(res);
+      const nextId =
+        selectedId && res.conflicts.some((c) => c.id === selectedId)
+          ? selectedId
+          : (res.conflicts[0]?.id ?? null);
+      setSelectedId(nextId);
+      if (!nextId) {
+        setDetail(null);
+        setChosenVersionId(null);
+      }
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [backend.isTauri, selectedId]);
+
+  const loadDetail = useCallback(async (conflictId: number) => {
+    if (!backend.isTauri) return;
+    setErrorMsg(null);
+    try {
+      const det = await tauriClient.getConflictDetail(conflictId);
+      setDetail(det);
+      setChosenVersionId(det.candidates[0]?.id ?? null);
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    }
+  }, [backend.isTauri]);
+
+  useEffect(() => {
+    if (backend.isTauri) void loadConflicts();
+  }, [backend.isTauri, loadConflicts]);
+
+  useEffect(() => {
+    if (backend.isTauri && selectedId) void loadDetail(selectedId);
+  }, [backend.isTauri, selectedId, loadDetail]);
+
+  if (!backend.isTauri) {
+    return (
+      <>
+        <PageHeader
+          eyebrow="REVISÃO MANUAL"
+          title="Conflitos"
+          subtitle="Compare as versões e decida o que fazer com cada conflito."
+        />
+        <div className={styles.content}>
+          {isBlocked ? (
+            <section className={styles.blockedBanner} role="alert">
+              <h2 className={styles.blockedBannerTitle}>{BLOCKED_BANNER.title}</h2>
+              <p className={styles.blockedBannerText}>{BLOCKED_BANNER.description}</p>
+            </section>
+          ) : null}
+
+          <div className={styles.layout}>
+            <ConflictInbox onOpenDialog={openDialog} />
+
+            <div className={styles.comparison}>
+              <section className={styles.alertPanel}>
+                <h2 className={styles.alertTitle}>{ACTIVE_CONFLICT_ALERT.title}</h2>
+                <p className={styles.alertText}>{ACTIVE_CONFLICT_ALERT.description}</p>
+              </section>
+
+              <div className={styles.candidatesGrid}>
+                {ACTIVE_CONFLICT_CANDIDATES.map((candidate) => (
+                  <CandidateCard key={candidate.id} candidate={candidate} />
+                ))}
+              </div>
+
+              <DecisionPanel variant={variant} onOpenDialog={openDialog} />
+
+              <div className={styles.toggleRow}>
+                <LinkButton to={isBlocked ? "/conflicts" : "/conflicts/restore-blocked"}>
+                  Ver restauração bloqueada
+                </LinkButton>
+                <Tag tone="neutral">No servidor</Tag>
+              </div>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const canWrite = !backend.isReadOnlySession;
+  const canRestore = canWrite && Boolean(detail?.allowRestore ?? backend.allowRestore);
+
+  const handleActionError = (err: unknown) => {
+    const normalized = normalizeCommandError(err);
+    setErrorMsg(normalized.message);
+    const dialogId = mapErrorCodeToDialogId(normalized.code);
+    if (dialogId) openDialog(dialogId);
+  };
+
+  const handleDownloadCandidate = async (versionId: number, sha256: string) => {
+    if (!detail) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.downloadVersion(versionId, detail.conflict.gameName, sha256);
+      setFeedback(`Cópia isolada salva em ${res.destinationPath}.`);
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
+
+  const handleResolve = async (action: "mark" | "restore") => {
+    if (!detail || !chosenVersionId) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.resolveConflict({
+        conflictId: detail.conflict.id,
+        chosenVersionId,
+        action,
+        note: note.trim() || undefined,
+        confirmText: action === "restore" ? confirmText.trim() : undefined,
+      });
+      setNote("");
+      setConfirmText("");
+      setFeedback(
+        `Conflito #${res.conflictId} resolvido (${res.action})${res.directivePublished ? " · diretiva publicada ao agente." : "."}`,
+      );
+      await loadConflicts();
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
 
   return (
     <>
       <PageHeader
         eyebrow="REVISÃO MANUAL"
         title="Conflitos"
-        subtitle="Compare as versões e decida o que fazer com cada conflito."
+        subtitle="Compare os candidatos reais do servidor e registre a decisão."
       />
       <div className={styles.content}>
-        {isBlocked ? (
-          <section className={styles.blockedBanner} role="alert">
-            <h2 className={styles.blockedBannerTitle}>{BLOCKED_BANNER.title}</h2>
-            <p className={styles.blockedBannerText}>{BLOCKED_BANNER.description}</p>
-          </section>
+        <DataStateBanner
+          loading={loading}
+          error={errorMsg}
+          fromCache={Boolean(listData?.fromCache)}
+          fetchedAt={listData?.fetchedAt ?? null}
+          onRefresh={() => void loadConflicts()}
+          emptyText={
+            !loading && !errorMsg && listData && listData.conflicts.length === 0
+              ? "Nenhum conflito aberto no servidor."
+              : null
+          }
+        />
+
+        {feedback ? (
+          <Panel>
+            <p role="status">{feedback}</p>
+          </Panel>
         ) : null}
 
-        <div className={styles.layout}>
-          <ConflictInbox onOpenDialog={openDialog} />
-
-          <div className={styles.comparison}>
-            <section className={styles.alertPanel}>
-              <h2 className={styles.alertTitle}>{ACTIVE_CONFLICT_ALERT.title}</h2>
-              <p className={styles.alertText}>{ACTIVE_CONFLICT_ALERT.description}</p>
-            </section>
-
-            <div className={styles.candidatesGrid}>
-              {ACTIVE_CONFLICT_CANDIDATES.map((candidate) => (
-                <CandidateCard key={candidate.id} candidate={candidate} />
+        {listData && listData.conflicts.length > 0 ? (
+          <div className={styles.layout}>
+            <Panel className={styles.inboxPanel}>
+              <h2 className={styles.inboxTitle}>Caixa de entrada</h2>
+              <div className={styles.tagRow}>
+                <Tag tone="warning">{listData.conflicts.length} aberto(s)</Tag>
+              </div>
+              {listData.conflicts.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`${styles.inboxItem} ${item.id === selectedId ? styles.inboxItemActive : ""}`}
+                  onClick={() => setSelectedId(item.id)}
+                >
+                  <span className={styles.inboxItemTitle}>{item.gameName}</span>
+                  <span className={styles.inboxItemSummary}>{item.reasonLabel}</span>
+                </button>
               ))}
-            </div>
+            </Panel>
 
-            <DecisionPanel variant={variant} onOpenDialog={openDialog} />
+            <div className={styles.comparison}>
+              {detail ? (
+                <>
+                  <section className={styles.alertPanel}>
+                    <h2 className={styles.alertTitle}>
+                      {detail.conflict.gameName} — {detail.conflict.relativePath}
+                    </h2>
+                    <p className={styles.alertText}>{detail.conflict.reasonLabel}</p>
+                  </section>
 
-            <div className={styles.toggleRow}>
-              <LinkButton to={isBlocked ? "/conflicts" : "/conflicts/restore-blocked"}>
-                Ver restauração bloqueada
-              </LinkButton>
-              <Tag tone="neutral">No servidor</Tag>
+                  <div className={styles.candidatesGrid}>
+                    {detail.candidates.map((cand) => {
+                      const selected = cand.id === chosenVersionId;
+                      return (
+                        <Panel key={cand.id}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                            <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
+                              <input
+                                type="radio"
+                                name="conflict-candidate"
+                                checked={selected}
+                                onChange={() => setChosenVersionId(cand.id)}
+                              />
+                              {cand.filename}
+                            </label>
+                            <Tag tone={cand.integrityStatus === "ok" ? "success" : "warning"}>
+                              {cand.integrityStatus}
+                            </Tag>
+                          </div>
+                          <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
+                            Dispositivo: {cand.device ?? "desconhecido"} · {cand.size} bytes · SHA{" "}
+                            <code>{cand.sha256.slice(0, 12)}</code>
+                          </p>
+                          <div style={{ marginTop: 10 }}>
+                            <Button onClick={() => void handleDownloadCandidate(cand.id, cand.sha256)}>
+                              Baixar para testar
+                            </Button>
+                          </div>
+                        </Panel>
+                      );
+                    })}
+                  </div>
+
+                  <Panel className={styles.decisionPanel}>
+                    <label style={{ fontSize: 13, display: "block" }}>
+                      Nota da resolução (opcional)
+                      <input
+                        type="text"
+                        value={note}
+                        disabled={!canWrite}
+                        onChange={(e) => setNote(e.target.value)}
+                        style={{
+                          width: "100%",
+                          marginTop: 6,
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          border: "1px solid var(--border)",
+                          background: "var(--bg)",
+                          color: "var(--text)",
+                        }}
+                      />
+                    </label>
+                    <div className={styles.decisionRow}>
+                      <p className={styles.decisionDescription}>
+                        Marca o conflito como resolvido mantendo o arquivo atual.
+                      </p>
+                      <Button
+                        disabled={!canWrite || !chosenVersionId}
+                        onClick={() => void handleResolve("mark")}
+                      >
+                        Marcar como resolvido
+                      </Button>
+                    </div>
+                    <div className={styles.divider} />
+                    <div className={styles.decisionRow}>
+                      <div>
+                        <p className={styles.decisionDescription}>
+                          {canRestore
+                            ? "Substitui o save ativo no servidor. Digite CONFIRMAR para habilitar."
+                            : "Restauração direta bloqueada (ALLOW_RESTORE=False ou sessão somente leitura)."}
+                        </p>
+                        {canRestore ? (
+                          <input
+                            type="text"
+                            placeholder="CONFIRMAR"
+                            value={confirmText}
+                            onChange={(e) => setConfirmText(e.target.value)}
+                            style={{
+                              marginTop: 6,
+                              padding: "6px 10px",
+                              borderRadius: 6,
+                              border: "1px solid var(--border)",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                      <Button
+                        tone="accent"
+                        disabled={
+                          !canRestore ||
+                          !chosenVersionId ||
+                          confirmText.trim().toUpperCase() !== "CONFIRMAR"
+                        }
+                        onClick={() => void handleResolve("restore")}
+                      >
+                        Restaurar escolhida
+                      </Button>
+                    </div>
+                  </Panel>
+                </>
+              ) : null}
             </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </>
   );

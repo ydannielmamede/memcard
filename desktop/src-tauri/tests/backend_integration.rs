@@ -3,17 +3,27 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use memcard_desktop_lib::application::state::AppState;
 use memcard_desktop_lib::application::use_cases;
+use memcard_desktop_lib::application::use_cases_writes;
 use memcard_desktop_lib::domain::errors::{AppResult, DomainError, ErrorCode};
 use memcard_desktop_lib::domain::models::{
-    BackgroundJobDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto, GameDetailDto,
-    GamesPageDto, OverviewSnapshotDto, StorageSnapshotDto, UsageBucketDto,
+    AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictDto, ConflictResolveResultDto,
+    ConflictsListDto, ConnectionStatus, ConnectionTestResultDto, FavoriteResultDto, GameDetailDto,
+    GamesPageDto, OverviewSnapshotDto, PinUpdateResultDto, RetentionUpdateResultDto,
+    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    StoragePruneResultDto, StorageSnapshotDto, UsageBucketDto, VersionRestoreResultDto,
     AUTOMATION_SAVE_MONITORING, CREDENTIAL_REF_MEMCARD_TOKEN,
 };
 use memcard_desktop_lib::infrastructure::credentials::InMemoryCredentialStore;
 use memcard_desktop_lib::infrastructure::db::sqlite_repo::SqliteRepository;
-use memcard_desktop_lib::ports::server::{
-    GamesQuery, MemCardServerPort, ScanTriggerOptions, ScanTriggerResult,
+use memcard_desktop_lib::infrastructure::local::pc_agent::{
+    inspect_pc_agent_with_resources, run_pc_agent_resolved,
 };
+use memcard_desktop_lib::ports::server::{
+    ConflictResolveOptions, DownloadedVersion, GamesQuery, MemCardServerPort, ScanTriggerOptions,
+    ScanTriggerResult, SharedSettingsUpdate,
+};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 struct FakeServer {
     fail_with: std::sync::Mutex<Option<DomainError>>,
@@ -57,8 +67,37 @@ impl MemCardServerPort for FakeServer {
             scanner_alive: true,
             user_name: Some("Rafa Lima".into()),
             user_role: Some("Administrador".into()),
-            scopes: vec!["readonly".into(), "scan".into()],
+            scopes: vec![
+                "readonly".into(),
+                "scan".into(),
+                "write".into(),
+                "admin".into(),
+            ],
+            allow_restore: true,
             checked_at: "2026-12-19T22:00:00Z".into(),
+        })
+    }
+
+    async fn fetch_me(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+    ) -> AppResult<ServerWhoAmIDto> {
+        self.check_error()?;
+        Ok(ServerWhoAmIDto {
+            api_version: "memcard-v1".into(),
+            auth_type: "token".into(),
+            user_name: "Rafa Lima".into(),
+            user_role: "admin".into(),
+            scopes: vec![
+                "readonly".into(),
+                "scan".into(),
+                "write".into(),
+                "admin".into(),
+            ],
+            allow_restore: true,
+            token_prefix: "mc_test".into(),
         })
     }
 
@@ -197,6 +236,277 @@ impl MemCardServerPort for FakeServer {
             status: "queued".into(),
             message: "Varredura enfileirada.".into(),
         })
+    }
+
+    async fn fetch_conflict_detail(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        conflict_id: i64,
+    ) -> AppResult<ConflictDetailDto> {
+        self.check_error()?;
+        Ok(ConflictDetailDto {
+            conflict: ConflictDto {
+                id: conflict_id,
+                game_id: 1,
+                game_name: "Hollow Knight".into(),
+                platform: "PC".into(),
+                relative_path: "pc/hollow-knight/save.zip".into(),
+                reason: "pc_conflict".into(),
+                reason_label: "Divergência entre PCs".into(),
+                is_open: true,
+                detected_at: "2026-12-19T22:00:00Z".into(),
+                resolved_at: None,
+                chosen_version_id: None,
+            },
+            resolution_note: String::new(),
+            resolution_reason: String::new(),
+            allow_restore: true,
+            candidates: vec![],
+            fetched_at: "2026-12-19T22:00:00Z".into(),
+        })
+    }
+
+    async fn download_version(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        _version_id: i64,
+    ) -> AppResult<DownloadedVersion> {
+        self.check_error()?;
+        let bytes = b"HELLO_MEMCARD_SAVE".to_vec();
+        let sha = hex::encode(Sha256::digest(&bytes));
+        Ok(DownloadedVersion {
+            bytes,
+            sha256_header: Some(sha),
+            filename: "hollow_abc123.srm".into(),
+        })
+    }
+
+    async fn toggle_game_favorite(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        game_id: i64,
+        is_favorite: Option<bool>,
+    ) -> AppResult<FavoriteResultDto> {
+        self.check_error()?;
+        Ok(FavoriteResultDto {
+            game_id,
+            is_favorite: is_favorite.unwrap_or(true),
+        })
+    }
+
+    async fn set_game_retention(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        game_id: i64,
+        retention_keep_override: Option<i64>,
+    ) -> AppResult<RetentionUpdateResultDto> {
+        self.check_error()?;
+        Ok(RetentionUpdateResultDto {
+            game_id,
+            retention_keep_override,
+        })
+    }
+
+    async fn upload_game_save(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        game_id: i64,
+        target_path: &str,
+        _filename: &str,
+        _file_bytes: Vec<u8>,
+        _force_corrupt: bool,
+    ) -> AppResult<SaveUploadResultDto> {
+        self.check_error()?;
+        Ok(SaveUploadResultDto {
+            game_id,
+            target_path: target_path.to_string(),
+            integrity_status: "ok".into(),
+            integrity_detail: "ok".into(),
+        })
+    }
+
+    async fn update_version_pin(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        version_id: i64,
+        pinned: Option<bool>,
+        note: Option<&str>,
+    ) -> AppResult<PinUpdateResultDto> {
+        self.check_error()?;
+        Ok(PinUpdateResultDto {
+            version_id,
+            pinned: pinned.unwrap_or(true),
+            note: note.unwrap_or("").to_string(),
+        })
+    }
+
+    async fn restore_version(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<VersionRestoreResultDto> {
+        self.check_error()?;
+        if confirm_text != "CONFIRMAR" {
+            return Err(DomainError::Validation("Confirmação obrigatória.".into()));
+        }
+        Ok(VersionRestoreResultDto {
+            version_id,
+            game_id: 1,
+            restored_path: "retroarch/saves/test.srm".into(),
+            short_hash: "abc123".into(),
+        })
+    }
+
+    async fn resolve_conflict(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        conflict_id: i64,
+        options: &ConflictResolveOptions,
+    ) -> AppResult<ConflictResolveResultDto> {
+        self.check_error()?;
+        Ok(ConflictResolveResultDto {
+            conflict_id,
+            chosen_version_id: options.chosen_version_id,
+            action: options.action.clone(),
+            resolved_at: "2026-12-19T22:05:00Z".into(),
+            cleaned_count: 0,
+            directive_published: false,
+        })
+    }
+
+    async fn prune_storage(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        dry_run: bool,
+        _confirm_text: Option<&str>,
+    ) -> AppResult<StoragePruneResultDto> {
+        self.check_error()?;
+        Ok(StoragePruneResultDto {
+            dry_run,
+            versions_pruned: 0,
+            snapshots_removed: 0,
+            bytes_reclaimed: 0,
+        })
+    }
+
+    async fn fetch_devices(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerDeviceDto>> {
+        self.check_error()?;
+        Ok(vec![])
+    }
+
+    async fn create_device(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        name: &str,
+        notes: &str,
+    ) -> AppResult<ServerDeviceDto> {
+        self.check_error()?;
+        Ok(ServerDeviceDto {
+            id: 1,
+            name: name.to_string(),
+            slug: "dev".into(),
+            notes: notes.to_string(),
+            webdav_username: String::new(),
+            created_at: "2026-12-19T22:05:00Z".into(),
+        })
+    }
+
+    async fn fetch_tokens(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<ServerTokenDto>> {
+        self.check_error()?;
+        Ok(vec![])
+    }
+
+    async fn revoke_token(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        _token_id: i64,
+    ) -> AppResult<()> {
+        self.check_error()
+    }
+
+    async fn fetch_shared_settings(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+    ) -> AppResult<SharedServerSettingsDto> {
+        self.check_error()?;
+        Ok(SharedServerSettingsDto {
+            retention_policy: "gfs".into(),
+            retention_keep_saves: 10,
+            retention_keep_states: 5,
+            retention_keep_other: 5,
+            retention_gfs_daily_days: 7,
+            retention_gfs_weekly_weeks: 4,
+            conflict_window_minutes: 30,
+            allow_restore: true,
+        })
+    }
+
+    async fn update_shared_settings(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        update: &SharedSettingsUpdate,
+    ) -> AppResult<SharedServerSettingsDto> {
+        self.check_error()?;
+        Ok(SharedServerSettingsDto {
+            retention_policy: update
+                .retention_policy
+                .clone()
+                .unwrap_or_else(|| "gfs".into()),
+            retention_keep_saves: update.retention_keep_saves.unwrap_or(10),
+            retention_keep_states: update.retention_keep_states.unwrap_or(5),
+            retention_keep_other: update.retention_keep_other.unwrap_or(5),
+            retention_gfs_daily_days: update.retention_gfs_daily_days.unwrap_or(7),
+            retention_gfs_weekly_weeks: update.retention_gfs_weekly_weeks.unwrap_or(4),
+            conflict_window_minutes: update.conflict_window_minutes.unwrap_or(30),
+            allow_restore: true,
+        })
+    }
+
+    async fn fetch_audit_events(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+    ) -> AppResult<Vec<AuditEventDto>> {
+        self.check_error()?;
+        Ok(vec![])
     }
 }
 
@@ -396,4 +706,201 @@ async fn url_query_or_fragment_is_rejected_on_connect() {
     .await
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::ValidationError);
+}
+
+#[tokio::test]
+async fn download_version_verifies_sha256_and_avoids_overwrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::new(FakeServer::online()),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_dl", false)
+        .await
+        .unwrap();
+
+    let first = use_cases_writes::server_download_version(&state, 42, "Hollow Knight", None)
+        .await
+        .unwrap();
+    assert!(first.verified);
+    assert!(std::path::Path::new(&first.destination_path).is_file());
+
+    let second = use_cases_writes::server_download_version(&state, 42, "Hollow Knight", None)
+        .await
+        .unwrap();
+    assert_ne!(first.destination_path, second.destination_path);
+    assert!(std::path::Path::new(&second.destination_path).is_file());
+
+    let mismatch = use_cases_writes::server_download_version(
+        &state,
+        42,
+        "Hollow Knight",
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(mismatch.code(), ErrorCode::IntegrityMismatch);
+}
+
+#[tokio::test]
+async fn upload_game_save_blocks_unauthorized_paths_and_symlinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret.srm");
+    std::fs::write(&secret, b"nope").unwrap();
+
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::new(FakeServer::online()),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_up", false)
+        .await
+        .unwrap();
+
+    let err = use_cases_writes::server_upload_game_save(
+        &state,
+        1,
+        "retroarch/saves/test.srm",
+        &secret.to_string_lossy(),
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn bundled_pc_agent_resolves_and_runs_via_python3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let res_dir = tmp.path().join("resources");
+    std::fs::create_dir_all(&res_dir).unwrap();
+    let script = res_dir.join("pc-save-sync.py");
+    std::fs::write(
+        &script,
+        "import sys\nprint('bundled-ok', ' '.join(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let manifest = res_dir.join("agent-manifest.json");
+    std::fs::write(&manifest, r#"{"agents":[{"name":"pc","version":"1.2.6"}]}"#).unwrap();
+
+    let missing_user_bin = tmp.path().join("does-not-exist");
+    let config_path = tmp.path().join("config.json");
+    let status = inspect_pc_agent_with_resources(
+        &config_path,
+        tmp.path(),
+        &missing_user_bin,
+        Some(&res_dir),
+    );
+    assert_eq!(status.source, "bundled");
+    assert_eq!(status.agent_version.as_deref(), Some("1.2.6"));
+    if status.python3_available {
+        assert!(status.installed);
+        let out = run_pc_agent_resolved(
+            &missing_user_bin,
+            Some(&res_dir),
+            &["--status"],
+            std::time::Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("bundled-ok --status"));
+    }
+}
+
+#[tokio::test]
+async fn http_write_adapter_maps_401_403_scopes_restore_disabled_and_422() {
+    use memcard_desktop_lib::infrastructure::network::HttpMemCardServerAdapter;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn spawn_one_shot(status_line: &'static str, body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let resp = format!(
+                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+        format!("http://{addr}")
+    }
+
+    let adapter = HttpMemCardServerAdapter::new();
+
+    let url_401 = spawn_one_shot(
+        "HTTP/1.1 401 Unauthorized",
+        r#"{"ok":false,"error":"unauthorized","detail":"Token revogado"}"#,
+    )
+    .await;
+    assert_eq!(
+        adapter
+            .fetch_me(&url_401, "mc_bad", true)
+            .await
+            .unwrap_err()
+            .code(),
+        ErrorCode::AuthInvalidToken
+    );
+
+    let url_scope = spawn_one_shot(
+        "HTTP/1.1 403 Forbidden",
+        r#"{"ok":false,"error":"insufficient_scope","detail":"Requer escopo write"}"#,
+    )
+    .await;
+    assert_eq!(
+        adapter
+            .toggle_game_favorite(&url_scope, "mc_ro", true, 1, Some(true))
+            .await
+            .unwrap_err()
+            .code(),
+        ErrorCode::InsufficientScope
+    );
+
+    let url_ro = spawn_one_shot(
+        "HTTP/1.1 403 Forbidden",
+        r#"{"ok":false,"error":"restore_disabled","detail":"ALLOW_RESTORE=False"}"#,
+    )
+    .await;
+    assert_eq!(
+        adapter
+            .restore_version(&url_ro, "mc_wr", true, 1, "CONFIRMAR")
+            .await
+            .unwrap_err()
+            .code(),
+        ErrorCode::RestoreDisabled
+    );
+
+    let url_422 = spawn_one_shot(
+        "HTTP/1.1 422 Unprocessable Entity",
+        r#"{"ok":false,"error":"corrupt_save","detail":"Zerado"}"#,
+    )
+    .await;
+    assert_eq!(
+        adapter
+            .upload_game_save(
+                &url_422,
+                "mc_wr",
+                true,
+                1,
+                "a.srm",
+                "a.srm",
+                b"000".to_vec(),
+                false
+            )
+            .await
+            .unwrap_err()
+            .code(),
+        ErrorCode::ValidationError
+    );
 }

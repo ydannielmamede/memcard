@@ -7,6 +7,7 @@ type UiPrefs = {
   toggleTheme: () => void;
   compact: boolean;
   toggleCompact: () => void;
+  applyPrefs: (next: { theme?: Theme; compact?: boolean }) => void;
 };
 
 const UiPrefsContext = createContext<UiPrefs | null>(null);
@@ -41,12 +42,20 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
 
   const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
   const toggleCompact = useCallback(() => setCompact((c) => !c), []);
+  const applyPrefs = useCallback((next: { theme?: Theme; compact?: boolean }) => {
+    if (next.theme === "dark" || next.theme === "light") setTheme(next.theme);
+    if (typeof next.compact === "boolean") setCompact(next.compact);
+  }, []);
 
   const value = useMemo(
-    () => ({ theme, toggleTheme, compact, toggleCompact }),
-    [theme, toggleTheme, compact, toggleCompact],
+    () => ({ theme, toggleTheme, compact, toggleCompact, applyPrefs }),
+    [theme, toggleTheme, compact, toggleCompact, applyPrefs],
   );
   return <UiPrefsContext.Provider value={value}>{children}</UiPrefsContext.Provider>;
+}
+
+export function useOptionalUiPrefs(): UiPrefs | null {
+  return useContext(UiPrefsContext);
 }
 
 export function useUiPrefs(): UiPrefs {

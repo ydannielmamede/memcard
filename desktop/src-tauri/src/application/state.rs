@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::infrastructure::credentials::KeyringCredentialStore;
@@ -27,9 +27,30 @@ pub struct AppState {
     pub downloads_dir: PathBuf,
     pub applications_dir: PathBuf,
     pub desktop_dir: PathBuf,
+    resource_dir: RwLock<Option<PathBuf>>,
 }
 
 impl AppState {
+    pub fn set_resource_dir(&self, dir: PathBuf) {
+        if let Ok(mut guard) = self.resource_dir.write() {
+            *guard = Some(dir);
+        }
+    }
+
+    pub fn resource_dir(&self) -> Option<PathBuf> {
+        if let Ok(guard) = self.resource_dir.read() {
+            if let Some(dir) = guard.as_ref() {
+                return Some(dir.clone());
+            }
+        }
+        let dev_fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        if dev_fallback.is_dir() {
+            Some(dev_fallback)
+        } else {
+            None
+        }
+    }
+
     pub fn init_production() -> AppResult<Self> {
         let base_data = dirs::data_local_dir().ok_or_else(|| {
             DomainError::Unexpected(
@@ -69,6 +90,7 @@ impl AppState {
             downloads_dir,
             applications_dir,
             desktop_dir,
+            resource_dir: RwLock::new(None),
         })
     }
 
@@ -94,6 +116,7 @@ impl AppState {
             downloads_dir: root_dir.join("Downloads").join("MemCard"),
             applications_dir: root_dir.join("applications"),
             desktop_dir: root_dir.join("Desktop"),
+            resource_dir: RwLock::new(None),
         }
     }
 }

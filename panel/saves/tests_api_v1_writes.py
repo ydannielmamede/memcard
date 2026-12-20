@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, override_settings
+from django.utils import timezone
+
+from saves.models import ApiToken, Conflict, Device, Game, SaveVersion, UserAccessProfile
+from saves.services.audit import create_api_token
+
+
+class ApiV1WritesTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.saves_root = Path(self.tmpdir.name) / "saves"
+        self.archive_dir = Path(self.tmpdir.name) / "snapshots"
+        self.saves_root.mkdir(parents=True, exist_ok=True)
+        self.archive_dir.mkdir(parents=True, exist_ok=True)
+
+        self.override = override_settings(
+            SAVES_ROOT=self.saves_root,
+            SNAPSHOT_ARCHIVE_DIR=self.archive_dir,
+            ALLOW_RESTORE=True,
+            RATE_LIMIT_ENABLED=True,
+            API_V1_WRITE_RATE_LIMIT_MAX=60,
+            API_V1_WRITE_RATE_LIMIT_WINDOW=60,
+        )
+        self.override.enable()
+
+        self.device = Device.objects.create(name="Desktop Linux")
+        self.game = Game.objects.create(
+            name="Chrono Trigger",
+            canonical_key="chrono trigger",
+            platform="snes",
+        )
+        save_dir = self.saves_root / "retroarch" / "saves"
+        save_dir.mkdir(parents=True, exist_ok=True)
+        self.save_bytes_a = b"CHRONO_SAVE_PAYLOAD_ALPHA_" * 20
+        self.save_bytes_b = b"CHRONO_SAVE_PAYLOAD_BRAVO_" * 20
+        self.save_path = save_dir / "Chrono Trigger.srm"
+        self.save_path.write_bytes(self.save_bytes_a)
+        sha_a = hashlib.sha256(self.save_bytes_a).hexdigest()
+        sha_b = hashlib.sha256(self.save_bytes_b).hexdigest()
+
+        snap_b = self.archive_dir / sha_b[:2] / sha_b
+        snap_b.parent.mkdir(parents=True, exist_ok=True)
+        snap_b.write_bytes(self.save_bytes_b)
+
+        self.ver_a = SaveVersion.objects.create(
+            game=self.game,
+            device=self.device,
+            relative_path="retroarch/saves/Chrono Trigger.srm",
+            sha256=sha_a,
+            size=len(self.save_bytes_a),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.SRM,
+        )
+        self.ver_b = SaveVersion.objects.create(
+            game=self.game,
+            device=self.device,
+            relative_path="retroarch/saves/Chrono Trigger.srm",
+            sha256=sha_b,
+            size=len(self.save_bytes_b),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.SRM,
+            archived_path=f"{sha_b[:2]}/{sha_b}",
+        )
+        self.conflict = Conflict.objects.create(
+            game=self.game,
+            relative_path="retroarch/saves/Chrono Trigger.srm",
+            reason=Conflict.Reason.TWO_HASHES,
+        )
+        self.conflict.versions.add(self.ver_a, self.ver_b)
+
+        self.ro_obj, self.ro_token = create_api_token(name="RO", scopes=["readonly"])
+        self.wr_obj, self.wr_token = create_api_token(name="WR", scopes=["readonly", "write"])
+        self.ad_obj, self.ad_token = create_api_token(
+            name="AD", scopes=["readonly", "write", "admin", "scan"]
+        )
+
+    def tearDown(self):
+        self.override.disable()
+        self.tmpdir.cleanup()
+
+    def _auth(self, token: str) -> dict[str, str]:
+        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+    def test_me_and_auth_failures(self):
+        resp = self.client.get("/api/v1/me/")
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp["Cache-Control"], "no-store")
+
+        resp = self.client.get("/api/v1/me/", **self._auth("mc_invalid"))
+        self.assertEqual(resp.status_code, 401)
+
+        resp = self.client.get("/api/v1/me/", **self._auth(self.wr_token))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["user_role"], "write")
+        self.assertTrue(data["allow_restore"])
+        self.assertIn("write", data["scopes"])
+
+    def test_scope_isolation_readonly_vs_write_vs_admin(self):
+        # readonly cannot mutate
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/favorite/",
+            data=json.dumps({"is_favorite": True}),
+            content_type="application/json",
+            **self._auth(self.ro_token),
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["error"], "insufficient_scope")
+
+        # write can mutate game, cannot access admin tokens
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/favorite/",
+            data=json.dumps({"is_favorite": True}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["is_favorite"])
+
+        resp = self.client.get("/api/v1/tokens/", **self._auth(self.wr_token))
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["error"], "insufficient_scope")
+
+        # query token must not authorize POST writes
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/favorite/?token={self.wr_token}",
+            data=json.dumps({"is_favorite": False}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 401)
+
+    def test_retention_pin_and_download(self):
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/retention/",
+            data=json.dumps({"retention_keep_override": 15}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["retention_keep_override"], 15)
+
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/retention/",
+            data=json.dumps({"retention_keep_override": 999}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 400)
+
+        resp = self.client.post(
+            f"/api/v1/versions/{self.ver_a.pk}/pin/",
+            data=json.dumps({"pinned": True, "note": "Endgame"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["pinned"])
+        self.assertEqual(resp.json()["note"], "Endgame")
+
+        resp = self.client.get(
+            f"/api/v1/versions/{self.ver_b.pk}/download/",
+            **self._auth(self.ro_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["X-MemCard-SHA256"], self.ver_b.sha256)
+        body = b"".join(resp.streaming_content)
+        self.assertEqual(body, self.save_bytes_b)
+
+    def test_conflict_detail_resolve_and_restore(self):
+        resp = self.client.get(
+            f"/api/v1/conflicts/{self.conflict.pk}/",
+            **self._auth(self.ro_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data["candidates"]), 2)
+        self.assertTrue(data["allow_restore"])
+
+        # restore requires CONFIRMAR
+        resp = self.client.post(
+            f"/api/v1/conflicts/{self.conflict.pk}/resolve/",
+            data=json.dumps(
+                {"chosen_version_id": self.ver_b.pk, "action": "restore", "confirm_text": "nope"}
+            ),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 400)
+
+        resp = self.client.post(
+            f"/api/v1/conflicts/{self.conflict.pk}/resolve/",
+            data=json.dumps(
+                {
+                    "chosen_version_id": self.ver_b.pk,
+                    "action": "restore",
+                    "confirm_text": "CONFIRMAR",
+                    "note": "Preferir bravo",
+                }
+            ),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.save_path.read_bytes(), self.save_bytes_b)
+        self.conflict.refresh_from_db()
+        self.assertFalse(self.conflict.is_open)
+
+    def test_upload_corrupt_blocked_and_allow_restore_false(self):
+        corrupt = SimpleUploadedFile("Chrono Trigger.srm", b"\x00" * 512)
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/upload-save/",
+            data={
+                "target_path": "retroarch/saves/Chrono Trigger.srm",
+                "save_file": corrupt,
+            },
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(resp.json()["error"], "corrupt_save")
+
+        good_payload = b"VALID_NEW_CHRONO_SAVE_1234567890" * 16
+        good = SimpleUploadedFile("Chrono Trigger.srm", good_payload)
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/upload-save/",
+            data={
+                "target_path": "retroarch/saves/Chrono Trigger.srm",
+                "save_file": good,
+            },
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.save_path.read_bytes(), good_payload)
+
+        with override_settings(ALLOW_RESTORE=False):
+            resp = self.client.post(
+                f"/api/v1/versions/{self.ver_a.pk}/restore/",
+                data=json.dumps({"confirm_text": "CONFIRMAR"}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(resp.status_code, 403)
+            self.assertEqual(resp.json()["error"], "restore_disabled")
+
+    def test_admin_devices_tokens_shared_settings_audit_and_prune(self):
+        resp = self.client.post(
+            "/api/v1/devices/",
+            data=json.dumps({"name": "Steam Deck", "notes": "Portátil"}),
+            content_type="application/json",
+            **self._auth(self.ad_token),
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.json()["device"]["name"], "Steam Deck")
+
+        resp = self.client.get("/api/v1/tokens/", **self._auth(self.ad_token))
+        self.assertEqual(resp.status_code, 200)
+        for tok in resp.json()["tokens"]:
+            self.assertNotIn("token_hash", tok)
+
+        resp = self.client.post(
+            f"/api/v1/tokens/{self.ro_obj.pk}/revoke/",
+            **self._auth(self.ad_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        # revoked token must immediately return 401
+        resp = self.client.get("/api/v1/me/", **self._auth(self.ro_token))
+        self.assertEqual(resp.status_code, 401)
+
+        resp = self.client.post(
+            "/api/v1/settings/shared/",
+            data=json.dumps({"retention_keep_saves": 12, "retention_policy": "linear"}),
+            content_type="application/json",
+            **self._auth(self.ad_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["retention_keep_saves"], 12)
+        self.assertEqual(resp.json()["retention_policy"], "linear")
+
+        resp = self.client.post(
+            "/api/v1/storage/prune/",
+            data=json.dumps({"dry_run": True}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["dry_run"])
+
+        resp = self.client.get("/api/v1/audit/", **self._auth(self.ad_token))
+        self.assertEqual(resp.status_code, 200)
+        self.assertGreaterEqual(len(resp.json()["events"]), 1)
+
+    def test_session_post_requires_csrf_and_admin_role(self):
+        user = get_user_model().objects.create_user(username="alice", password="pw")
+        UserAccessProfile.objects.create(user=user, role=UserAccessProfile.Role.ADMIN)
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(user)
+
+        resp = csrf_client.post(
+            f"/api/v1/games/{self.game.pk}/favorite/",
+            data=json.dumps({"is_favorite": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["error"], "csrf_failed")
+
+    def test_rate_limit_on_api_v1_writes(self):
+        with override_settings(API_V1_WRITE_RATE_LIMIT_MAX=2, API_V1_WRITE_RATE_LIMIT_WINDOW=60):
+            r1 = self.client.post(
+                f"/api/v1/games/{self.game.pk}/favorite/",
+                data=json.dumps({"is_favorite": True}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            r2 = self.client.post(
+                f"/api/v1/games/{self.game.pk}/favorite/",
+                data=json.dumps({"is_favorite": False}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            r3 = self.client.post(
+                f"/api/v1/games/{self.game.pk}/favorite/",
+                data=json.dumps({"is_favorite": True}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r3.status_code, 429)
+            self.assertIn("Retry-After", r3)

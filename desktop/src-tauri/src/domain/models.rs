@@ -55,6 +55,8 @@ pub struct ServerProfileDto {
     pub user_name: Option<String>,
     pub user_role: Option<String>,
     pub scopes: Vec<String>,
+    #[serde(default)]
+    pub allow_restore: bool,
     pub status: ConnectionStatus,
     pub last_tested_at: Option<String>,
     pub last_synced_at: Option<String>,
@@ -72,7 +74,170 @@ pub struct ConnectionTestResultDto {
     pub user_name: Option<String>,
     pub user_role: Option<String>,
     pub scopes: Vec<String>,
+    #[serde(default)]
+    pub allow_restore: bool,
     pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerWhoAmIDto {
+    pub api_version: String,
+    pub auth_type: String,
+    pub user_name: String,
+    pub user_role: String,
+    pub scopes: Vec<String>,
+    pub allow_restore: bool,
+    pub token_prefix: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictCandidateDto {
+    pub id: i64,
+    pub filename: String,
+    pub relative_path: String,
+    pub sha256: String,
+    pub size: i64,
+    pub device: Option<String>,
+    pub kind: String,
+    pub is_deleted_copy: bool,
+    pub pinned: bool,
+    pub note: String,
+    pub integrity_status: String,
+    pub integrity_detail: String,
+    pub modified_at: Option<String>,
+    pub detected_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictDetailDto {
+    pub conflict: ConflictDto,
+    pub resolution_note: String,
+    pub resolution_reason: String,
+    pub allow_restore: bool,
+    pub candidates: Vec<ConflictCandidateDto>,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteResultDto {
+    pub game_id: i64,
+    pub is_favorite: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionUpdateResultDto {
+    pub game_id: i64,
+    pub retention_keep_override: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinUpdateResultDto {
+    pub version_id: i64,
+    pub pinned: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionRestoreResultDto {
+    pub version_id: i64,
+    pub game_id: i64,
+    pub restored_path: String,
+    pub short_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionDownloadResultDto {
+    pub version_id: i64,
+    pub destination_path: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveUploadResultDto {
+    pub game_id: i64,
+    pub target_path: String,
+    pub integrity_status: String,
+    pub integrity_detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictResolveResultDto {
+    pub conflict_id: i64,
+    pub chosen_version_id: i64,
+    pub action: String,
+    pub resolved_at: String,
+    pub cleaned_count: i64,
+    pub directive_published: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoragePruneResultDto {
+    pub dry_run: bool,
+    pub versions_pruned: i64,
+    pub snapshots_removed: i64,
+    pub bytes_reclaimed: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerDeviceDto {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub notes: String,
+    pub webdav_username: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerTokenDto {
+    pub id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub scopes: Vec<String>,
+    pub is_active: bool,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedServerSettingsDto {
+    pub retention_policy: String,
+    pub retention_keep_saves: i64,
+    pub retention_keep_states: i64,
+    pub retention_keep_other: i64,
+    pub retention_gfs_daily_days: i64,
+    pub retention_gfs_weekly_weeks: i64,
+    pub conflict_window_minutes: i64,
+    pub allow_restore: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEventDto {
+    pub id: i64,
+    pub actor: String,
+    pub action: String,
+    pub action_label: String,
+    pub target: String,
+    pub detail: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -288,11 +453,27 @@ pub struct PcConfiguredGameDto {
 #[serde(rename_all = "camelCase")]
 pub struct PcAgentStatusDto {
     pub installed: bool,
+    #[serde(default)]
+    pub source: String, // "installed" | "bundled" | "missing"
+    #[serde(default)]
+    pub agent_version: Option<String>,
     pub binary_path: Option<String>,
     pub config_path: String,
     pub config_exists: bool,
     pub state_dir: String,
     pub games: Vec<PcConfiguredGameDto>,
+    #[serde(default)]
+    pub last_sync_at: Option<String>,
+    #[serde(default)]
+    pub pending_count: usize,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub python3_available: bool,
+    #[serde(default)]
+    pub ludusavi_available: bool,
+    #[serde(default)]
+    pub rclone_available: bool,
     pub message: String,
 }
 

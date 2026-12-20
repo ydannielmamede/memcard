@@ -1,4 +1,5 @@
 pub mod memcard_api;
+pub mod memcard_api_writes;
 pub mod url_policy;
 pub mod webdav;
 

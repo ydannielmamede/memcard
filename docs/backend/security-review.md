@@ -24,7 +24,15 @@ Status: **Revisado (CRITICAL/HIGH remediados)** — revisões independentes conc
 7. **Política de URL e override de TLS por IPC (HIGH/MEDIUM):** `url_policy.rs` rejeita `query`/`fragment` em URLs base e inclui IPv6 ULA (`fc00::/7`) em `is_local_or_private_host`; `use_cases.rs` exige a configuração persistida `settings.allow_insecure_local_http`.
 8. **Operações, mutex e erros (HIGH):** `ErrorCode::as_str()` passou a retornar `SCREAMING_SNAKE_CASE` em `OperationGuard::fail`; `Drop` de `OperationGuard` persiste `Cancelled` e emite evento; recuperação de `PoisonError` em `jobs.rs` e `logging.rs`; falha explícita quando `trigger_scan` retorna `accepted == false`; deserialização estrita de `scopes_json`.
 9. **Redação e integridade de logs (HIGH/MEDIUM):** `redaction.rs` expandido (`bearer\t`, `bearer%20`, `basic\t`, `basic%20`, `authorization:`, `x-api-key`, `api_key`, `cookie:`, `set-cookie:`, `password:`, `secret:`, `token:`, `token%3d`), `CredentialStoreStatusDto.message` redigido em `keyring_store.rs` e `\r`/`\n` removidos de `operation_id` em `logging.rs`.
-10. **Testes de regressão:** 4 novos testes de segurança adicionados em `desktop/src-tauri/tests/backend_integration.rs` (totalizando 63/63 testes Rust passando).
+10. **Testes de regressão:** 4 novos testes de segurança adicionados em `desktop/src-tauri/tests/backend_integration.rs` (e posteriormente mais 4 testes cobrindo mapeamento `401`/`403`/`422`, SHA-256 em download, restrição de upload e agente embutido — totalizando `67/67` testes Rust passando + `8/8` testes Django API v1 + `1/1` E2E real Rust ↔ Django).
+11. **Controles adicionados nas APIs de escrita e agente embutido (Prioridades 1–5):**
+    - Escopos `write` e `admin` separados em `ApiToken.VALID_SCOPES`, retornando `403 insufficient_scope` (distinto de `401 unauthorized`).
+    - POST autenticado por cookie de sessão exige verificação CSRF explícita (`CsrfViewMiddleware.process_view`) e bloqueia usuários `readonly`. Query string `?token=` nunca é aceita em escrita.
+    - `ALLOW_RESTORE=False` bloqueia upload e restore no servidor (`403 restore_disabled`), e `allow_restore` é *fail-closed* (`false`) ao carregar perfil offline do SQLite.
+    - Upload multipart limitado a `64 MiB` (Rust + Django), validado por `ensure_allowed_path`, rejeição de symlink e Save Sanity Check (`422 corrupt_save` salvo `force_corrupt`).
+    - Download de versão limitado a `256 MiB`, com verificação de `X-MemCard-SHA256` e gravação isolada sem sobrescrita em `~/Downloads/MemCard/<slug>/`.
+    - Execução do agente embutido `resources/pc-save-sync.py` verifica não-symlink e permissão não gravável por grupo/outros (`& 0o022 == 0`) antes de chamar `python3` com allowlist estrita.
+    - `GET /api/v1/tokens/` nunca expõe `token_hash` ou token bruto; `GET/POST /api/v1/settings/shared/` aceita apenas chaves não-secretas da whitelist.
 
 ## Itens MEDIUM/LOW adiados (backlog técnico documentado)
 

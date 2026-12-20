@@ -9,18 +9,37 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `operations_list({ limit?: number })` → `OperationRecordDto[]`
 - `operation_cancel({ operationId: string })` → `boolean`
 
-## Servidor MemCard (`commands/server.rs`)
-- `server_test_connection({ baseUrl, token, allowInsecureLocalHttp })` → `ConnectionTestResultDto`
+## Servidor MemCard — leitura e conexão (`commands/server.rs`)
+- `server_test_connection({ baseUrl, token, allowInsecureLocalHttp })` → `ConnectionTestResultDto` (consulta `/healthz/`, `/api/v1/` e `/api/v1/me/`)
 - `server_connect({ baseUrl, token, allowInsecureLocalHttp })` → `ServerProfileDto`
 - `server_disconnect()` → `void`
 - `server_sync_catalog()` → `OverviewSnapshotDto`
-- `server_get_overview()` → `OverviewSnapshotDto`
-- `server_list_games({ query?, platform?, favoritesOnly?, todayOnly?, page?, perPage? })` → `GamesPageDto`
+- `server_get_overview({ forceRefresh? })` → `OverviewSnapshotDto`
+- `server_list_games({ query?, platform?, favoritesOnly?, page?, perPage? })` → `GamesPageDto`
 - `server_get_game_detail({ gameId })` → `GameDetailDto`
 - `server_list_conflicts({ status? })` → `ConflictsListDto`
 - `server_get_storage()` → `StorageSnapshotDto`
 - `server_trigger_scan({ full?, notify?, prune?, fetchCovers? })` → `OperationRecordDto`
-- `server_write_capability_notice({ action })` → erro tipado `SERVER_WRITE_API_UNAVAILABLE`
+- `server_write_capability_notice({ action })` → erro tipado `SERVER_WRITE_API_UNAVAILABLE` (mantido apenas para ações não suportadas/legado)
+
+## Servidor MemCard — escrita, detalhes e administração (`commands/server_writes.rs`)
+- `server_fetch_me()` → `ServerWhoAmIDto` (`GET /api/v1/me/`)
+- `server_get_conflict_detail({ conflictId })` → `ConflictDetailDto` (`GET /api/v1/conflicts/<id>/`)
+- `server_download_version({ versionId, gameName, expectedSha256? })` → `VersionDownloadResultDto` (`GET /api/v1/versions/<id>/download/`, verifica SHA-256 e grava em `~/Downloads/MemCard/<slug>/` sem sobrescrever)
+- `server_toggle_game_favorite({ gameId, isFavorite? })` → `FavoriteResultDto` (`POST /api/v1/games/<id>/favorite/`, escopos `write`/`admin`)
+- `server_set_game_retention({ gameId, retentionKeepOverride })` → `RetentionUpdateResultDto` (`POST /api/v1/games/<id>/retention/`, escopos `write`/`admin`)
+- `server_upload_game_save({ gameId, targetPath, localFilePath, forceCorrupt? })` → `SaveUploadResultDto` (`POST /api/v1/games/<id>/upload-save/`, multipart, escopos `write`/`admin`, `ALLOW_RESTORE=True`, cap 64 MiB)
+- `server_update_version_pin({ versionId, pinned?, note? })` → `PinUpdateResultDto` (`POST /api/v1/versions/<id>/pin/`, escopos `write`/`admin`)
+- `server_restore_version({ versionId, confirmText })` → `VersionRestoreResultDto` (`POST /api/v1/versions/<id>/restore/`, exige `CONFIRMAR`, escopos `write`/`admin`, `ALLOW_RESTORE=True`)
+- `server_resolve_conflict({ conflictId, chosenVersionId, action, note?, resolutionReason?, cleanupSyncConflicts?, confirmText? })` → `ConflictResolveResultDto` (`POST /api/v1/conflicts/<id>/resolve/`, escopos `write`/`admin`)
+- `server_prune_storage({ dryRun?, confirmText? })` → `StoragePruneResultDto` (`POST /api/v1/storage/prune/`, escopos `write`/`admin`)
+- `server_list_devices()` → `ServerDeviceDto[]` (`GET /api/v1/devices/`)
+- `server_create_device({ name, notes? })` → `ServerDeviceDto` (`POST /api/v1/devices/`, escopo `admin`)
+- `server_list_tokens()` → `ServerTokenDto[]` (`GET /api/v1/tokens/`, escopo `admin`, nunca retorna hashes)
+- `server_revoke_token({ tokenId })` → `void` (`POST /api/v1/tokens/<id>/revoke/`, escopo `admin`)
+- `server_get_shared_settings()` → `SharedServerSettingsDto` (`GET /api/v1/settings/shared/`)
+- `server_update_shared_settings({ retentionPolicy?, retentionKeepSaves?, ... })` → `SharedServerSettingsDto` (`POST /api/v1/settings/shared/`, escopo `admin`)
+- `server_list_audit_events()` → `AuditEventDto[]` (`GET /api/v1/audit/`)
 
 ## Operações locais (`commands/local.rs`)
 - `credentials_status()` → `CredentialStoreStatusDto`

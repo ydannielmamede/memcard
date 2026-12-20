@@ -30,6 +30,10 @@
     "active": true,
     "targets": ["appimage"],
     "icon": ["icons/icon.png"],
-    "resources": ["resources/srm-memcard-preset.json"]
+    "resources": [
+      "resources/srm-memcard-preset.json",
+      "resources/pc-save-sync.py",
+      "resources/agent-manifest.json"
+    ]
   }
 }

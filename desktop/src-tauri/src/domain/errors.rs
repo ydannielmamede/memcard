@@ -17,6 +17,8 @@ pub enum ErrorCode {
     TlsRequired,
     AuthInvalidToken,
     AuthExpired,
+    InsufficientScope,
+    RestoreDisabled,
     RateLimited,
     ServerIncompatible,
     ServerWriteApiUnavailable,
@@ -42,6 +44,8 @@ impl ErrorCode {
             Self::TlsRequired => "TLS_REQUIRED",
             Self::AuthInvalidToken => "AUTH_INVALID_TOKEN",
             Self::AuthExpired => "AUTH_EXPIRED",
+            Self::InsufficientScope => "INSUFFICIENT_SCOPE",
+            Self::RestoreDisabled => "RESTORE_DISABLED",
             Self::RateLimited => "RATE_LIMITED",
             Self::ServerIncompatible => "SERVER_INCOMPATIBLE",
             Self::ServerWriteApiUnavailable => "SERVER_WRITE_API_UNAVAILABLE",
@@ -79,6 +83,10 @@ pub enum DomainError {
     AuthInvalidToken(String),
     #[error("{0}")]
     AuthExpired(String),
+    #[error("{0}")]
+    InsufficientScope(String),
+    #[error("{0}")]
+    RestoreDisabled(String),
     #[error("{message}")]
     RateLimited {
         message: String,
@@ -125,6 +133,8 @@ impl DomainError {
             Self::TlsRequired(_) => ErrorCode::TlsRequired,
             Self::AuthInvalidToken(_) => ErrorCode::AuthInvalidToken,
             Self::AuthExpired(_) => ErrorCode::AuthExpired,
+            Self::InsufficientScope(_) => ErrorCode::InsufficientScope,
+            Self::RestoreDisabled(_) => ErrorCode::RestoreDisabled,
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::ServerIncompatible(_) => ErrorCode::ServerIncompatible,
             Self::ServerWriteApiUnavailable(_) => ErrorCode::ServerWriteApiUnavailable,

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api_v1
+from . import api_v1, api_v1_writes
 from .views import catalog as dashboard_views
 from .views import conflicts as conflict_views
 from .views import connect as connect_views
@@ -25,16 +25,75 @@ urlpatterns = [
     path("api/scan/", operations_views.api_trigger_scan, name="api_trigger_scan"),
     path("api/quick-search/", dashboard_views.api_quick_search, name="api_quick_search"),
     path("api/v1/", api_v1.api_v1_index, name="api_v1_index"),
+    path("api/v1/me/", api_v1_writes.api_v1_me, name="api_v1_me"),
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
     path(
         "api/v1/games/<int:game_id>/",
         api_v1.api_v1_game_detail,
         name="api_v1_game_detail",
     ),
+    path(
+        "api/v1/games/<int:game_id>/favorite/",
+        api_v1_writes.api_v1_game_favorite,
+        name="api_v1_game_favorite",
+    ),
+    path(
+        "api/v1/games/<int:game_id>/retention/",
+        api_v1_writes.api_v1_game_retention,
+        name="api_v1_game_retention",
+    ),
+    path(
+        "api/v1/games/<int:game_id>/upload-save/",
+        api_v1_writes.api_v1_game_upload_save,
+        name="api_v1_game_upload_save",
+    ),
+    path(
+        "api/v1/versions/<int:version_id>/download/",
+        api_v1_writes.api_v1_version_download,
+        name="api_v1_version_download",
+    ),
+    path(
+        "api/v1/versions/<int:version_id>/pin/",
+        api_v1_writes.api_v1_version_pin,
+        name="api_v1_version_pin",
+    ),
+    path(
+        "api/v1/versions/<int:version_id>/restore/",
+        api_v1_writes.api_v1_version_restore,
+        name="api_v1_version_restore",
+    ),
     path("api/v1/conflicts/", api_v1.api_v1_conflicts, name="api_v1_conflicts"),
+    path(
+        "api/v1/conflicts/<int:conflict_id>/",
+        api_v1_writes.api_v1_conflict_detail,
+        name="api_v1_conflict_detail",
+    ),
+    path(
+        "api/v1/conflicts/<int:conflict_id>/resolve/",
+        api_v1_writes.api_v1_conflict_resolve,
+        name="api_v1_conflict_resolve",
+    ),
     path("api/v1/storage/", api_v1.api_v1_storage, name="api_v1_storage"),
+    path(
+        "api/v1/storage/prune/",
+        api_v1_writes.api_v1_storage_prune,
+        name="api_v1_storage_prune",
+    ),
     path("api/v1/agents/", api_v1.api_v1_agents, name="api_v1_agents"),
     path("api/v1/jobs/", api_v1.api_v1_jobs, name="api_v1_jobs"),
+    path("api/v1/devices/", api_v1_writes.api_v1_devices, name="api_v1_devices"),
+    path("api/v1/tokens/", api_v1_writes.api_v1_tokens, name="api_v1_tokens"),
+    path(
+        "api/v1/tokens/<int:token_id>/revoke/",
+        api_v1_writes.api_v1_token_revoke,
+        name="api_v1_token_revoke",
+    ),
+    path(
+        "api/v1/settings/shared/",
+        api_v1_writes.api_v1_shared_settings,
+        name="api_v1_shared_settings",
+    ),
+    path("api/v1/audit/", api_v1_writes.api_v1_audit, name="api_v1_audit"),
     path("", dashboard_views.dashboard, name="dashboard"),
     path("activity/", operations_views.activity_feed, name="activity_feed"),
     path("export/zip/", version_views.export_saves_zip, name="export_saves_zip"),

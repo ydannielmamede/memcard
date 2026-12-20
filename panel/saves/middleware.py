@@ -93,6 +93,13 @@ class RateLimitMiddleware:
                 int(getattr(settings, "API_SCAN_RATE_LIMIT_WINDOW", 60)),
                 True,
             )
+        if path.startswith("/api/v1/"):
+            return (
+                "api_v1_write",
+                int(getattr(settings, "API_V1_WRITE_RATE_LIMIT_MAX", 60)),
+                int(getattr(settings, "API_V1_WRITE_RATE_LIMIT_WINDOW", 60)),
+                True,
+            )
         return None
 
     def __call__(self, request):

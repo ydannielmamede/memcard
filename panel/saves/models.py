@@ -328,9 +328,9 @@ class AppSetting(models.Model):
 
 
 class ApiToken(models.Model):
-    """Token de API com escopos (scan, agent, readonly) armazenado apenas como hash SHA-256."""
+    """Token de API com escopos (scan, agent, readonly, write, admin) armazenado apenas como hash SHA-256."""
 
-    VALID_SCOPES = ("scan", "agent", "readonly")
+    VALID_SCOPES = ("scan", "agent", "readonly", "write", "admin")
 
     name = models.CharField(max_length=80)
     prefix = models.CharField(max_length=16, db_index=True)

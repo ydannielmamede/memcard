@@ -9,20 +9,41 @@ import {
 } from "react";
 import { isTauriRuntime, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
+  AppSettingsDto,
   AppStatusDto,
   CommandErrorDto,
+  ConnectionTestResultDto,
   LocalAutomationDto,
   OperationProgressEventDto,
   OperationRecordDto,
+  OverviewSnapshotDto,
   PcAgentStatusDto,
+  ServerProfileDto,
+  ServerWhoAmIDto,
   SrmDetectionDto,
   WebDavProfileDto,
 } from "../../services/types";
+import { useOptionalUiPrefs } from "./UiPrefs";
+
+export type LiveConnectionState =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "offline"
+  | "expired";
 
 export type BackendContextValue = {
   isTauri: boolean;
   ready: boolean;
   appStatus: AppStatusDto | null;
+  settings: AppSettingsDto;
+  serverProfile: ServerProfileDto | null;
+  whoAmI: ServerWhoAmIDto | null;
+  overview: OverviewSnapshotDto | null;
+  connectionState: LiveConnectionState;
+  isReadOnlySession: boolean;
+  isAdminSession: boolean;
+  allowRestore: boolean;
   automations: LocalAutomationDto[];
   pcAgent: PcAgentStatusDto | null;
   srm: SrmDetectionDto | null;
@@ -31,11 +52,31 @@ export type BackendContextValue = {
   activeProgress: OperationProgressEventDto | null;
   lastError: CommandErrorDto | null;
   refresh: () => Promise<void>;
+  refreshOverview: (forceRefresh?: boolean) => Promise<OverviewSnapshotDto | null>;
+  refreshPcAgent: () => Promise<PcAgentStatusDto | null>;
+  updateSettings: (next: AppSettingsDto) => Promise<AppSettingsDto | null>;
+  testServerConnection: (
+    baseUrl: string,
+    token: string,
+    allowInsecureLocalHttp: boolean,
+  ) => Promise<ConnectionTestResultDto>;
+  connectServer: (
+    baseUrl: string,
+    token: string,
+    allowInsecureLocalHttp: boolean,
+  ) => Promise<ServerProfileDto>;
+  disconnectServer: () => Promise<void>;
   setAutomation: (key: string, enabled: boolean) => Promise<LocalAutomationDto | null>;
   clearError: () => void;
 };
 
 const BackendContext = createContext<BackendContextValue | null>(null);
+
+const DEFAULT_SETTINGS: AppSettingsDto = {
+  theme: "dark",
+  compact: false,
+  allowInsecureLocalHttp: false,
+};
 
 const DEFAULT_AUTOMATIONS: LocalAutomationDto[] = [
   { key: "save_monitoring", label: "Monitoramento de saves", enabled: false, updatedAt: "" },
@@ -48,10 +89,33 @@ const DEFAULT_AUTOMATIONS: LocalAutomationDto[] = [
   },
 ];
 
+function deriveConnectionState(
+  profile: ServerProfileDto | null,
+  whoAmI: ServerWhoAmIDto | null,
+  overview: OverviewSnapshotDto | null,
+): LiveConnectionState {
+  if (!profile) return "disconnected";
+  if (profile.status === "expired" || profile.status === "revoked") return "expired";
+  if (whoAmI) return "connected";
+  if (overview) return overview.fromCache ? "offline" : "connected";
+  return profile.status === "connected" ? "offline" : "disconnected";
+}
+
 export function BackendProvider({ children }: { children: ReactNode }) {
   const isTauri = isTauriRuntime();
+  const uiPrefs = useOptionalUiPrefs();
+  const applyPrefs = useCallback(
+    (next: { theme?: "dark" | "light"; compact?: boolean }) => {
+      uiPrefs?.applyPrefs(next);
+    },
+    [uiPrefs],
+  );
   const [ready, setReady] = useState(!isTauri);
   const [appStatus, setAppStatus] = useState<AppStatusDto | null>(null);
+  const [settings, setSettings] = useState<AppSettingsDto>(DEFAULT_SETTINGS);
+  const [whoAmI, setWhoAmI] = useState<ServerWhoAmIDto | null>(null);
+  const [overview, setOverview] = useState<OverviewSnapshotDto | null>(null);
+  const [connectionState, setConnectionState] = useState<LiveConnectionState>("disconnected");
   const [automations, setAutomations] = useState<LocalAutomationDto[]>(DEFAULT_AUTOMATIONS);
   const [pcAgent, setPcAgent] = useState<PcAgentStatusDto | null>(null);
   const [srm, setSrm] = useState<SrmDetectionDto | null>(null);
@@ -60,11 +124,50 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [activeProgress, setActiveProgress] = useState<OperationProgressEventDto | null>(null);
   const [lastError, setLastError] = useState<CommandErrorDto | null>(null);
 
+  const serverProfile = appStatus?.server ?? null;
+
+  const probeServer = useCallback(async (profile: ServerProfileDto | null) => {
+    if (!profile) {
+      setWhoAmI(null);
+      setOverview(null);
+      setConnectionState("disconnected");
+      return;
+    }
+    try {
+      const [me, ov] = await Promise.all([
+        tauriClient.fetchServerMe(),
+        tauriClient.getOverview(false),
+      ]);
+      setWhoAmI(me);
+      setOverview(ov);
+      setConnectionState(ov.fromCache ? "offline" : "connected");
+      setLastError(null);
+    } catch (err) {
+      const normalized = normalizeCommandError(err);
+      setLastError(normalized);
+      if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
+        setWhoAmI(null);
+        setConnectionState("expired");
+      } else {
+        setWhoAmI(null);
+        // Tenta recuperar overview do cache local em modo offline
+        try {
+          const cached = await tauriClient.getOverview(false);
+          setOverview(cached);
+          setConnectionState(cached.fromCache ? "offline" : "connected");
+        } catch {
+          setConnectionState("offline");
+        }
+      }
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!isTauri) return;
     try {
-      const [status, autoList, pc, srmDet, dav, ops] = await Promise.all([
+      const [status, savedSettings, autoList, pc, srmDet, dav, ops] = await Promise.all([
         tauriClient.getAppStatus(),
+        tauriClient.getSettings(),
         tauriClient.listAutomations(),
         tauriClient.getPcAgentStatus(),
         tauriClient.detectSrm(),
@@ -72,35 +175,147 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         tauriClient.listOperations(20),
       ]);
       setAppStatus(status);
+      setSettings(savedSettings);
+      applyPrefs({ theme: savedSettings.theme, compact: savedSettings.compact });
       setAutomations(autoList);
       setPcAgent(pc);
       setSrm(srmDet);
       setWebdav(dav);
       setOperations(ops);
       setLastError(null);
+      await probeServer(status.server);
     } catch (err) {
       setLastError(normalizeCommandError(err));
     } finally {
       setReady(true);
     }
+  }, [applyPrefs, isTauri, probeServer]);
+
+  const refreshOverview = useCallback(
+    async (forceRefresh = false): Promise<OverviewSnapshotDto | null> => {
+      if (!isTauri) return null;
+      try {
+        const ov = await tauriClient.getOverview(forceRefresh);
+        setOverview(ov);
+        setConnectionState(ov.fromCache ? "offline" : "connected");
+        setLastError(null);
+        return ov;
+      } catch (err) {
+        const normalized = normalizeCommandError(err);
+        setLastError(normalized);
+        if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
+          setConnectionState("expired");
+        } else if (normalized.code === "NETWORK_ERROR" || normalized.code === "TIMEOUT") {
+          setConnectionState("offline");
+        }
+        return null;
+      }
+    },
+    [isTauri],
+  );
+
+  const refreshPcAgent = useCallback(async (): Promise<PcAgentStatusDto | null> => {
+    if (!isTauri) return null;
+    try {
+      const status = await tauriClient.getPcAgentStatus();
+      setPcAgent(status);
+      return status;
+    } catch (err) {
+      setLastError(normalizeCommandError(err));
+      return null;
+    }
+  }, [isTauri]);
+
+  const updateSettings = useCallback(
+    async (next: AppSettingsDto): Promise<AppSettingsDto | null> => {
+      applyPrefs({ theme: next.theme, compact: next.compact });
+      setSettings(next);
+      if (!isTauri) return next;
+      try {
+        const saved = await tauriClient.updateSettings(next);
+        setSettings(saved);
+        applyPrefs({ theme: saved.theme, compact: saved.compact });
+        return saved;
+      } catch (err) {
+        setLastError(normalizeCommandError(err));
+        return null;
+      }
+    },
+    [applyPrefs, isTauri],
+  );
+
+  const testServerConnection = useCallback(
+    async (baseUrl: string, token: string, allowInsecureLocalHttp: boolean) => {
+      setConnectionState("connecting");
+      try {
+        const res = await tauriClient.testServerConnection(baseUrl, token, allowInsecureLocalHttp);
+        setConnectionState(
+          res.ok ? "connected" : deriveConnectionState(serverProfile, whoAmI, overview),
+        );
+        setLastError(null);
+        return res;
+      } catch (err) {
+        const normalized = normalizeCommandError(err);
+        setLastError(normalized);
+        setConnectionState(deriveConnectionState(serverProfile, whoAmI, overview));
+        throw normalized;
+      }
+    },
+    [overview, serverProfile, whoAmI],
+  );
+
+  const connectServer = useCallback(
+    async (baseUrl: string, token: string, allowInsecureLocalHttp: boolean) => {
+      setConnectionState("connecting");
+      try {
+        const profile = await tauriClient.connectServer(baseUrl, token, allowInsecureLocalHttp);
+        await refresh();
+        return profile;
+      } catch (err) {
+        const normalized = normalizeCommandError(err);
+        setLastError(normalized);
+        setConnectionState(deriveConnectionState(serverProfile, whoAmI, overview));
+        throw normalized;
+      }
+    },
+    [overview, refresh, serverProfile, whoAmI],
+  );
+
+  const disconnectServer = useCallback(async () => {
+    if (!isTauri) return;
+    await tauriClient.disconnectServer();
+    setWhoAmI(null);
+    setOverview(null);
+    setConnectionState("disconnected");
+    setAppStatus((prev) => (prev ? { ...prev, server: null, hasCachedOverview: false } : prev));
+    setLastError(null);
   }, [isTauri]);
 
   useEffect(() => {
     if (!isTauri) return;
     void refresh();
     let unlisten: (() => void) | undefined;
-    void tauriClient.subscribeOperationProgress((event) => {
-      setActiveProgress(event);
-      if (event.status === "completed" || event.status === "failed" || event.status === "cancelled") {
-        void tauriClient.listOperations(20).then(setOperations).catch(() => {});
-      }
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    void tauriClient
+      .subscribeOperationProgress((event) => {
+        setActiveProgress(event);
+        if (
+          event.status === "completed" ||
+          event.status === "failed" ||
+          event.status === "cancelled"
+        ) {
+          void tauriClient.listOperations(20).then(setOperations).catch(() => {});
+          if (event.kind === "pc_agent_scan" || event.kind === "pc_agent_sync") {
+            void refreshPcAgent();
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
     return () => {
       if (unlisten) unlisten();
     };
-  }, [isTauri, refresh]);
+  }, [isTauri, refresh, refreshPcAgent]);
 
   const setAutomation = useCallback(
     async (key: string, enabled: boolean): Promise<LocalAutomationDto | null> => {
@@ -131,11 +346,30 @@ export function BackendProvider({ children }: { children: ReactNode }) {
 
   const clearError = useCallback(() => setLastError(null), []);
 
+  const activeScopes = useMemo(
+    () => new Set((whoAmI?.scopes ?? serverProfile?.scopes ?? []).map((s) => s.toLowerCase())),
+    [serverProfile?.scopes, whoAmI?.scopes],
+  );
+
+  const isAdminSession = activeScopes.has("admin") || whoAmI?.userRole === "admin";
+  const isReadOnlySession = isTauri && serverProfile !== null
+    ? !activeScopes.has("write") && !activeScopes.has("admin")
+    : false;
+  const allowRestore = whoAmI?.allowRestore ?? serverProfile?.allowRestore ?? false;
+
   const value = useMemo(
     () => ({
       isTauri,
       ready,
       appStatus,
+      settings,
+      serverProfile,
+      whoAmI,
+      overview,
+      connectionState,
+      isReadOnlySession,
+      isAdminSession,
+      allowRestore,
       automations,
       pcAgent,
       srm,
@@ -144,6 +378,12 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       activeProgress,
       lastError,
       refresh,
+      refreshOverview,
+      refreshPcAgent,
+      updateSettings,
+      testServerConnection,
+      connectServer,
+      disconnectServer,
       setAutomation,
       clearError,
     }),
@@ -151,6 +391,14 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       isTauri,
       ready,
       appStatus,
+      settings,
+      serverProfile,
+      whoAmI,
+      overview,
+      connectionState,
+      isReadOnlySession,
+      isAdminSession,
+      allowRestore,
       automations,
       pcAgent,
       srm,
@@ -159,6 +407,12 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       activeProgress,
       lastError,
       refresh,
+      refreshOverview,
+      refreshPcAgent,
+      updateSettings,
+      testServerConnection,
+      connectServer,
+      disconnectServer,
       setAutomation,
       clearError,
     ],
@@ -170,11 +424,18 @@ export function BackendProvider({ children }: { children: ReactNode }) {
 export function useBackend(): BackendContextValue {
   const ctx = useContext(BackendContext);
   if (!ctx) {
-    // Permite testes isolados de página sem envolver em BackendProvider (fallback seguro).
     return {
       isTauri: false,
       ready: true,
       appStatus: null,
+      settings: DEFAULT_SETTINGS,
+      serverProfile: null,
+      whoAmI: null,
+      overview: null,
+      connectionState: "disconnected",
+      isReadOnlySession: false,
+      isAdminSession: false,
+      allowRestore: false,
       automations: DEFAULT_AUTOMATIONS,
       pcAgent: null,
       srm: null,
@@ -183,6 +444,16 @@ export function useBackend(): BackendContextValue {
       activeProgress: null,
       lastError: null,
       refresh: async () => {},
+      refreshOverview: async () => null,
+      refreshPcAgent: async () => null,
+      updateSettings: async () => null,
+      testServerConnection: async () => {
+        throw new Error("Indisponível fora do runtime Tauri.");
+      },
+      connectServer: async () => {
+        throw new Error("Indisponível fora do runtime Tauri.");
+      },
+      disconnectServer: async () => {},
       setAutomation: async () => null,
       clearError: () => {},
     };
