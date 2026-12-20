@@ -20,7 +20,7 @@ const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_GAME_NAME_LEN: usize = 200;
 const MAX_ARCHIVE_NAME_LEN: usize = 255;
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -47,7 +47,7 @@ pub fn default_pc_agent_binary_path() -> PathBuf {
     home_dir().join(".local/bin/memcard-pc-sync")
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
         return home_dir().join(rest);
     }
@@ -57,7 +57,7 @@ fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
@@ -351,7 +351,7 @@ pub fn is_systemd_user_available() -> bool {
     Path::new("/run/systemd/system").is_dir() && find_in_path("systemctl").is_some()
 }
 
-fn sanitize_std_command(cmd: &mut std::process::Command) {
+pub(crate) fn sanitize_std_command(cmd: &mut std::process::Command) {
     let appdir = std::env::var("APPDIR").ok();
     let venv_bin = std::env::var("VIRTUAL_ENV")
         .ok()
@@ -421,7 +421,7 @@ pub fn render_watch_unit(binary_path: &Path) -> String {
     )
 }
 
-fn run_systemctl(args: &[&str]) -> AppResult<()> {
+pub(crate) fn run_systemctl(args: &[&str]) -> AppResult<()> {
     let systemctl = find_in_path("systemctl").ok_or_else(|| {
         DomainError::Validation("Comando systemctl não encontrado no sistema.".to_string())
     })?;
@@ -495,7 +495,10 @@ pub fn set_watch_service_enabled(binary_path: &Path, enabled: bool) -> AppResult
     }
 }
 
-fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
+pub(crate) fn read_bundled_agent_version_for(
+    resource_dir: Option<&Path>,
+    agent_name: &str,
+) -> Option<String> {
     let dir = resource_dir?;
     let candidates = [
         dir.join("resources").join("agent-manifest.json"),
@@ -516,7 +519,7 @@ fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
         };
         if let Some(agents) = val.get("agents").and_then(Value::as_array) {
             for agent in agents {
-                if agent.get("name").and_then(Value::as_str) == Some("pc") {
+                if agent.get("name").and_then(Value::as_str) == Some(agent_name) {
                     if let Some(ver) = agent.get("version").and_then(Value::as_str) {
                         return Some(ver.to_string());
                     }
@@ -525,6 +528,10 @@ fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
         }
     }
     None
+}
+
+fn read_bundled_agent_version(resource_dir: Option<&Path>) -> Option<String> {
+    read_bundled_agent_version_for(resource_dir, "pc")
 }
 
 pub fn find_bundled_pc_agent_script(resource_dir: Option<&Path>) -> Option<PathBuf> {
@@ -843,7 +850,7 @@ fn validate_archive_name(archive: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn validate_game_name_arg(name: &str) -> AppResult<()> {
+pub(crate) fn validate_game_name_arg(name: &str) -> AppResult<()> {
     if name.trim().is_empty() {
         return Err(DomainError::Validation(
             "Nome do jogo não pode ser vazio.".into(),
@@ -878,7 +885,7 @@ fn parse_version_tuple(version: &str) -> Option<Vec<u64>> {
         .collect()
 }
 
-fn is_version_newer(candidate: &str, current: &str) -> bool {
+pub(crate) fn is_version_newer(candidate: &str, current: &str) -> bool {
     let (Some(cand), Some(curr)) = (parse_version_tuple(candidate), parse_version_tuple(current))
     else {
         return false;
@@ -1028,7 +1035,7 @@ pub async fn run_pc_agent_resolved(
     spawn_and_capture(&python3, &full_args, timeout, cancel).await
 }
 
-async fn spawn_and_capture(
+pub(crate) async fn spawn_and_capture(
     program: &Path,
     args: &[std::ffi::OsString],
     timeout: Duration,

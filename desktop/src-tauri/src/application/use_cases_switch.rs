@@ -1,0 +1,375 @@
+use std::time::Duration;
+
+use crate::application::state::AppState;
+use crate::domain::errors::{AppResult, DomainError};
+use crate::domain::models::{
+    OperationRecordDto, SwitchAgentConfigInputDto, SwitchAgentStatusDto,
+    CREDENTIAL_REF_WEBDAV_PASSWORD,
+};
+use crate::infrastructure::local::switch_agent::{
+    default_switch_agent_binary_path, default_switch_agent_config_path,
+    default_switch_agent_state_dir, inspect_switch_agent_with_resources,
+    install_persistent_switch_agent, provision_rclone_jksv_remote, read_switch_remote_name,
+    run_switch_agent_command, run_switch_agent_resolved, set_switch_watch_service_enabled,
+    write_switch_sync_config,
+};
+
+async fn blocking<T, F>(f: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> AppResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|err| DomainError::Unexpected(format!("Tarefa interna interrompida: {err}")))?
+}
+
+pub fn switch_agent_status(state: &AppState) -> SwitchAgentStatusDto {
+    let res_dir = state.resource_dir();
+    inspect_switch_agent_with_resources(
+        &default_switch_agent_config_path(),
+        &default_switch_agent_state_dir(),
+        &default_switch_agent_binary_path(),
+        res_dir.as_deref(),
+    )
+}
+
+pub fn switch_agent_install_persistent(state: &AppState) -> AppResult<SwitchAgentStatusDto> {
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let msg = install_persistent_switch_agent(&binary, res_dir.as_deref())?;
+    state.logger.info(None, &msg);
+    Ok(switch_agent_status(state))
+}
+
+pub async fn switch_agent_configure(
+    state: &AppState,
+    input: SwitchAgentConfigInputDto,
+) -> AppResult<SwitchAgentStatusDto> {
+    let cfg_path = default_switch_agent_config_path();
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+
+    if input.provision_rclone_remote {
+        let repo = state.repo.clone();
+        let creds = state.credentials.clone();
+        let cfg_for_remote = cfg_path.clone();
+        blocking(move || {
+            let profile = repo.get_webdav_profile()?.ok_or_else(|| {
+                DomainError::Validation(
+                    "Conecte o WebDAV em Outras integrações antes de configurar o remote rclone automaticamente."
+                        .to_string(),
+                )
+            })?;
+            let password = creds
+                .get(CREDENTIAL_REF_WEBDAV_PASSWORD)?
+                .ok_or_else(|| {
+                    DomainError::Validation(
+                        "Senha WebDAV não encontrada no cofre do sistema. Salve o WebDAV novamente em Outras integrações."
+                            .to_string(),
+                    )
+                })?;
+            let remote_name = read_switch_remote_name(&cfg_for_remote);
+            provision_rclone_jksv_remote(&remote_name, &profile.base_url, &profile.username, &password)
+        })
+        .await?;
+    }
+
+    let cfg_save = cfg_path.clone();
+    let input_save = input.clone();
+    blocking(move || write_switch_sync_config(&cfg_save, &input_save)).await?;
+
+    let status_before = inspect_switch_agent_with_resources(
+        &cfg_path,
+        &default_switch_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    if !status_before.persistent_installed && status_before.source == "bundled" {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        let _ = blocking(move || {
+            install_persistent_switch_agent(&bin_clone, res_clone.as_deref())
+        })
+        .await;
+    }
+
+    state
+        .logger
+        .info(None, "Configuração Switch/JKSV (switch-sync.json) atualizada.");
+    Ok(switch_agent_status(state))
+}
+
+pub async fn switch_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_scan",
+            Some("switch-agent"),
+            "Detectando jogos Switch/JKSV (emuladores e recomps)",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    match run_switch_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &["--scan", "--no-auto-update"],
+        Duration::from_secs(90),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_run_sync(
+    state: &AppState,
+    game_name: Option<&str>,
+    mode: Option<&str>,
+) -> AppResult<OperationRecordDto> {
+    let mode_clean = mode
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "sync".to_string());
+    if !matches!(mode_clean.as_str(), "sync" | "pull" | "push") {
+        return Err(DomainError::Validation(
+            "Modo de sincronização inválido (use sync, pull ou push).".to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_sync",
+            Some("switch-agent"),
+            "Sincronizando saves Switch/JKSV",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let trimmed_game = game_name.map(str::trim).filter(|s| !s.is_empty());
+    let args: Vec<&str> = match (trimmed_game, mode_clean.as_str()) {
+        (Some(name), "pull") => vec!["--game", name, "--pull", "--no-auto-update"],
+        (Some(name), "push") => vec!["--game", name, "--push", "--no-auto-update"],
+        (Some(name), _) => vec!["--game", name, "--no-auto-update"],
+        (None, "pull") => vec!["--pull", "--no-auto-update"],
+        (None, "push") => vec!["--push", "--no-auto-update"],
+        (None, _) => vec!["--no-auto-update"],
+    };
+    match run_switch_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &args,
+        Duration::from_secs(180),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_force_pull(
+    state: &AppState,
+    game_name: &str,
+) -> AppResult<OperationRecordDto> {
+    let trimmed = game_name.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Informe o nome do jogo para puxar do Switch.".to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_sync",
+            Some("switch-agent"),
+            "Forçando download do Switch (JKSV)",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    match run_switch_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &["--game", trimmed, "--force-pull", "--no-auto-update"],
+        Duration::from_secs(180),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_force_push(
+    state: &AppState,
+    game_name: &str,
+) -> AppResult<OperationRecordDto> {
+    let trimmed = game_name.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Informe o nome do jogo para enviar do PC para /jksv/.".to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_sync",
+            Some("switch-agent"),
+            "Forçando envio do PC para /jksv/",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    match run_switch_agent_resolved(
+        &binary,
+        res_dir.as_deref(),
+        &["--game", trimmed, "--force-push", "--no-auto-update"],
+        Duration::from_secs(180),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_install_wrappers(
+    state: &AppState,
+    include_emulators: bool,
+) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_wrappers",
+            Some("switch-agent"),
+            "Ativando wrappers .desktop (Switch/JKSV)",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let status = inspect_switch_agent_with_resources(
+        &default_switch_agent_config_path(),
+        &default_switch_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    if status.needs_install_or_update {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        if let Err(err) = blocking(move || {
+            install_persistent_switch_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await
+        {
+            guard.fail(&err);
+            return Err(err);
+        }
+    }
+    let args: &[&str] = if include_emulators {
+        &["--install-wrappers", "--wrap-emulators", "--no-auto-update"]
+    } else {
+        &["--install-wrappers", "--no-auto-update"]
+    };
+    match run_switch_agent_command(&binary, args, Duration::from_secs(60), guard.cancel.clone())
+        .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_remove_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "switch_agent_wrappers",
+            Some("switch-agent"),
+            "Removendo wrappers .desktop (Switch/JKSV)",
+        )
+    })
+    .await?;
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    if !binary.is_file() {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        if let Err(err) = blocking(move || {
+            install_persistent_switch_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await
+        {
+            guard.fail(&err);
+            return Err(err);
+        }
+    }
+    match run_switch_agent_command(
+        &binary,
+        &["--unwrap"],
+        Duration::from_secs(60),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn switch_agent_set_watch_service(
+    state: &AppState,
+    enabled: bool,
+) -> AppResult<SwitchAgentStatusDto> {
+    let binary = default_switch_agent_binary_path();
+    let res_dir = state.resource_dir();
+    if enabled {
+        let status = inspect_switch_agent_with_resources(
+            &default_switch_agent_config_path(),
+            &default_switch_agent_state_dir(),
+            &binary,
+            res_dir.as_deref(),
+        );
+        if status.needs_install_or_update {
+            let bin_clone = binary.clone();
+            let res_clone = res_dir.clone();
+            blocking(move || {
+                install_persistent_switch_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+            })
+            .await?;
+        }
+    }
+    let bin_clone = binary.clone();
+    let msg = blocking(move || set_switch_watch_service_enabled(&bin_clone, enabled)).await?;
+    state.logger.info(None, &msg);
+    Ok(switch_agent_status(state))
+}

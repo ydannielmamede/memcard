@@ -83,6 +83,17 @@ pub fn run() {
             commands::local::automation_set,
             commands::local::conflict_download_copy,
             commands::local::retroarch_scan_local,
+            // switch-jksv
+            commands::switch_sync::switch_agent_status,
+            commands::switch_sync::switch_agent_install_persistent,
+            commands::switch_sync::switch_agent_configure,
+            commands::switch_sync::switch_agent_run_scan,
+            commands::switch_sync::switch_agent_run_sync,
+            commands::switch_sync::switch_agent_force_pull,
+            commands::switch_sync::switch_agent_force_push,
+            commands::switch_sync::switch_agent_install_wrappers,
+            commands::switch_sync::switch_agent_remove_wrappers,
+            commands::switch_sync::switch_agent_set_watch_service,
             // srm
             commands::srm::srm_detect,
             commands::srm::srm_list_parsers,

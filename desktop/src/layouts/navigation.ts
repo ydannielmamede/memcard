@@ -53,6 +53,7 @@ export const navGroups: NavGroup[] = [
     label: "INTEGRAÇÕES",
     items: [
       { id: "nav4", label: "PC e sincronização", to: "/pc-sync", icon: navPcSync },
+      { id: "nav4b", label: "Switch e JKSV", to: "/switch-sync", icon: navPcSync },
       { id: "nav5", label: "Steam e SRM", to: "/steam-srm", icon: navSteamSrm },
       { id: "nav6", label: "Outras integrações", to: "/integrations", icon: navIntegrations },
     ],

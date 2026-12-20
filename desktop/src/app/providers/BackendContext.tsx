@@ -21,6 +21,7 @@ import type {
   ServerProfileDto,
   ServerWhoAmIDto,
   SrmDetectionDto,
+  SwitchAgentStatusDto,
   WebDavProfileDto,
 } from "../../services/types";
 import { useOptionalUiPrefs } from "./UiPrefs";
@@ -46,6 +47,7 @@ export type BackendContextValue = {
   allowRestore: boolean;
   automations: LocalAutomationDto[];
   pcAgent: PcAgentStatusDto | null;
+  switchAgent: SwitchAgentStatusDto | null;
   srm: SrmDetectionDto | null;
   webdav: WebDavProfileDto | null;
   operations: OperationRecordDto[];
@@ -54,6 +56,7 @@ export type BackendContextValue = {
   refresh: () => Promise<void>;
   refreshOverview: (forceRefresh?: boolean) => Promise<OverviewSnapshotDto | null>;
   refreshPcAgent: () => Promise<PcAgentStatusDto | null>;
+  refreshSwitchAgent: () => Promise<SwitchAgentStatusDto | null>;
   updateSettings: (next: AppSettingsDto) => Promise<AppSettingsDto | null>;
   testServerConnection: (
     baseUrl: string,
@@ -118,6 +121,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [connectionState, setConnectionState] = useState<LiveConnectionState>("disconnected");
   const [automations, setAutomations] = useState<LocalAutomationDto[]>(DEFAULT_AUTOMATIONS);
   const [pcAgent, setPcAgent] = useState<PcAgentStatusDto | null>(null);
+  const [switchAgent, setSwitchAgent] = useState<SwitchAgentStatusDto | null>(null);
   const [srm, setSrm] = useState<SrmDetectionDto | null>(null);
   const [webdav, setWebdav] = useState<WebDavProfileDto | null>(null);
   const [operations, setOperations] = useState<OperationRecordDto[]>([]);
@@ -165,11 +169,12 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!isTauri) return;
     try {
-      const [status, savedSettings, autoList, pc, srmDet, dav, ops] = await Promise.all([
+      const [status, savedSettings, autoList, pc, sw, srmDet, dav, ops] = await Promise.all([
         tauriClient.getAppStatus(),
         tauriClient.getSettings(),
         tauriClient.listAutomations(),
         tauriClient.getPcAgentStatus(),
+        tauriClient.getSwitchAgentStatus().catch(() => null),
         tauriClient.detectSrm(),
         tauriClient.getWebDavProfile(),
         tauriClient.listOperations(20),
@@ -179,6 +184,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       applyPrefs({ compact: savedSettings.compact });
       setAutomations(autoList);
       setPcAgent(pc);
+      setSwitchAgent(sw);
       setSrm(srmDet);
       setWebdav(dav);
       setOperations(ops);
@@ -219,6 +225,18 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     try {
       const status = await tauriClient.getPcAgentStatus();
       setPcAgent(status);
+      return status;
+    } catch (err) {
+      setLastError(normalizeCommandError(err));
+      return null;
+    }
+  }, [isTauri]);
+
+  const refreshSwitchAgent = useCallback(async (): Promise<SwitchAgentStatusDto | null> => {
+    if (!isTauri) return null;
+    try {
+      const status = await tauriClient.getSwitchAgentStatus();
+      setSwitchAgent(status);
       return status;
     } catch (err) {
       setLastError(normalizeCommandError(err));
@@ -307,6 +325,13 @@ export function BackendProvider({ children }: { children: ReactNode }) {
           if (event.kind === "pc_agent_scan" || event.kind === "pc_agent_sync") {
             void refreshPcAgent();
           }
+          if (
+            event.kind === "switch_agent_scan" ||
+            event.kind === "switch_agent_sync" ||
+            event.kind === "switch_agent_wrappers"
+          ) {
+            void refreshSwitchAgent();
+          }
         }
       })
       .then((fn) => {
@@ -315,7 +340,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [isTauri, refresh, refreshPcAgent]);
+  }, [isTauri, refresh, refreshPcAgent, refreshSwitchAgent]);
 
   const setAutomation = useCallback(
     async (key: string, enabled: boolean): Promise<LocalAutomationDto | null> => {
@@ -372,6 +397,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       allowRestore,
       automations,
       pcAgent,
+      switchAgent,
       srm,
       webdav,
       operations,
@@ -380,6 +406,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       refresh,
       refreshOverview,
       refreshPcAgent,
+      refreshSwitchAgent,
       updateSettings,
       testServerConnection,
       connectServer,
@@ -401,6 +428,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       allowRestore,
       automations,
       pcAgent,
+      switchAgent,
       srm,
       webdav,
       operations,
@@ -409,6 +437,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       refresh,
       refreshOverview,
       refreshPcAgent,
+      refreshSwitchAgent,
       updateSettings,
       testServerConnection,
       connectServer,
@@ -438,6 +467,7 @@ export function useBackend(): BackendContextValue {
       allowRestore: false,
       automations: DEFAULT_AUTOMATIONS,
       pcAgent: null,
+      switchAgent: null,
       srm: null,
       webdav: null,
       operations: [],
@@ -446,6 +476,7 @@ export function useBackend(): BackendContextValue {
       refresh: async () => {},
       refreshOverview: async () => null,
       refreshPcAgent: async () => null,
+      refreshSwitchAgent: async () => null,
       updateSettings: async () => null,
       testServerConnection: async () => {
         throw new Error("Indisponível fora do runtime Tauri.");

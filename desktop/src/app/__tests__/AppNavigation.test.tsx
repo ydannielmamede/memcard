@@ -33,6 +33,7 @@ const allRoutes = [
   ["/conflicts", "Conflitos"],
   ["/conflicts/restore-blocked", "Conflitos"],
   ["/pc-sync", "PC e sincronização"],
+  ["/switch-sync", "Switch e JKSV"],
   ["/steam-srm", "Steam e SRM"],
   ["/steam-srm/closed", "Steam e SRM"],
   ["/integrations", "Outras integrações"],

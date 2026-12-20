@@ -160,6 +160,37 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
+              <h3 className={styles.rowTitle}>Nintendo Switch / JKSV (switch-pc-sync)</h3>
+              <p className={styles.rowDescription}>
+                {backend.switchAgent?.installed
+                  ? `${backend.switchAgent.games.length} jogo(s) mapeado(s)/descoberto(s) · remote ${backend.switchAgent.remoteName}:`
+                  : "Agente PC ↔ JKSV disponível na aba Switch e JKSV."}
+              </p>
+            </div>
+            <Tag
+              tone={
+                backend.switchAgent?.rcloneRemoteConfigured
+                  ? "success"
+                  : backend.switchAgent?.installed
+                    ? "warning"
+                    : "neutral"
+              }
+            >
+              {backend.switchAgent?.rcloneRemoteConfigured
+                ? "Configurado"
+                : backend.switchAgent?.installed
+                  ? "Configurar"
+                  : "Pendente"}
+            </Tag>
+            <LinkButton to="/switch-sync" className={styles.selectionAction}>
+              Gerenciar Switch e JKSV
+            </LinkButton>
+            <Tag tone="neutral">No PC local</Tag>
+          </div>
+
+          <div className={styles.divider} aria-hidden="true" />
+          <div className={styles.row}>
+            <div className={styles.rowInfo}>
               <h3 className={styles.rowTitle}>Steam e Steam ROM Manager</h3>
               <p className={styles.rowDescription}>
                 {backend.srm?.srmUserDataDirs.length
@@ -256,8 +287,8 @@ export function IntegrationsPage(_props: { variant?: string }) {
         <Panel>
           <h2 className={styles.panelTitle}>Integrações candidatas (não suportadas nesta versão)</h2>
           <p className={styles.panelSubtitle}>
-            SteamGridDB automático (requer chave própria), cloud saves nativos de Epic/GOG/Heroic/Lutris,
-            acesso direto a Nintendo Switch/JKSV e sincronização Android direta permanecem apenas documentados como candidatos.
+            SteamGridDB automático (requer chave própria), cloud saves nativos de Epic/GOG/Heroic/Lutris
+            e sincronização Android direta permanecem apenas documentados como candidatos.
           </p>
         </Panel>
       </div>

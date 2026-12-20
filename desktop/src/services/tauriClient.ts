@@ -39,6 +39,8 @@ import type {
   SrmParsersListDto,
   StoragePruneResultDto,
   StorageSnapshotDto,
+  SwitchAgentConfigInputDto,
+  SwitchAgentStatusDto,
   VersionDownloadResultDto,
   VersionRestoreResultDto,
   WebDavProfileDto,
@@ -232,6 +234,24 @@ export const tauriClient = {
       "pc_agent_force_pull",
       archiveName ? { gameName, archiveName } : { gameName },
     ),
+  getSwitchAgentStatus: () => call<SwitchAgentStatusDto>("switch_agent_status"),
+  installSwitchAgentPersistent: () =>
+    call<SwitchAgentStatusDto>("switch_agent_install_persistent"),
+  configureSwitchAgent: (config: SwitchAgentConfigInputDto) =>
+    call<SwitchAgentStatusDto>("switch_agent_configure", { config }),
+  runSwitchAgentScan: () => call<OperationRecordDto>("switch_agent_run_scan"),
+  runSwitchAgentSync: (gameName?: string, mode?: "sync" | "pull" | "push") =>
+    call<OperationRecordDto>("switch_agent_run_sync", { gameName, mode }),
+  forcePullSwitchGame: (gameName: string) =>
+    call<OperationRecordDto>("switch_agent_force_pull", { gameName }),
+  forcePushSwitchGame: (gameName: string) =>
+    call<OperationRecordDto>("switch_agent_force_push", { gameName }),
+  installSwitchAgentWrappers: (includeEmulators: boolean) =>
+    call<OperationRecordDto>("switch_agent_install_wrappers", { includeEmulators }),
+  removeSwitchAgentWrappers: () =>
+    call<OperationRecordDto>("switch_agent_remove_wrappers"),
+  setSwitchAgentWatchService: (enabled: boolean) =>
+    call<SwitchAgentStatusDto>("switch_agent_set_watch_service", { enabled }),
   listAutomations: () => call<LocalAutomationDto[]>("automations_list"),
   setAutomation: (key: string, enabled: boolean) =>
     call<LocalAutomationDto>("automation_set", { key, enabled }),

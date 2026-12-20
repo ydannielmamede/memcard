@@ -10,6 +10,7 @@ import { PcSyncPage } from "../features/pc-sync/PcSyncPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { SteamSrmPage } from "../features/steam-srm/SteamSrmPage";
 import { StoragePage } from "../features/storage/StoragePage";
+import { SwitchSyncPage } from "../features/switch-sync/SwitchSyncPage";
 
 /**
  * Rotas ↔ frames do Figma (file ErLKUiRggvPIDUJjZeUaYu). Navegação conforme interações do protótipo.
@@ -34,6 +35,7 @@ export const routes: RouteObject[] = [
       { path: "conflicts", element: <ConflictsPage variant="default" /> }, // 2:312
       { path: "conflicts/restore-blocked", element: <ConflictsPage variant="restore-blocked" /> }, // 2:2125
       { path: "pc-sync", element: <PcSyncPage /> }, // 2:391
+      { path: "switch-sync", element: <SwitchSyncPage /> },
       { path: "steam-srm", element: <SteamSrmPage variant="default" /> }, // 2:470
       { path: "steam-srm/closed", element: <SteamSrmPage variant="srm-closed" /> }, // 2:2270
       { path: "integrations", element: <IntegrationsPage /> }, // 2:549

@@ -13,6 +13,7 @@ import { PcSyncPage } from "../../../features/pc-sync/PcSyncPage";
 import { StoragePage } from "../../../features/storage/StoragePage";
 import { SettingsPage } from "../../../features/settings/SettingsPage";
 import { SteamSrmPage } from "../../../features/steam-srm/SteamSrmPage";
+import { SwitchSyncPage } from "../../../features/switch-sync/SwitchSyncPage";
 import { clearGameMediaCache } from "../../../features/games/components/GameCover";
 import { Sidebar } from "../../../layouts/Sidebar";
 
@@ -38,6 +39,7 @@ function renderLive(initialPath: string) {
               <Route path="/games/:slug" element={<GameDetailPage />} />
               <Route path="/conflicts" element={<ConflictsPage />} />
               <Route path="/pc-sync" element={<PcSyncPage />} />
+              <Route path="/switch-sync" element={<SwitchSyncPage />} />
               <Route path="/storage" element={<StoragePage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/steam-srm" element={<SteamSrmPage />} />
@@ -124,6 +126,146 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             systemdAvailable: true,
             watchServiceActive: false,
             message: "Agente PC (embutido) pronto.",
+          };
+        case "switch_agent_status":
+          return {
+            installed: true,
+            source: "installed",
+            agentVersion: "2.3.1",
+            installedVersion: "2.3.1",
+            persistentInstalled: true,
+            needsInstallOrUpdate: false,
+            binaryPath: "/home/user/.local/bin/memcard-switch-sync",
+            configPath: "/home/user/.config/memcard/switch-sync.json",
+            configExists: true,
+            stateDir: "/home/user/.local/state/memcard/switch-sync",
+            remoteName: "memcard-jksv",
+            rcloneRemoteConfigured: true,
+            jksvProfile: "Daniel",
+            autoDiscoverRecomps: true,
+            wrapEmulators: false,
+            initialConflictPolicy: "newest",
+            emulatorSaveRoots: [
+              {
+                name: "Eden",
+                rootDir: "~/.local/share/eden/nand/user/save/0000000000000000",
+                processNames: ["eden"],
+                createMissing: true,
+                enabled: true,
+                exists: true,
+              },
+            ],
+            detectedEmulators: [
+              {
+                name: "Sudachi",
+                rootDir: "~/.local/share/sudachi/nand/user/save/0000000000000000",
+                processNames: ["sudachi"],
+                exists: true,
+              },
+            ],
+            games: [
+              {
+                name: "Zelda BOTW",
+                jksvFolder: "Zelda BOTW",
+                source: "emulador:Eden",
+                profile: "Daniel",
+                localDir: "/home/user/.local/share/eden/nand/user/save/0000000000000000/01007EF00011E000",
+                exists: true,
+                wrapped: false,
+                lastSyncAt: "2026-12-20T10:00:00Z",
+                lastRemoteZip: "Daniel - 2026.12.20.zip",
+              },
+            ],
+            wrappedCount: 0,
+            python3Available: true,
+            rcloneAvailable: true,
+            systemdAvailable: true,
+            watchServiceActive: false,
+            message: "Agente Switch/JKSV pronto (1/1 jogo(s) com pasta local acessível).",
+          };
+        case "switch_agent_configure":
+          return {
+            installed: true,
+            source: "installed",
+            agentVersion: "2.3.1",
+            installedVersion: "2.3.1",
+            persistentInstalled: true,
+            needsInstallOrUpdate: false,
+            binaryPath: "/home/user/.local/bin/memcard-switch-sync",
+            configPath: "/home/user/.config/memcard/switch-sync.json",
+            configExists: true,
+            stateDir: "/home/user/.local/state/memcard/switch-sync",
+            remoteName: "memcard-jksv",
+            rcloneRemoteConfigured: true,
+            jksvProfile: "Daniel",
+            autoDiscoverRecomps: true,
+            wrapEmulators: false,
+            initialConflictPolicy: "newest",
+            emulatorSaveRoots: [],
+            detectedEmulators: [],
+            games: [],
+            wrappedCount: 0,
+            python3Available: true,
+            rcloneAvailable: true,
+            systemdAvailable: true,
+            watchServiceActive: false,
+            message: "Configuração salva.",
+          };
+        case "switch_agent_run_scan":
+          return {
+            id: "op-sw-scan",
+            kind: "switch_agent_scan",
+            resourceKey: "switch-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "1 jogo encontrado.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            updatedAt: "2026-12-20T11:00:01Z",
+            finishedAt: "2026-12-20T11:00:01Z",
+          };
+        case "switch_agent_run_sync":
+          return {
+            id: "op-sw-sync",
+            kind: "switch_agent_sync",
+            resourceKey: "switch-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Sincronizado.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            updatedAt: "2026-12-20T11:00:01Z",
+            finishedAt: "2026-12-20T11:00:01Z",
+          };
+        case "switch_agent_force_pull":
+          return {
+            id: "op-sw-pull",
+            kind: "switch_agent_sync",
+            resourceKey: "switch-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Pull concluído.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            updatedAt: "2026-12-20T11:00:01Z",
+            finishedAt: "2026-12-20T11:00:01Z",
+          };
+        case "switch_agent_install_wrappers":
+          return {
+            id: "op-sw-wrap",
+            kind: "switch_agent_wrappers",
+            resourceKey: "switch-agent",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Wrappers ativados.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            updatedAt: "2026-12-20T11:00:01Z",
+            finishedAt: "2026-12-20T11:00:01Z",
           };
         case "pc_agent_install_persistent":
           return {
@@ -867,6 +1009,61 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
         gameName: "Hollow Knight",
+      });
+    });
+  });
+
+  it("SwitchSyncPage configures emulator preset, scans, syncs, force-pulls and wraps", async () => {
+    const user = userEvent.setup();
+    renderLive("/switch-sync");
+    expect(await screen.findByText("Zelda BOTW")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "+ Sudachi (detectado)" }));
+    await user.click(screen.getByRole("button", { name: "Salvar configuração" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "switch_agent_configure",
+        expect.objectContaining({
+          config: expect.objectContaining({
+            jksvProfile: "Daniel",
+            autoDiscoverRecomps: true,
+            emulatorSaveRoots: expect.arrayContaining([
+              expect.objectContaining({ name: "Eden" }),
+              expect.objectContaining({ name: "Sudachi" }),
+            ]),
+          }),
+        }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Detectar jogos (--scan)" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_scan", undefined);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sincronizar agora" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_sync", {
+        gameName: undefined,
+        mode: undefined,
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Puxar do Switch" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmar pull" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_force_pull", {
+        gameName: "Zelda BOTW",
+      });
+    });
+
+    await user.click(
+      screen.getByRole("checkbox", { name: /Incluir atalhos de emuladores/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Ativar wrappers" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_install_wrappers", {
+        includeEmulators: true,
       });
     });
   });

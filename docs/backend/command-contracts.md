@@ -58,6 +58,18 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `conflict_download_copy({ sourcePath, gameName, expectedSha256? })` → `DownloadCopyResultDto`
 - `retroarch_scan_local({ customPath? })` → `RetroArchScanResultDto`
 
+## Switch e JKSV (`commands/switch_sync.rs`)
+- `switch_agent_status()` → `SwitchAgentStatusDto` (lê `~/.config/memcard/switch-sync.json`, `~/.local/state/memcard/switch-sync/state.json`, emuladores detectados, remote `rclone` e status do serviço opcional `switch-sync-watch.service`)
+- `switch_agent_install_persistent()` → `SwitchAgentStatusDto` (instala/atualiza `switch-pc-sync.py` embutido em `~/.local/bin/memcard-switch-sync` com `0755`)
+- `switch_agent_configure({ config })` → `SwitchAgentStatusDto` (valida e grava `switch-sync.json` atomicamente preservando chaves avançadas; se `provisionRcloneRemote=true`, cria o remote `rclone` usando o perfil WebDAV salvo + senha do Keyring)
+- `switch_agent_run_scan()` → `OperationRecordDto` (executa `--scan --no-auto-update`)
+- `switch_agent_run_sync({ gameName?, mode? })` → `OperationRecordDto` (executa `--no-auto-update` / `--pull` / `--push`, opcionalmente filtrado por `--game <nome>`)
+- `switch_agent_force_pull({ gameName })` → `OperationRecordDto` (executa `--game <nome> --force-pull --no-auto-update`)
+- `switch_agent_force_push({ gameName })` → `OperationRecordDto` (executa `--game <nome> --force-push --no-auto-update`)
+- `switch_agent_install_wrappers({ includeEmulators })` → `OperationRecordDto` (instala/atualiza agente fixo e executa `--install-wrappers [--wrap-emulators] --no-auto-update`)
+- `switch_agent_remove_wrappers()` → `OperationRecordDto` (executa `--unwrap`)
+- `switch_agent_set_watch_service({ enabled })` → `SwitchAgentStatusDto` (gerencia unit opcional `systemd --user` `switch-sync-watch.service`, desligado por padrão)
+
 ## Steam e SRM (`commands/srm.rs`)
 - `srm_detect({ extraSteamRoots?, extraSrmDir? })` → `SrmDetectionDto`
 - `srm_list_parsers({ userDataDir? })` → `SrmParsersListDto` (lista todos os parsers `MemCard*` e contagem de parsers externos preservados)

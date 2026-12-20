@@ -561,3 +561,84 @@ export type AppStatusDto = {
   retroarchDetected: boolean;
   webdavConfigured: boolean;
 };
+
+export type SwitchEmulatorRootDto = {
+  name: string;
+  rootDir: string;
+  processNames: string[];
+  createMissing: boolean;
+  enabled: boolean;
+  exists: boolean;
+};
+
+export type SwitchEmulatorPresetDto = {
+  name: string;
+  rootDir: string;
+  processNames: string[];
+  exists: boolean;
+};
+
+export type SwitchGameDto = {
+  name: string;
+  jksvFolder: string;
+  source: string;
+  profile: string;
+  localDir: string;
+  exists: boolean;
+  wrapped: boolean;
+  lastSyncAt: string | null;
+  lastRemoteZip: string | null;
+};
+
+export type SwitchAgentStatusDto = {
+  installed: boolean;
+  source: "installed" | "bundled" | "missing" | string;
+  agentVersion: string | null;
+  installedVersion: string | null;
+  persistentInstalled: boolean;
+  needsInstallOrUpdate: boolean;
+  binaryPath: string | null;
+  configPath: string;
+  configExists: boolean;
+  stateDir: string;
+  remoteName: string;
+  rcloneRemoteConfigured: boolean;
+  jksvProfile: string;
+  autoDiscoverRecomps: boolean;
+  wrapEmulators: boolean;
+  initialConflictPolicy: "newest" | "switch" | "pc" | "ask" | string;
+  emulatorSaveRoots: SwitchEmulatorRootDto[];
+  detectedEmulators: SwitchEmulatorPresetDto[];
+  games: SwitchGameDto[];
+  wrappedCount: number;
+  python3Available: boolean;
+  rcloneAvailable: boolean;
+  systemdAvailable: boolean;
+  watchServiceActive: boolean;
+  message: string;
+};
+
+export type SwitchEmulatorRootInputDto = {
+  name: string;
+  rootDir: string;
+  processNames: string[];
+  createMissing: boolean;
+  enabled: boolean;
+};
+
+export type SwitchManualGameInputDto = {
+  name: string;
+  jksvFolder: string;
+  localDir: string;
+  jksvProfile: string;
+};
+
+export type SwitchAgentConfigInputDto = {
+  jksvProfile: string;
+  autoDiscoverRecomps: boolean;
+  wrapEmulators: boolean;
+  initialConflictPolicy: string;
+  emulatorSaveRoots: SwitchEmulatorRootInputDto[];
+  games: SwitchManualGameInputDto[];
+  provisionRcloneRemote: boolean;
+};

@@ -516,6 +516,142 @@ pub struct PcAgentStatusDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SwitchEmulatorRootDto {
+    pub name: String,
+    pub root_dir: String,
+    #[serde(default)]
+    pub process_names: Vec<String>,
+    #[serde(default)]
+    pub create_missing: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchEmulatorPresetDto {
+    pub name: String,
+    pub root_dir: String,
+    #[serde(default)]
+    pub process_names: Vec<String>,
+    #[serde(default)]
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchGameDto {
+    pub name: String,
+    pub jksv_folder: String,
+    pub source: String,
+    pub profile: String,
+    pub local_dir: String,
+    pub exists: bool,
+    pub wrapped: bool,
+    #[serde(default)]
+    pub last_sync_at: Option<String>,
+    #[serde(default)]
+    pub last_remote_zip: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchAgentStatusDto {
+    pub installed: bool,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub agent_version: Option<String>,
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    #[serde(default)]
+    pub persistent_installed: bool,
+    #[serde(default)]
+    pub needs_install_or_update: bool,
+    pub binary_path: Option<String>,
+    pub config_path: String,
+    pub config_exists: bool,
+    pub state_dir: String,
+    pub remote_name: String,
+    #[serde(default)]
+    pub rclone_remote_configured: bool,
+    #[serde(default)]
+    pub jksv_profile: String,
+    #[serde(default)]
+    pub auto_discover_recomps: bool,
+    #[serde(default)]
+    pub wrap_emulators: bool,
+    #[serde(default)]
+    pub initial_conflict_policy: String,
+    #[serde(default)]
+    pub emulator_save_roots: Vec<SwitchEmulatorRootDto>,
+    #[serde(default)]
+    pub detected_emulators: Vec<SwitchEmulatorPresetDto>,
+    #[serde(default)]
+    pub games: Vec<SwitchGameDto>,
+    #[serde(default)]
+    pub wrapped_count: usize,
+    #[serde(default)]
+    pub python3_available: bool,
+    #[serde(default)]
+    pub rclone_available: bool,
+    #[serde(default)]
+    pub systemd_available: bool,
+    #[serde(default)]
+    pub watch_service_active: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchEmulatorRootInputDto {
+    pub name: String,
+    pub root_dir: String,
+    #[serde(default)]
+    pub process_names: Vec<String>,
+    #[serde(default)]
+    pub create_missing: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchManualGameInputDto {
+    pub name: String,
+    pub jksv_folder: String,
+    pub local_dir: String,
+    #[serde(default)]
+    pub jksv_profile: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchAgentConfigInputDto {
+    #[serde(default)]
+    pub jksv_profile: String,
+    #[serde(default)]
+    pub auto_discover_recomps: bool,
+    #[serde(default)]
+    pub wrap_emulators: bool,
+    #[serde(default)]
+    pub initial_conflict_policy: String,
+    #[serde(default)]
+    pub emulator_save_roots: Vec<SwitchEmulatorRootInputDto>,
+    #[serde(default)]
+    pub games: Vec<SwitchManualGameInputDto>,
+    #[serde(default)]
+    pub provision_rclone_remote: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SrmDetectionDto {
     pub steam_roots: Vec<String>,
     pub srm_user_data_dirs: Vec<String>,
