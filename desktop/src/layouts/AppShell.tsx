@@ -1,4 +1,5 @@
 import { Outlet, useMatches } from "react-router-dom";
+import { BackendProvider } from "../app/providers/BackendContext";
 import { DialogProvider } from "../app/providers/Dialogs";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -14,18 +15,20 @@ export function AppShell() {
   const session = handles.map((h) => h?.session).find(Boolean) ?? "connected";
   const profileLabel = handles.map((h) => h?.profileLabel).find(Boolean);
   return (
-    <DialogProvider>
-      <div className={styles.window}>
-        <Sidebar />
-        <div className={styles.workspace}>
-          <Topbar session={session} profileLabelOverride={profileLabel} />
-          <main className={styles.scroll}>
-            <div className={styles.page}>
-              <Outlet />
-            </div>
-          </main>
+    <BackendProvider>
+      <DialogProvider>
+        <div className={styles.window}>
+          <Sidebar />
+          <div className={styles.workspace}>
+            <Topbar session={session} profileLabelOverride={profileLabel} />
+            <main className={styles.scroll}>
+              <div className={styles.page}>
+                <Outlet />
+              </div>
+            </main>
+          </div>
         </div>
-      </div>
-    </DialogProvider>
+      </DialogProvider>
+    </BackendProvider>
   );
 }

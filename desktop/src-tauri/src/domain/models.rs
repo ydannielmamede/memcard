@@ -1,0 +1,432 @@
+use serde::{Deserialize, Serialize};
+
+pub const CREDENTIAL_REF_MEMCARD_TOKEN: &str = "memcard-server-token";
+pub const CREDENTIAL_REF_WEBDAV_PASSWORD: &str = "webdav-password";
+pub const CREDENTIAL_REF_SGDB_API_KEY: &str = "steamgriddb-api-key";
+
+pub const AUTOMATION_SAVE_MONITORING: &str = "save_monitoring";
+pub const AUTOMATION_PERIODIC_DISCOVERY: &str = "periodic_discovery";
+pub const AUTOMATION_AGENT_AUTO_UPDATE: &str = "agent_auto_update";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsDto {
+    pub theme: String,
+    pub compact: bool,
+    pub allow_insecure_local_http: bool,
+}
+
+impl Default for AppSettingsDto {
+    fn default() -> Self {
+        Self {
+            theme: "dark".to_string(),
+            compact: false,
+            allow_insecure_local_http: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialStoreStatusDto {
+    pub available: bool,
+    pub backend: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionStatus {
+    Disconnected,
+    Connecting,
+    Connected,
+    Expired,
+    Revoked,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerProfileDto {
+    pub base_url: String,
+    pub credential_ref: String,
+    pub allow_insecure_local_http: bool,
+    pub api_version: Option<String>,
+    pub user_name: Option<String>,
+    pub user_role: Option<String>,
+    pub scopes: Vec<String>,
+    pub status: ConnectionStatus,
+    pub last_tested_at: Option<String>,
+    pub last_synced_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestResultDto {
+    pub ok: bool,
+    pub base_url: String,
+    pub https_valid: bool,
+    pub api_version: Option<String>,
+    pub db_ok: bool,
+    pub scanner_alive: bool,
+    pub user_name: Option<String>,
+    pub user_role: Option<String>,
+    pub scopes: Vec<String>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSummaryDto {
+    pub id: i64,
+    pub name: String,
+    pub canonical_key: String,
+    pub platform: String,
+    pub core: String,
+    pub is_favorite: bool,
+    pub retention_keep_override: Option<i64>,
+    pub version_count: i64,
+    pub open_conflicts: i64,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GamesPageDto {
+    pub page: i64,
+    pub num_pages: i64,
+    pub total: i64,
+    pub games: Vec<GameSummaryDto>,
+    pub from_cache: bool,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveVersionDto {
+    pub id: i64,
+    pub filename: String,
+    pub relative_path: String,
+    pub kind: String,
+    pub size: i64,
+    pub sha256: String,
+    pub device: Option<String>,
+    pub pinned: bool,
+    pub note: String,
+    pub integrity_status: String,
+    pub integrity_detail: String,
+    pub modified_at: Option<String>,
+    pub detected_at: Option<String>,
+    pub pruned: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDetailDto {
+    pub id: i64,
+    pub name: String,
+    pub platform: String,
+    pub core: String,
+    pub is_favorite: bool,
+    pub retention_keep_override: Option<i64>,
+    pub versions: Vec<SaveVersionDto>,
+    pub from_cache: bool,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictDto {
+    pub id: i64,
+    pub game_id: i64,
+    pub game_name: String,
+    pub platform: String,
+    pub relative_path: String,
+    pub reason: String,
+    pub reason_label: String,
+    pub is_open: bool,
+    pub detected_at: String,
+    pub resolved_at: Option<String>,
+    pub chosen_version_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictsListDto {
+    pub count: usize,
+    pub conflicts: Vec<ConflictDto>,
+    pub from_cache: bool,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageBucketDto {
+    pub files: i64,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundJobDto {
+    pub id: i64,
+    pub job_type: String,
+    pub label: String,
+    pub status: String,
+    pub progress_pct: Option<i64>,
+    pub progress_message: String,
+    pub result_summary: String,
+    pub error_message: String,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSnapshotDto {
+    pub saves: UsageBucketDto,
+    pub snapshots: UsageBucketDto,
+    pub media: UsageBucketDto,
+    pub db_bytes: i64,
+    pub disk: serde_json::Value,
+    pub backup_status: serde_json::Value,
+    pub snapshot_verify_status: serde_json::Value,
+    pub scanner_alive: bool,
+    pub jobs: Vec<BackgroundJobDto>,
+    pub from_cache: bool,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEntryDto {
+    pub raw: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewSnapshotDto {
+    pub server_url: Option<String>,
+    pub api_version: Option<String>,
+    pub status: ConnectionStatus,
+    pub db_ok: bool,
+    pub scanner_alive: bool,
+    pub scanner_heartbeat_age_s: Option<f64>,
+    pub games_count: i64,
+    pub versions_count: i64,
+    pub open_conflicts: i64,
+    pub pending_jobs: i64,
+    pub disk_free_bytes: Option<i64>,
+    pub saves_bytes: i64,
+    pub agents_total: usize,
+    pub agents_online: usize,
+    pub agents: Vec<AgentEntryDto>,
+    pub jobs: Vec<BackgroundJobDto>,
+    pub from_cache: bool,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAutomationDto {
+    pub key: String,
+    pub label: String,
+    pub enabled: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationRecordDto {
+    pub operation_id: String,
+    pub kind: String,
+    pub status: OperationStatus,
+    pub progress_pct: Option<u8>,
+    pub stage: String,
+    pub message: Option<String>,
+    pub error_code: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationProgressEventDto {
+    pub operation_id: String,
+    pub kind: String,
+    pub status: OperationStatus,
+    pub progress_pct: Option<u8>,
+    pub stage: String,
+    pub message: Option<String>,
+    pub error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PcConfiguredGameDto {
+    pub name: String,
+    pub enabled: bool,
+    pub wrapped: bool,
+    pub launcher: String,
+    pub path: Option<String>,
+    pub accessible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PcAgentStatusDto {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub config_path: String,
+    pub config_exists: bool,
+    pub state_dir: String,
+    pub games: Vec<PcConfiguredGameDto>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SrmDetectionDto {
+    pub steam_roots: Vec<String>,
+    pub srm_user_data_dirs: Vec<String>,
+    pub srm_config_exists: bool,
+    pub srm_running: bool,
+    pub shortcuts_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParserDiffLineDto {
+    pub op: String, // "+", "~", "="
+    pub field: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParserDiffDto {
+    pub config_path: String,
+    pub backup_preview_path: Option<String>,
+    pub action: String, // "create" | "update"
+    pub parser_title: String,
+    pub srm_running: bool,
+    pub lines: Vec<ParserDiffLineDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParserApplyResultDto {
+    pub config_path: String,
+    pub backup_path: Option<String>,
+    pub action: String,
+    pub parser_title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLauncherItemDto {
+    pub app_id: String,
+    pub name: String,
+    pub icon_status: String, // "local" | "missing"
+    pub icon_path: Option<String>,
+    pub desktop_path: String,
+    pub action: String, // "create" | "update" | "preserve_external"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLauncherPreviewDto {
+    pub items: Vec<DesktopLauncherItemDto>,
+    pub total_found: usize,
+    pub managed_count: usize,
+    pub preserved_external_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLauncherApplyResultDto {
+    pub created: usize,
+    pub updated: usize,
+    pub preserved_external: usize,
+    pub icons_missing: usize,
+    pub items: Vec<DesktopLauncherItemDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavProfileDto {
+    pub base_url: String,
+    pub username: String,
+    pub credential_ref: String,
+    pub allow_insecure_local_http: bool,
+    pub status: String,
+    pub last_checked_at: Option<String>,
+    pub last_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavTestResultDto {
+    pub ok: bool,
+    pub base_url: String,
+    pub methods: Vec<String>,
+    pub entry_count: Option<usize>,
+    pub message: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadCopyResultDto {
+    pub destination_path: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetroArchSaveFileDto {
+    pub relative_path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetroArchScanResultDto {
+    pub saves_dir: Option<String>,
+    pub found: bool,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub files: Vec<RetroArchSaveFileDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStatusDto {
+    pub app_version: String,
+    pub data_dir: String,
+    pub log_path: String,
+    pub db_path: String,
+    pub keyring: CredentialStoreStatusDto,
+    pub server: Option<ServerProfileDto>,
+    pub has_cached_overview: bool,
+    pub pc_agent_installed: bool,
+    pub srm_detected: bool,
+    pub retroarch_detected: bool,
+    pub webdav_configured: bool,
+}

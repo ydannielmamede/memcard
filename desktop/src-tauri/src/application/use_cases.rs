@@ -1,0 +1,872 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use chrono::Utc;
+
+use crate::domain::errors::{AppResult, DomainError};
+use crate::domain::models::{
+    AppSettingsDto, AppStatusDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
+    DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, DownloadCopyResultDto, GameDetailDto,
+    GamesPageDto, LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto,
+    ParserApplyResultDto, ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto,
+    ServerProfileDto, SrmDetectionDto, StorageSnapshotDto, WebDavProfileDto, WebDavTestResultDto,
+    CREDENTIAL_REF_MEMCARD_TOKEN, CREDENTIAL_REF_WEBDAV_PASSWORD,
+};
+use crate::infrastructure::filesystem::{copy_isolated_for_testing, ensure_within_root};
+use crate::infrastructure::local::pc_agent::{
+    default_pc_agent_binary_path, default_pc_agent_config_path, default_pc_agent_state_dir,
+    inspect_pc_agent, run_pc_agent_command,
+};
+use crate::infrastructure::local::retroarch::{
+    detect_retroarch_saves_dir, scan_retroarch_saves_readonly,
+};
+use crate::infrastructure::local::srm::{
+    apply_desktop_launchers, apply_parser, detect_steam_and_srm, preview_desktop_launchers,
+    preview_parser_diff,
+};
+use crate::infrastructure::network::url_policy::{canonical_base_url, validate_base_url};
+use crate::infrastructure::network::webdav::test_and_list_webdav;
+use crate::ports::server::{GamesQuery, ScanTriggerOptions};
+
+use super::state::{AppState, APP_VERSION};
+
+const CACHE_OVERVIEW: &str = "overview";
+const CACHE_GAMES_DEFAULT: &str = "games:default";
+const CACHE_CONFLICTS_PREFIX: &str = "conflicts:";
+const CACHE_STORAGE: &str = "storage";
+const MAX_EXTRA_STEAM_ROOTS: usize = 10;
+
+async fn blocking<T, F>(f: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> AppResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.map_err(|err| {
+        DomainError::Unexpected(format!("Falha interna em tarefa bloqueante: {err}"))
+    })?
+}
+
+fn ensure_allowed_path(
+    state: &AppState,
+    candidate: &Path,
+    discovered_roots: &[PathBuf],
+) -> AppResult<PathBuf> {
+    let mut allowed: Vec<PathBuf> = discovered_roots.to_vec();
+    for raw in state.repo.list_authorized_roots()? {
+        allowed.push(PathBuf::from(raw));
+    }
+    for root in &allowed {
+        if let Ok(resolved) = ensure_within_root(root, candidate) {
+            return Ok(resolved);
+        }
+    }
+    Err(DomainError::PermissionDenied(
+        "Caminho fora dos diretórios detectados ou explicitamente autorizados.".to_string(),
+    ))
+}
+
+fn validate_extra_steam_roots(state: &AppState, extra: &[String]) -> AppResult<Vec<String>> {
+    if extra.len() > MAX_EXTRA_STEAM_ROOTS {
+        return Err(DomainError::Validation(format!(
+            "Número máximo de raízes Steam extras excedido (máx. {MAX_EXTRA_STEAM_ROOTS})."
+        )));
+    }
+    let mut validated = Vec::with_capacity(extra.len());
+    for raw in extra {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let resolved = ensure_allowed_path(state, Path::new(trimmed), &[])?;
+        validated.push(resolved.to_string_lossy().into_owned());
+    }
+    Ok(validated)
+}
+
+fn effective_insecure_http(state: &AppState, requested: bool) -> AppResult<bool> {
+    if !requested {
+        return Ok(false);
+    }
+    let settings = state.repo.get_settings()?;
+    Ok(settings.allow_insecure_local_http)
+}
+
+fn is_offline_fallback_error(err: &DomainError) -> bool {
+    matches!(err, DomainError::Network(_) | DomainError::Timeout(_))
+}
+
+pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
+    let keyring = state.credentials.status();
+    let server = state.repo.get_server_profile()?;
+    let has_cached_overview = state.repo.get_cache(CACHE_OVERVIEW)?.is_some();
+    let pc = inspect_pc_agent(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &default_pc_agent_binary_path(),
+    );
+    let srm = detect_steam_and_srm(&[], None);
+    let retroarch_detected = detect_retroarch_saves_dir(None).is_some();
+    let webdav_configured = state.repo.get_webdav_profile()?.is_some();
+
+    Ok(AppStatusDto {
+        app_version: APP_VERSION.to_string(),
+        data_dir: state.data_dir.to_string_lossy().to_string(),
+        log_path: state.logger.path().to_string_lossy().to_string(),
+        db_path: state.db_path.to_string_lossy().to_string(),
+        keyring,
+        server,
+        has_cached_overview,
+        pc_agent_installed: pc.installed,
+        srm_detected: !srm.srm_user_data_dirs.is_empty(),
+        retroarch_detected,
+        webdav_configured,
+    })
+}
+
+pub fn get_settings(state: &AppState) -> AppResult<AppSettingsDto> {
+    state.repo.get_settings()
+}
+
+pub fn update_settings(state: &AppState, settings: AppSettingsDto) -> AppResult<AppSettingsDto> {
+    if settings.theme != "dark" && settings.theme != "light" {
+        return Err(DomainError::Validation(
+            "Tema inválido; use 'dark' ou 'light'.".to_string(),
+        ));
+    }
+    state.repo.save_settings(&settings)?;
+    Ok(settings)
+}
+
+pub async fn server_test_connection(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+    allow_insecure_local_http: bool,
+) -> AppResult<ConnectionTestResultDto> {
+    let repo = state.repo.clone();
+    let effective_http = blocking(move || {
+        if !allow_insecure_local_http {
+            return Ok(false);
+        }
+        Ok(repo.get_settings()?.allow_insecure_local_http)
+    })
+    .await?;
+
+    let url = validate_base_url(base_url, effective_http)?;
+    if token.trim().is_empty() {
+        return Err(DomainError::Validation(
+            "Informe o token de API do servidor MemCard.".to_string(),
+        ));
+    }
+    state
+        .server
+        .test_connection(&canonical_base_url(&url), token.trim(), effective_http)
+        .await
+}
+
+pub async fn server_connect(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+    allow_insecure_local_http: bool,
+) -> AppResult<ServerProfileDto> {
+    let result = server_test_connection(state, base_url, token, allow_insecure_local_http).await?;
+    if !result.ok {
+        return Err(DomainError::ServerIncompatible(
+            "O servidor respondeu como indisponível ou degradado; conexão não salva.".to_string(),
+        ));
+    }
+
+    let allow_http = effective_insecure_http(state, allow_insecure_local_http)?;
+    let creds = state.credentials.clone();
+    let token_owned = token.trim().to_string();
+    blocking(move || creds.store(CREDENTIAL_REF_MEMCARD_TOKEN, &token_owned)).await?;
+
+    let profile = ServerProfileDto {
+        base_url: result.base_url,
+        credential_ref: CREDENTIAL_REF_MEMCARD_TOKEN.to_string(),
+        allow_insecure_local_http: allow_http,
+        api_version: result.api_version,
+        user_name: result.user_name,
+        user_role: result.user_role,
+        scopes: result.scopes,
+        status: ConnectionStatus::Connected,
+        last_tested_at: Some(result.checked_at),
+        last_synced_at: None,
+    };
+
+    let repo = state.repo.clone();
+    let profile_clone = profile.clone();
+    if let Err(err) = blocking(move || repo.save_server_profile(&profile_clone)).await {
+        let creds_rb = state.credentials.clone();
+        let _ = blocking(move || creds_rb.delete(CREDENTIAL_REF_MEMCARD_TOKEN)).await;
+        return Err(err);
+    }
+    state
+        .logger
+        .info(None, "Servidor MemCard conectado com sucesso.");
+    Ok(profile)
+}
+
+pub fn server_disconnect(state: &AppState) -> AppResult<()> {
+    state.credentials.delete(CREDENTIAL_REF_MEMCARD_TOKEN)?;
+    state.repo.clear_server_profile()?;
+    state.repo.clear_cache()?;
+    state.logger.info(
+        None,
+        "Servidor MemCard desconectado; credencial e cache removidos.",
+    );
+    Ok(())
+}
+
+async fn load_active_server(state: &AppState) -> AppResult<(ServerProfileDto, String)> {
+    let repo = state.repo.clone();
+    let creds = state.credentials.clone();
+    blocking(move || {
+        let profile = repo.get_server_profile()?.ok_or_else(|| {
+            DomainError::NotFound("Nenhum servidor MemCard configurado.".to_string())
+        })?;
+        if profile.credential_ref != CREDENTIAL_REF_MEMCARD_TOKEN {
+            return Err(DomainError::Validation(
+                "Referência de credencial inválida no perfil do servidor.".to_string(),
+            ));
+        }
+        let token = creds.get(&profile.credential_ref)?.ok_or_else(|| {
+            DomainError::AuthExpired(
+                "Token do servidor não encontrado no cofre do sistema. Reconecte-se.".to_string(),
+            )
+        })?;
+        Ok((profile, token))
+    })
+    .await
+}
+
+pub async fn server_get_overview(
+    state: &AppState,
+    force_refresh: bool,
+) -> AppResult<OverviewSnapshotDto> {
+    if !force_refresh {
+        let repo = state.repo.clone();
+        if let Some((raw, fetched_at)) = blocking(move || repo.get_cache(CACHE_OVERVIEW)).await? {
+            if let Ok(mut cached) = serde_json::from_str::<OverviewSnapshotDto>(&raw) {
+                cached.from_cache = true;
+                cached.fetched_at = fetched_at;
+                return Ok(cached);
+            }
+        }
+    }
+
+    let (mut active, token) = load_active_server(state).await?;
+    match state
+        .server
+        .fetch_overview(&active.base_url, &token, active.allow_insecure_local_http)
+        .await
+    {
+        Ok(mut overview) => {
+            overview.from_cache = false;
+            let json = serde_json::to_string(&overview).ok();
+            let fetched_at = overview.fetched_at.clone();
+            active.status = ConnectionStatus::Connected;
+            active.last_synced_at = Some(fetched_at.clone());
+            let repo = state.repo.clone();
+            let active_save = active.clone();
+            blocking(move || {
+                if let Some(payload) = json {
+                    repo.put_cache(CACHE_OVERVIEW, &payload, &fetched_at)?;
+                }
+                repo.save_server_profile(&active_save)
+            })
+            .await?;
+            Ok(overview)
+        }
+        Err(err) => {
+            if matches!(
+                err,
+                DomainError::AuthInvalidToken(_) | DomainError::AuthExpired(_)
+            ) {
+                active.status = ConnectionStatus::Expired;
+                let repo = state.repo.clone();
+                let active_save = active.clone();
+                let _ = blocking(move || repo.save_server_profile(&active_save)).await;
+                return Err(err);
+            }
+            if is_offline_fallback_error(&err) {
+                let repo = state.repo.clone();
+                if let Some((raw, fetched_at)) =
+                    blocking(move || repo.get_cache(CACHE_OVERVIEW)).await?
+                {
+                    if let Ok(mut cached) = serde_json::from_str::<OverviewSnapshotDto>(&raw) {
+                        cached.from_cache = true;
+                        cached.fetched_at = fetched_at;
+                        cached.status = ConnectionStatus::Disconnected;
+                        return Ok(cached);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_list_games(state: &AppState, params: GamesQuery) -> AppResult<GamesPageDto> {
+    let is_default_query = params.query.as_deref().unwrap_or("").is_empty()
+        && params.platform.as_deref().unwrap_or("").is_empty()
+        && !params.favorites_only
+        && params.page <= 1;
+
+    let (profile, token) = load_active_server(state).await?;
+    match state
+        .server
+        .fetch_games(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            &params,
+        )
+        .await
+    {
+        Ok(page) => {
+            if is_default_query {
+                let json = serde_json::to_string(&page).ok();
+                let fetched_at = page.fetched_at.clone();
+                let repo = state.repo.clone();
+                blocking(move || {
+                    if let Some(payload) = json {
+                        repo.put_cache(CACHE_GAMES_DEFAULT, &payload, &fetched_at)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            }
+            Ok(page)
+        }
+        Err(err) => {
+            if is_default_query && is_offline_fallback_error(&err) {
+                let repo = state.repo.clone();
+                if let Some((raw, fetched_at)) =
+                    blocking(move || repo.get_cache(CACHE_GAMES_DEFAULT)).await?
+                {
+                    if let Ok(mut cached) = serde_json::from_str::<GamesPageDto>(&raw) {
+                        cached.from_cache = true;
+                        cached.fetched_at = fetched_at;
+                        return Ok(cached);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_get_game_detail(state: &AppState, game_id: i64) -> AppResult<GameDetailDto> {
+    if game_id <= 0 {
+        return Err(DomainError::Validation(
+            "ID de jogo inválido; deve ser maior que zero.".to_string(),
+        ));
+    }
+    let cache_key = format!("game:{game_id}");
+    let (profile, token) = load_active_server(state).await?;
+    match state
+        .server
+        .fetch_game_detail(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            game_id,
+        )
+        .await
+    {
+        Ok(detail) => {
+            let json = serde_json::to_string(&detail).ok();
+            let fetched_at = detail.fetched_at.clone();
+            let repo = state.repo.clone();
+            let key_owned = cache_key.clone();
+            blocking(move || {
+                if let Some(payload) = json {
+                    repo.put_cache(&key_owned, &payload, &fetched_at)?;
+                }
+                Ok(())
+            })
+            .await?;
+            Ok(detail)
+        }
+        Err(err) => {
+            if is_offline_fallback_error(&err) {
+                let repo = state.repo.clone();
+                if let Some((raw, fetched_at)) =
+                    blocking(move || repo.get_cache(&cache_key)).await?
+                {
+                    if let Ok(mut cached) = serde_json::from_str::<GameDetailDto>(&raw) {
+                        cached.from_cache = true;
+                        cached.fetched_at = fetched_at;
+                        return Ok(cached);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_list_conflicts(state: &AppState, status: &str) -> AppResult<ConflictsListDto> {
+    let normalized = match status.trim().to_ascii_lowercase().as_str() {
+        "open" => "open",
+        "resolved" => "resolved",
+        "all" => "all",
+        other => {
+            return Err(DomainError::Validation(format!(
+                "Filtro de status de conflito inválido: '{other}'. Use 'open', 'resolved' ou 'all'."
+            )));
+        }
+    };
+    let cache_key = format!("{CACHE_CONFLICTS_PREFIX}{normalized}");
+
+    let (profile, token) = load_active_server(state).await?;
+    match state
+        .server
+        .fetch_conflicts(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            normalized,
+        )
+        .await
+    {
+        Ok(list) => {
+            let json = serde_json::to_string(&list).ok();
+            let fetched_at = list.fetched_at.clone();
+            let repo = state.repo.clone();
+            let key_owned = cache_key.clone();
+            blocking(move || {
+                if let Some(payload) = json {
+                    repo.put_cache(&key_owned, &payload, &fetched_at)?;
+                }
+                Ok(())
+            })
+            .await?;
+            Ok(list)
+        }
+        Err(err) => {
+            if is_offline_fallback_error(&err) {
+                let repo = state.repo.clone();
+                if let Some((raw, fetched_at)) =
+                    blocking(move || repo.get_cache(&cache_key)).await?
+                {
+                    if let Ok(mut cached) = serde_json::from_str::<ConflictsListDto>(&raw) {
+                        cached.from_cache = true;
+                        cached.fetched_at = fetched_at;
+                        return Ok(cached);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_get_storage(state: &AppState) -> AppResult<StorageSnapshotDto> {
+    let (profile, token) = load_active_server(state).await?;
+    match state
+        .server
+        .fetch_storage(&profile.base_url, &token, profile.allow_insecure_local_http)
+        .await
+    {
+        Ok(mut snap) => {
+            if let Ok((alive, jobs)) = state
+                .server
+                .fetch_jobs(&profile.base_url, &token, profile.allow_insecure_local_http)
+                .await
+            {
+                snap.scanner_alive = alive;
+                snap.jobs = jobs;
+            }
+            let json = serde_json::to_string(&snap).ok();
+            let fetched_at = snap.fetched_at.clone();
+            let repo = state.repo.clone();
+            blocking(move || {
+                if let Some(payload) = json {
+                    repo.put_cache(CACHE_STORAGE, &payload, &fetched_at)?;
+                }
+                Ok(())
+            })
+            .await?;
+            Ok(snap)
+        }
+        Err(err) => {
+            if is_offline_fallback_error(&err) {
+                let repo = state.repo.clone();
+                if let Some((raw, fetched_at)) =
+                    blocking(move || repo.get_cache(CACHE_STORAGE)).await?
+                {
+                    if let Ok(mut cached) = serde_json::from_str::<StorageSnapshotDto>(&raw) {
+                        cached.from_cache = true;
+                        cached.fetched_at = fetched_at;
+                        return Ok(cached);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_trigger_scan(
+    state: &AppState,
+    options: ScanTriggerOptions,
+) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "server_scan",
+            Some("server-scan"),
+            "Solicitando varredura ao servidor",
+        )
+    })
+    .await?;
+
+    let (profile, token) = match load_active_server(state).await {
+        Ok(pair) => pair,
+        Err(err) => {
+            guard.fail(&err);
+            return Err(err);
+        }
+    };
+
+    match state
+        .server
+        .trigger_scan(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            &options,
+        )
+        .await
+    {
+        Ok(res) if res.accepted => Ok(guard.complete("Solicitada", Some(res.message))),
+        Ok(res) => {
+            let err = DomainError::Conflict(res.message);
+            guard.fail(&err);
+            Err(err)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub fn server_write_capability_notice(action: &str) -> DomainError {
+    DomainError::ServerWriteApiUnavailable(format!(
+        "A ação '{action}' ainda não possui endpoint JSON de escrita na API v1 do servidor MemCard. Use o painel web do servidor para concluir esta operação com segurança."
+    ))
+}
+
+pub fn pc_agent_status() -> PcAgentStatusDto {
+    inspect_pc_agent(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &default_pc_agent_binary_path(),
+    )
+}
+
+pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_scan",
+            Some("pc-agent"),
+            "Executando scan manual local",
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    match run_pc_agent_command(
+        &binary,
+        &["--scan"],
+        Duration::from_secs(60),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn pc_agent_run_sync(
+    state: &AppState,
+    game_name: Option<&str>,
+) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_sync",
+            Some("pc-agent"),
+            "Sincronizando agente local",
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    let args: Vec<&str> = match game_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => vec!["--game", name, "--sync"],
+        None => vec!["--sync"],
+    };
+    match run_pc_agent_command(
+        &binary,
+        &args,
+        Duration::from_secs(120),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub fn automations_list(state: &AppState) -> AppResult<Vec<LocalAutomationDto>> {
+    state.repo.list_automations()
+}
+
+pub fn automation_set(state: &AppState, key: &str, enabled: bool) -> AppResult<LocalAutomationDto> {
+    let updated = state.repo.set_automation(key, enabled)?;
+    state.logger.info(
+        None,
+        &format!("Automação local '{key}' alterada para enabled={enabled}"),
+    );
+    Ok(updated)
+}
+
+pub fn conflict_download_copy(
+    state: &AppState,
+    source_path: &str,
+    game_name: &str,
+    expected_sha256: Option<&str>,
+) -> AppResult<DownloadCopyResultDto> {
+    if source_path.trim().is_empty() {
+        return Err(DomainError::Validation(
+            "Informe o caminho do arquivo de origem.".to_string(),
+        ));
+    }
+    let source = PathBuf::from(source_path.trim());
+    // Restringe a cópia a diretórios explicitamente autorizados (ou Downloads/MemCard).
+    let safe_source = ensure_allowed_path(state, &source, &[state.downloads_dir.clone()])?;
+    copy_isolated_for_testing(
+        &safe_source,
+        &state.downloads_dir,
+        game_name,
+        expected_sha256,
+    )
+}
+
+pub fn retroarch_scan_local(
+    state: &AppState,
+    custom_path: Option<&str>,
+) -> AppResult<RetroArchScanResultDto> {
+    if let Some(raw) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let discovered = detect_retroarch_saves_dir(None)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let safe = ensure_allowed_path(state, Path::new(raw), &discovered)?;
+        return scan_retroarch_saves_readonly(Some(&safe.to_string_lossy()), 200);
+    }
+    scan_retroarch_saves_readonly(None, 200)
+}
+
+pub fn srm_detect(
+    state: &AppState,
+    extra_steam_roots: &[String],
+    extra_srm_dir: Option<&str>,
+) -> AppResult<SrmDetectionDto> {
+    let safe_steam = validate_extra_steam_roots(state, extra_steam_roots)?;
+    let safe_srm = match extra_srm_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let discovered: Vec<PathBuf> = detect_steam_and_srm(&[], None)
+                .srm_user_data_dirs
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            Some(
+                ensure_allowed_path(state, Path::new(raw), &discovered)?
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        }
+        None => None,
+    };
+    Ok(detect_steam_and_srm(&safe_steam, safe_srm.as_deref()))
+}
+
+fn validate_srm_user_data_dir(
+    state: &AppState,
+    user_data_dir: Option<&str>,
+) -> AppResult<Option<String>> {
+    match user_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let discovered: Vec<PathBuf> = detect_steam_and_srm(&[], None)
+                .srm_user_data_dirs
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            Ok(Some(
+                ensure_allowed_path(state, Path::new(raw), &discovered)?
+                    .to_string_lossy()
+                    .into_owned(),
+            ))
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn srm_preview_parser_diff(
+    state: &AppState,
+    user_data_dir: Option<&str>,
+) -> AppResult<ParserDiffDto> {
+    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
+    preview_parser_diff(safe_dir.as_deref())
+}
+
+pub fn srm_apply_parser(
+    state: &AppState,
+    user_data_dir: Option<&str>,
+) -> AppResult<ParserApplyResultDto> {
+    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
+    let guard = state.operations.begin(
+        "srm_apply_parser",
+        Some("srm-parser"),
+        "Aplicando parser MemCard no SRM",
+    )?;
+    match apply_parser(safe_dir.as_deref(), false) {
+        Ok(res) => {
+            guard.complete(
+                "Concluído",
+                Some(format!("Parser {} em {}", res.action, res.config_path)),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub fn srm_preview_desktop_launchers(
+    state: &AppState,
+    extra_steam_roots: &[String],
+) -> AppResult<DesktopLauncherPreviewDto> {
+    let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
+    let detection = detect_steam_and_srm(&safe_extra, None);
+    let roots: Vec<PathBuf> = detection
+        .steam_roots
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    preview_desktop_launchers(&roots, &state.applications_dir, &state.desktop_dir)
+}
+
+pub fn srm_apply_desktop_launchers(
+    state: &AppState,
+    extra_steam_roots: &[String],
+) -> AppResult<DesktopLauncherApplyResultDto> {
+    let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
+    let guard = state.operations.begin(
+        "srm_apply_desktop",
+        Some("srm-desktop"),
+        "Gerando atalhos .desktop gerenciados",
+    )?;
+    let detection = detect_steam_and_srm(&safe_extra, None);
+    let roots: Vec<PathBuf> = detection
+        .steam_roots
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    match apply_desktop_launchers(&roots, &state.applications_dir, &state.desktop_dir) {
+        Ok(res) => {
+            guard.complete(
+                "Concluído",
+                Some(format!(
+                    "{} criados, {} atualizados, {} externos preservados",
+                    res.created, res.updated, res.preserved_external
+                )),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub fn webdav_get_profile(state: &AppState) -> AppResult<Option<WebDavProfileDto>> {
+    state.repo.get_webdav_profile()
+}
+
+pub async fn webdav_save_and_test(
+    state: &AppState,
+    base_url: &str,
+    username: &str,
+    password: &str,
+    allow_insecure_local_http: bool,
+) -> AppResult<WebDavTestResultDto> {
+    let repo = state.repo.clone();
+    let effective_http = blocking(move || {
+        if !allow_insecure_local_http {
+            return Ok(false);
+        }
+        Ok(repo.get_settings()?.allow_insecure_local_http)
+    })
+    .await?;
+
+    let result = test_and_list_webdav(base_url, username, password, effective_http).await?;
+    let creds = state.credentials.clone();
+    let pwd_owned = password.to_string();
+    blocking(move || {
+        if pwd_owned.is_empty() {
+            creds.delete(CREDENTIAL_REF_WEBDAV_PASSWORD)
+        } else {
+            creds.store(CREDENTIAL_REF_WEBDAV_PASSWORD, &pwd_owned)
+        }
+    })
+    .await?;
+
+    let profile = WebDavProfileDto {
+        base_url: result.base_url.clone(),
+        username: username.trim().to_string(),
+        credential_ref: CREDENTIAL_REF_WEBDAV_PASSWORD.to_string(),
+        allow_insecure_local_http: effective_http,
+        status: if result.ok {
+            "connected".to_string()
+        } else {
+            "error".to_string()
+        },
+        last_checked_at: Some(Utc::now().to_rfc3339()),
+        last_message: Some(result.message.clone()),
+    };
+
+    let repo_save = state.repo.clone();
+    if let Err(err) = blocking(move || repo_save.save_webdav_profile(&profile)).await {
+        if !password.is_empty() {
+            let creds_rb = state.credentials.clone();
+            let _ = blocking(move || creds_rb.delete(CREDENTIAL_REF_WEBDAV_PASSWORD)).await;
+        }
+        return Err(err);
+    }
+    Ok(result)
+}
+
+pub fn webdav_disconnect(state: &AppState) -> AppResult<()> {
+    state.credentials.delete(CREDENTIAL_REF_WEBDAV_PASSWORD)?;
+    state.repo.clear_webdav_profile()?;
+    state
+        .logger
+        .info(None, "WebDAV desconectado; credencial removida.");
+    Ok(())
+}

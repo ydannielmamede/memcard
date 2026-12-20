@@ -9,7 +9,9 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
+import { useBackend } from "../../app/providers/BackendContext";
 import type { DialogId } from "../../app/providers/Dialogs";
+import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { getDialogSpec } from "./registry";
 import type { DialogActionEffect, DialogBlock, DialogSpec } from "./types";
 import styles from "./DialogHost.module.css";
@@ -164,12 +166,19 @@ function fallbackSpec(id: DialogId): DialogSpec {
   };
 }
 
+const AUTOMATION_SNAKE_KEY: Record<string, string> = {
+  saveMonitoring: "save_monitoring",
+  periodicDiscovery: "periodic_discovery",
+  agentAutoUpdate: "agent_auto_update",
+};
+
 /**
  * Host modal reutilizável (480px) dirigido pelo registro em `registry.ts`.
  * Trata Escape, clique no backdrop, armadilha de foco Tab, foco inicial e restauração ao fechar.
  */
 export function DialogHost({ id, onClose, onOpen }: DialogHostProps) {
   const navigate = useNavigate();
+  const backend = useBackend();
   const titleId = useId();
   const descriptionId = useId();
   const confirmInputId = useId();
@@ -182,8 +191,61 @@ export function DialogHost({ id, onClose, onOpen }: DialogHostProps) {
   const spec = getDialogSpec(id) ?? fallbackSpec(id);
   const isConfirmed = spec.confirmInput ? confirmValue === spec.confirmInput.expectedValue : true;
 
+  const dispatchNativeIfApplicable = useCallback(
+    async (dialogId: DialogId): Promise<string | null> => {
+      if (!backend.isTauri) return null;
+      try {
+        switch (dialogId) {
+          case "2:2810":
+            await tauriClient.triggerScan();
+            return null;
+          case "2:2826":
+            await tauriClient.runPcAgentScan();
+            return null;
+          case "2:2842":
+            await tauriClient.runPcAgentSync();
+            return null;
+          case "2:2927":
+            await tauriClient.applySrmParser();
+            return null;
+          case "2:2943":
+          case "2:2959":
+            await tauriClient.applySrmDesktopLaunchers();
+            return null;
+          default:
+            return null;
+        }
+      } catch (err) {
+        const normalized = normalizeCommandError(err);
+        return mapErrorCodeToDialogId(normalized.code);
+      }
+    },
+    [backend.isTauri],
+  );
+
   const runEffect = useCallback(
-    (effect: DialogActionEffect) => {
+    (effect: DialogActionEffect, isConfirmAction = false) => {
+      if (isConfirmAction && spec.automationEffect) {
+        const key = AUTOMATION_SNAKE_KEY[spec.automationEffect.key];
+        if (key) {
+          void backend.setAutomation(key, spec.automationEffect.enabled);
+        }
+      }
+      if (isConfirmAction && backend.isTauri) {
+        void dispatchNativeIfApplicable(spec.id).then((errorDialogId) => {
+          if (errorDialogId) {
+            onOpen(errorDialogId);
+          } else if (effect.kind === "close") {
+            onClose();
+          } else if (effect.kind === "openDialog") {
+            onOpen(effect.id);
+          } else {
+            onClose();
+            navigate(effect.to);
+          }
+        });
+        return;
+      }
       if (effect.kind === "close") {
         onClose();
       } else if (effect.kind === "openDialog") {
@@ -193,7 +255,7 @@ export function DialogHost({ id, onClose, onOpen }: DialogHostProps) {
         navigate(effect.to);
       }
     },
-    [navigate, onClose, onOpen]
+    [backend, dispatchNativeIfApplicable, navigate, onClose, onOpen, spec]
   );
 
   // Captura o elemento focado ao abrir e restaura ao desmontar (fechar).
@@ -356,7 +418,7 @@ export function DialogHost({ id, onClose, onOpen }: DialogHostProps) {
                 type="button"
                 disabled={disabled}
                 className={`${styles.button} ${styles[`button_${action.tone}`]}`}
-                onClick={() => runEffect(action.effect)}
+                onClick={() => runEffect(action.effect, action.effect.kind !== "close")}
               >
                 {action.label}
               </button>

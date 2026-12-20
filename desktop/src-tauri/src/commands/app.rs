@@ -1,0 +1,45 @@
+use std::sync::Arc;
+
+use tauri::State;
+
+use crate::application::state::AppState;
+use crate::application::use_cases;
+use crate::domain::errors::CommandErrorDto;
+use crate::domain::models::{AppSettingsDto, AppStatusDto, OperationRecordDto};
+
+#[tauri::command]
+pub fn app_get_status(state: State<'_, Arc<AppState>>) -> Result<AppStatusDto, CommandErrorDto> {
+    use_cases::get_app_status(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn settings_get(state: State<'_, Arc<AppState>>) -> Result<AppSettingsDto, CommandErrorDto> {
+    use_cases::get_settings(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn settings_update(
+    state: State<'_, Arc<AppState>>,
+    settings: AppSettingsDto,
+) -> Result<AppSettingsDto, CommandErrorDto> {
+    use_cases::update_settings(&state, settings).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn operations_list(
+    state: State<'_, Arc<AppState>>,
+    limit: Option<usize>,
+) -> Result<Vec<OperationRecordDto>, CommandErrorDto> {
+    state
+        .repo
+        .list_operations(limit.unwrap_or(50))
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn operation_cancel(
+    state: State<'_, Arc<AppState>>,
+    operation_id: String,
+) -> Result<bool, CommandErrorDto> {
+    Ok(state.operations.cancel(&operation_id))
+}
