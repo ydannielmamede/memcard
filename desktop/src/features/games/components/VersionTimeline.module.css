@@ -1,0 +1,83 @@
+.panel {
+  gap: 8px;
+}
+
+.heading {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 25px;
+  color: var(--text-primary);
+}
+
+.divider {
+  height: 1px;
+  width: 100%;
+  background: var(--border-default);
+}
+
+.entry {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+}
+
+.marker {
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--text-accent);
+  flex-shrink: 0;
+}
+
+.details {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.headline {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.hash {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.note {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.verified {
+  background: var(--surface-success);
+  color: var(--text-success);
+}
+
+.selection {
+  background: var(--surface-selection);
+  color: var(--text-accent);
+}

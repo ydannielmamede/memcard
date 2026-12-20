@@ -1,0 +1,22 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="128" height="48" viewBox="0 0 128 48" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="Tra&#195;&#167;ado de atividade" clip-path="url(#clip0_0_20)">
+<path id="Vector" d="M125.069 0H2.9313C1.31239 0 0 1.79086 0 4V44C0 46.2091 1.31239 48 2.9313 48H125.069C126.688 48 128 46.2091 128 44V4C128 1.79086 126.688 0 125.069 0Z" fill="url(#pattern0_0_20)"/>
+<path id="Vector_3" d="M0 34H23.4504L29.313 24.6667L36.6412 33.3333H56.6718L63.5115 16L72.3053 25.3333H91.3588L96.7328 18L104.061 24.6667H112.855L119.206 12H128" stroke-width="2" stroke="#71E4CA"/>
+<path id="Vector_4" d="M63.5114 18.6667C64.5907 18.6667 65.4656 17.4728 65.4656 16C65.4656 14.5272 64.5907 13.3333 63.5114 13.3333C62.4322 13.3333 61.5573 14.5272 61.5573 16C61.5573 17.4728 62.4322 18.6667 63.5114 18.6667Z" fill="#71E4CA"/>
+<path id="Vector_5" d="M119.206 14.6667C120.285 14.6667 121.16 13.4728 121.16 12C121.16 10.5272 120.285 9.33333 119.206 9.33333C118.127 9.33333 117.252 10.5272 117.252 12C117.252 13.4728 118.127 14.6667 119.206 14.6667Z" fill="#71E4CA"/>
+</g>
+<defs>
+<clipPath id="clip0_0_20">
+<rect width="128" height="48" fill="white"/>
+</clipPath>
+<pattern id="pattern0_0_20" patternUnits="userSpaceOnUse" patternTransform="matrix(12 0 0 12 0 0)" preserveAspectRatio="none" viewBox="0 0 12 12" width="1" height="1">
+<g id="pattern0_0_20_inner">
+<g id="Frame" clip-path="url(#clip1_0_20)">
+<path id="Vector_2" d="M12 0H0V12" fill="none" stroke-width="0.65" stroke="#31524D"/>
+</g>
+</g>
+</pattern><clipPath id="clip1_0_20">
+<rect width="12" height="12" fill="white"/>
+</clipPath>
+</defs>
+</svg>

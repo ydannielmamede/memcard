@@ -1,0 +1,215 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.topGrid {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.credentialsPanel {
+  flex: 1 0 0;
+  gap: 14px;
+}
+
+.diagnosticsPanel {
+  flex: 1 0 0;
+  gap: 10px;
+}
+
+.sectionEyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-accent);
+  white-space: pre;
+}
+
+.sectionTitle {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 27px;
+  color: var(--text-primary);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text-primary);
+}
+
+.urlInput {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--surface-window);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+
+.urlInput:focus-visible {
+  border: 2px solid var(--border-focus);
+  padding: 9px 11px;
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.tokenField {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--surface-window);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.tokenField:focus-within {
+  border: 2px solid var(--border-focus);
+  padding: 9px 11px;
+}
+
+.tokenInput {
+  flex: 1 0 0;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+
+.tokenInput:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.showTokenButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-selection);
+  color: var(--text-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.helperText {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.actionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.connectingButton:disabled {
+  opacity: 1;
+}
+
+.diagnosticStatus {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.statusTagRow {
+  display: flex;
+  align-items: center;
+}
+
+.divider {
+  width: 100%;
+  height: 1px;
+  background: var(--border-default);
+}
+
+.diagnosticRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.diagnosticLabel {
+  flex: 1 0 0;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.diagnosticValue {
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.sampleStates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+
+.warningPill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warning);
+  color: var(--text-warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.vaultPanel {
+  width: 100%;
+  gap: 10px;
+}
+
+.vaultTitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.vaultDescription {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,441 @@
+/*
+ * Estilos do host de diálogos (Figma: frames 480px em 2:2810–2:3139).
+ * Cores/medidas sem variável no tokens.css estão documentadas inline:
+ * - backdrop scrim: rgba(0, 0, 0, 0.55) (não existe como layer nos frames isolados)
+ * - card radius: 12px (tokens.css vai até --radius-lg: 10px)
+ * - card shadow: 0px 12px 32px 0px #00000073 (sombra literal do Figma)
+ * - tone error/info/restricted bg: sem token dedicado para superfície de erro/info;
+ *   usam variáveis existentes (--surface-alert, --surface-tag, --surface-panel).
+ */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--surface-scrim);
+}
+
+.dialog {
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 22px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-dialog);
+  color: var(--text-primary);
+}
+
+.dialog:focus {
+  outline: none;
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.badge_default {
+  background: var(--surface-tag);
+  color: var(--text-secondary);
+}
+
+.badge_accent,
+.badge_info {
+  background: var(--surface-selection);
+  color: var(--text-accent);
+}
+
+.badge_success {
+  background: var(--surface-success);
+  color: var(--text-success);
+}
+
+.badge_warning,
+.badge_restricted {
+  background: var(--surface-warning);
+  color: var(--text-warning);
+}
+
+.badge_error {
+  background: var(--surface-alert);
+  color: var(--text-error);
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.eyebrow {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  white-space: pre-wrap;
+  color: var(--text-accent);
+}
+
+.eyebrow_warning,
+.eyebrow_restricted {
+  color: var(--text-warning);
+}
+
+.eyebrow_error {
+  color: var(--text-error);
+}
+
+.eyebrow_success {
+  color: var(--text-success);
+}
+
+.eyebrow_default {
+  color: var(--text-secondary);
+}
+
+.title {
+  width: 100%;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 33px;
+  color: var(--text-primary);
+}
+
+.description {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.sectionValue {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.linesGroup {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.lineItem {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.lineItemSecondary {
+  color: var(--text-secondary);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.monoBlock {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.keyValueList {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.keyValueRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.keyValueKey {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.keyValueVal {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.bullets {
+  width: 100%;
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.checklist {
+  list-style: none;
+  padding-left: 0;
+}
+
+.codeBlock {
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-window);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-primary);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.callout {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.callout_default,
+.callout_info {
+  background: var(--surface-tag);
+  color: var(--text-primary);
+}
+
+.callout_accent {
+  background: var(--surface-selection);
+  border-color: var(--border-selection);
+  color: var(--text-accent);
+}
+
+.callout_success {
+  background: var(--surface-success);
+  color: var(--text-success);
+}
+
+.callout_warning,
+.callout_restricted {
+  background: var(--surface-warning);
+  color: var(--text-warning);
+}
+
+.callout_error {
+  background: var(--surface-alert);
+  color: var(--text-error);
+}
+
+.calloutTitle {
+  font-weight: 600;
+}
+
+.searchPreview {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--surface-window);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-primary);
+}
+
+.searchInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tag);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.text_primary {
+  width: 100%;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.text_secondary {
+  width: 100%;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.text_warning {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text-warning);
+}
+
+.confirmPrompt {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text-warning);
+}
+
+.confirmInput {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--surface-window);
+  border: 2px solid var(--border-focus);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-primary);
+}
+
+.confirmInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.confirmInput:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.confirmHelper {
+  width: 100%;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button_default {
+  background: var(--surface-button);
+  color: var(--text-primary);
+}
+
+.button_accent {
+  background: var(--surface-accent);
+  color: var(--text-on-accent);
+}
+
+.button_warning {
+  background: var(--surface-warning-action);
+  color: var(--text-warning);
+}
+
+.button_danger {
+  background: var(--surface-alert);
+  color: var(--text-error);
+}
+
+.button_ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.button:disabled {
+  background: var(--surface-tag);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}

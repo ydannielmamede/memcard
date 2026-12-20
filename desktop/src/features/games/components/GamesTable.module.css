@@ -1,0 +1,49 @@
+.panel {
+  gap: 0;
+}
+
+.headerRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text-secondary);
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 8px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-primary);
+  width: 100%;
+  transition: background-color 120ms ease;
+}
+
+.row:hover {
+  background: var(--surface-tag);
+}
+
+.cell {
+  flex: 1 0 0;
+  min-width: 0;
+}
+
+.divider {
+  height: 1px;
+  width: 100%;
+  background: var(--border-default);
+}
+
+.empty {
+  padding: 16px 8px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}

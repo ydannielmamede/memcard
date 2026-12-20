@@ -1,0 +1,89 @@
+/*
+ * Tokens extraídos do Figma (file ErLKUiRggvPIDUJjZeUaYu) via get_variable_defs.
+ * Nomes originais das variáveis Figma estão nos comentários. Tema escuro = padrão.
+ * Valores marcados "PENDENTE" não existem como variável no tema claro e não foram
+ * confirmados no Figma ainda (ver docs/figma/design-tokens.md).
+ */
+:root,
+[data-theme="dark"] {
+  --surface-window: #12181a; /* surface/window */
+  --surface-sidebar: #151d20; /* surface/sidebar */
+  --surface-topbar: #171f22; /* surface/topbar */
+  --surface-panel: #1b2428; /* surface/panel */
+  --surface-button: #273438; /* surface/button */
+  --surface-tag: #202b2e; /* surface/tag */
+  --surface-selection: #193a34; /* surface/selection */
+  --surface-server: #172d2b; /* surface/server */
+  --surface-accent: #71e4ca; /* surface/accent */
+  --surface-success: #20392d; /* surface/success */
+  --surface-warning: #392f24; /* surface/warning */
+  --surface-warning-action: #403529; /* surface/warning-action */
+  --surface-alert: #30271f; /* surface/alert */
+
+  --text-primary: #eef4f3; /* text/primary */
+  --text-secondary: #a8b9ba; /* text/secondary */
+  --text-accent: #71e4ca; /* text/accent */
+  --text-success: #a2e6b0; /* text/success */
+  --text-warning: #f1c47d; /* text/warning */
+  --text-error: #ffaaa6; /* text/error */
+  --text-on-accent: #102824; /* text/on-accent */
+
+  --border-default: #303e42; /* border/default */
+  --border-selection: #315e53; /* border/selection */
+  --border-focus: #71e4ca; /* border/focus */
+  --surface-scrim: rgba(0, 0, 0, 0.55); /* overlay backdrop dos diálogos (literal) */
+}
+
+[data-theme="light"] {
+  --surface-window: #f2f6f5;
+  --surface-sidebar: #e8f0ed;
+  --surface-topbar: #f8faf9;
+  --surface-panel: #ffffff;
+  --surface-button: #e0eae7;
+  --surface-tag: #edf3f1;
+  --surface-selection: #d8f0e8;
+  --surface-server: #e3f1eb;
+  --surface-accent: #91ebd4;
+  --surface-success: #e0f2e4;
+  --surface-warning: #f5ead7;
+  --surface-warning-action: #f0e2c8;
+  --surface-alert: #faeedc;
+
+  --text-primary: #172522;
+  --text-secondary: #485d56;
+  --text-accent: #17634f;
+  --text-success: #265933;
+  --text-warning: #704715;
+  /* Fallback acessível (>= 4.5:1 em #ffffff e #faeedc) até confirmação de text/error claro no Figma. */
+  --text-error: #a62b26;
+  /* PENDENTE: text/on-accent sem valor claro confirmado; mantido do tema escuro. */
+
+  --border-default: #c6d4d0;
+  --border-selection: #6fa697;
+  --border-focus: #287b64;
+}
+
+:root {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius-sm: 6px; /* botões, tags */
+  --radius-md: 8px; /* itens de navegação */
+  --radius-lg: 10px; /* painéis */
+  --radius-xl: 12px; /* diálogos */
+  --shadow-dialog: 0 12px 32px 0 #00000073; /* sombra dos diálogos */
+
+  --sidebar-width: 256px;
+  --topbar-height: 64px;
+  --topbar-padding-x: 24px;
+  --topbar-gap: 12px;
+  --page-padding: 24px 32px;
+}
+
+/* Janela compacta (frame "Visão geral · 1100 × 700": sidebar 224px, topbar 16px/gap 8, página 20px). */
+:root[data-compact="true"] {
+  --sidebar-width: 224px;
+  --topbar-padding-x: 16px;
+  --topbar-gap: 8px;
+  --page-padding: 20px;
+}

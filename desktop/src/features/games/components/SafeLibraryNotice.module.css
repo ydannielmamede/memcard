@@ -1,0 +1,16 @@
+.notice {
+  gap: 10px;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--text-accent);
+}
+
+.body {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}

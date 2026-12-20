@@ -1,0 +1,81 @@
+.toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.searchBox {
+  display: flex;
+  flex: 1 0 0;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  background: var(--surface-topbar);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.searchBox:focus-within {
+  border-color: var(--border-focus);
+}
+
+.searchTrigger {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.searchTrigger:hover {
+  color: var(--text-primary);
+}
+
+.searchInput {
+  flex: 1 0 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 17px;
+  padding: 0;
+}
+
+.searchInput:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.searchInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filterPill {
+  background: var(--surface-panel);
+  color: var(--text-primary);
+}
+
+.viewInactive {
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+}
+
+.viewActive {
+  background: var(--surface-selection);
+  color: var(--text-accent);
+}

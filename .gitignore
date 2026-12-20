@@ -43,3 +43,12 @@ clients/retroarch.cfg
 .vscode/
 .idea/
 *.swp
+.agents/plugins/figma/plugin.json
+.mcp.json
+.agents/plugins/figma/mcp_config.json
+
+# Desktop (Tauri + Vite)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

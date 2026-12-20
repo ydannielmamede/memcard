@@ -1,0 +1,50 @@
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--topbar-gap);
+  height: var(--topbar-height);
+  flex-shrink: 0;
+  padding: 0 var(--topbar-padding-x);
+  background: var(--surface-topbar);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.topbar img {
+  flex-shrink: 0;
+}
+
+.url {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.statusLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.spacer {
+  flex: 1 0 0;
+}
+
+.freshness {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.profile {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: pre;
+  color: var(--text-primary);
+}

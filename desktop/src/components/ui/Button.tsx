@@ -1,0 +1,36 @@
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { Link, type LinkProps } from "react-router-dom";
+import styles from "./Button.module.css";
+
+export type ButtonTone = "default" | "warning" | "accent";
+
+type CommonProps = { tone?: ButtonTone; children: ReactNode; className?: string };
+
+/** Botão de ação (Figma: surface/button, 11px SemiBold, raio 6). */
+export function Button({
+  tone = "default",
+  className,
+  children,
+  type = "button",
+  ...rest
+}: CommonProps & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type={type} className={[styles.button, styles[tone], className].filter(Boolean).join(" ")} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+/** Mesma aparência do botão, mas navega (ações @go-* do protótipo). */
+export function LinkButton({
+  tone = "default",
+  className,
+  children,
+  ...rest
+}: CommonProps & LinkProps) {
+  return (
+    <Link className={[styles.button, styles[tone], className].filter(Boolean).join(" ")} {...rest}>
+      {children}
+    </Link>
+  );
+}

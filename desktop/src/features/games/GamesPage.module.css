@@ -1,0 +1,34 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.summary {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: stretch;
+  width: 100%;
+}
+
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--text-primary);
+}
+
+.emptyBody {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}

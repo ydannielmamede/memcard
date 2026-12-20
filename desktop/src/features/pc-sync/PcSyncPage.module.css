@@ -1,0 +1,192 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.agentPanel {
+  gap: 10px;
+  background: var(--surface-server);
+}
+
+.agentHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.agentIdentity {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sectionTitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.sectionDescription {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.agentActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.actionGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.actionButton {
+  padding: 6px 9px;
+}
+
+.listPanel {
+  gap: 7px;
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+}
+
+.tableHeader {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.tableRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-primary);
+}
+
+.cellPrimary {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cellMono {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.status_success {
+  color: var(--text-success);
+}
+
+.status_warning {
+  color: var(--text-warning);
+}
+
+.status_error {
+  color: var(--text-error);
+}
+
+.divider {
+  width: 100%;
+  height: 1px;
+  background: var(--border-default);
+}
+
+.automationHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+
+.automationRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.automationCopy {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.togglePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-button);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.toggleDot {
+  display: block;
+  flex-shrink: 0;
+}
+
+.revokeButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tag);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .agentHeader,
+  .automationRow {
+    flex-wrap: wrap;
+  }
+
+  .tableHeader,
+  .tableRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

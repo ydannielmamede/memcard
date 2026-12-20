@@ -1,0 +1,170 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.sectionHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+
+.sectionTitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.sectionSubtitle {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.tableHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 3px 0;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.tableRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 3px 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-primary);
+}
+
+.cell {
+  flex: 1 0 0;
+  min-width: 0;
+}
+
+.status_default {
+  color: var(--text-primary);
+}
+
+.status_success {
+  color: var(--text-success);
+}
+
+.status_error {
+  color: var(--text-error);
+}
+
+.divider {
+  width: 100%;
+  height: 1px;
+  background: var(--border-default);
+}
+
+.progressTrack {
+  width: 100%;
+  height: 6px;
+  background: var(--border-default);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+/* Sincronizado com aria-valuenow (SNAPSHOT_PROGRESS_PERCENT = 64%). Nota: no Figma 2:628 a barra estática tem 384px. */
+.progressFill {
+  height: 6px;
+  background: var(--surface-accent);
+  border-radius: 4px;
+}
+
+.retentionPanel {
+  background: var(--surface-server);
+  gap: 7px;
+}
+
+.estimateRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.estimateValue {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 33px;
+  color: var(--text-accent);
+  white-space: nowrap;
+}
+
+.estimateDescription {
+  flex: 1 0 0;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.actionsRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.actionGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.compactAction {
+  padding: 6px 9px;
+}
+
+.spacePanel {
+  gap: 5px;
+}
+
+.spaceRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.spaceLabel {
+  flex: 1 0 0;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-accent);
+  white-space: pre-wrap;
+}
+
+.spaceDescription {
+  flex: 1 0 0;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--text-secondary);
+}

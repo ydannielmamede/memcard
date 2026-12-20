@@ -1,0 +1,15 @@
+[package]
+name = "memcard-desktop"
+version = "0.1.0"
+description = "MemCard Desktop — cliente Linux (frontend com dados simulados)"
+edition = "2021"
+
+[lib]
+name = "memcard_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

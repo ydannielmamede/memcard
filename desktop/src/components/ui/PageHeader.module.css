@@ -1,0 +1,27 @@
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-accent);
+  white-space: pre;
+}
+
+.title {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 44px;
+  color: var(--text-primary);
+}
+
+.subtitle {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}

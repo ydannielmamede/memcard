@@ -1,0 +1,27 @@
+.window {
+  display: flex;
+  height: 100%;
+  background: var(--surface-window);
+}
+
+.workspace {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.scroll {
+  flex: 1 0 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: var(--page-padding);
+}

@@ -1,0 +1,31 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.default {
+  background: var(--surface-button);
+}
+
+.warning {
+  background: var(--surface-warning-action);
+  min-height: 24px;
+  padding: 4px 8px;
+}
+
+.accent {
+  background: var(--surface-accent);
+  color: var(--text-on-accent);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
