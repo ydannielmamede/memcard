@@ -82,6 +82,55 @@ class PcSyncNotificationsAndPathSafetyTests(SimpleTestCase):
             self.assertIn("baixado da nuvem", notifs[0][1])
             self.assertIn("já está atualizado no servidor", notifs[1][1])
 
+            # Caso 3: exit up_to_date (save inalterado após push)
+            notifs.clear()
+            seq3 = [
+                mod.PcSyncResult(game="Hollow Knight", action="up_to_date", detail="igual"),
+                mod.PcSyncResult(game="Hollow Knight", action="up_to_date", detail="igual"),
+            ]
+            with (
+                patch.object(mod, "sync_pc_game", side_effect=seq3),
+                patch.object(mod, "send_desktop_notification", side_effect=fake_notify),
+                patch.object(mod, "publish_pc_client_status"),
+            ):
+                mod.run_wrapped_game(
+                    game,
+                    ["true"],
+                    config=cfg,
+                    backend=None,
+                    ludusavi=None,
+                    state=state,
+                    runner=lambda cmd, check=False: fake_proc,
+                )
+            self.assertEqual(len(notifs), 2)
+            self.assertIn("já está atualizado no servidor", notifs[1][1])
+            self.assertEqual(notifs[1][2], "normal")
+
+            # Caso 4: exit skipped_empty (nenhum save local encontrado)
+            notifs.clear()
+            seq4 = [
+                mod.PcSyncResult(game="Hollow Knight", action="skipped_empty", detail="sem save"),
+                mod.PcSyncResult(game="Hollow Knight", action="skipped_empty", detail="Nenhum save local encontrado pelo Ludusavi."),
+            ]
+            with (
+                patch.object(mod, "sync_pc_game", side_effect=seq4),
+                patch.object(mod, "send_desktop_notification", side_effect=fake_notify),
+                patch.object(mod, "publish_pc_client_status"),
+            ):
+                mod.run_wrapped_game(
+                    game,
+                    ["true"],
+                    config=cfg,
+                    backend=None,
+                    ludusavi=None,
+                    state=state,
+                    runner=lambda cmd, check=False: fake_proc,
+                )
+            self.assertEqual(len(notifs), 2)
+            self.assertNotIn("Falha ao enviar", notifs[1][0])
+            self.assertIn("Nenhum save local encontrado", notifs[1][1])
+            self.assertEqual(notifs[1][2], "normal")
+
     def test_ephemeral_appimage_mount_path_is_rejected_without_persistent_binary(self):
         mod = _load_pc_save_sync()
         ephemeral = Path("/tmp/.mount_MemCarXYZ123/usr/lib/MemCard Desktop/resources/pc-save-sync.py")

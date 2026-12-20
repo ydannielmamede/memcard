@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.8"
+AGENT_VERSION = "1.2.9"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -3394,12 +3394,20 @@ def run_wrapped_game(
             enabled=config.notify_on_sync,
             icon="network-offline",
         )
-    elif post.action == "noop":
+    elif post.action in {"up_to_date", "noop"}:
         send_desktop_notification(
             f"MemCard — {game.name}",
             "✓ Jogo encerrado · save já está atualizado no servidor.",
             enabled=config.notify_on_sync,
             icon="emblem-default",
+        )
+    elif post.action == "skipped_empty":
+        send_desktop_notification(
+            f"MemCard — {game.name}",
+            post.detail or "Jogo encerrado · nenhum save local encontrado.",
+            enabled=config.notify_on_sync,
+            icon="dialog-information",
+            urgency="normal",
         )
     else:
         send_desktop_notification(
