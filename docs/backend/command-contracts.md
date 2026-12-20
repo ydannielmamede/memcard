@@ -16,7 +16,7 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `server_sync_catalog()` → `OverviewSnapshotDto`
 - `server_get_overview({ forceRefresh? })` → `OverviewSnapshotDto`
 - `server_list_games({ query?, platform?, favoritesOnly?, page?, perPage? })` → `GamesPageDto` (inclui `hasCover` e `hasBanner`)
-- `server_get_game_detail({ gameId })` → `GameDetailDto` (inclui `hasCover` e `hasBanner`)
+- `server_get_game_detail({ gameId })` → `GameDetailDto` (inclui `hasCover`, `hasBanner`, `coverChecked`, `bannerChecked` e `steamgriddbConfigured`)
 - `server_list_conflicts({ status? })` → `ConflictsListDto`
 - `server_get_storage()` → `StorageSnapshotDto`
 - `server_trigger_scan({ full?, notify?, prune?, fetchCovers? })` → `OperationRecordDto`
@@ -25,6 +25,7 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 ## Servidor MemCard — escrita, detalhes e administração (`commands/server_writes.rs`)
 - `server_fetch_me()` → `ServerWhoAmIDto` (`GET /api/v1/me/`)
 - `server_get_game_media({ gameId, kind })` → `string | null` (`GET /api/v1/games/<id>/cover/` ou `/banner/`, `kind: "cover" | "banner"`; retorna `data:<mime>;base64,...` compatível com CSP `img-src 'self' data:` usando cache local em `media-cache/` com permissões `0700`/`0600` e cap de 8 MiB)
+- `server_fetch_game_media_sgdb({ gameId, kind, force? })` → `GameMediaFetchResultDto` (`POST /api/v1/games/<id>/fetch-cover/` ou `/fetch-banner/`, escopos `write`/`admin`; busca capa/banner no SteamGridDB configurado no servidor e invalida o `media-cache` local)
 - `server_get_conflict_detail({ conflictId })` → `ConflictDetailDto` (`GET /api/v1/conflicts/<id>/`)
 - `server_download_version({ versionId, gameName, expectedSha256? })` → `VersionDownloadResultDto` (`GET /api/v1/versions/<id>/download/`, verifica SHA-256 e grava em `~/Downloads/MemCard/<slug>/` sem sobrescrever)
 - `server_toggle_game_favorite({ gameId, isFavorite? })` → `FavoriteResultDto` (`POST /api/v1/games/<id>/favorite/`, escopos `write`/`admin`)

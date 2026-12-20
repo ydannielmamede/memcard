@@ -32,3 +32,47 @@
   line-height: 17px;
   color: var(--text-secondary);
 }
+
+.liveCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  gap: 16px;
+}
+
+.liveCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  color: inherit;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.liveCard:hover {
+  border-color: var(--accent-primary);
+}
+
+.liveCoverFrame {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, var(--surface-selection), var(--surface-server));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.liveThumb {
+  width: 36px;
+  height: 54px;
+  aspect-ratio: 2 / 3;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface-server);
+  flex-shrink: 0;
+  display: block;
+}

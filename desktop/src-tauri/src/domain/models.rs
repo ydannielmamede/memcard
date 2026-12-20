@@ -302,9 +302,24 @@ pub struct GameDetailDto {
     pub has_cover: bool,
     #[serde(default)]
     pub has_banner: bool,
+    #[serde(default)]
+    pub cover_checked: bool,
+    #[serde(default)]
+    pub banner_checked: bool,
+    #[serde(default)]
+    pub steamgriddb_configured: bool,
     pub versions: Vec<SaveVersionDto>,
     pub from_cache: bool,
     pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameMediaFetchResultDto {
+    pub game_id: i64,
+    pub kind: String,
+    pub updated: bool,
+    pub has_media: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

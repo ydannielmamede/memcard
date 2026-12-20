@@ -8,10 +8,11 @@ use memcard_desktop_lib::domain::errors::{AppResult, DomainError, ErrorCode};
 use memcard_desktop_lib::domain::models::{
     AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictDto, ConflictResolveResultDto,
     ConflictsListDto, ConnectionStatus, ConnectionTestResultDto, FavoriteResultDto, GameDetailDto,
-    GamesPageDto, OverviewSnapshotDto, PinUpdateResultDto, RetentionUpdateResultDto,
-    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
-    StoragePruneResultDto, StorageSnapshotDto, UsageBucketDto, VersionRestoreResultDto,
-    AUTOMATION_SAVE_MONITORING, CREDENTIAL_REF_MEMCARD_TOKEN,
+    GameMediaFetchResultDto, GamesPageDto, OverviewSnapshotDto, PinUpdateResultDto,
+    RetentionUpdateResultDto, SaveUploadResultDto, ServerDeviceDto, ServerTokenDto,
+    ServerWhoAmIDto, SharedServerSettingsDto, StoragePruneResultDto, StorageSnapshotDto,
+    UsageBucketDto, VersionRestoreResultDto, AUTOMATION_SAVE_MONITORING,
+    CREDENTIAL_REF_MEMCARD_TOKEN,
 };
 use memcard_desktop_lib::infrastructure::credentials::InMemoryCredentialStore;
 use memcard_desktop_lib::infrastructure::db::sqlite_repo::SqliteRepository;
@@ -165,6 +166,9 @@ impl MemCardServerPort for FakeServer {
             retention_keep_override: None,
             has_cover: true,
             has_banner: false,
+            cover_checked: true,
+            banner_checked: false,
+            steamgriddb_configured: true,
             versions: vec![],
             from_cache: false,
             fetched_at: "2026-12-19T22:01:00Z".into(),
@@ -526,6 +530,24 @@ impl MemCardServerPort for FakeServer {
         } else {
             Ok(None)
         }
+    }
+
+    async fn fetch_game_media_from_sgdb(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+        _force: bool,
+    ) -> AppResult<GameMediaFetchResultDto> {
+        self.check_error()?;
+        Ok(GameMediaFetchResultDto {
+            game_id,
+            kind: kind.to_string(),
+            updated: true,
+            has_media: true,
+        })
     }
 }
 
@@ -959,4 +981,33 @@ async fn game_media_caches_data_url_and_clears_on_disconnect() {
     // Desconectar remove media-cache
     use_cases::server_disconnect(&state).unwrap();
     assert!(!tmp.path().join("media-cache").exists());
+}
+
+#[tokio::test]
+async fn sgdb_fetch_clears_stale_media_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = Arc::new(FakeServer::online());
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::clone(&server),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_sgdb", false)
+        .await
+        .unwrap();
+
+    // Popula cache em disco
+    let _ = use_cases_writes::server_get_game_media(&state, 7, "cover")
+        .await
+        .unwrap()
+        .expect("cover cached");
+    let cache_dir = tmp.path().join("media-cache");
+    assert!(cache_dir.join("cover-7.png").exists());
+
+    let res = use_cases_writes::server_fetch_game_media_sgdb(&state, 7, "cover", true)
+        .await
+        .unwrap();
+    assert!(res.updated);
+    assert!(res.has_media);
+    assert!(!cache_dir.join("cover-7.png").exists());
 }

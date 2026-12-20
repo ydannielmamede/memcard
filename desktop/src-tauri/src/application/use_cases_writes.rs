@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, FavoriteResultDto,
-    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, ServerDeviceDto,
-    ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto, StoragePruneResultDto,
-    VersionDownloadResultDto, VersionRestoreResultDto,
+    GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
+    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    StoragePruneResultDto, VersionDownloadResultDto, VersionRestoreResultDto,
 };
 use crate::infrastructure::local::retroarch::detect_retroarch_saves_dir;
 use crate::ports::server::{ConflictResolveOptions, SharedSettingsUpdate};
@@ -710,4 +710,57 @@ pub async fn server_get_game_media(
     .await;
 
     Ok(Some(data_url))
+}
+
+fn clear_cached_media(cache_dir: &Path, game_id: i64, kind: &str) {
+    for ext in ["png", "jpg", "webp", "gif"] {
+        let candidate = cache_dir.join(format!("{kind}-{game_id}.{ext}"));
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            let _ = fs::remove_file(&candidate);
+        }
+    }
+}
+
+pub async fn server_fetch_game_media_sgdb(
+    state: &AppState,
+    game_id: i64,
+    kind: &str,
+    force: bool,
+) -> AppResult<GameMediaFetchResultDto> {
+    if game_id <= 0 {
+        return Err(DomainError::Validation("ID de jogo inválido.".into()));
+    }
+    let media_kind = match kind.trim().to_ascii_lowercase().as_str() {
+        "cover" => "cover",
+        "banner" => "banner",
+        other => {
+            return Err(DomainError::Validation(format!(
+                "Tipo de mídia inválido: '{other}'. Use 'cover' ou 'banner'."
+            )));
+        }
+    };
+    let (profile, token) = load_active_server(state).await?;
+    let res = state
+        .server
+        .fetch_game_media_from_sgdb(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            game_id,
+            media_kind,
+            force,
+        )
+        .await?;
+    let cache_dir = state.data_dir.join("media-cache");
+    let kind_owned = media_kind.to_string();
+    let _ = blocking(move || {
+        clear_cached_media(&cache_dir, game_id, &kind_owned);
+        Ok(())
+    })
+    .await;
+    invalidate_cache(state).await?;
+    Ok(res)
 }

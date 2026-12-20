@@ -7,9 +7,9 @@ use crate::application::use_cases_writes;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
     AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, FavoriteResultDto,
-    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, ServerDeviceDto,
-    ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto, StoragePruneResultDto,
-    VersionDownloadResultDto, VersionRestoreResultDto,
+    GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
+    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    StoragePruneResultDto, VersionDownloadResultDto, VersionRestoreResultDto,
 };
 use crate::ports::server::{ConflictResolveOptions, SharedSettingsUpdate};
 
@@ -239,6 +239,18 @@ pub async fn server_get_game_media(
     kind: String,
 ) -> Result<Option<String>, CommandErrorDto> {
     use_cases_writes::server_get_game_media(&state, game_id, &kind)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn server_fetch_game_media_sgdb(
+    state: State<'_, Arc<AppState>>,
+    game_id: i64,
+    kind: String,
+    force: Option<bool>,
+) -> Result<GameMediaFetchResultDto, CommandErrorDto> {
+    use_cases_writes::server_fetch_game_media_sgdb(&state, game_id, &kind, force.unwrap_or(false))
         .await
         .map_err(Into::into)
 }

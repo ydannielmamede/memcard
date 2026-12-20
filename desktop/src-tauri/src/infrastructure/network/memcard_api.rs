@@ -10,9 +10,9 @@ use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AgentEntryDto, AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictDto,
     ConflictResolveResultDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
-    FavoriteResultDto, GameDetailDto, GameSummaryDto, GamesPageDto, OverviewSnapshotDto,
-    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, SaveVersionDto,
-    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    FavoriteResultDto, GameDetailDto, GameMediaFetchResultDto, GameSummaryDto, GamesPageDto,
+    OverviewSnapshotDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
+    SaveVersionDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
     StoragePruneResultDto, StorageSnapshotDto, UsageBucketDto, VersionRestoreResultDto,
 };
 use crate::domain::redaction::redact_secrets;
@@ -521,6 +521,9 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             retention_keep_override: raw.game.retention_keep_override,
             has_cover: raw.game.has_cover,
             has_banner: raw.game.has_banner,
+            cover_checked: raw.game.cover_checked,
+            banner_checked: raw.game.banner_checked,
+            steamgriddb_configured: raw.game.steamgriddb_configured,
             versions: raw.versions.into_iter().map(Into::into).collect(),
             from_cache: false,
             fetched_at: Utc::now().to_rfc3339(),
@@ -954,6 +957,26 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
         self.do_fetch_game_media(base_url, token, allow_insecure_local_http, game_id, kind)
             .await
     }
+
+    async fn fetch_game_media_from_sgdb(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+        force: bool,
+    ) -> AppResult<GameMediaFetchResultDto> {
+        self.do_fetch_game_media_from_sgdb(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            game_id,
+            kind,
+            force,
+        )
+        .await
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1061,6 +1084,12 @@ struct RawGameHeader {
     has_cover: bool,
     #[serde(default)]
     has_banner: bool,
+    #[serde(default)]
+    cover_checked: bool,
+    #[serde(default)]
+    banner_checked: bool,
+    #[serde(default)]
+    steamgriddb_configured: bool,
 }
 
 #[derive(Debug, Deserialize)]

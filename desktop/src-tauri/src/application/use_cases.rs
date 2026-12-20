@@ -623,8 +623,8 @@ pub async fn pc_agent_run_sync(
     let binary = default_pc_agent_binary_path();
     let res_dir = state.resource_dir();
     let args: Vec<&str> = match game_name.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => vec!["--game", name, "--sync"],
-        None => vec!["--sync"],
+        Some(name) => vec!["--game", name, "--mode", "sync"],
+        None => vec!["--mode", "sync"],
     };
     match run_pc_agent_resolved(
         &binary,

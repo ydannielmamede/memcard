@@ -71,6 +71,126 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+const POISONED_CHILD_ENV_VARS: &[&str] = &[
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONUSERBASE",
+    "PYTHONSTARTUP",
+    "PYTHONEXECUTABLE",
+    "VIRTUAL_ENV",
+    "APPIMAGE",
+    "APPDIR",
+    "OWD",
+    "PERLLIB",
+    "PERL5LIB",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_DATA_PREFIX",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "QT_PLUGIN_PATH",
+    "QML2_IMPORT_PATH",
+];
+
+fn filter_colon_env(raw: &str, appdir: Option<&str>, venv_bin: Option<&Path>) -> Option<String> {
+    let clean_appdir = appdir
+        .map(|s| s.trim_end_matches('/'))
+        .filter(|s| !s.is_empty());
+    let filtered: Vec<&str> = raw
+        .split(':')
+        .filter(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() || trimmed.contains("/.mount_") {
+                return false;
+            }
+            if let Some(dir) = clean_appdir {
+                let norm = trimmed.trim_end_matches('/');
+                if norm == dir || norm.starts_with(&format!("{dir}/")) {
+                    return false;
+                }
+            }
+            if let Some(vb) = venv_bin {
+                if Path::new(trimmed) == vb {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    if filtered.is_empty() {
+        None
+    } else {
+        Some(filtered.join(":"))
+    }
+}
+
+fn sanitize_child_env(cmd: &mut Command) {
+    let appdir = std::env::var("APPDIR").ok();
+    let venv_bin = std::env::var("VIRTUAL_ENV")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| Path::new(&v).join("bin"));
+
+    for key in POISONED_CHILD_ENV_VARS {
+        cmd.env_remove(key);
+    }
+
+    if let Ok(ld_lib) = std::env::var("LD_LIBRARY_PATH") {
+        match filter_colon_env(&ld_lib, appdir.as_deref(), None) {
+            Some(clean) => {
+                cmd.env("LD_LIBRARY_PATH", clean);
+            }
+            None => {
+                cmd.env_remove("LD_LIBRARY_PATH");
+            }
+        }
+    }
+
+    if let Ok(xdg_data) = std::env::var("XDG_DATA_DIRS") {
+        match filter_colon_env(&xdg_data, appdir.as_deref(), None) {
+            Some(clean) => {
+                cmd.env("XDG_DATA_DIRS", clean);
+            }
+            None => {
+                cmd.env_remove("XDG_DATA_DIRS");
+            }
+        }
+    }
+
+    if let Ok(path_val) = std::env::var("PATH") {
+        if let Some(clean) = filter_colon_env(&path_val, appdir.as_deref(), venv_bin.as_deref()) {
+            cmd.env("PATH", clean);
+        }
+    }
+}
+
+pub fn find_host_python3() -> Option<PathBuf> {
+    let appdir = std::env::var("APPDIR").ok();
+    let venv_bin = std::env::var("VIRTUAL_ENV")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| Path::new(&v).join("bin"));
+    if let Ok(path_val) = std::env::var("PATH") {
+        if let Some(clean_path) =
+            filter_colon_env(&path_val, appdir.as_deref(), venv_bin.as_deref())
+        {
+            for dir in std::env::split_paths(&clean_path) {
+                let candidate = dir.join("python3");
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let system_python = Path::new("/usr/bin/python3");
+    if is_executable(system_python) {
+        return Some(system_python.to_path_buf());
+    }
+    find_in_path("python3")
+}
+
 pub fn find_in_path(bin_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -250,7 +370,7 @@ pub fn inspect_pc_agent_with_resources(
     resource_dir: Option<&Path>,
 ) -> PcAgentStatusDto {
     let user_installed = is_executable(binary_path);
-    let python3_available = find_in_path("python3").is_some();
+    let python3_available = find_host_python3().is_some();
     let ludusavi_available = find_in_path("ludusavi").is_some();
     let rclone_available = find_in_path("rclone").is_some();
     let bundled_script = find_bundled_pc_agent_script(resource_dir);
@@ -375,8 +495,8 @@ pub fn inspect_pc_agent_with_resources(
 
 fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
     match args {
-        ["--status"] | ["--scan"] | ["--sync"] => Ok(()),
-        ["--game", name, "--sync"] => {
+        ["--status"] | ["--scan"] | ["--mode", "sync"] => Ok(()),
+        ["--game", name, "--mode", "sync"] => {
             if name.trim().is_empty() {
                 return Err(DomainError::Validation(
                     "Nome do jogo não pode ser vazio.".into(),
@@ -460,7 +580,7 @@ pub async fn run_pc_agent_resolved(
             binary_path.display()
         )));
     };
-    let Some(python3) = find_in_path("python3") else {
+    let Some(python3) = find_host_python3() else {
         return Err(DomainError::AgentNotInstalled(
             "python3 não encontrado no PATH; instale Python 3 para executar o agente PC embutido."
                 .to_string(),
@@ -503,25 +623,25 @@ async fn spawn_and_capture(
     timeout: Duration,
     cancel: CancellationToken,
 ) -> AppResult<String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|err| match err.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                DomainError::AgentNotInstalled(format!(
-                    "Não foi possível executar o agente PC em {}: {err}",
-                    program.display()
-                ))
-            }
-            _ => DomainError::Unexpected(format!(
-                "Falha ao iniciar o agente PC: {}",
-                redact_secrets(&err.to_string())
-            )),
-        })?;
+        .kill_on_drop(true);
+    sanitize_child_env(&mut cmd);
+    let mut child = cmd.spawn().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+            DomainError::AgentNotInstalled(format!(
+                "Não foi possível executar o agente PC em {}: {err}",
+                program.display()
+            ))
+        }
+        _ => DomainError::Unexpected(format!(
+            "Falha ao iniciar o agente PC: {}",
+            redact_secrets(&err.to_string())
+        )),
+    })?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -700,17 +820,18 @@ mod tests {
     fn allowlist_rejects_forbidden_arguments() {
         assert!(validate_pc_agent_args(&["--status"]).is_ok());
         assert!(validate_pc_agent_args(&["--scan"]).is_ok());
-        assert!(validate_pc_agent_args(&["--sync"]).is_ok());
-        assert!(validate_pc_agent_args(&["--game", "Hades II", "--sync"]).is_ok());
+        assert!(validate_pc_agent_args(&["--mode", "sync"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "Hades II", "--mode", "sync"]).is_ok());
 
         for bad in [
             &[][..],
+            &["--sync"],
             &["--watch"],
             &["--install-wrappers"],
             &["--status", "--extra"],
-            &["--game", "-bad", "--sync"],
-            &["--game", "Hades\nII", "--sync"],
-            &["--game", "", "--sync"],
+            &["--game", "-bad", "--mode", "sync"],
+            &["--game", "Hades\nII", "--mode", "sync"],
+            &["--game", "", "--mode", "sync"],
         ] {
             let err = validate_pc_agent_args(bad).expect_err("forbidden args must fail");
             assert_eq!(err.code(), ErrorCode::ValidationError);
@@ -757,5 +878,40 @@ mod tests {
         .expect("script should succeed");
         assert!(!output.contains("mc_super_secret_token_123"));
         assert!(output.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn filter_colon_env_strips_appimage_mount_and_venv() {
+        let appdir = "/opt/memcard-appdir";
+        let venv_bin = Path::new("/repo/.venv/bin");
+        let raw = "/tmp/.mount_MemCarpEKHPl/usr/lib:/opt/memcard-appdir/usr/bin:/repo/.venv/bin:/usr/bin:";
+        let filtered = filter_colon_env(raw, Some(appdir), Some(venv_bin));
+        assert_eq!(filtered.as_deref(), Some("/usr/bin"));
+
+        let only_poison = "/tmp/.mount_MemCarpEKHPl/usr/lib:/opt/memcard-appdir";
+        assert_eq!(filter_colon_env(only_poison, Some(appdir), None), None);
+    }
+
+    #[tokio::test]
+    async fn sanitize_child_env_clears_poisoned_python_env() {
+        let python3 = find_host_python3().expect("host python3 should exist");
+        let mut cmd = Command::new(python3);
+        cmd.arg("-c")
+            .arg("import encodings, os; print('ok:' + os.environ.get('PYTHONHOME', '') + ':' + os.environ.get('PYTHONPATH', ''))")
+            .env("PYTHONHOME", "/tmp/.mount_Fake/usr/")
+            .env("PYTHONPATH", "/tmp/.mount_Fake/usr/share/pyshared/:")
+            .env("VIRTUAL_ENV", "/tmp/.mount_Fake/venv")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        sanitize_child_env(&mut cmd);
+
+        let output = cmd.output().await.expect("python3 should run");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok::");
     }
 }

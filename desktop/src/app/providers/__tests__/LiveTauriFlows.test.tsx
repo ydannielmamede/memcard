@@ -145,6 +145,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           };
         case "server_get_game_media":
           return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        case "server_fetch_game_media_sgdb":
+          return { gameId: 7, kind: "banner", updated: true, hasMedia: true };
         case "webdav_get_profile":
           return null;
         case "operations_list":
@@ -226,6 +228,11 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             core: "snes9x",
             isFavorite: false,
             retentionKeepOverride: 10,
+            hasCover: true,
+            hasBanner: true,
+            coverChecked: true,
+            bannerChecked: true,
+            steamgriddbConfigured: true,
             versions: [
               {
                 id: 99,
@@ -485,5 +492,47 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it("GameDetailPage renders Steam-style hero banner and non-distorted 2:3 cover", async () => {
+    renderLive("/games/7");
+    const coverImg = await screen.findByAltText("Capa de Chrono Trigger");
+    expect(coverImg.className).toMatch(/coverImgContain/);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_get_game_media", {
+        gameId: 7,
+        kind: "banner",
+      });
+      expect(invokeMock).toHaveBeenCalledWith("server_get_game_media", {
+        gameId: 7,
+        kind: "cover",
+      });
+    });
+    expect(screen.getByRole("button", { name: "Atualizar capa" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Atualizar banner" })).toBeInTheDocument();
+  });
+
+  it("GameDetailPage auto-fetches missing unchecked SteamGridDB banner once", async () => {
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          hasBanner: false,
+          bannerChecked: false,
+          steamgriddbConfigured: true,
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/games/7");
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_fetch_game_media_sgdb", {
+        gameId: 7,
+        kind: "banner",
+        force: false,
+      });
+    });
   });
 });

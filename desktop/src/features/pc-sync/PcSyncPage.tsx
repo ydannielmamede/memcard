@@ -136,7 +136,7 @@ export function PcSyncPage(_props: { variant?: string }) {
               disabled={busy || !pc?.installed}
               onClick={() => void runAction(() => tauriClient.runPcAgentSync())}
             >
-              Sincronizar agora (--sync)
+              Sincronizar agora (--mode sync)
             </Button>
             <Button disabled={busy} onClick={() => void backend.refreshPcAgent()}>
               Atualizar status

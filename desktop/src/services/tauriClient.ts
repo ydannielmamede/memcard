@@ -16,6 +16,7 @@ import type {
   DownloadCopyResultDto,
   FavoriteResultDto,
   GameDetailDto,
+  GameMediaFetchResultDto,
   GamesPageDto,
   LocalAutomationDto,
   OperationProgressEventDto,
@@ -207,6 +208,8 @@ export const tauriClient = {
   listAuditEvents: () => call<AuditEventDto[]>("server_list_audit_events"),
   getGameMedia: (gameId: number, kind: "cover" | "banner") =>
     call<string | null>("server_get_game_media", { gameId, kind }),
+  fetchGameMediaFromSgdb: (gameId: number, kind: "cover" | "banner", force = false) =>
+    call<GameMediaFetchResultDto>("server_fetch_game_media_sgdb", { gameId, kind, force }),
 
   // Operações locais
   getCredentialsStatus: () => call<CredentialStoreStatusDto>("credentials_status"),

@@ -263,9 +263,19 @@ export type GameDetailDto = {
   retentionKeepOverride: number | null;
   hasCover?: boolean;
   hasBanner?: boolean;
+  coverChecked?: boolean;
+  bannerChecked?: boolean;
+  steamgriddbConfigured?: boolean;
   versions: SaveVersionDto[];
   fromCache: boolean;
   fetchedAt: string;
+};
+
+export type GameMediaFetchResultDto = {
+  gameId: number;
+  kind: string;
+  updated: boolean;
+  hasMedia: boolean;
 };
 
 export type ConflictDto = {

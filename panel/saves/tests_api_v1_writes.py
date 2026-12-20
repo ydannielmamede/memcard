@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -370,3 +371,80 @@ class ApiV1WritesTests(TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp["Content-Type"], "image/png")
             self.assertEqual(b"".join(resp.streaming_content), png_bytes)
+
+    def test_game_fetch_cover_and_banner_endpoints(self):
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01"
+            b"\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        # Escopo readonly bloqueado
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/fetch-cover/",
+            data=json.dumps({"force": False}),
+            content_type="application/json",
+            **self._auth(self.ro_token),
+        )
+        self.assertEqual(resp.status_code, 403)
+
+        # Sem STEAMGRIDDB_API_KEY configurada -> 400
+        with patch("saves.api_v1_writes.get_setting", return_value=""):
+            resp = self.client.post(
+                f"/api/v1/games/{self.game.pk}/fetch-banner/",
+                data=json.dumps({"force": True}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["error"], "steamgriddb_not_configured")
+
+        media_root = Path(self.tmpdir.name) / "media_fetch"
+
+        def fake_fetch_cover(game, *, force=False):
+            game.cover.save("chrono_cov.png", SimpleUploadedFile("chrono_cov.png", png_bytes, content_type="image/png"), save=False)
+            game.cover_checked_at = timezone.now()
+            game.save(update_fields=["cover", "cover_checked_at"])
+            return True
+
+        def fake_fetch_banner(game, *, force=False):
+            game.banner.save("chrono_ban.png", SimpleUploadedFile("chrono_ban.png", png_bytes, content_type="image/png"), save=False)
+            game.banner_checked_at = timezone.now()
+            game.save(update_fields=["banner", "banner_checked_at"])
+            return True
+
+        with (
+            override_settings(MEDIA_ROOT=media_root),
+            patch("saves.api_v1_writes.get_setting", return_value="sgdb_key_123"),
+            patch("saves.api_v1.get_setting", return_value="sgdb_key_123"),
+            patch("saves.api_v1_writes.fetch_cover_for_game", side_effect=fake_fetch_cover),
+            patch("saves.api_v1_writes.fetch_banner_for_game", side_effect=fake_fetch_banner),
+        ):
+            r_cov = self.client.post(
+                f"/api/v1/games/{self.game.pk}/fetch-cover/",
+                data=json.dumps({"force": True}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(r_cov.status_code, 200)
+            self.assertTrue(r_cov.json()["updated"])
+            self.assertTrue(r_cov.json()["has_media"])
+
+            r_ban = self.client.post(
+                f"/api/v1/games/{self.game.pk}/fetch-banner/",
+                data=json.dumps({"force": True}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(r_ban.status_code, 200)
+            self.assertTrue(r_ban.json()["updated"])
+            self.assertTrue(r_ban.json()["has_media"])
+
+            detail = self.client.get(f"/api/v1/games/{self.game.pk}/", **self._auth(self.ro_token))
+            self.assertEqual(detail.status_code, 200)
+            g = detail.json()["game"]
+            self.assertTrue(g["has_cover"])
+            self.assertTrue(g["has_banner"])
+            self.assertTrue(g["cover_checked"])
+            self.assertTrue(g["banner_checked"])
+            self.assertTrue(g["steamgriddb_configured"])

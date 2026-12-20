@@ -3,10 +3,10 @@ use async_trait::async_trait;
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
     AuditEventDto, BackgroundJobDto, ConflictDetailDto, ConflictResolveResultDto, ConflictsListDto,
-    ConnectionTestResultDto, FavoriteResultDto, GameDetailDto, GamesPageDto, OverviewSnapshotDto,
-    PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto, ServerDeviceDto,
-    ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto, StoragePruneResultDto,
-    StorageSnapshotDto, VersionRestoreResultDto,
+    ConnectionTestResultDto, FavoriteResultDto, GameDetailDto, GameMediaFetchResultDto,
+    GamesPageDto, OverviewSnapshotDto, PinUpdateResultDto, RetentionUpdateResultDto,
+    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    StoragePruneResultDto, StorageSnapshotDto, VersionRestoreResultDto,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -275,4 +275,14 @@ pub trait MemCardServerPort: Send + Sync {
         game_id: i64,
         kind: &str,
     ) -> AppResult<Option<(String, Vec<u8>)>>;
+
+    async fn fetch_game_media_from_sgdb(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+        force: bool,
+    ) -> AppResult<GameMediaFetchResultDto>;
 }

@@ -2,7 +2,15 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.coverImgContain {
+  object-fit: contain;
+}
+
+.coverImgCover {
   object-fit: cover;
+  object-position: center 22%;
 }
 
 .fallback {

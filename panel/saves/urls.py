@@ -43,6 +43,16 @@ urlpatterns = [
         name="api_v1_game_banner",
     ),
     path(
+        "api/v1/games/<int:game_id>/fetch-cover/",
+        api_v1_writes.api_v1_game_fetch_cover,
+        name="api_v1_game_fetch_cover",
+    ),
+    path(
+        "api/v1/games/<int:game_id>/fetch-banner/",
+        api_v1_writes.api_v1_game_fetch_banner,
+        name="api_v1_game_fetch_banner",
+    ),
+    path(
         "api/v1/games/<int:game_id>/favorite/",
         api_v1_writes.api_v1_game_favorite,
         name="api_v1_game_favorite",

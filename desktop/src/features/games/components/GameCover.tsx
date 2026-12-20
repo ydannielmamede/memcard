@@ -10,6 +10,12 @@ export function clearGameMediaCache() {
   inflight.clear();
 }
 
+export function invalidateGameMedia(gameId: number, kind: "cover" | "banner") {
+  const key = `${kind}:${gameId}`;
+  mediaCache.delete(key);
+  inflight.delete(key);
+}
+
 function initialsFor(name: string): string {
   const words = name
     .trim()
@@ -48,23 +54,28 @@ export type GameCoverProps = {
   name: string;
   platform?: string;
   kind?: "cover" | "banner";
+  fit?: "contain" | "cover";
   hasMedia?: boolean;
+  refreshKey?: number;
   className?: string;
 };
 
 /**
- * Exibe capa ou banner real do jogo via IPC `server_get_game_media` (data URL compatível
- * com CSP estrita) e cache em memória, com fallback estilizado quando ausente.
+ * Exibe capa (padrão `contain` 2:3 sem distorção) ou banner (`cover`) real do jogo
+ * via IPC `server_get_game_media` (data URL compatível com CSP estrita) e cache em memória.
  */
 export function GameCover({
   gameId,
   name,
   platform,
   kind = "cover",
+  fit,
   hasMedia = true,
+  refreshKey = 0,
   className,
 }: GameCoverProps) {
   const cacheKey = `${kind}:${gameId}`;
+  const effectiveFit = fit ?? (kind === "banner" ? "cover" : "contain");
   const [src, setSrc] = useState<string | null>(() =>
     hasMedia ? (mediaCache.get(cacheKey) ?? null) : null,
   );
@@ -85,14 +96,15 @@ export function GameCover({
     return () => {
       active = false;
     };
-  }, [cacheKey, gameId, hasMedia, kind]);
+  }, [cacheKey, gameId, hasMedia, kind, refreshKey]);
 
   if (src) {
+    const fitClass = effectiveFit === "cover" ? styles.coverImgCover : styles.coverImgContain;
     return (
       <img
         src={src}
         alt={kind === "banner" ? "" : `Capa de ${name}`}
-        className={`${styles.coverImg} ${className ?? ""}`}
+        className={`${styles.coverImg} ${fitClass} ${className ?? ""}`}
         loading="lazy"
       />
     );

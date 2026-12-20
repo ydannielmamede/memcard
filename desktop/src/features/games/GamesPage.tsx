@@ -279,20 +279,12 @@ export function GamesPage({ variant }: { variant?: string }) {
                     }}
                   >
                     <span role="cell" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                      <span
-                        style={{
-                          width: 44,
-                          height: 30,
-                          borderRadius: 6,
-                          overflow: "hidden",
-                          flexShrink: 0,
-                          display: "block",
-                        }}
-                      >
+                      <span className={styles.liveThumb}>
                         <GameCover
                           gameId={game.id}
                           name={game.name}
                           platform={game.platform}
+                          fit="contain"
                           hasMedia={game.hasCover ?? true}
                         />
                       </span>
@@ -322,42 +314,19 @@ export function GamesPage({ variant }: { variant?: string }) {
             </div>
           </Panel>
         ) : (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-              gap: 14,
-            }}
-          >
+          <div className={styles.liveCards}>
             {displayedLiveGames.map((game) => (
               <Link
                 key={game.id}
                 to={`/games/${game.id}`}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                  padding: 12,
-                  borderRadius: "var(--radius-lg)",
-                  background: "var(--surface-panel)",
-                  border: "1px solid var(--border-default)",
-                  color: "inherit",
-                  transition: "border-color 120ms ease",
-                }}
+                className={styles.liveCard}
               >
-                <div
-                  style={{
-                    width: "100%",
-                    height: 126,
-                    borderRadius: "var(--radius-md)",
-                    overflow: "hidden",
-                    background: "var(--surface-server)",
-                  }}
-                >
+                <div className={styles.liveCoverFrame}>
                   <GameCover
                     gameId={game.id}
                     name={game.name}
                     platform={game.platform}
+                    fit="contain"
                     hasMedia={game.hasCover ?? true}
                   />
                 </div>

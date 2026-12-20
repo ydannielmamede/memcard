@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AuditEventDto, ConflictCandidateDto, ConflictDetailDto, ConflictDto, ConflictResolveResultDto,
-    FavoriteResultDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
-    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    FavoriteResultDto, GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto,
+    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
     StoragePruneResultDto, VersionRestoreResultDto,
 };
 use crate::domain::redaction::redact_secrets;
@@ -1081,6 +1081,57 @@ impl HttpMemCardServerAdapter {
         })?;
         Ok(Some((mime.to_string(), body)))
     }
+
+    pub(crate) async fn do_fetch_game_media_from_sgdb(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+        force: bool,
+    ) -> AppResult<GameMediaFetchResultDto> {
+        if game_id <= 0 {
+            return Err(DomainError::Validation("ID de jogo inválido.".into()));
+        }
+        let media_kind = match kind.trim().to_ascii_lowercase().as_str() {
+            "cover" => "cover",
+            "banner" => "banner",
+            other => {
+                return Err(DomainError::Validation(format!(
+                    "Tipo de mídia inválido: '{other}'. Use 'cover' ou 'banner'."
+                )));
+            }
+        };
+        let base = validate_base_url(base_url, allow_insecure_local_http)?;
+        let tok = ensure_token(token)?;
+        let path = format!("/api/v1/games/{game_id}/fetch-{media_kind}/");
+        let raw: RawMediaFetchResponse = self
+            .post_json(
+                &base,
+                allow_insecure_local_http,
+                &path,
+                tok,
+                &serde_json::json!({ "force": force }),
+            )
+            .await?;
+        Ok(GameMediaFetchResultDto {
+            game_id: raw.game_id,
+            kind: raw.kind,
+            updated: raw.updated,
+            has_media: raw.has_media,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawMediaFetchResponse {
+    game_id: i64,
+    kind: String,
+    #[serde(default)]
+    updated: bool,
+    #[serde(default)]
+    has_media: bool,
 }
 
 fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {

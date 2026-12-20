@@ -90,6 +90,8 @@ def api_v1_index(request):
                 "game_detail": "GET /api/v1/games/<id>/",
                 "game_cover": "GET /api/v1/games/<id>/cover/",
                 "game_banner": "GET /api/v1/games/<id>/banner/",
+                "game_fetch_cover": "POST /api/v1/games/<id>/fetch-cover/ (escopos: write, admin)",
+                "game_fetch_banner": "POST /api/v1/games/<id>/fetch-banner/ (escopos: write, admin)",
                 "game_favorite": "POST /api/v1/games/<id>/favorite/ (escopos: write, admin)",
                 "game_retention": "POST /api/v1/games/<id>/retention/ (escopos: write, admin)",
                 "game_upload_save": "POST /api/v1/games/<id>/upload-save/ (escopos: write, admin)",
@@ -205,6 +207,9 @@ def api_v1_game_detail(request, game_id: int):
                 "retention_keep_override": game.retention_keep_override,
                 "has_cover": bool(game.cover),
                 "has_banner": bool(game.banner),
+                "cover_checked": game.cover_checked_at is not None,
+                "banner_checked": game.banner_checked_at is not None,
+                "steamgriddb_configured": bool(get_setting("STEAMGRIDDB_API_KEY", "")),
             },
             "versions": versions,
         }

@@ -8,12 +8,12 @@
 | Fase 1 | Fundação Rust/Tauri (`domain`, `ports`, `logging`, `capabilities`) | Concluída | `domain/{errors,models,redaction}`, `ports/*`, `logging.rs`, capabilities mínimas e CSP restritiva |
 | Fase 2 | Persistência SQLite (`rusqlite`, migrações, cache offline) | Concluída | `0001_initial.sql` (8 tabelas), migrações idempotentes, `0700`/`0600`, automações `false` por padrão |
 | Fase 3 | Integrações locais (FS seguro, Keyring, VDF/SRM, `pc-agent`, RetroArch) | Concluída | `authorized_roots`, `atomic`, `archive`, `keyring_store`, `vdf`, `srm` + preset embutido, `pc_agent`, `retroarch` read-only |
-| Fase 4 | Camada de aplicação e comandos Tauri tipados | Concluída | 50 comandos IPC tipados em `src/commands/{app,server,server_writes,local,srm,webdav}.rs` + `use_cases*.rs` (incl. `server_get_game_media`) |
+| Fase 4 | Camada de aplicação e comandos Tauri tipados | Concluída | 51 comandos IPC tipados em `src/commands/{app,server,server_writes,local,srm,webdav}.rs` + `use_cases*.rs` (incl. `server_get_game_media` e `server_fetch_game_media_sgdb`) |
 | Fase 5 | Adaptadores de rede (MemCard API v1 + WebDAV) | Concluída | API v1 completa (leitura + escrita + admin com escopos `write`/`admin` + `GET /api/v1/me/`) + WebDAV `OPTIONS`/`PROPFIND` |
 | Fase 6 | `OperationManager` (progresso, cancelamento, locks) | Concluída | `jobs.rs` + `memcard://operation-progress`, cobrindo scan, agente PC, download, upload, restore, resolução de conflito e prune |
 | Fase 7 | Revisão de segurança (`rust-reviewer` / `security-reviewer`) | Concluída | Todos os CRITICAL/HIGH corrigidos; CSRF em sessão POST, `401` vs `403 insufficient_scope`/`restore_disabled`, cap 64 MiB upload / 256 MiB download, agente embutido não-symlink e não-gravável |
 | Fase 8 | Ponte IPC tipada no frontend (`tauriClient`, `BackendContext`) | Concluída | Todas as telas (`Connect`, `Overview`, `Games`, `GameDetail`, `Conflicts`, `PcSync`, `Storage`, `Integrations`, `Settings`) conectadas ao backend real em Tauri, com fallback determinístico preservado fora do Tauri |
-| Fase 9 | Build Linux de produção e AppImage | Concluída | Binário release (`0 warnings`, `43.48s`) + `MemCard Desktop_0.1.0_amd64.AppImage` (`106.98 MiB`) com `pc-save-sync.py`, `agent-manifest.json`, `srm-memcard-preset.json` e `libsqlite3.so.0`, validado em `HOME`/`XDG` isolado |
+| Fase 9 | Build Linux de produção e AppImage | Concluída | Binário release (`0 warnings`, `39.30s`) + `MemCard Desktop_0.1.0_amd64.AppImage` (`106.99 MiB`) com `pc-save-sync.py`, `agent-manifest.json`, `srm-memcard-preset.json` e `libsqlite3.so.0`, validado em `HOME`/`XDG` isolado |
 
 ## Prioridades 1–5 (conexão ponta a ponta) — Status
 
@@ -21,7 +21,7 @@
 - **Prioridade 2 (APIs de escrita v1):** Concluída — `panel/saves/api_v1_writes.py` com escopos `write`/`admin`, CSRF em sessão, integridade de upload, confirmação explícita e auditoria.
 - **Prioridade 3 (fluxo híbrido de saves):** Concluída — `pc-save-sync.py` embutido no AppImage (`python3` + Ludusavi + rclone/WebDAV) + download/upload manual direto via API v1 + conflitos reais selecionáveis.
 - **Prioridade 4 (local vs servidor):** Concluída — tema, modo compacto e `allowInsecureLocalHttp` isolados no SQLite local; dispositivos, retenção compartilhada, tokens e auditoria gerenciados no servidor.
-- **Prioridade 5 (validação ponta a ponta):** Concluída — `tests_api_v1_writes.py` (`9/9`), `cargo test --offline` (`69/69`), E2E real Rust ↔ Django (`1/1`, execução anterior), Vitest (`16/16` arquivos, `139/139` testes) e AppImage testado em ambiente limpo.
+- **Prioridade 5 (validação ponta a ponta):** Concluída — `tests_api_v1_writes.py` (`10/10`), `cargo test --offline` (`72/72`), E2E real Rust ↔ Django (`1/1`, execução anterior), Vitest (`16/16` arquivos, `141/141` testes) e AppImage testado em ambiente limpo.
 
 ## Correções da navegação real no AppImage (`2026-12-20`)
 
@@ -30,6 +30,8 @@
 3. **Capas e banners reais + polimento de Jogos:** endpoints `/api/v1/games/<id>/cover/` e `/banner/` no Django, proxy autenticado em Rust com `media-cache/` (`0700`/`0600`) retornando `data:` URLs (`server_get_game_media`), componente `GameCover` e visual aprimorado em `GamesPage`/`GameDetailPage` (banner translúcido, grade/tabela e filtros).
 4. **Badge e tela de Conflitos dinâmicos:** `Sidebar.tsx` lê `backend.overview?.openConflicts` (oculta em `0`, nunca estático `"2"`); `ConflictsPage.tsx` ganhou filtros `Abertos`/`Resolvidos`/`Todos` e atualização imediata do badge após resolução.
 5. **Tema obrigatório do sistema:** `UiPrefs.tsx` segue continuamente `matchMedia("(prefers-color-scheme: light)")` + `@tauri-apps/api/window` (`theme()`/`onThemeChanged()`) no runtime Tauri, sem override manual; `SettingsPage.tsx` exibe indicador somente leitura.
+6. **Sanitização de ambiente do agente PC no AppImage:** `pc_agent.rs` remove `PYTHONHOME`, `PYTHONPATH`, `VIRTUAL_ENV`, `APPIMAGE`, `APPDIR` e variáveis GTK/Qt/Perl, filtra `LD_LIBRARY_PATH`, `XDG_DATA_DIRS` e `PATH` descartando `/.mount_`, `$APPDIR` e `$VIRTUAL_ENV/bin`, e prioriza o `python3` do host (`find_host_python3()`), corrigindo `ModuleNotFoundError: No module named 'encodings'`.
+7. **Capas `2:3` SteamGridDB sem distorção e hero banner estilo Steam:** endpoints `POST /api/v1/games/<id>/fetch-cover/` e `/fetch-banner/` no Django + `server_fetch_game_media_sgdb` no Rust; `GameCover` usa `object-fit: contain` em quadros `aspect-ratio: 2 / 3` na lista/grade/detalhe; `GameDetailPage.tsx` posiciona o banner atrás de todo o cabeçalho superior com scrim adaptável aos temas claro/escuro e busca automática/manual do SteamGridDB quando configurado no servidor.
 
 ## Limites e pendências documentadas
 

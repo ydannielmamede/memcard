@@ -28,6 +28,7 @@ from .services.audit import (
     is_user_readonly,
     record_audit,
 )
+from .services.covers import fetch_banner_for_game, fetch_cover_for_game
 from .services.integrity import check_save_bytes_integrity
 from .services.providers import (
     DEFAULT_WEBDAV_USER,
@@ -949,3 +950,49 @@ def api_v1_game_cover(request, game_id: int):
 @require_GET
 def api_v1_game_banner(request, game_id: int):
     return _serve_game_media(request, game_id, "banner")
+
+
+def _fetch_game_media_sgdb(request, game_id: int, kind: str):
+    _ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    data = _parse_json_body(request)
+    if data is None:
+        return _json_error("invalid_json", "Corpo JSON inválido.", 400)
+    force = _parse_bool(data.get("force"), default=False)
+    if not get_setting("STEAMGRIDDB_API_KEY", ""):
+        return _json_error(
+            "steamgriddb_not_configured",
+            "Configure STEAMGRIDDB_API_KEY no servidor para buscar capas e banners.",
+            400,
+        )
+    game = get_object_or_404(Game, pk=game_id)
+    if kind == "cover":
+        updated = fetch_cover_for_game(game, force=force)
+    else:
+        updated = fetch_banner_for_game(game, force=force)
+    game.refresh_from_db()
+    has_media = bool(getattr(game, kind, None))
+    return _no_store(
+        JsonResponse(
+            {
+                "ok": True,
+                "game_id": game.pk,
+                "kind": kind,
+                "updated": bool(updated),
+                "has_media": has_media,
+            }
+        )
+    )
+
+
+@csrf_exempt
+@require_POST
+def api_v1_game_fetch_cover(request, game_id: int):
+    return _fetch_game_media_sgdb(request, game_id, "cover")
+
+
+@csrf_exempt
+@require_POST
+def api_v1_game_fetch_banner(request, game_id: int):
+    return _fetch_game_media_sgdb(request, game_id, "banner")

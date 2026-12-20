@@ -95,3 +95,130 @@
   line-height: 17px;
   color: var(--text-secondary);
 }
+
+.steamHero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--surface-selection) 55%, var(--surface-panel)),
+    var(--surface-server)
+  );
+}
+
+.steamHeroBanner {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.steamHeroScrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--bg-canvas) 90%, transparent) 0%,
+      color-mix(in srgb, var(--bg-canvas) 72%, transparent) 52%,
+      color-mix(in srgb, var(--bg-canvas) 38%, transparent) 100%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-canvas) 50%, transparent) 0%,
+      color-mix(in srgb, var(--bg-canvas) 78%, transparent) 58%,
+      color-mix(in srgb, var(--surface-panel) 96%, transparent) 100%
+    );
+}
+
+.steamHeroInner {
+  position: relative;
+  z-index: 2;
+  padding: 20px 24px 22px;
+  min-height: 276px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.steamHeroTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.steamHeroEyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 15px;
+  letter-spacing: 0.08em;
+  color: var(--text-accent);
+  text-transform: uppercase;
+}
+
+.steamHeroMain {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.liveCoverFrame {
+  width: 156px;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  background: radial-gradient(circle at 50% 35%, var(--surface-selection), var(--surface-server));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.steamHeroTitle {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.steamHeroSubtitle {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.steamHeroMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.steamHeroControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.retentionInput {
+  margin-left: 6px;
+  width: 84px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+}

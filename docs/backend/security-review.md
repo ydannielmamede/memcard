@@ -6,7 +6,7 @@ Status: **Revisado (CRITICAL/HIGH remediados)** — revisões independentes conc
 
 - Zero blocos `unsafe` e zero `#[allow(...)]` em `desktop/src-tauri/src/`.
 - Zero SQL injection (queries parametrizadas via `rusqlite`).
-- Zero invocação de shell (subprocesses restritos a allowlist fixa do `memcard-pc-sync`: `--status`, `--scan`, `--sync`, argumentos separados).
+- Zero invocação de shell (subprocesses restritos a allowlist fixa do `memcard-pc-sync`: `--status`, `--scan`, `--mode sync`, argumentos separados).
 - Zero segredos hardcoded (chave `SGDB_API_KEY` do script legado `panel/saves/client_scripts/memcard_srm_desktop.py` não foi portada).
 - TLS/HTTPS obrigatório por padrão para servidor MemCard e WebDAV, sem desabilitar validação de certificado e com bloqueio de downgrade/redirect externo.
 - Capabilities Tauri mínimas em `desktop/src-tauri/capabilities/default.json` (`core:default`, `core:event:allow-listen`, `core:event:allow-unlisten`; sem `shell`, sem `fs` irrestrito).

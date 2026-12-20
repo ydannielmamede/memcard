@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
@@ -9,7 +9,7 @@ import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameDetailDto } from "../../services/types";
-import { GameCover } from "./components/GameCover";
+import { GameCover, invalidateGameMedia } from "./components/GameCover";
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
@@ -44,6 +44,10 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [confirmText, setConfirmText] = useState("");
   const [uploadTarget, setUploadTarget] = useState("");
   const [uploadLocalPath, setUploadLocalPath] = useState("");
+  const [coverRev, setCoverRev] = useState(0);
+  const [bannerRev, setBannerRev] = useState(0);
+  const [mediaBusy, setMediaBusy] = useState<"cover" | "banner" | null>(null);
+  const autoFetchedRef = useRef<Set<string>>(new Set());
 
   const loadDetail = useCallback(async () => {
     if (!backend.isTauri || !numericId) return;
@@ -142,6 +146,76 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
   const canWrite = !backend.isReadOnlySession && !readOnly;
   const canRestore = canWrite && backend.allowRestore;
+
+  const fetchMediaFromSgdb = useCallback(
+    async (gameId: number, kind: "cover" | "banner", force: boolean) => {
+      if (!backend.isTauri) return;
+      if (force) setMediaBusy(kind);
+      if (force) {
+        setErrorMsg(null);
+        setFeedback(null);
+      }
+      try {
+        const res = await tauriClient.fetchGameMediaFromSgdb(gameId, kind, force);
+        if (res.hasMedia) {
+          invalidateGameMedia(gameId, kind);
+          if (kind === "cover") setCoverRev((n) => n + 1);
+          else setBannerRev((n) => n + 1);
+        }
+        setDetail((prev) =>
+          prev && prev.id === gameId
+            ? kind === "cover"
+              ? { ...prev, hasCover: res.hasMedia, coverChecked: true }
+              : { ...prev, hasBanner: res.hasMedia, bannerChecked: true }
+            : prev,
+        );
+        if (force) {
+          setFeedback(
+            res.hasMedia
+              ? res.updated
+                ? kind === "cover"
+                  ? "Capa atualizada via SteamGridDB."
+                  : "Banner atualizado via SteamGridDB."
+                : kind === "cover"
+                  ? "Capa carregada do servidor."
+                  : "Banner carregado do servidor."
+              : kind === "cover"
+                ? "Nenhuma capa encontrada no SteamGridDB para este jogo."
+                : "Nenhum banner encontrado no SteamGridDB para este jogo.",
+          );
+        }
+      } catch (err) {
+        if (force) {
+          const normalized = normalizeCommandError(err);
+          setErrorMsg(normalized.message);
+          const dialogId = mapErrorCodeToDialogId(normalized.code);
+          if (dialogId) openDialog(dialogId);
+        }
+      } finally {
+        if (force) setMediaBusy(null);
+      }
+    },
+    [backend.isTauri, openDialog],
+  );
+
+  // Busca automática (única vez) de capa/banner pendentes no SteamGridDB quando configurado.
+  useEffect(() => {
+    if (!backend.isTauri || !detail || !detail.steamgriddbConfigured || !canWrite) return;
+    if (!detail.hasBanner && !detail.bannerChecked) {
+      const key = `banner:${detail.id}`;
+      if (!autoFetchedRef.current.has(key)) {
+        autoFetchedRef.current.add(key);
+        void fetchMediaFromSgdb(detail.id, "banner", false);
+      }
+    }
+    if (!detail.hasCover && !detail.coverChecked) {
+      const key = `cover:${detail.id}`;
+      if (!autoFetchedRef.current.has(key)) {
+        autoFetchedRef.current.add(key);
+        void fetchMediaFromSgdb(detail.id, "cover", false);
+      }
+    }
+  }, [backend.isTauri, canWrite, detail, fetchMediaFromSgdb]);
 
   const handleActionError = (err: unknown) => {
     const normalized = normalizeCommandError(err);
@@ -294,78 +368,95 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   }
 
   return (
-    <>
-      <PageHeader
-        eyebrow="BIBLIOTECA  /  JOGOS"
-        title={detail?.name ?? `Jogo #${numericId}`}
-        subtitle="Histórico real de versões no servidor MemCard."
-      />
-      <div className={styles.content}>
-        <div className={styles.actions}>
-          <LinkButton to="/games">← Voltar aos jogos</LinkButton>
-          {detail ? (
-            <Button disabled={!canWrite} onClick={() => void handleToggleFavorite()}>
-              {detail.isFavorite ? "★ Remover favorito" : "☆ Favoritar"}
-            </Button>
-          ) : null}
-          {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
-        </div>
-
-        <DataStateBanner
-          loading={loading}
-          error={errorMsg}
-          fromCache={Boolean(detail?.fromCache)}
-          fetchedAt={detail?.fetchedAt ?? null}
-          onRefresh={() => void loadDetail()}
-        />
-
-        {feedback ? (
-          <Panel>
-            <p role="status">{feedback}</p>
-          </Panel>
+    <div className={styles.content}>
+      <section className={styles.steamHero}>
+        {detail?.hasBanner ? (
+          <div className={styles.steamHeroBanner} aria-hidden="true">
+            <GameCover
+              gameId={detail.id}
+              name={detail.name}
+              platform={detail.platform}
+              kind="banner"
+              fit="cover"
+              hasMedia={true}
+              refreshKey={bannerRev}
+            />
+          </div>
         ) : null}
+        <div className={styles.steamHeroScrim} aria-hidden="true" />
 
-        {detail ? (
-          <>
-            <Panel className={styles.hero}>
-              {detail.hasBanner ? (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    opacity: 0.16,
-                    pointerEvents: "none",
-                  }}
-                >
-                  <GameCover
-                    gameId={detail.id}
-                    name={detail.name}
-                    platform={detail.platform}
-                    kind="banner"
-                    hasMedia={true}
-                  />
-                </div>
+        <div className={styles.steamHeroInner}>
+          <div className={styles.steamHeroTopBar}>
+            <p className={styles.steamHeroEyebrow}>BIBLIOTECA  /  JOGOS</p>
+            <div className={styles.actions} style={{ flexWrap: "wrap" }}>
+              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+              {detail ? (
+                <Button disabled={!canWrite} onClick={() => void handleToggleFavorite()}>
+                  {detail.isFavorite ? "★ Remover favorito" : "☆ Favoritar"}
+                </Button>
               ) : null}
-              <div className={styles.heroRow} style={{ position: "relative", zIndex: 1 }}>
-                <div className={styles.coverFrame} style={{ background: "var(--surface-panel)" }}>
-                  <GameCover
-                    gameId={detail.id}
-                    name={detail.name}
-                    platform={detail.platform}
-                    kind="cover"
-                    hasMedia={detail.hasCover ?? true}
-                  />
-                </div>
-                <div className={styles.heroInfo}>
-                  <p className={styles.gameEyebrow}>
-                    {detail.platform}
-                    {detail.core ? `  /  ${detail.core}` : ""}
-                    {`  /  ID #${detail.id}`}
+              {detail?.steamgriddbConfigured && canWrite ? (
+                <>
+                  <Button
+                    disabled={mediaBusy !== null}
+                    onClick={() => void fetchMediaFromSgdb(detail.id, "cover", true)}
+                  >
+                    {mediaBusy === "cover"
+                      ? "Buscando capa..."
+                      : detail.hasCover
+                        ? "Atualizar capa"
+                        : "Buscar capa"}
+                  </Button>
+                  <Button
+                    disabled={mediaBusy !== null}
+                    onClick={() => void fetchMediaFromSgdb(detail.id, "banner", true)}
+                  >
+                    {mediaBusy === "banner"
+                      ? "Buscando banner..."
+                      : detail.hasBanner
+                        ? "Atualizar banner"
+                        : "Buscar banner"}
+                  </Button>
+                </>
+              ) : null}
+              <Button disabled={loading} onClick={() => void loadDetail()}>
+                {loading ? "Atualizando..." : "Atualizar"}
+              </Button>
+              {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
+            </div>
+          </div>
+
+          <div className={styles.steamHeroMain}>
+            <div className={styles.liveCoverFrame}>
+              <GameCover
+                gameId={detail?.id ?? numericId}
+                name={detail?.name ?? `Jogo #${numericId}`}
+                platform={detail?.platform}
+                kind="cover"
+                fit="contain"
+                hasMedia={detail ? (detail.hasCover ?? true) : false}
+                refreshKey={coverRev}
+              />
+            </div>
+
+            <div className={styles.heroInfo}>
+              <h1 className={styles.steamHeroTitle}>{detail?.name ?? `Jogo #${numericId}`}</h1>
+              <div className={styles.steamHeroMeta}>
+                {detail ? (
+                  <>
+                    <Tag tone="selection">{detail.platform}</Tag>
+                    {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
+                    <Tag tone="neutral">{`ID #${detail.id}`}</Tag>
+                    <Tag tone="neutral">{`${detail.versions.length} versão(ões)`}</Tag>
+                  </>
+                ) : (
+                  <p className={styles.steamHeroSubtitle}>
+                    Carregando histórico real de versões no servidor MemCard...
                   </p>
-                  <h2 className={styles.versionsTitle}>
-                    {detail.versions.length} versão(ões) preservada(s)
-                  </h2>
+                )}
+              </div>
+              {detail ? (
+                <>
                   <p className={styles.meta}>
                     {detail.versions[0]?.modifiedAt
                       ? `Última atualização em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
@@ -374,8 +465,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     {detail.retentionKeepOverride !== null
                       ? `Retenção personalizada: ${detail.retentionKeepOverride} versões`
                       : "Retenção padrão global"}
+                    {detail.fetchedAt ? `  ·  Sincronizado em ${formatShortTimestamp(detail.fetchedAt)}` : ""}
                   </p>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 4 }}>
+                  <div className={styles.steamHeroControls}>
                     <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                       Retenção (1–500):
                       <input
@@ -386,24 +478,38 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                         value={retentionInput}
                         disabled={!canWrite}
                         onChange={(e) => setRetentionInput(e.target.value)}
-                        style={{
-                          marginLeft: 6,
-                          width: 84,
-                          padding: "5px 8px",
-                          borderRadius: 6,
-                          border: "1px solid var(--border-default)",
-                          background: "var(--surface-panel)",
-                          color: "var(--text-primary)",
-                        }}
+                        className={styles.retentionInput}
                       />
                     </label>
                     <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
                       Salvar retenção
                     </Button>
                   </div>
-                </div>
-              </div>
-            </Panel>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {errorMsg || detail?.fromCache ? (
+        <DataStateBanner
+          loading={loading}
+          error={errorMsg}
+          fromCache={Boolean(detail?.fromCache)}
+          fetchedAt={detail?.fetchedAt ?? null}
+          onRefresh={() => void loadDetail()}
+        />
+      ) : null}
+
+      {feedback ? (
+        <Panel>
+          <p role="status">{feedback}</p>
+        </Panel>
+      ) : null}
+
+      {detail ? (
+        <>
 
             <Panel>
               <h2 className={styles.versionsTitle}>Linha do tempo ({detail.versions.length})</h2>
@@ -580,6 +686,5 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           </>
         ) : null}
       </div>
-    </>
   );
 }
