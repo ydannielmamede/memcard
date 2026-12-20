@@ -24,6 +24,9 @@
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.4;
+  max-height: 140px;
+  overflow-y: auto;
+  word-break: break-word;
   animation: toast-in 180ms ease-out;
 }
 

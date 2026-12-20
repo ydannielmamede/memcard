@@ -204,13 +204,33 @@ pub fn detect_linux_switch_emulators() -> Vec<SwitchEmulatorPresetDto> {
             &["eden"],
         ),
         (
+            "Eden (Flatpak)",
+            "~/.var/app/dev.eden_emu.eden/data/eden/nand/user/save/0000000000000000",
+            &["eden"],
+        ),
+        (
+            "Eden (Flatpak)",
+            "~/.var/app/org.eden_emu.eden/data/eden/nand/user/save/0000000000000000",
+            &["eden"],
+        ),
+        (
             "Sudachi",
             "~/.local/share/sudachi/nand/user/save/0000000000000000",
             &["sudachi"],
         ),
         (
+            "Sudachi (Flatpak)",
+            "~/.var/app/dev.sudachi_emu.sudachi/data/sudachi/nand/user/save/0000000000000000",
+            &["sudachi"],
+        ),
+        (
             "Citron",
             "~/.local/share/citron/nand/user/save/0000000000000000",
+            &["citron"],
+        ),
+        (
+            "Citron (Flatpak)",
+            "~/.var/app/org.citron_emu.citron/data/citron/nand/user/save/0000000000000000",
             &["citron"],
         ),
         (
@@ -222,6 +242,21 @@ pub fn detect_linux_switch_emulators() -> Vec<SwitchEmulatorPresetDto> {
             "Yuzu (Flatpak)",
             "~/.var/app/org.yuzu_emu.yuzu/data/yuzu/nand/user/save/0000000000000000",
             &["yuzu"],
+        ),
+        (
+            "Suyu",
+            "~/.local/share/suyu/nand/user/save/0000000000000000",
+            &["suyu"],
+        ),
+        (
+            "Suyu (Flatpak)",
+            "~/.var/app/dev.suyu_emu.suyu/data/suyu/nand/user/save/0000000000000000",
+            &["suyu"],
+        ),
+        (
+            "Torzu",
+            "~/.local/share/torzu/nand/user/save/0000000000000000",
+            &["torzu"],
         ),
     ];
 
@@ -379,7 +414,7 @@ fn default_switch_sync_object() -> Map<String, Value> {
     obj.insert("cleanup_old_pc_zips".into(), json!(true));
     obj.insert("jksv_profile".into(), json!(""));
     obj.insert("game_profiles".into(), json!({}));
-    obj.insert("auto_discover_recomps".into(), json!(false));
+    obj.insert("auto_discover_recomps".into(), json!(true));
     obj.insert("auto_scan_mounted_drives".into(), json!(true));
     obj.insert(
         "recomp_scan_roots".into(),
@@ -599,7 +634,9 @@ pub fn inspect_switch_agent_with_resources(
     let python3_available = find_host_python3().is_some();
     let rclone_available = find_host_binary("rclone").is_some();
     let bundled_script = find_bundled_switch_agent_script(resource_dir);
-    let bundled_version = read_bundled_agent_version_for(resource_dir, "switch");
+    let bundled_version = find_bundled_switch_agent_script(resource_dir)
+        .and_then(|p| read_script_agent_version(&p))
+        .or_else(|| read_bundled_agent_version_for(resource_dir, "switch"));
     let installed_version = if user_installed {
         read_script_agent_version(binary_path)
     } else {
@@ -1095,6 +1132,16 @@ pub fn set_switch_game_profile(
     jksv_folder: &str,
     profile: &str,
 ) -> AppResult<String> {
+    let (eff, _) = set_switch_game_profile_with_auto_emulators(config_path, jksv_folder, profile, &[])?;
+    Ok(eff)
+}
+
+pub fn set_switch_game_profile_with_auto_emulators(
+    config_path: &Path,
+    jksv_folder: &str,
+    profile: &str,
+    auto_emulators: &[SwitchEmulatorPresetDto],
+) -> AppResult<(String, bool)> {
     let folder = validate_jksv_folder(jksv_folder)?;
     let clean_profile = validate_no_control(profile, "Perfil JKSV")?;
     if clean_profile.len() > 80 {
@@ -1121,6 +1168,33 @@ pub fn set_switch_game_profile(
     }
     base.insert("game_profiles".into(), Value::Object(game_profiles));
 
+    let emu_empty = base
+        .get("emulator_save_roots")
+        .and_then(Value::as_array)
+        .map(|a| a.is_empty())
+        .unwrap_or(true);
+    let games_empty = base
+        .get("games")
+        .and_then(Value::as_array)
+        .map(|a| a.is_empty())
+        .unwrap_or(true);
+    if emu_empty && games_empty && !auto_emulators.is_empty() {
+        let roots: Vec<Value> = auto_emulators
+            .iter()
+            .map(|emu| {
+                json!({
+                    "name": emu.name,
+                    "root_dir": emu.root_dir,
+                    "process_names": emu.process_names,
+                    "create_missing": true,
+                    "enabled": true,
+                })
+            })
+            .collect();
+        base.insert("emulator_save_roots".into(), Value::Array(roots));
+    }
+
+    let mut has_matching_manual_game = false;
     if let Some(games_arr) = base.get_mut("games").and_then(Value::as_array_mut) {
         for item in games_arr {
             if let Some(obj) = item.as_object_mut() {
@@ -1131,11 +1205,37 @@ pub fn set_switch_game_profile(
                     .map(|s| s.trim().trim_matches('/').eq_ignore_ascii_case(&folder))
                     .unwrap_or(false);
                 if matches {
+                    has_matching_manual_game = true;
                     obj.insert("jksv_profile".into(), Value::String(clean_profile.clone()));
                 }
             }
         }
     }
+
+    let has_enabled_emu_root = base
+        .get("emulator_save_roots")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter().any(|item| {
+                let Some(obj) = item.as_object() else {
+                    return false;
+                };
+                if !obj.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
+                    return false;
+                }
+                obj.get("root_dir")
+                    .and_then(Value::as_str)
+                    .map(|raw| expand_tilde(raw.trim()).is_dir())
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    let has_recomp_discovery = base
+        .get("auto_discover_recomps")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let has_local_mapping_sources =
+        has_enabled_emu_root || has_matching_manual_game || has_recomp_discovery;
 
     base.insert("remote_config_sync".into(), Value::Bool(false));
 
@@ -1147,10 +1247,82 @@ pub fn set_switch_game_profile(
     let global_profile = config_obj_str(&Value::String(
         base_str_field(&serialized, "jksv_profile"),
     ));
-    if !clean_profile.is_empty() {
-        Ok(clean_profile)
+    let effective = if !clean_profile.is_empty() {
+        clean_profile
     } else {
-        Ok(global_profile)
+        global_profile
+    };
+    Ok((effective, has_local_mapping_sources))
+}
+
+pub fn is_switch_missing_local_mapping_error(err: &DomainError) -> bool {
+    let text = err.to_string().to_lowercase();
+    if text.contains("connection refused")
+        || text.contains("propfind")
+        || text.contains("unauthenticated")
+        || text.contains("não foi possível acessar /jksv/")
+    {
+        return false;
+    }
+    text.contains("no_local_mapping:") || text.contains("não encontrado em ")
+}
+
+/// Extrai apenas os resultados relevantes da saída do `switch-pc-sync.py`,
+/// ocultando dezenas de linhas `[INFO] [auto:Eden] ...` da descoberta interna.
+pub fn summarize_switch_profile_output(
+    raw_output: &str,
+    folder: &str,
+    profile_label: &str,
+) -> String {
+    let home = home_dir().to_string_lossy().into_owned();
+    let mut results: Vec<String> = Vec::new();
+    let normalized = raw_output.replace(" [INFO] ", "\n[INFO] ").replace(" [WARNING] ", "\n[WARNING] ").replace(" [ERROR] ", "\n[ERROR] ");
+
+    for raw_line in normalized.lines() {
+        let mut line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        for prefix in ["[INFO]", "[WARNING]", "[ERROR]"] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                line = rest.trim();
+                break;
+            }
+        }
+        let low = line.to_ascii_lowercase();
+        let is_result = low.contains("] pulled:")
+            || low.contains("] pushed:")
+            || low.contains("] up_to_date:")
+            || low.contains("] skipped_running:")
+            || low.contains("] conflict:")
+            || low.contains("] error:");
+        if !is_result {
+            continue;
+        }
+        let mut clean = line.to_string();
+        if let Some(idx) = clean.find(" (backup local em ") {
+            clean.truncate(idx);
+            clean.push('.');
+        }
+        if !home.is_empty() && home != "/" {
+            clean = clean.replace(&home, "~");
+        }
+        if !results.contains(&clean) {
+            results.push(clean);
+        }
+    }
+
+    if results.is_empty() {
+        format!("Perfil '{profile_label}' aplicado em '{folder}'.")
+    } else if results.len() == 1 {
+        format!("Perfil '{profile_label}' aplicado em '{folder}':\n{}", results[0])
+    } else {
+        let bullets = results
+            .iter()
+            .map(|r| format!("• {r}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("Perfil '{profile_label}' aplicado em '{folder}':\n{bullets}")
     }
 }
 
@@ -1249,10 +1421,9 @@ pub async fn run_switch_agent_resolved(
 ) -> AppResult<String> {
     validate_switch_agent_args(args)?;
     if is_executable(binary_path) {
-        let bundled_version = read_bundled_agent_version_for(resource_dir, "switch").or_else(|| {
-            find_bundled_switch_agent_script(resource_dir)
-                .and_then(|p| read_script_agent_version(&p))
-        });
+        let bundled_version = find_bundled_switch_agent_script(resource_dir)
+            .and_then(|p| read_script_agent_version(&p))
+            .or_else(|| read_bundled_agent_version_for(resource_dir, "switch"));
         let installed_version = read_script_agent_version(binary_path);
         let should_upgrade = matches!(
             (bundled_version.as_deref(), installed_version.as_deref()),
@@ -1622,5 +1793,149 @@ mod tests {
         let cleared: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
         assert!(cleared["game_profiles"].get("Super Mario Bros. Wonder").is_none());
         assert_eq!(cleared["games"][0]["jksv_profile"], "");
+    }
+
+    #[test]
+    fn set_profile_auto_populates_emulators_only_when_empty_and_classifies_errors() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let emu_dir = dir.path().join("eden");
+        fs::create_dir_all(&emu_dir).unwrap();
+        let cfg_path = dir.path().join("switch-sync.json");
+
+        let detected = vec![SwitchEmulatorPresetDto {
+            name: "Eden".to_string(),
+            root_dir: emu_dir.to_string_lossy().into_owned(),
+            process_names: vec!["eden".to_string()],
+            exists: true,
+        }];
+
+        let (eff, has_local) = set_switch_game_profile_with_auto_emulators(
+            &cfg_path,
+            "Mario Kart 8 Deluxe",
+            "Daniel",
+            &detected,
+        )
+        .unwrap();
+        assert_eq!(eff, "Daniel");
+        assert!(has_local);
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["emulator_save_roots"][0]["name"], "Eden");
+
+        // Does not overwrite existing emulator_save_roots
+        let extra = vec![SwitchEmulatorPresetDto {
+            name: "Sudachi".to_string(),
+            root_dir: dir.path().join("sudachi").to_string_lossy().into_owned(),
+            process_names: vec!["sudachi".to_string()],
+            exists: true,
+        }];
+        let _ = set_switch_game_profile_with_auto_emulators(
+            &cfg_path,
+            "Mario Kart 8 Deluxe",
+            "Maria",
+            &extra,
+        )
+        .unwrap();
+        let saved2: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(saved2["emulator_save_roots"].as_array().unwrap().len(), 1);
+        assert_eq!(saved2["emulator_save_roots"][0]["name"], "Eden");
+
+        // Empty config with auto_discover_recomps=false -> has_local = false
+        let empty_cfg = dir.path().join("empty.json");
+        fs::write(&empty_cfg, r#"{"auto_discover_recomps": false}"#).unwrap();
+        let (_, has_local_empty) = set_switch_game_profile_with_auto_emulators(
+            &empty_cfg,
+            "Mario Kart 8 Deluxe",
+            "Daniel",
+            &[],
+        )
+        .unwrap();
+        assert!(!has_local_empty);
+
+        // Fresh default config enables auto_discover_recomps -> has_local = true
+        let fresh_cfg = dir.path().join("fresh.json");
+        let (_, has_local_fresh) = set_switch_game_profile_with_auto_emulators(
+            &fresh_cfg,
+            "Super Mario Odyssey",
+            "odyssey",
+            &[],
+        )
+        .unwrap();
+        assert!(has_local_fresh);
+        let fresh_saved: Value =
+            serde_json::from_str(&fs::read_to_string(&fresh_cfg).unwrap()).unwrap();
+        assert_eq!(fresh_saved["auto_discover_recomps"], true);
+
+        // Error classification
+        assert!(is_switch_missing_local_mapping_error(&DomainError::Unexpected(
+            "NO_LOCAL_MAPPING: Jogo 'Mario Kart 8 Deluxe' não possui pasta local".to_string(),
+        )));
+        assert!(is_switch_missing_local_mapping_error(&DomainError::Unexpected(
+            "Sincronização do Nintendo Switch falhou (código 2): [ERROR] Jogo 'Mario Kart 8 Deluxe' não encontrado em /home/u/.config/memcard/switch-sync.json.".to_string(),
+        )));
+        assert!(!is_switch_missing_local_mapping_error(&DomainError::Unexpected(
+            "Não foi possível acessar /jksv/ no servidor: connection refused".to_string(),
+        )));
+        assert!(!is_switch_missing_local_mapping_error(&DomainError::Unexpected(
+            "Propfind http://192.168.0.81:8083/jksv/: connection refused".to_string(),
+        )));
+    }
+
+    #[test]
+    fn summarize_switch_profile_output_strips_auto_discovery_spam() {
+        let mut raw = String::new();
+        for i in 0..40 {
+            raw.push_str(&format!(
+                "[INFO] [auto:Eden] 'Game {i}' (010000000000{i:04X}) -> /home/u/.local/share/eden/nand/user/save/0/010000000000{i:04X} "
+            ));
+        }
+        raw.push_str("[INFO] [SUPER MARIO ODYSSEY] pulled: Aplicado 'Odyssey - 2026-12-20.zip' em /home/u/.local/share/eden/0100000000010000 (backup local em /tmp/bkp). ");
+        raw.push_str("[INFO] [SUPER MARIO ODYSSEY (Recomp)] pulled: Aplicado 'Odyssey - 2026-12-20.zip' em /home/u/hd500/Super Mario Odyssey/Super-Odyssey-Recomp/save (backup local em /tmp/bkp2).");
+
+        let summary = summarize_switch_profile_output(&raw, "SUPER MARIO ODYSSEY", "Odyssey");
+        assert!(!summary.contains("[auto:Eden]"));
+        assert!(!summary.contains("backup local em"));
+        assert!(summary.contains("Perfil 'Odyssey' aplicado em 'SUPER MARIO ODYSSEY'"));
+        assert!(summary.contains("SUPER MARIO ODYSSEY (Recomp)"));
+        assert!(summary.contains("Super-Odyssey-Recomp/save"));
+    }
+
+    #[test]
+    fn inspect_prefers_bundled_script_version_over_stale_manifest() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("switch-sync.json");
+        let state_dir = dir.path().join("state");
+        fs::create_dir_all(&state_dir).unwrap();
+        let res_dir = dir.path().join("res");
+        fs::create_dir_all(&res_dir).unwrap();
+
+        fs::write(
+            res_dir.join("agent-manifest.json"),
+            serde_json::to_string(&json!({
+                "schema": 1,
+                "agents": [{ "name": "switch", "version": "2.3.1" }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let bundled = res_dir.join("switch-pc-sync.py");
+        fs::write(&bundled, "#!/usr/bin/env python3\nAGENT_VERSION = \"2.3.5\"\n").unwrap();
+
+        let target_bin = dir.path().join("memcard-switch-sync");
+        fs::write(&target_bin, "#!/usr/bin/env python3\nAGENT_VERSION = \"2.3.1\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let status = inspect_switch_agent_with_resources(
+            &cfg_path,
+            &state_dir,
+            &target_bin,
+            Some(&res_dir),
+        );
+        assert!(status.needs_install_or_update);
+        assert_eq!(status.installed_version.as_deref(), Some("2.3.1"));
     }
 }

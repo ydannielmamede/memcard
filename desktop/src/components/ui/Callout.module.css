@@ -108,6 +108,10 @@
 .body {
   color: var(--text-primary);
   text-wrap: pretty;
+  white-space: pre-line;
+  max-height: 220px;
+  overflow-y: auto;
+  word-break: break-word;
 }
 
 .trailing {

@@ -1181,4 +1181,64 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
   });
+
+  it("SwitchProfilePicker shows warning callout and link when profile saved without local folder", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          name: "Mario Kart 8 Deluxe",
+          platform: "Nintendo Switch",
+          versions: [
+            {
+              id: 202,
+              filename: "Daniel - 2026-12-13.zip",
+              relativePath: "jksv/Mario Kart 8 Deluxe/Daniel - 2026-12-13.zip",
+              kind: "jksv",
+              size: 1200,
+              sha256: "b".repeat(64),
+              device: "Switch",
+              pinned: false,
+              note: "",
+              integrityStatus: "ok",
+              integrityDetail: "",
+              modifiedAt: "2026-12-20T10:00:00Z",
+              detectedAt: "2026-12-20T10:00:00Z",
+              pruned: false,
+            },
+          ],
+        };
+      }
+      if (cmd === "switch_agent_set_game_profile") {
+        return {
+          id: "op-sw-prof-warn",
+          kind: "switch_agent_sync",
+          resourceKey: "switch-agent",
+          status: "completed",
+          progressPct: 100,
+          stage: "Perfil salvo (sem pasta local)",
+          message:
+            "Perfil 'Maria' salvo para 'Mario Kart 8 Deluxe'. Nenhum emulador de Switch foi encontrado configurado neste PC ainda.",
+          errorCode: null,
+          createdAt: "2026-12-20T11:00:00Z",
+          updatedAt: "2026-12-20T11:00:01Z",
+          finishedAt: "2026-12-20T11:00:01Z",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/games/7");
+    await user.click(await screen.findByRole("button", { name: "Maria" }));
+    expect(
+      await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Configurar Nintendo Switch" })).toHaveAttribute(
+      "href",
+      "/switch-sync",
+    );
+  });
 });

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../../../app/providers/BackendContext";
+import { useOptionalToast } from "../../../app/providers/Toast";
 import { Button, LinkButton } from "../../../components/ui/Button";
+import { Callout } from "../../../components/ui/Callout";
 import { Tag } from "../../../components/ui/Tag";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
 import { findSelectedJksvProfile, mergeJksvProfiles } from "../jksvProfiles";
@@ -18,15 +20,17 @@ export function SwitchProfilePicker({
   compact = false,
 }: SwitchProfilePickerProps) {
   const backend = useBackend();
+  const toast = useOptionalToast();
   const sw = backend.switchAgent;
   const globalProfile = sw?.jksvProfile ?? "";
   const savedSelected = findSelectedJksvProfile(sw, jksvFolder);
-  const canSyncNow = Boolean(sw?.installed && sw.rcloneRemoteConfigured && sw.configExists);
+  const canSyncNow = Boolean(sw?.installed && sw.rcloneRemoteConfigured);
 
   const [remoteProfiles, setRemoteProfiles] = useState<string[]>([]);
   const [customProfile, setCustomProfile] = useState(savedSelected);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusTone, setStatusTone] = useState<"success" | "warning">("success");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -80,15 +84,25 @@ export function SwitchProfilePicker({
       const op = await tauriClient.setSwitchGameProfile(jksvFolder, clean, canSyncNow);
       await backend.refreshSwitchAgent();
       setCustomProfile(clean);
-      setStatusMsg(
+      const missingLocal =
+        !canSyncNow || (op.stage ?? "").toLowerCase().includes("sem pasta local");
+      const text =
         op.message ??
-          (canSyncNow
-            ? `Perfil ${clean ? `'${clean}'` : "mais recente"} aplicado neste PC.`
-            : "Preferência salva. Conclua a conexão de arquivos para sincronizar."),
-      );
+        (canSyncNow
+          ? `Perfil ${clean ? `'${clean}'` : "mais recente"} aplicado neste PC.`
+          : "Preferência salva. Conclua a conexão de arquivos para sincronizar.");
+      setStatusTone(missingLocal ? "warning" : "success");
+      setStatusMsg(text);
+      if (missingLocal) {
+        toast.warning(text);
+      } else {
+        toast.success(text);
+      }
     } catch (err) {
+      const text = normalizeCommandError(err).message;
       setStatusMsg(null);
-      setErrorMsg(normalizeCommandError(err).message);
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -154,14 +168,24 @@ export function SwitchProfilePicker({
       ) : null}
 
       {errorMsg ? (
-        <p role="alert" className={styles.errorText}>
+        <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
           {errorMsg}
-        </p>
+        </Callout>
       ) : null}
       {statusMsg ? (
-        <p role="status" className={styles.successText}>
+        <Callout
+          tone={statusTone}
+          onDismiss={() => setStatusMsg(null)}
+          actions={
+            statusTone === "warning" ? (
+              <LinkButton to="/switch-sync" className={styles.actionButton}>
+                Configurar Nintendo Switch
+              </LinkButton>
+            ) : undefined
+          }
+        >
           {statusMsg}
-        </p>
+        </Callout>
       ) : null}
     </div>
   );

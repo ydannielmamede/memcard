@@ -61,8 +61,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback(
     (tone: ToastTone, message: string, durationMs?: number) => {
-      const trimmed = message.trim();
-      if (!trimmed) return;
+      const raw = message.trim();
+      if (!raw) return;
+      const trimmed = raw.length > 220 ? `${raw.slice(0, 217).trimEnd()}…` : raw;
       const id = nextIdRef.current++;
       const ttl = durationMs ?? (tone === "error" || tone === "warning" ? 7000 : 4500);
       setItems((prev) => [...prev.slice(-3), { id, tone, message: trimmed }]);

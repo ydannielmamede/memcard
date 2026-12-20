@@ -49,6 +49,7 @@
 
   /* Aliases compatíveis para estilos inline e componentes legados */
   --bg: var(--surface-window);
+  --bg-canvas: var(--surface-window);
   --surface: var(--surface-panel);
   --border: var(--border-default);
   --text: var(--text-primary);
@@ -106,6 +107,7 @@
 
   /* Aliases compatíveis para estilos inline e componentes legados */
   --bg: var(--surface-window);
+  --bg-canvas: var(--surface-window);
   --surface: var(--surface-panel);
   --border: var(--border-default);
   --text: var(--text-primary);

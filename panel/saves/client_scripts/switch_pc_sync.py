@@ -60,7 +60,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.3.1"
+AGENT_VERSION = "2.3.6"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -132,6 +132,7 @@ MOUNTED_DRIVE_FSTYPES = {
     "bcachefs",
     "ntfs",
     "ntfs3",
+    "fuse",
     "fuseblk",
     "exfat",
     "vfat",
@@ -2012,9 +2013,11 @@ def discover_emulator_games(
     backend: RcloneBackend,
     state: dict,
     *,
+    only_folders: set[str] | None = None,
     dry_run: bool = False,
+    errors: list[str] | None = None,
 ) -> list[GameMapping]:
-    """Casa automaticamente TODAS as pastas em `/jksv/` com `emulator_save_roots` via Title ID do `.nx_save_meta.bin`."""
+    """Casa automaticamente pastas em `/jksv/` com `emulator_save_roots` via Title ID do `.nx_save_meta.bin`."""
     enabled_roots = [e for e in config.emulator_save_roots if e.enabled]
     if not enabled_roots:
         return []
@@ -2027,7 +2030,18 @@ def discover_emulator_games(
         remote_folders = backend.list_folders()
     except Exception as exc:
         logger.warning("Auto-descoberta de emuladores ignorada (%s).", exc)
+        if errors is not None:
+            errors.append(str(exc))
         return []
+
+    if only_folders:
+        wanted_lower = {f.strip().lower() for f in only_folders if f.strip()}
+        wanted_slugs = {slugify_name(f) for f in only_folders if f.strip()}
+        remote_folders = [
+            f
+            for f in remote_folders
+            if f.strip().lower() in wanted_lower or slugify_name(f) in wanted_slugs
+        ]
 
     for folder in remote_folders:
         if folder.lower() in explicit_folders:
@@ -2045,19 +2059,31 @@ def discover_emulator_games(
         if not title_id:
             zips = backend.list_zips(folder)
             if zips:
-                latest = zips[-1]
-                try:
-                    with tempfile.TemporaryDirectory(prefix="memcard-tid-") as tmpdir:
-                        zpath = Path(tmpdir) / latest.name
-                        backend.download_file(folder, latest.name, zpath)
-                        _, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
-                        if not dry_run and meta:
-                            _cache_meta_files(config.state_dir, slug, meta)
-                        nx_meta = meta.get(".nx_save_meta.bin")
-                        if nx_meta:
-                            title_id = extract_title_id_from_nx_meta(nx_meta) or ""
-                except Exception as exc:
-                    logger.debug("Não foi possível ler Title ID de '%s': %s", folder, exc)
+                pc_prefix = getattr(config, "pc_prefix", "PC - ") or "PC - "
+                non_pc = [z for z in reversed(zips) if not z.name.startswith(pc_prefix)]
+                pc_only = [z for z in reversed(zips) if z.name.startswith(pc_prefix)]
+                candidates = (non_pc + pc_only)[:5]
+                for candidate in candidates:
+                    try:
+                        with tempfile.TemporaryDirectory(prefix="memcard-tid-") as tmpdir:
+                            zpath = Path(tmpdir) / candidate.name
+                            backend.download_file(folder, candidate.name, zpath)
+                            _, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
+                            if not dry_run and meta:
+                                _cache_meta_files(config.state_dir, slug, meta)
+                            nx_meta = meta.get(".nx_save_meta.bin")
+                            if nx_meta:
+                                extracted = extract_title_id_from_nx_meta(nx_meta)
+                                if extracted:
+                                    title_id = extracted
+                                    break
+                    except Exception as exc:
+                        logger.debug(
+                            "Não foi possível ler Title ID de '%s/%s': %s",
+                            folder,
+                            candidate.name,
+                            exc,
+                        )
 
         if not title_id:
             continue
@@ -2097,8 +2123,8 @@ def _name_affinity_score(game_name: str, candidate_path: Path) -> float:
     game_tokens = _tokenize_identifier(game_name)
     if not game_tokens:
         return 0.0
-    # Usa apenas os últimos 4 componentes do caminho para evitar ruído do nome do usuário/home
-    rel_parts = [p.lower() for p in candidate_path.parts[-4:]]
+    # Usa os últimos 6 componentes do caminho para cobrir recomps em pastas aninhadas (ex.: ~/hd500/Jogo/Recomp/save)
+    rel_parts = [p.lower() for p in candidate_path.parts[-6:]]
     path_joined = " ".join(rel_parts)
     path_compact = re.sub(r"[^a-z0-9]+", "", path_joined)
     path_tokens = _tokenize_identifier(path_joined)
@@ -2177,11 +2203,57 @@ def discover_mounted_drive_roots(
     return tuple(discovered)
 
 
+HOME_EXTRA_SCAN_PREFIXES = (
+    "hd",
+    "ssd",
+    "nvme",
+    "disk",
+    "drive",
+    "games",
+    "jogos",
+    "recomp",
+    "hydra",
+)
+HOME_NON_GAME_DIRS = {
+    "desktop",
+    "downloads",
+    "music",
+    "pictures",
+    "videos",
+    "public",
+    "templates",
+    "snap",
+    "memcard",
+    "node_modules",
+}
+
+
+def _is_save_like_dir(path: Path) -> bool:
+    low = (path.name or "").strip().lower()
+    if low in {"save", "saves", "savedata", "save_data", "userdata"}:
+        return True
+    return low.startswith(("save_", "save-", "slot_", "slot-"))
+
+
+def _newest_direct_file_mtime(path: Path) -> float:
+    newest = 0.0
+    try:
+        for entry in path.iterdir():
+            if entry.is_file() and not entry.is_symlink():
+                mt = entry.stat().st_mtime
+                if mt > newest:
+                    newest = mt
+    except OSError:
+        pass
+    return newest
+
+
 def resolve_recomp_scan_roots(
     config: SyncConfig,
     *,
     mounted_roots: tuple[Path, ...] | None = None,
     excluded_dirs: set[Path] | None = None,
+    home_dir: Path | None = None,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Retorna `(todas_as_raizes, discos_extras_adicionados)` sem duplicatas ou exclusões."""
     resolved_excluded: set[Path] = set()
@@ -2213,7 +2285,44 @@ def resolve_recomp_scan_roots(
         raw_mounted = (
             discover_mounted_drive_roots() if mounted_roots is None else mounted_roots
         )
-        for mroot in raw_mounted:
+        candidates: list[Path] = list(raw_mounted)
+        base_home = home_dir or Path.home()
+        if base_home.is_dir():
+            try:
+                for entry in sorted(base_home.iterdir(), key=lambda p: p.name.lower()):
+                    if entry.name.startswith("."):
+                        continue
+                    low_name = entry.name.lower()
+                    is_hinted = low_name.startswith(HOME_EXTRA_SCAN_PREFIXES)
+                    if entry.is_symlink() or is_hinted:
+                        if entry.is_dir() and os.access(entry, os.R_OK | os.X_OK):
+                            candidates.append(entry)
+                        continue
+                    if low_name in HOME_NON_GAME_DIRS:
+                        continue
+                    if not entry.is_dir() or not os.access(entry, os.R_OK | os.X_OK):
+                        continue
+                    if "recomp" in low_name:
+                        candidates.append(entry)
+                        continue
+                    try:
+                        for idx, child in enumerate(
+                            sorted(entry.iterdir(), key=lambda p: p.name.lower())
+                        ):
+                            if idx >= 64:
+                                break
+                            if (
+                                not child.name.startswith(".")
+                                and "recomp" in child.name.lower()
+                                and child.is_dir()
+                                and os.access(child, os.R_OK | os.X_OK)
+                            ):
+                                candidates.append(child)
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+        for mroot in candidates:
             try:
                 res = mroot.resolve()
             except OSError:
@@ -2229,17 +2338,139 @@ def resolve_recomp_scan_roots(
     return tuple(combined), tuple(extra_added)
 
 
+NON_SAVE_FILE_EXTENSIONS = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".bmp",
+    ".ogg",
+    ".wav",
+    ".mp3",
+    ".mp4",
+    ".mkv",
+    ".so",
+    ".dll",
+    ".exe",
+    ".o",
+    ".a",
+    ".cpp",
+    ".c",
+    ".h",
+    ".hpp",
+    ".py",
+    ".sh",
+    ".txt",
+    ".md",
+    ".appimage",
+)
+
+
+_BACKUP_DUMP_DATE_RE = re.compile(
+    r"(?:^|[\s._-])(?:\d{4}[-.]\d{2}[-.]\d{2}|\d{2}[-.]\d{2}[-.]\d{4})(?:$|[\s._-]|[_T]\d{2}[-:.]\d{2})"
+)
+_BACKUP_DUMP_HASH_SUFFIX_RE = re.compile(r"_[0-9a-f]{8,16}$")
+_BACKUP_DUMP_TOKEN_RE = re.compile(
+    r"(?:^|[\s._-])(?:backup|backups|bak|dump|dumps|jksv|export|exports|archive|archives|restored)(?:$|[\s._-])"
+)
+_GAME_INSTALL_MARKER_FILES = frozenset(
+    {"settings.ini", "config.ini", "config.json", "recomp.toml", "gamecontrollerdb.txt"}
+)
+_GAME_INSTALL_MARKER_DIRS = frozenset({"romfs", "mods", "assets", "resources", "shaders"})
+_GAME_INSTALL_EXEC_SUFFIXES = (".appimage", ".exe", ".x86_64", ".sh")
+
+
+def _is_backup_or_dump_dir_name(dirname: str) -> bool:
+    """Identifica nomes de pastas de backup/dump extraído do JKSV (com data, hash ou palavras-chave)."""
+    low = (dirname or "").strip().lower()
+    if not low:
+        return False
+    if _BACKUP_DUMP_DATE_RE.search(low):
+        return True
+    if " - " in dirname and _BACKUP_DUMP_HASH_SUFFIX_RE.search(low):
+        return True
+    if _BACKUP_DUMP_TOKEN_RE.search(low):
+        return True
+    return False
+
+
+def _is_backup_or_dump_dir(path: Path) -> bool:
+    """Retorna True se o caminho parecer um backup/dump extraído (pelo nome ou por conter metadados JKSV)."""
+    if any(_is_backup_or_dump_dir_name(seg) for seg in path.parts[-4:]):
+        return True
+    for check_dir in (path, path.parent):
+        try:
+            if not check_dir.is_dir():
+                continue
+            for meta_name in META_FILENAMES:
+                if (check_dir / meta_name).is_file():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _has_game_install_markers(cand_dir: Path) -> bool:
+    """Retorna True se uma pasta ancestral próxima (até 3 níveis) contiver marcadores de instalação real de jogo."""
+    try:
+        home_resolved = Path.home().resolve()
+    except OSError:
+        home_resolved = Path.home()
+
+    current = cand_dir
+    for _ in range(3):
+        parent = current.parent
+        if parent == current or len(parent.parts) <= 2:
+            break
+        try:
+            parent_resolved = parent.resolve()
+        except OSError:
+            parent_resolved = parent
+        if parent_resolved == home_resolved:
+            break
+        try:
+            entries = list(parent.iterdir())
+        except OSError:
+            break
+        if len(entries) <= 200:
+            for entry in entries:
+                try:
+                    name_low = entry.name.lower()
+                    if entry.is_dir() and name_low in _GAME_INSTALL_MARKER_DIRS:
+                        return True
+                    if entry.is_file() and not entry.is_symlink():
+                        if name_low in _GAME_INSTALL_MARKER_FILES:
+                            return True
+                        if name_low.endswith(_GAME_INSTALL_EXEC_SUFFIXES):
+                            return True
+                        if (entry.stat().st_mode & stat.S_IXUSR) and not name_low.endswith(
+                            (".bin", ".sav", ".dat", ".zip", ".bak")
+                        ):
+                            return True
+                except OSError:
+                    continue
+        current = parent
+    return False
+
+
 def _is_skipped_scan_dir(
-    dirname: str, extra_skip_names: set[str] | None = None
+    dirname: str,
+    extra_skip_names: set[str] | None = None,
+    *,
+    parent_path: Path | None = None,
 ) -> bool:
     low = dirname.lower()
     if low.startswith("."):
         return True
+    if low == "nand" and parent_path is not None and "recomp" in str(parent_path).lower():
+        return False
     if low in RECOMP_SCAN_SKIP_DIRS:
         return True
     if extra_skip_names and low in extra_skip_names:
         return True
     if "backup" in low or low.endswith(".bak"):
+        return True
+    if _is_backup_or_dump_dir_name(dirname):
         return True
     if low.endswith(
         ("-cache", "_cache", "-tx", "_tx", "-backup", "_backup", "-tmp", "_tmp", "-temp", "_temp")
@@ -2291,8 +2522,8 @@ def _index_local_save_candidates(
     excluded_dirs: set[Path],
     *,
     extra_skip_names: set[str] | None = None,
-    max_depth: int = 5,
-    max_files_per_dir: int = 120,
+    max_depth: int = 7,
+    max_files_per_dir: int = 250,
     max_files_per_subdir: int = 40,
     max_nested_total: int = 400,
 ) -> list[tuple[Path, set[str]]]:
@@ -2339,14 +2570,22 @@ def _index_local_save_candidates(
                 dirnames[:] = sorted(
                     d
                     for d in dirnames
-                    if not _is_skipped_scan_dir(d, extra_skip_names)
+                    if not _is_skipped_scan_dir(d, extra_skip_names, parent_path=current)
                 )
 
             if current == root_resolved or current in seen_dirs:
                 continue
 
+            if any(f.lower() in META_FILENAMES for f in filenames):
+                dirnames[:] = []
+                continue
+
             visible_files = [
-                f for f in filenames if not f.startswith(".") and not f.endswith((".tmp", ".part", ".bak"))
+                f
+                for f in filenames
+                if not f.startswith(".")
+                and not f.endswith((".tmp", ".part", ".bak"))
+                and not f.lower().endswith(NON_SAVE_FILE_EXTENSIONS)
             ]
             if len(visible_files) > max_files_per_dir:
                 continue
@@ -2396,21 +2635,44 @@ def _score_recomp_candidate(
     """Pontua uma pasta candidata do PC comparando assinatura de arquivos + afinidade do nome."""
     if not remote_files or not cand_files:
         return 0.0, [], 0.0
+    if _is_backup_or_dump_dir(cand_dir):
+        return 0.0, [], 0.0
 
+    affinity = _name_affinity_score(jksv_folder, cand_dir)
     matched = sorted(remote_files & cand_files)
     if not matched:
+        # Fallback conservador para slots de recomp recém-criados (ex.: .../Super-Odyssey-Recomp/save/save_0)
+        # que ainda não têm os mesmos nomes de arquivo do backup JKSV.
+        has_recomp_segment = any("recomp" in p.lower() for p in cand_dir.parts[-5:])
+        if has_recomp_segment and affinity >= 0.6 and _is_save_like_dir(cand_dir):
+            remote_exts = {
+                PurePosixPath(f).suffix.lower()
+                for f in remote_files
+                if PurePosixPath(f).suffix
+            }
+            save_exts = remote_exts & {".bin", ".sav", ".dat", ".srm", ".json"}
+            if save_exts:
+                has_direct_ext_file = any(
+                    "/" not in f and PurePosixPath(f).suffix.lower() in save_exts
+                    for f in cand_files
+                )
+                if has_direct_ext_file:
+                    ext_score = affinity * 4.0 + 1.5
+                    if _has_game_install_markers(cand_dir):
+                        ext_score += 1.5
+                    return ext_score, ["(ext-fallback)"], affinity
         return 0.0, [], 0.0
 
     specific_matched = [
         f for f in matched if PurePosixPath(f).name.lower() not in GENERIC_SAVE_FILENAMES
     ]
-    affinity = _name_affinity_score(jksv_folder, cand_dir)
     overlap_ratio = len(matched) / max(1, len(remote_files))
 
     # Critérios de alta confiança para evitar falsos positivos
     high_confidence = (
         (len(matched) >= 2 and (len(specific_matched) >= 1 or affinity >= 0.35 or overlap_ratio >= 0.5))
         or (len(specific_matched) >= 1 and affinity >= 0.4)
+        or (len(matched) >= 1 and affinity >= 0.85 and _is_save_like_dir(cand_dir))
     )
     if not high_confidence:
         return 0.0, matched, affinity
@@ -2426,6 +2688,12 @@ def _score_recomp_candidate(
     direct_hits = sum(1 for f in matched if "/" not in f)
     if direct_hits:
         score += 0.5
+    if any("recomp" in p.lower() for p in cand_dir.parts[-5:]):
+        score += 3.5
+    if _is_save_like_dir(cand_dir):
+        score += 2.5
+    if _has_game_install_markers(cand_dir):
+        score += 3.0
     return score, matched, affinity
 
 
@@ -2569,6 +2837,7 @@ def discover_recomp_games(
     state: dict,
     *,
     already_mapped_folders: set[str] | None = None,
+    only_folders: set[str] | None = None,
     desktop_dirs: tuple[Path, ...] | None = None,
     mounted_roots: tuple[Path, ...] | None = None,
     dry_run: bool = False,
@@ -2590,6 +2859,14 @@ def discover_recomp_games(
         return []
 
     pending_folders = [f for f in remote_folders if f.lower() not in mapped_lower]
+    if only_folders:
+        wanted_lower = {f.strip().lower() for f in only_folders if f.strip()}
+        wanted_slugs = {slugify_name(f) for f in only_folders if f.strip()}
+        pending_folders = [
+            f
+            for f in pending_folders
+            if f.strip().lower() in wanted_lower or slugify_name(f) in wanted_slugs
+        ]
     if not pending_folders:
         return []
 
@@ -2604,7 +2881,15 @@ def discover_recomp_games(
         cached = recomp_cache.get(folder)
         if isinstance(cached, dict) and cached.get("local_dir"):
             cdir = Path(str(cached["local_dir"]))
-            if cdir.is_dir():
+            if cdir.is_dir() and _is_backup_or_dump_dir(cdir):
+                logger.info(
+                    "[auto:recomp] Ignorando cache antigo de pasta de backup para '%s': %s",
+                    folder,
+                    cdir,
+                )
+                if not dry_run:
+                    recomp_cache.pop(folder, None)
+            elif not force_rescan and cdir.is_dir():
                 procs = tuple(str(p) for p in (cached.get("process_names") or []))
                 logger.debug("[auto:recomp:cache] '%s' -> %s", folder, cdir)
                 discovered.append(
@@ -2717,21 +3002,52 @@ def discover_recomp_games(
             continue
 
         scored.sort(key=lambda item: item[0], reverse=True)
+        # Se tanto a pasta pai (ex.: .../save) quanto um slot filho (ex.: .../save/save_0)
+        # pontuarem, mantém o slot folha mais específico.
+        leaf_scored = []
+        for entry in scored:
+            cand_res = entry[1].resolve()
+            is_ancestor_of_stronger = any(
+                other[1].resolve() != cand_res
+                and cand_res in other[1].resolve().parents
+                and other[0] >= entry[0] * 0.85
+                for other in scored
+            )
+            if not is_ancestor_of_stronger:
+                leaf_scored.append(entry)
+        if leaf_scored:
+            scored = leaf_scored
+
         best_score, best_dir, best_matched, _best_aff = scored[0]
         if len(scored) >= 2 and scored[1][0] >= best_score * 0.85:
-            logger.warning(
-                "[auto:recomp] Match ambíguo para '%s' (%s vs %s); configure manualmente em switch-sync.json.",
-                folder,
-                best_dir,
-                scored[1][1],
-            )
-            if not dry_run:
-                unmatched_cache[folder] = {
-                    "reason": "ambiguous",
-                    "candidates": [str(best_dir), str(scored[1][1])],
-                    "checked_at": time.time(),
-                }
-            continue
+            top_tied = [item for item in scored if item[0] >= best_score * 0.85]
+            parents = {item[1].resolve().parent for item in top_tied}
+            if len(parents) == 1:
+                # Slots irmãos na mesma pasta (ex.: save/save_0 e save/save_1): escolhe o mais recente
+                # (ou save_0/slot_0 em caso de empate de mtime).
+                top_tied.sort(
+                    key=lambda item: (
+                        _newest_direct_file_mtime(item[1]),
+                        1 if item[1].name.lower() in {"save_0", "slot_0", "0"} else 0,
+                        item[1].name.lower() == "save_0",
+                    ),
+                    reverse=True,
+                )
+                best_score, best_dir, best_matched, _best_aff = top_tied[0]
+            else:
+                logger.warning(
+                    "[auto:recomp] Match ambíguo para '%s' (%s vs %s); configure manualmente em switch-sync.json.",
+                    folder,
+                    best_dir,
+                    scored[1][1],
+                )
+                if not dry_run:
+                    unmatched_cache[folder] = {
+                        "reason": "ambiguous",
+                        "candidates": [str(best_dir), str(scored[1][1])],
+                        "checked_at": time.time(),
+                    }
+                continue
 
         unmatched_cache.pop(folder, None)
 
@@ -3753,7 +4069,7 @@ def run_watch_loop(
             if folder.lower() in known_folders or not isinstance(info, dict):
                 continue
             cdir = Path(str(info.get("local_dir") or ""))
-            if cdir.is_dir():
+            if cdir.is_dir() and not _is_backup_or_dump_dir(cdir):
                 games.append(
                     GameMapping(
                         name=folder,
@@ -4185,7 +4501,7 @@ def _load_cached_games_offline(config: SyncConfig, state: dict) -> list[tuple[Ga
         if not local_raw:
             continue
         cdir = Path(local_raw)
-        if cdir.is_dir():
+        if cdir.is_dir() and not _is_backup_or_dump_dir(cdir):
             tagged.append(
                 (
                     GameMapping(
@@ -4470,8 +4786,9 @@ def main(argv: list[str] | None = None) -> int:
         state = _load_state(state_file)
         offline_tagged = _load_cached_games_offline(config, state)
         try:
+            emu_errors: list[str] = []
             discovered_emu = discover_emulator_games(
-                config, backend, state, dry_run=args.dry_run
+                config, backend, state, dry_run=args.dry_run, errors=emu_errors
             )
             discovered_recomps = discover_recomp_games(
                 config,
@@ -4624,18 +4941,78 @@ def main(argv: list[str] | None = None) -> int:
 
             state = _load_state(state_file)
 
-            discovered_emu = discover_emulator_games(
-                config, backend, state, dry_run=args.dry_run
+            emu_errors: list[str] = []
+            target_game_filter: set[str] | None = (
+                {args.game.strip()} if (args.game and not args.scan) else None
             )
-            discovered_recomps = discover_recomp_games(
+            discovered_emu = discover_emulator_games(
                 config,
                 backend,
                 state,
-                already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                only_folders=target_game_filter,
                 dry_run=args.dry_run,
-                force_rescan=args.scan,
+                errors=emu_errors,
             )
-            games = list(config.games) + discovered_emu + discovered_recomps
+            # Não bloqueia busca de recomps por emuladores: `discover_recomp_games` já exclui
+            # `emulator_save_roots` e assim consegue atualizar tanto Eden quanto um recomp (ex.: ~/hd500/...).
+            recomp_only_folders: set[str] | None = None
+            force_recomp_rescan = bool(args.scan)
+            if target_game_filter:
+                wanted_low = args.game.strip().lower()
+                wanted_slug = slugify_name(args.game)
+                in_manual = any(
+                    g.name.strip().lower() == wanted_low
+                    or g.jksv_folder.strip().lower() == wanted_low
+                    or slugify_name(g.jksv_folder) == wanted_slug
+                    or slugify_name(g.name) == wanted_slug
+                    for g in config.games
+                )
+                if not in_manual:
+                    recomp_only_folders = target_game_filter
+                    force_recomp_rescan = True
+
+            discovered_recomps = (
+                discover_recomp_games(
+                    config,
+                    backend,
+                    state,
+                    already_mapped_folders=None,
+                    only_folders=recomp_only_folders,
+                    dry_run=args.dry_run,
+                    force_rescan=force_recomp_rescan,
+                )
+                if (config.auto_discover_recomps or force_recomp_rescan)
+                else []
+            )
+            recomp_folders_lower = {g.jksv_folder.lower() for g in discovered_recomps}
+            real_emu_folders_lower = {
+                g.jksv_folder.lower() for g in discovered_emu if g.local_dir.is_dir()
+            }
+            # Descarta apenas caminhos sintéticos `create_missing` quando há um recomp real no disco.
+            filtered_emu = [
+                g
+                for g in discovered_emu
+                if g.local_dir.is_dir() or g.jksv_folder.lower() not in recomp_folders_lower
+            ]
+            # Se existir TANTO emulador real QUANTO recomp real para o mesmo jogo, usa nome/slug
+            # distintos para manter estados separados e atualizar ambos no `--game ... --force-pull`.
+            adjusted_recomps = [
+                GameMapping(
+                    name=f"{r.name} (Recomp)",
+                    jksv_folder=r.jksv_folder,
+                    local_dir=r.local_dir,
+                    process_names=r.process_names,
+                    required_files=r.required_files,
+                    slot_map=r.slot_map,
+                    ignore_patterns=r.ignore_patterns,
+                    jksv_profile=r.jksv_profile,
+                    enabled=r.enabled,
+                )
+                if r.jksv_folder.lower() in real_emu_folders_lower
+                else r
+                for r in discovered_recomps
+            ]
+            games = list(config.games) + filtered_emu + adjusted_recomps
 
             if args.scan:
                 if config.auto_discover_recomps:
@@ -4680,13 +5057,41 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.game:
                 wanted = args.game.strip().lower()
-                games = [
+                wanted_slug = slugify_name(args.game)
+                matched = [
                     g
                     for g in games
-                    if g.name.lower() == wanted or g.jksv_folder.lower() == wanted
+                    if g.name.strip().lower() == wanted
+                    or g.jksv_folder.strip().lower() == wanted
                 ]
+                if not matched:
+                    matched = [
+                        g
+                        for g in games
+                        if slugify_name(g.jksv_folder) == wanted_slug
+                        or slugify_name(g.name) == wanted_slug
+                    ]
+                games = matched
                 if not games:
-                    logger.error("Jogo '%s' não encontrado em %s.", args.game, args.config)
+                    if emu_errors:
+                        logger.error(
+                            "Não foi possível acessar /jksv/ no servidor para localizar '%s': %s",
+                            args.game,
+                            emu_errors[0],
+                        )
+                        return 1
+                    if not any(e.enabled for e in config.emulator_save_roots) and not config.games:
+                        logger.error(
+                            "NO_LOCAL_MAPPING: Nenhum emulador ou pasta local configurado para '%s' em %s.",
+                            args.game,
+                            args.config,
+                        )
+                        return 2
+                    logger.error(
+                        "NO_LOCAL_MAPPING: Jogo '%s' não possui pasta local mapeada (verifique os emuladores ou mapeamento manual em %s).",
+                        args.game,
+                        args.config,
+                    )
                     return 2
 
             mode = "pull" if args.pull else ("push" if args.push else "sync")

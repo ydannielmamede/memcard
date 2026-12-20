@@ -8,10 +8,12 @@ use crate::domain::models::{
 };
 use crate::infrastructure::local::switch_agent::{
     default_switch_agent_binary_path, default_switch_agent_config_path,
-    default_switch_agent_state_dir, inspect_switch_agent_with_resources,
-    install_persistent_switch_agent, list_switch_game_profiles, provision_rclone_jksv_remote,
+    default_switch_agent_state_dir, detect_linux_switch_emulators,
+    inspect_switch_agent_with_resources, install_persistent_switch_agent,
+    is_switch_missing_local_mapping_error, list_switch_game_profiles, provision_rclone_jksv_remote,
     read_switch_remote_name, run_switch_agent_command, run_switch_agent_resolved,
-    set_switch_game_profile, set_switch_watch_service_enabled, write_switch_sync_config,
+    set_switch_game_profile_with_auto_emulators, set_switch_watch_service_enabled,
+    summarize_switch_profile_output, write_switch_sync_config,
 };
 
 async fn blocking<T, F>(f: F) -> AppResult<T>
@@ -412,12 +414,18 @@ pub async fn switch_agent_set_game_profile(
     let cfg_path = default_switch_agent_config_path();
     let folder_for_cfg = clean_folder.clone();
     let profile_for_cfg = clean_profile.clone();
-    let effective_profile = match blocking(move || {
-        set_switch_game_profile(&cfg_path, &folder_for_cfg, &profile_for_cfg)
+    let detected = detect_linux_switch_emulators();
+    let (_effective_profile, _has_local_mapping_sources) = match blocking(move || {
+        set_switch_game_profile_with_auto_emulators(
+            &cfg_path,
+            &folder_for_cfg,
+            &profile_for_cfg,
+            &detected,
+        )
     })
     .await
     {
-        Ok(eff) => eff,
+        Ok(res) => res,
         Err(err) => {
             guard.fail(&err);
             return Err(err);
@@ -434,22 +442,30 @@ pub async fn switch_agent_set_game_profile(
 
     let binary = default_switch_agent_binary_path();
     let res_dir = state.resource_dir();
-    let args: Vec<&str> = if effective_profile.is_empty() {
-        vec![
-            "--game",
-            &clean_folder,
-            "--force-pull",
-            "--no-remote-config",
-            "--no-auto-update",
-        ]
-    } else {
-        vec![
-            "--game",
-            &clean_folder,
-            "--no-remote-config",
-            "--no-auto-update",
-        ]
-    };
+    let status = inspect_switch_agent_with_resources(
+        &default_switch_agent_config_path(),
+        &default_switch_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    if status.needs_install_or_update && status.persistent_installed {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        let _ = blocking(move || {
+            install_persistent_switch_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await;
+    }
+
+    // Sempre força pull (com backup local automático do save anterior) ao trocar perfil:
+    // evita que save recém-criado seja ignorado pelo debounce ou sobrescreva o perfil da nuvem.
+    let args: Vec<&str> = vec![
+        "--game",
+        &clean_folder,
+        "--force-pull",
+        "--no-remote-config",
+        "--no-auto-update",
+    ];
 
     match run_switch_agent_resolved(
         &binary,
@@ -461,15 +477,20 @@ pub async fn switch_agent_set_game_profile(
     .await
     {
         Ok(output) => {
-            let msg = if output.trim().is_empty() {
-                format!("Perfil '{label_prof}' aplicado em '{clean_folder}'.")
-            } else {
-                output
-            };
-            state.logger.info(None, &msg);
+            if !output.trim().is_empty() {
+                state.logger.info(None, &output);
+            }
+            let msg = summarize_switch_profile_output(&output, &clean_folder, &label_prof);
             Ok(guard.complete("Concluído", Some(msg)))
         }
         Err(err) => {
+            if is_switch_missing_local_mapping_error(&err) {
+                let msg = format!(
+                    "Perfil '{label_prof}' salvo para '{clean_folder}'! Porém este jogo ainda não tem pasta de save detectada neste PC — abra a aba Nintendo Switch para conferir o emulador ou mapear a pasta do jogo."
+                );
+                state.logger.info(None, &msg);
+                return Ok(guard.complete("Perfil salvo (sem pasta local)", Some(msg)));
+            }
             guard.fail(&err);
             Err(err)
         }
