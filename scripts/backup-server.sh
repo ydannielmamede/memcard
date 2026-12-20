@@ -143,7 +143,8 @@ fi
 
 if [[ "${ARCHIVE_KEEP_DAYS}" =~ ^[0-9]+$ ]] && [[ "${ARCHIVE_KEEP_DAYS}" -gt 0 ]]; then
   echo "[${STAMP}] 4/4 — Aplicando retenção de archive/ (> ${ARCHIVE_KEEP_DAYS} dias)"
-  rclone delete "${BACKUP_DEST}/archive" --min-age "${ARCHIVE_KEEP_DAYS}d" --rmdirs || true
+  rclone delete "${BACKUP_DEST}/archive" --min-age "${ARCHIVE_KEEP_DAYS}d" || true
+  rclone rmdirs "${BACKUP_DEST}/archive" --leave-root || true
 else
   echo "[${STAMP}] 4/4 — Retenção de archive/ desativada (ARCHIVE_KEEP_DAYS=${ARCHIVE_KEEP_DAYS})."
 fi

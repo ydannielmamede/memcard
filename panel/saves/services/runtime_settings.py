@@ -193,6 +193,15 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
         placeholder="gdrive:memcard-backup",
     ),
     SettingSpec(
+        key="BACKUP_SCHEDULE_HOURS",
+        section="notifications",
+        label="Agendamento automático de backup (horas)",
+        description="0 desativa; 6, 12, 24 (diário) ou 168 (semanal) dispara o backup automaticamente pelo worker do painel sem crontab/SSH.",
+        value_type="int",
+        min_value=0,
+        max_value=720,
+    ),
+    SettingSpec(
         key="BACKUP_ARCHIVE_KEEP_DAYS",
         section="notifications",
         label="Retenção do arquivo de backup (dias)",

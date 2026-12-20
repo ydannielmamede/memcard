@@ -283,6 +283,7 @@ NOTIFY_NTFY_EVENTS = os.environ.get("NOTIFY_NTFY_EVENTS", "*").strip() or "*"
 WEEKLY_SUMMARY_ENABLED = _env_bool("WEEKLY_SUMMARY_ENABLED", default=False)
 SCAN_RUN_KEEP_DAYS = int(os.environ.get("SCAN_RUN_KEEP_DAYS", "30"))
 BACKUP_DEST = os.environ.get("BACKUP_DEST", "").strip()
+BACKUP_SCHEDULE_HOURS = int(os.environ.get("BACKUP_SCHEDULE_HOURS", "0"))
 BACKUP_ARCHIVE_KEEP_DAYS = int(os.environ.get("BACKUP_ARCHIVE_KEEP_DAYS", "30"))
 BACKUP_MAX_AGE_HOURS = int(os.environ.get("BACKUP_MAX_AGE_HOURS", "48"))
 BACKUP_REQUIRED = _env_bool("BACKUP_REQUIRED", default=False)

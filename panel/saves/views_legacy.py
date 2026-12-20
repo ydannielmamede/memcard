@@ -63,6 +63,19 @@ from .services.audit import (
     is_user_readonly,
     record_audit,
 )
+from .services.backup_manager import (
+    SUPPORTED_S3_PROVIDERS,
+    build_full_backup_zip_bundle,
+    build_pc_backup_script,
+    compute_next_scheduled_backup,
+    delete_rclone_remote,
+    discover_local_backup_mounts,
+    list_remote_backup_archives,
+    save_rclone_s3_remote,
+    save_rclone_webdav_remote,
+    test_backup_destination,
+    verify_external_backup_now,
+)
 from .services.converters import (
     CONVERSION_SPECS,
     convert_save_bytes,
@@ -3910,9 +3923,39 @@ def storage_verify_snapshots(request):
 
 
 @login_required
+def _maybe_enqueue_initial_backup(request, label: str) -> None:
+    if request.POST.get("run_now") != "1":
+        return
+    started, msg, job = enqueue_job(
+        BackgroundJob.JobType.BACKUP,
+        {"initial": True},
+        dedupe_running=True,
+    )
+    if started and job:
+        record_audit(
+            request,
+            AuditEvent.Action.STORAGE_MAINTENANCE,
+            target="backup",
+            detail=f"1º backup após {label} enfileirado no job #{job.pk}.",
+        )
+        messages.info(request, f"1º backup enfileirado automaticamente (job #{job.pk}).")
+    elif msg:
+        messages.info(request, msg)
+
+
+def _format_bytes_brief(num_bytes: int) -> str:
+    value = float(max(0, int(num_bytes or 0)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024.0
+    return f"{int(num_bytes)} B"
+
+
 def backup_hub(request):
     backup_keys = {
         "BACKUP_DEST",
+        "BACKUP_SCHEDULE_HOURS",
         "BACKUP_ARCHIVE_KEEP_DAYS",
         "BACKUP_MAX_AGE_HOURS",
         "BACKUP_REQUIRED",
@@ -3922,20 +3965,23 @@ def backup_hub(request):
         if is_user_readonly(request.user):
             messages.error(request, "Conta em modo somente leitura não pode alterar configurações de backup.")
             return redirect("saves:backup_hub")
-        if request.POST.get("action") == "clear_status":
+        action = request.POST.get("action") or ""
+        if action == "clear_status":
             status_file = Path(settings.DATA_DIR) / "backup-status.json"
             status_file.unlink(missing_ok=True)
             if request.POST.get("clear_dest") == "1":
                 save_runtime_settings({"setting_BACKUP_DEST": ""}, only_keys={"BACKUP_DEST"})
             messages.success(request, "Status de backup limpo.")
             return redirect("saves:backup_hub")
-        if request.POST.get("action") == "save_rclone_token":
+        if action == "save_rclone_token":
             dest_val = (request.POST.get("backup_dest") or "").strip()
             remote_name = (request.POST.get("remote_name") or (dest_val.split(":")[0] if ":" in dest_val else "gdrive")).strip()
             remote_type = (request.POST.get("remote_type") or "drive").strip()
             token_json = request.POST.get("rclone_token") or ""
             client_id = request.POST.get("client_id") or ""
             client_secret = request.POST.get("client_secret") or ""
+            drive_id = request.POST.get("drive_id") or ""
+            drive_type = request.POST.get("drive_type") or ""
             try:
                 save_rclone_remote_token(
                     remote_name,
@@ -3943,6 +3989,8 @@ def backup_hub(request):
                     token_json,
                     client_id=client_id,
                     client_secret=client_secret,
+                    drive_id=drive_id,
+                    drive_type=drive_type,
                 )
                 if dest_val:
                     save_runtime_settings({"setting_BACKUP_DEST": dest_val}, only_keys={"BACKUP_DEST"})
@@ -3957,16 +4005,124 @@ def backup_hub(request):
                     request,
                     f"Provedor '{remote_name}:' conectado no painel! Agora você já pode clicar em 'Executar backup agora'.",
                 )
+                _maybe_enqueue_initial_backup(request, f"conectar {remote_name}:")
             except ValueError as exc:
                 messages.error(request, redact_sensitive_text(exc))
             return redirect("saves:backup_hub")
+        if action == "save_rclone_s3":
+            remote_name = (request.POST.get("remote_name") or "s3").strip().rstrip(":")
+            bucket_path = (request.POST.get("bucket_path") or "memcard-backup").strip().lstrip("/")
+            dest_val = f"{remote_name}:{bucket_path}" if bucket_path else f"{remote_name}:"
+            try:
+                save_rclone_s3_remote(
+                    remote_name,
+                    provider=request.POST.get("s3_provider") or "AWS",
+                    access_key_id=request.POST.get("access_key_id") or "",
+                    secret_access_key=request.POST.get("secret_access_key") or "",
+                    endpoint=request.POST.get("endpoint") or "",
+                    region=request.POST.get("region") or "",
+                )
+                save_runtime_settings({"setting_BACKUP_DEST": dest_val}, only_keys={"BACKUP_DEST"})
+                (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+                record_audit(
+                    request,
+                    AuditEvent.Action.SETTINGS_CHANGE,
+                    target=f"rclone:{remote_name}",
+                    detail=f"Provedor S3 '{remote_name}:' conectado no painel (destino={dest_val}).",
+                )
+                messages.success(request, f"Destino S3 '{dest_val}' conectado no painel!")
+                _maybe_enqueue_initial_backup(request, f"conectar {remote_name}:")
+            except ValueError as exc:
+                messages.error(request, redact_sensitive_text(exc))
+            return redirect("saves:backup_hub")
+        if action == "save_rclone_webdav":
+            remote_name = (request.POST.get("remote_name") or "nas").strip().rstrip(":")
+            remote_folder = (request.POST.get("remote_folder") or "memcard-backup").strip().lstrip("/")
+            dest_val = f"{remote_name}:{remote_folder}" if remote_folder else f"{remote_name}:"
+            try:
+                save_rclone_webdav_remote(
+                    remote_name,
+                    url=request.POST.get("webdav_url") or "",
+                    username=request.POST.get("webdav_user") or "",
+                    password=request.POST.get("webdav_password") or "",
+                    vendor=request.POST.get("webdav_vendor") or "other",
+                )
+                save_runtime_settings({"setting_BACKUP_DEST": dest_val}, only_keys={"BACKUP_DEST"})
+                (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+                record_audit(
+                    request,
+                    AuditEvent.Action.SETTINGS_CHANGE,
+                    target=f"rclone:{remote_name}",
+                    detail=f"Provedor WebDAV '{remote_name}:' conectado no painel (destino={dest_val}).",
+                )
+                messages.success(request, f"Destino WebDAV '{dest_val}' conectado no painel!")
+                _maybe_enqueue_initial_backup(request, f"conectar {remote_name}:")
+            except ValueError as exc:
+                messages.error(request, redact_sensitive_text(exc))
+            return redirect("saves:backup_hub")
+        if action == "save_local_dest":
+            local_dest = (request.POST.get("local_dest") or "").strip()
+            if not local_dest or ":" in local_dest or not Path(local_dest).is_absolute() or ".." in Path(local_dest).parts:
+                messages.error(request, "Informe um caminho local absoluto válido sem '..' (ex.: /mnt/hd-externo/memcard).")
+                return redirect("saves:backup_hub")
+            save_runtime_settings({"setting_BACKUP_DEST": local_dest}, only_keys={"BACKUP_DEST"})
+            (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+            record_audit(
+                request,
+                AuditEvent.Action.SETTINGS_CHANGE,
+                target="backup_local_dest",
+                detail=f"Destino local de backup definido: {local_dest}.",
+            )
+            messages.success(request, f"Destino local '{local_dest}' salvo!")
+            _maybe_enqueue_initial_backup(request, "definir pasta local")
+            return redirect("saves:backup_hub")
+        if action == "use_remote":
+            remote_name = (request.POST.get("remote_name") or "").strip().rstrip(":")
+            subpath = (request.POST.get("remote_folder") or "memcard-backup").strip().lstrip("/")
+            remotes = get_panel_rclone_remotes()
+            if remote_name not in remotes:
+                messages.error(request, f"Remote '{remote_name}' não encontrado no painel.")
+                return redirect("saves:backup_hub")
+            dest_val = f"{remote_name}:{subpath}" if subpath else f"{remote_name}:"
+            save_runtime_settings({"setting_BACKUP_DEST": dest_val}, only_keys={"BACKUP_DEST"})
+            (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+            record_audit(
+                request,
+                AuditEvent.Action.SETTINGS_CHANGE,
+                target=f"rclone:{remote_name}",
+                detail=f"Destino ativo alterado para {dest_val}.",
+            )
+            messages.success(request, f"Destino ativo alterado para '{dest_val}'.")
+            return redirect("saves:backup_hub")
+        if action == "delete_remote":
+            remote_name = (request.POST.get("remote_name") or "").strip().rstrip(":")
+            try:
+                removed = delete_rclone_remote(remote_name)
+                if removed:
+                    current_dest = str(get_setting("BACKUP_DEST", "") or "").strip()
+                    if current_dest.startswith(f"{remote_name}:"):
+                        save_runtime_settings({"setting_BACKUP_DEST": ""}, only_keys={"BACKUP_DEST"})
+                        (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+                    record_audit(
+                        request,
+                        AuditEvent.Action.SETTINGS_CHANGE,
+                        target=f"rclone:{remote_name}",
+                        detail=f"Remote '{remote_name}:' removido do painel.",
+                    )
+                    messages.success(request, f"Destino '{remote_name}:' removido do painel.")
+                else:
+                    messages.info(request, f"Remote '{remote_name}:' já havia sido removido.")
+            except ValueError as exc:
+                messages.error(request, redact_sensitive_text(exc))
+            return redirect("saves:backup_hub")
+
         changed, errors = save_runtime_settings(request.POST, only_keys=backup_keys)
         if errors:
             for err in errors:
                 messages.error(request, err)
         elif changed:
-            # Ao mudar ou limpar o destino, remove eventual erro antigo de outro destino
-            (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
+            if "setting_BACKUP_DEST" in request.POST:
+                (Path(settings.DATA_DIR) / "backup-status.json").unlink(missing_ok=True)
             record_audit(
                 request,
                 AuditEvent.Action.SETTINGS_CHANGE,
@@ -3979,6 +4135,9 @@ def backup_hub(request):
         return redirect("saves:backup_hub")
 
     backup_dest = str(get_setting("BACKUP_DEST", "") or "").strip()
+    schedule_hours = int(
+        get_setting("BACKUP_SCHEDULE_HOURS", getattr(settings, "BACKUP_SCHEDULE_HOURS", 0))
+    )
     archive_keep_days = int(get_setting("BACKUP_ARCHIVE_KEEP_DAYS", 30))
     max_age_hours = int(get_setting("BACKUP_MAX_AGE_HOURS", 48))
     backup_required = bool(get_setting("BACKUP_REQUIRED", settings.BACKUP_REQUIRED))
@@ -3988,7 +4147,7 @@ def backup_hub(request):
     backup_status = read_backup_status()
     recent_jobs = list(
         BackgroundJob.objects.filter(job_type=BackgroundJob.JobType.BACKUP)
-        .order_by("-created_at")[:5]
+        .order_by("-created_at")[:8]
     )
     active_backup_job = next(
         (j for j in recent_jobs if j.status in {BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING}),
@@ -4002,13 +4161,28 @@ def backup_hub(request):
     active_remote_name = backup_dest.split(":")[0] if ":" in backup_dest else ""
     active_remote_connected = bool(
         active_remote_name
-        and panel_rclone_remotes.get(active_remote_name, {}).get("has_token")
+        and panel_rclone_remotes.get(active_remote_name, {}).get("configured")
     )
+    summary = compute_storage_summary()
+    total_backup_bytes = (
+        summary["saves_usage"].total_bytes
+        + summary["snapshots_usage"].total_bytes
+        + summary["media_usage"].total_bytes
+        + summary["db_usage"].total_bytes
+    )
+    local_mounts = discover_local_backup_mounts()
+    for mount in local_mounts:
+        mount["free_human"] = (
+            _format_bytes_brief(mount["free_bytes"]) if mount["free_bytes"] is not None else "—"
+        )
     return render(
         request,
         "saves/backup.html",
         {
             "backup_dest": backup_dest,
+            "schedule_hours": schedule_hours,
+            "next_schedule": compute_next_scheduled_backup(backup_status, schedule_hours),
+            "scanner_alive": is_scanner_worker_alive(),
             "archive_keep_days": archive_keep_days,
             "max_age_hours": max_age_hours,
             "backup_status": backup_status,
@@ -4019,6 +4193,16 @@ def backup_hub(request):
             "active_backup_job": active_backup_job,
             "panel_rclone_remotes": panel_rclone_remotes,
             "active_remote_connected": active_remote_connected,
+            "s3_providers": list(SUPPORTED_S3_PROVIDERS.items()),
+            "local_mounts": local_mounts,
+            "storage_estimate": {
+                "total_bytes": total_backup_bytes,
+                "total_human": _format_bytes_brief(total_backup_bytes),
+                "saves_human": _format_bytes_brief(summary["saves_usage"].total_bytes),
+                "snapshots_human": _format_bytes_brief(summary["snapshots_usage"].total_bytes),
+                "media_human": _format_bytes_brief(summary["media_usage"].total_bytes),
+                "db_human": _format_bytes_brief(summary["db_usage"].total_bytes),
+            },
             "repo_root": repo_root,
             "saves_root": str(settings.SAVES_ROOT),
             "webdav_origin": webdav_origin,
@@ -4027,6 +4211,92 @@ def backup_hub(request):
             "password_placeholder": PASSWORD_PLACEHOLDER,
         },
     )
+
+
+@login_required
+@write_access_required
+@require_POST
+def backup_test_dest(request):
+    dest = (request.POST.get("dest") or "").strip() or None
+    result = test_backup_destination(dest)
+    if result.get("free_bytes") is not None:
+        result["free_human"] = _format_bytes_brief(result["free_bytes"])
+    return JsonResponse(result, status=200 if result.get("ok") else 400)
+
+
+@login_required
+@write_access_required
+@require_POST
+def backup_inspect_remote(request):
+    dest = (request.POST.get("dest") or "").strip() or None
+    result = list_remote_backup_archives(dest)
+    return JsonResponse(result, status=200 if result.get("ok") else 400)
+
+
+@login_required
+@write_access_required
+@require_POST
+def backup_verify_now(request):
+    try:
+        res = verify_external_backup_now()
+        details = []
+        if res.get("sample_verified"):
+            details.append("amostra de save OK")
+        if res.get("sqlite_integrity") == "ok":
+            details.append("SQLite OK")
+        record_audit(
+            request,
+            AuditEvent.Action.STORAGE_MAINTENANCE,
+            target="backup_verify",
+            detail=f"Verificação avulsa de backup concluída ({', '.join(details) or 'ok'}).",
+        )
+        messages.success(
+            request,
+            f"Backup verificado com sucesso ({', '.join(details) or 'íntegro'})!",
+        )
+    except (ValueError, RuntimeError) as exc:
+        messages.error(request, f"Falha ao verificar backup: {redact_sensitive_text(exc)}")
+    return redirect("saves:backup_hub")
+
+
+@login_required
+@require_GET
+def backup_download_full_zip(request):
+    spooled, meta = build_full_backup_zip_bundle()
+    if meta["saves_count"] == 0 and not meta["has_db"]:
+        spooled.close()
+        raise Http404("Nenhum save ou banco de dados disponível para exportar.")
+    stamp = timezone.now().strftime("%Y%m%d-%H%M")
+    return FileResponse(
+        spooled,
+        as_attachment=True,
+        filename=f"memcard-backup-completo-{stamp}.zip",
+        content_type="application/zip",
+    )
+
+
+@login_required
+@write_access_required
+@require_POST
+def backup_download_pc_script(request):
+    webdav_presets = build_webdav_presets(request_host=request.get_host())
+    webdav_origin = webdav_presets[0]["url"] if webdav_presets else ""
+    webdav_user = settings.WEBDAV_USER or DEFAULT_WEBDAV_USER
+    local_dir = (request.POST.get("local_dir") or "~/memcard-backup").strip()
+    try:
+        script = build_pc_backup_script(
+            webdav_origin=webdav_origin,
+            webdav_user=webdav_user,
+            webdav_pass=settings.WEBDAV_PASS or PASSWORD_PLACEHOLDER,
+            local_dir=local_dir,
+        )
+    except ValueError as exc:
+        messages.error(request, redact_sensitive_text(exc))
+        return redirect("saves:backup_hub")
+    response = HttpResponse(script, content_type="text/x-shellscript; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="memcard-backup-pc.sh"'
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @login_required

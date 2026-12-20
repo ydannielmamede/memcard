@@ -14,6 +14,7 @@ from saves.services.audit import record_audit
 from saves.services.covers import fetch_missing_covers
 from saves.services.jobs import (
     maybe_enqueue_periodic_snapshot_verification,
+    maybe_enqueue_scheduled_backup,
     process_pending_jobs,
     recover_stale_running_jobs,
 )
@@ -203,6 +204,11 @@ class Command(BaseCommand):
                             self.stdout.write("[jobs] Verificação periódica de snapshots enfileirada.")
                     except Exception:
                         logger.exception("Falha ao agendar verificação periódica de snapshots")
+                    try:
+                        if maybe_enqueue_scheduled_backup():
+                            self.stdout.write("[jobs] Backup externo agendado enfileirado.")
+                    except Exception:
+                        logger.exception("Falha ao agendar backup externo automático")
                 try:
                     connections.close_all()
                     processed = process_pending_jobs(limit=5)

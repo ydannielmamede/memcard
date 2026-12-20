@@ -18,6 +18,12 @@ from django.utils import timezone
 
 from saves.models import AlertState, SaveVersion, ScanRun
 from saves.services.archive import read_blob_bytes
+from saves.services.backup_manager import (
+    get_panel_rclone_remotes as get_panel_rclone_remotes,
+)
+from saves.services.backup_manager import (
+    save_rclone_remote_token as save_rclone_remote_token,
+)
 from saves.services.redaction import redact_sensitive_text
 from saves.services.runtime_settings import get_setting
 
@@ -439,96 +445,6 @@ def _write_backup_status(payload: dict) -> None:
         raise
 
 
-def get_panel_rclone_remotes() -> dict[str, dict]:
-    """Lê remotes configurados em `DATA_DIR/rclone.conf` e indica se possuem token válido."""
-    import configparser
-
-    conf_path = Path(settings.DATA_DIR) / "rclone.conf"
-    if not conf_path.is_file():
-        return {}
-    cp = configparser.RawConfigParser()
-    cp.optionxform = str
-    try:
-        cp.read(conf_path, encoding="utf-8")
-    except Exception:
-        return {}
-    out: dict[str, dict] = {}
-    for section in cp.sections():
-        rtype = cp.get(section, "type", fallback="").strip()
-        tok = cp.get(section, "token", fallback="").strip()
-        has_token = False
-        if tok:
-            try:
-                parsed = json.loads(tok)
-                has_token = isinstance(parsed, dict) and bool(parsed.get("access_token") or parsed.get("refresh_token"))
-            except ValueError:
-                has_token = False
-        out[section] = {"type": rtype, "has_token": has_token}
-    return out
-
-
-def save_rclone_remote_token(
-    remote_name: str,
-    remote_type: str,
-    token_json: str,
-    *,
-    client_id: str = "",
-    client_secret: str = "",
-) -> Path:
-    """Valida o JSON de token do `rclone authorize` e grava/atualiza `[remote_name]` em `DATA_DIR/rclone.conf`."""
-    import configparser
-    import re
-
-    name = (remote_name or "").strip().rstrip(":")
-    rtype = (remote_type or "").strip().lower()
-    if not name or not re.fullmatch(r"[A-Za-z0-9._-]+", name):
-        raise ValueError("Nome do remote inválido (use apenas letras, números, '-', '_' ou '.').")
-    if rtype not in {"drive", "onedrive", "dropbox"}:
-        raise ValueError("Tipo de provedor OAuth não suportado.")
-
-    raw_tok = (token_json or "").strip()
-    # Permite colar a saída completa do `rclone authorize` contendo ---> { ... } <---
-    if "{" in raw_tok and "}" in raw_tok:
-        raw_tok = raw_tok[raw_tok.index("{") : raw_tok.rindex("}") + 1]
-    try:
-        parsed = json.loads(raw_tok)
-    except ValueError as exc:
-        raise ValueError("O texto colado não é um JSON de token válido do rclone authorize.") from exc
-    if not isinstance(parsed, dict) or not (parsed.get("access_token") or parsed.get("refresh_token")):
-        raise ValueError("Token JSON incompleto: faltam 'access_token' ou 'refresh_token'.")
-
-    compact_token = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
-    conf_path = Path(settings.DATA_DIR) / "rclone.conf"
-    conf_path.parent.mkdir(parents=True, exist_ok=True)
-
-    cp = configparser.RawConfigParser()
-    cp.optionxform = str
-    if conf_path.is_file():
-        try:
-            cp.read(conf_path, encoding="utf-8")
-        except Exception:
-            pass
-
-    if not cp.has_section(name):
-        cp.add_section(name)
-    cp.set(name, "type", rtype)
-    if rtype == "drive":
-        cp.set(name, "scope", "drive")
-    if client_id.strip():
-        cp.set(name, "client_id", client_id.strip())
-    if client_secret.strip():
-        cp.set(name, "client_secret", client_secret.strip())
-    cp.set(name, "token", compact_token)
-
-    with conf_path.open("w", encoding="utf-8") as fh:
-        cp.write(fh)
-    try:
-        os.chmod(conf_path, 0o600)
-    except OSError:
-        pass
-    return conf_path
-
-
 def run_external_backup(*, progress_cb=None) -> dict:
     """Executa backup completo (saves + SQLite consistente + snapshots + capas + retenção) via rclone."""
     import shutil
@@ -571,7 +487,16 @@ def run_external_backup(*, progress_cb=None) -> dict:
         )
         if proc.returncode != 0:
             err = redact_sensitive_text((proc.stderr or proc.stdout or "").strip())[-800:]
-            raise RuntimeError(f"Falha em '{step_label}': {err or f'rclone retornou código {proc.returncode}'}")
+            err_low = err.lower()
+            hint = ""
+            if "unauthenticated" in err_low and ("multipart" in err_low or "onedrive" in err_low):
+                hint = (
+                    " Dica: reconstrua os containers (docker compose up -d --build panel scanner) "
+                    "para usar o rclone atualizado e, se persistir, gere um novo token OAuth na aba Backup."
+                )
+            raise RuntimeError(
+                f"Falha em '{step_label}': {err or f'rclone retornou código {proc.returncode}'}{hint}"
+            )
         return proc
 
     started_monotonic = time.monotonic()
@@ -709,14 +634,14 @@ def run_external_backup(*, progress_cb=None) -> dict:
             if progress_cb:
                 progress_cb(90, f"4/4 — Aplicando retenção de archive/ (> {keep_days} dias)...")
             cleanup = subprocess.run(
-                [rclone_bin, "delete", f"{dest}/archive", "--min-age", f"{keep_days}d", "--rmdirs"],
+                [rclone_bin, "delete", f"{dest}/archive", "--min-age", f"{keep_days}d"],
                 capture_output=True,
                 text=True,
                 env=env,
                 check=False,
                 timeout=300,
             )
-            if cleanup.returncode != 0:
+            if cleanup.returncode not in (0, 3):
                 details = redact_sensitive_text(
                     (cleanup.stderr or cleanup.stdout or "").strip()
                 )[-800:]
@@ -724,6 +649,23 @@ def run_external_backup(*, progress_cb=None) -> dict:
                     f"Falha ao aplicar retenção do archive: "
                     f"{details or f'rclone retornou código {cleanup.returncode}'}"
                 )
+            if cleanup.returncode == 0:
+                rmdirs = subprocess.run(
+                    [rclone_bin, "rmdirs", f"{dest}/archive", "--leave-root"],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    check=False,
+                    timeout=300,
+                )
+                if rmdirs.returncode not in (0, 3):
+                    details = redact_sensitive_text(
+                        (rmdirs.stderr or rmdirs.stdout or "").strip()
+                    )[-800:]
+                    raise RuntimeError(
+                        f"Falha ao limpar pastas vazias do archive: "
+                        f"{details or f'rclone retornou código {rmdirs.returncode}'}"
+                    )
 
         finished_at = datetime.now(dt_timezone.utc).isoformat()
         payload = {

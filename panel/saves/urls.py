@@ -341,6 +341,11 @@ urlpatterns = [
         name="security_reencrypt_secrets",
     ),
     path("backup/", storage_views.backup_hub, name="backup_hub"),
+    path("backup/test/", storage_views.backup_test_dest, name="backup_test_dest"),
+    path("backup/inspect/", storage_views.backup_inspect_remote, name="backup_inspect_remote"),
+    path("backup/verify/", storage_views.backup_verify_now, name="backup_verify_now"),
+    path("backup/download-full/", storage_views.backup_download_full_zip, name="backup_download_full_zip"),
+    path("backup/pc-script/", storage_views.backup_download_pc_script, name="backup_download_pc_script"),
     path("storage/", storage_views.storage_dashboard, name="storage_dashboard"),
     path("storage/prune/", storage_views.storage_prune, name="storage_prune"),
     path(

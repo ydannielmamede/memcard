@@ -1,3 +1,5 @@
+FROM rclone/rclone@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134 AS rclone-bin
+
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -9,8 +11,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libjpeg62-turbo zlib1g curl rclone \
+    && apt-get install -y --no-install-recommends libjpeg62-turbo zlib1g curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=rclone-bin /usr/local/bin/rclone /usr/local/bin/rclone
+RUN rclone version
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt

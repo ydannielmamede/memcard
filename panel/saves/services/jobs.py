@@ -383,6 +383,61 @@ def maybe_enqueue_periodic_snapshot_verification() -> bool:
     return started
 
 
+def maybe_enqueue_scheduled_backup() -> bool:
+    """Enfileira backup externo periódico conforme BACKUP_SCHEDULE_HOURS sem exigir crontab/SSH."""
+    schedule_hours = max(
+        0,
+        int(get_setting("BACKUP_SCHEDULE_HOURS", getattr(settings, "BACKUP_SCHEDULE_HOURS", 0))),
+    )
+    dest = str(get_setting("BACKUP_DEST", "") or "").strip()
+    if schedule_hours == 0 or not dest:
+        return False
+
+    if BackgroundJob.objects.filter(
+        job_type=BackgroundJob.JobType.BACKUP,
+        status__in=[BackgroundJob.Status.PENDING, BackgroundJob.Status.RUNNING],
+    ).exists():
+        return False
+
+    from saves.services.maintenance import read_backup_status
+
+    now = timezone.now()
+    status = read_backup_status()
+    if status:
+        raw_ts = str(status.get("finished_at") or status.get("started_at") or "").strip()
+        try:
+            last_ts = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if last_ts.tzinfo is None:
+                last_ts = timezone.make_aware(last_ts)
+            interval_h = (
+                schedule_hours
+                if str(status.get("status") or "").lower() == "ok"
+                else max(1, min(schedule_hours, 6))
+            )
+            due = now - last_ts >= timedelta(hours=interval_h)
+        except (TypeError, ValueError):
+            due = True
+    else:
+        recent_job = (
+            BackgroundJob.objects.filter(
+                job_type=BackgroundJob.JobType.BACKUP,
+                created_at__gte=now - timedelta(hours=1),
+            ).exists()
+        )
+        due = not recent_job
+
+    if not due:
+        return False
+
+    started, _message, _job = enqueue_job(
+        BackgroundJob.JobType.BACKUP,
+        {"scheduled": True},
+        async_mode=True,
+        dedupe_running=True,
+    )
+    return started
+
+
 def _run_job_in_fallback_thread(job_id: int) -> None:
     try:
         connections.close_all()
