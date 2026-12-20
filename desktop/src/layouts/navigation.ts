@@ -40,9 +40,9 @@ export type NavGroup = { label?: string; items: NavItem[] };
 
 /** Destinos conforme interações do protótipo (frame 2:75). Contagem de conflitos: 2. */
 export const navGroups: NavGroup[] = [
-  { items: [{ id: "nav0", label: "Conectar ao MemCard", to: "/connect", icon: navConnect }] },
+  { items: [{ id: "nav0", label: "Conectar", to: "/connect", icon: navConnect }] },
   {
-    label: "CATÁLOGO",
+    label: "MEUS JOGOS",
     items: [
       { id: "nav1", label: "Visão geral", to: "/overview", icon: navOverview },
       { id: "nav2", label: "Jogos", to: "/games", icon: navGames },
@@ -50,19 +50,19 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: "INTEGRAÇÕES",
+    label: "SINCRONIZAÇÃO",
     items: [
-      { id: "nav4", label: "PC e sincronização", to: "/pc-sync", icon: navPcSync },
-      { id: "nav4b", label: "Switch e JKSV", to: "/switch-sync", icon: navPcSync },
-      { id: "nav5", label: "Steam e SRM", to: "/steam-srm", icon: navSteamSrm },
-      { id: "nav6", label: "Outras integrações", to: "/integrations", icon: navIntegrations },
+      { id: "nav4", label: "Jogos de PC", to: "/pc-sync", icon: navPcSync },
+      { id: "nav4b", label: "Nintendo Switch", to: "/switch-sync", icon: navPcSync },
+      { id: "nav5", label: "Biblioteca Steam", to: "/steam-srm", icon: navSteamSrm },
+      { id: "nav6", label: "Conexões", to: "/integrations", icon: navIntegrations },
     ],
   },
   {
     label: "SISTEMA",
     items: [
-      { id: "nav7", label: "Armazenamento e tarefas", to: "/storage", icon: navStorage },
-      { id: "nav8", label: "Configurações e segurança", to: "/settings", icon: navSettings },
+      { id: "nav7", label: "Armazenamento", to: "/storage", icon: navStorage },
+      { id: "nav8", label: "Configurações", to: "/settings", icon: navSettings },
     ],
   },
 ];

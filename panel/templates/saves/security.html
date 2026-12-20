@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}Segurança & Auditoria — MemCard{% endblock %}
+{% block title %}Segurança e acesso — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Segurança &amp; Auditoria</h1>
+    <h1 class="page-title">Segurança e acesso</h1>
     <div class="page-subtitle">
-      2FA (TOTP), Tokens de API com escopo, usuários do painel e histórico de auditoria.
+      Proteja sua conta, gerencie chaves de acesso para aplicativos e consulte o histórico.
     </div>
   </div>
   {% if user_is_readonly %}
@@ -16,20 +16,18 @@
 </header>
 
 {% if not user_is_readonly %}
-<section class="card" style="margin-bottom:1.1rem;" id="deployment-diagnostics">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+<details class="card disclosure" style="margin-bottom:1.1rem;" id="deployment-diagnostics">
+  <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.2rem 0;">
     <div>
-      <h2 style="margin:0;font-size:1.05rem;">Diagnóstico de deployment</h2>
-      <div class="muted" style="font-size:0.84rem;">
-        Verificações configuracionais não substituem a revisão do proxy, firewall ou acesso externo.
-      </div>
+      <strong style="font-size:1rem;">Detalhes técnicos do servidor</strong>
+      <div class="muted" style="font-size:0.82rem;">Verificações de configuração e segurança do ambiente.</div>
     </div>
     {% if deployment_diagnostics %}
       <span class="badge badge-warn">{{ deployment_diagnostics|length }} alerta(s)</span>
     {% else %}
-      <span class="badge badge-ok">Sem alertas detectados</span>
+      <span class="badge badge-ok">Tudo certo</span>
     {% endif %}
-  </div>
+  </summary>
   {% if deployment_diagnostics %}
     <ul style="margin:0.75rem 0 0;padding-left:1.3rem;">
       {% for diagnostic in deployment_diagnostics %}
@@ -42,14 +40,14 @@
       Diagnóstico completo: <code>python manage.py check_memcard_deploy</code>.
     </p>
   {% endif %}
-</section>
+</details>
 {% endif %}
 
 <!-- 2FA / TOTP -->
 <section class="card" style="margin-bottom:1.1rem;" id="sec-totp">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
     <div>
-      <h2 style="margin:0;font-size:1.1rem;">Autenticação em Dois Fatores (2FA / TOTP)</h2>
+      <h2 style="margin:0;font-size:1.1rem;">Verificação em duas etapas (2FA)</h2>
       <div class="muted" style="font-size:0.84rem;">
         Compatível com Google Authenticator, Bitwarden, 1Password, Aegis e Ente Auth (RFC 6238).
       </div>
@@ -110,41 +108,44 @@
 
 {% if not user_is_readonly %}
 <!-- Criptografia em repouso + Proxies confiáveis -->
-<section class="card" style="margin-bottom:1.1rem;" id="sec-at-rest">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+<details class="card disclosure" style="margin-bottom:1.1rem;" id="sec-at-rest">
+  <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.2rem 0;">
     <div>
-      <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">Criptografia em Repouso &amp; Proxies Confiáveis</h2>
-      <div class="muted" style="font-size:0.84rem;">
-        Segredos em <span class="mono">AppSetting</span> (Telegram, Discord, ntfy, SteamGridDB, Webhook) são criptografados com Encrypt-then-MAC (<span class="mono">enc:v1:</span>) antes de gravar no SQLite.
-      </div>
+      <strong style="font-size:1rem;">Criptografia e proxies (avançado)</strong>
+      <div class="muted" style="font-size:0.82rem;">Proteção das senhas salvas e proxies confiáveis do servidor.</div>
     </div>
-    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
-      {% if plaintext_secrets_count %}
-        <span class="badge badge-warn">{{ plaintext_secrets_count }} segredo(s) legado(s) em texto plano</span>
-        <form method="post" action="{% url 'saves:security_reencrypt_secrets' %}">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-primary btn-sm">Criptografar agora</button>
-        </form>
+    {% if plaintext_secrets_count %}
+      <span class="badge badge-warn">{{ plaintext_secrets_count }} pendente(s)</span>
+    {% else %}
+      <span class="badge badge-ok">Protegido</span>
+    {% endif %}
+  </summary>
+  <div style="margin-top:0.65rem;">
+    <div class="muted" style="font-size:0.84rem;">
+      Segredos em <span class="mono">AppSetting</span> (Telegram, Discord, ntfy, SteamGridDB, Webhook) são criptografados com Encrypt-then-MAC (<span class="mono">enc:v1:</span>) antes de gravar no SQLite.
+    </div>
+    {% if plaintext_secrets_count %}
+      <form method="post" action="{% url 'saves:security_reencrypt_secrets' %}" style="margin-top:0.5rem;">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary btn-sm">Criptografar agora</button>
+      </form>
+    {% endif %}
+    <div class="muted" style="font-size:0.8rem;margin-top:0.55rem;">
+      <strong>TRUSTED_PROXIES:</strong>
+      {% if trusted_proxies %}
+        <span class="mono">{{ trusted_proxies|join:", " }}</span>
       {% else %}
-        <span class="badge badge-ok">Todos os segredos criptografados</span>
+        Nenhum proxy configurado (header <span class="mono">X-Forwarded-For</span> ignorado por segurança — configure em <a href="{% url 'saves:settings_hub' %}#sec-security">Configurações</a> se usar Nginx Proxy Manager / Caddy).
       {% endif %}
     </div>
   </div>
-  <div class="muted" style="font-size:0.8rem;margin-top:0.55rem;">
-    <strong>TRUSTED_PROXIES:</strong>
-    {% if trusted_proxies %}
-      <span class="mono">{{ trusted_proxies|join:", " }}</span>
-    {% else %}
-      Nenhum proxy configurado (header <span class="mono">X-Forwarded-For</span> ignorado por segurança — configure em <a href="{% url 'saves:settings_hub' %}#sec-security">Configurações</a> se usar Nginx Proxy Manager / Caddy).
-    {% endif %}
-  </div>
-</section>
+</details>
 
 <!-- Tokens de API -->
 <section class="card" style="margin-bottom:1.1rem;" id="sec-api-tokens">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
     <div>
-      <h2 style="margin:0;font-size:1.1rem;">Tokens de API com Escopo</h2>
+      <h2 style="margin:0;font-size:1.1rem;">Chaves de acesso (apps e scripts)</h2>
       <div class="muted" style="font-size:0.84rem;">
         Use <span class="mono">Authorization: Bearer &lt;token&gt;</span> ou <span class="mono">X-MemCard-Token</span>.
         Proteção do endpoint do agente (<span class="mono">/connect/agent/switch-pc-sync.py</span>):

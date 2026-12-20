@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -28,6 +30,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveConflictsVariant(rawVariant);
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
   const isBlocked = variant === "restore-blocked";
 
   const [statusFilter, setStatusFilter] = useState<"open" | "resolved" | "all">("open");
@@ -138,6 +141,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const handleActionError = (err: unknown) => {
     const normalized = normalizeCommandError(err);
     setErrorMsg(normalized.message);
+    toast.error(normalized.message);
     const dialogId = mapErrorCodeToDialogId(normalized.code);
     if (dialogId) openDialog(dialogId);
   };
@@ -148,7 +152,9 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     setFeedback(null);
     try {
       const res = await tauriClient.downloadVersion(versionId, detail.conflict.gameName, sha256);
-      setFeedback(`Cópia isolada salva em ${res.destinationPath}.`);
+      const text = `Cópia isolada salva em ${res.destinationPath}.`;
+      setFeedback(text);
+      toast.success("Cópia salva no computador!");
     } catch (err) {
       handleActionError(err);
     }
@@ -168,9 +174,9 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
       });
       setNote("");
       setConfirmText("");
-      setFeedback(
-        `Conflito #${res.conflictId} resolvido (${res.action})${res.directivePublished ? " · diretiva publicada ao agente." : "."}`,
-      );
+      const text = `Conflito #${res.conflictId} resolvido (${res.action})${res.directivePublished ? " · diretiva publicada ao agente." : "."}`;
+      setFeedback(text);
+      toast.success(`Conflito #${res.conflictId} resolvido!`);
       await Promise.all([loadConflicts(), backend.refreshOverview(true)]);
     } catch (err) {
       handleActionError(err);
@@ -222,9 +228,9 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
         />
 
         {feedback ? (
-          <Panel>
-            <p role="status">{feedback}</p>
-          </Panel>
+          <Callout tone="success" onDismiss={() => setFeedback(null)}>
+            {feedback}
+          </Callout>
         ) : null}
 
         {listData && listData.conflicts.length > 0 ? (

@@ -1,29 +1,29 @@
 {% extends "base.html" %}
 
-{% block title %}Varreduras — MemCard{% endblock %}
+{% block title %}Atualização de saves — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Varreduras</h1>
+    <h1 class="page-title">Atualização de saves</h1>
     <div class="page-subtitle">
-      Monitorando <span class="mono">{{ saves_root }}</span> · Janela de conflito: {{ conflict_window }} min
+      Acompanhe quando o servidor verifica novos saves e gerencie arquivos ignorados.
     </div>
   </div>
   <div class="page-actions">
     {% if scan_is_running %}
-      <span class="badge badge-warn" id="scan-live-badge">Varredura em execução...</span>
+      <span class="badge badge-warn" id="scan-live-badge">Atualizando...</span>
     {% endif %}
     <form method="post" action="{% url 'saves:trigger_scan' %}">
       {% csrf_token %}
       <input type="hidden" name="next" value="{% url 'saves:scan_history' %}">
-      <button type="submit" class="btn btn-primary btn-sm">Varredura incremental</button>
+      <button type="submit" class="btn btn-primary btn-sm">Atualizar agora</button>
     </form>
     <form method="post" action="{% url 'saves:trigger_scan' %}">
       {% csrf_token %}
       <input type="hidden" name="full" value="1">
       <input type="hidden" name="next" value="{% url 'saves:scan_history' %}">
-      <button type="submit" class="btn btn-sm">Reverificar hashes (--full)</button>
+      <button type="submit" class="btn btn-sm">Verificação completa</button>
     </form>
   </div>
 </header>
@@ -31,7 +31,7 @@
 {% if has_webhook_token %}
 <details class="disclosure" style="margin-bottom:1rem;margin-top:0;">
   <summary>
-    <span>Webhook de varredura sob demanda</span>
+    <span>Automação externa (avançado)</span>
     <span class="badge badge-ok">Ativo</span>
   </summary>
   <div class="disclosure-body">
@@ -69,7 +69,7 @@
 <section class="card" style="margin-bottom:1rem;" id="sec-background-jobs">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
     <div>
-      <h2 style="margin:0;font-size:1.05rem;">Fila Persistente de Tarefas (BackgroundJob)</h2>
+      <h2 style="margin:0;font-size:1.05rem;">Tarefas em andamento</h2>
       <div class="muted" style="font-size:0.8rem;">
         Processada pelo worker <span class="mono">memcard-scanner</span> (sobrevive a reinícios do Gunicorn).
       </div>
@@ -190,7 +190,7 @@
   <section class="card" style="margin-bottom:0;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.75rem;">
       <div>
-        <h2 style="margin:0;font-size:1.05rem;">Regras de Exclusão (arquivos/pastas ignorados)</h2>
+        <h2 style="margin:0;font-size:1.05rem;">Arquivos ignorados</h2>
         <div class="muted" style="font-size:0.8rem;">
           Aceita extensões (<span class="mono">.bsv</span>), pastas (<span class="mono">retroarch/custom/</span>) ou globs (<span class="mono">*.bak</span>). A próxima varredura remove automaticamente do histórico arquivos que passaram a ser ignorados.
         </div>

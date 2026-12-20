@@ -603,6 +603,7 @@ export type SwitchAgentStatusDto = {
   stateDir: string;
   remoteName: string;
   rcloneRemoteConfigured: boolean;
+  rcloneRemoteUrl?: string | null;
   jksvProfile: string;
   gameProfiles: Record<string, string>;
   autoDiscoverRecomps: boolean;

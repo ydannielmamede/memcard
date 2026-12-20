@@ -578,6 +578,8 @@ pub struct SwitchAgentStatusDto {
     #[serde(default)]
     pub rclone_remote_configured: bool,
     #[serde(default)]
+    pub rclone_remote_url: Option<String>,
+    #[serde(default)]
     pub jksv_profile: String,
     #[serde(default)]
     pub game_profiles: std::collections::BTreeMap<String, String>,

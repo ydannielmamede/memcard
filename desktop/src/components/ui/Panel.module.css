@@ -1,10 +1,36 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 16px;
+  gap: 8px;
+  padding: 18px;
   background: var(--surface-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
   min-width: 0;
+}
+
+.accent {
+  background: var(--surface-server);
+  border-color: var(--border-selection);
+}
+
+.success {
+  background: var(--surface-success);
+  border-color: var(--border-success);
+}
+
+.warning {
+  background: var(--surface-warning);
+  border-color: var(--border-warning);
+}
+
+.error {
+  background: var(--surface-error);
+  border-color: var(--border-error);
+}
+
+.info {
+  background: var(--surface-info);
+  border-color: var(--border-info);
 }

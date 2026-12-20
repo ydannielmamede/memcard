@@ -22,8 +22,8 @@ describe("PcSyncPage", () => {
   it("renders header, Aurora agent card, configured games table, and automation items", () => {
     renderPcSyncRoute();
 
-    expect(screen.getByText("ESTE COMPUTADOR")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "PC e sincronização" })).toBeInTheDocument();
+    expect(screen.getByText("SINCRONIZAÇÃO")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Jogos de PC" })).toBeInTheDocument();
     expect(screen.getByText("Aurora · agente local")).toBeInTheDocument();
     expect(screen.getByText("△ Atualização disponível · v1.7.2")).toBeInTheDocument();
 

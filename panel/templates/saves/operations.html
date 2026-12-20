@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% load saves_extras %}
 
-{% block title %}Diagnóstico operacional — MemCard{% endblock %}
+{% block title %}Saúde do servidor — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Diagnóstico operacional</h1>
-    <div class="page-subtitle">Saúde, capacidade e atividade recente do MemCard. Atualizado em {{ report.generated_at|date:"d/m/Y H:i:s" }}.</div>
+    <h1 class="page-title">Saúde do servidor</h1>
+    <div class="page-subtitle">Acompanhe se tudo está funcionando corretamente. Atualizado em {{ report.generated_at|date:"d/m/Y H:i:s" }}.</div>
   </div>
   <div class="page-actions">
     <a class="btn btn-sm" href="{% url 'saves:diagnostics_api' %}">JSON de diagnóstico</a>
@@ -74,7 +74,7 @@
 </section>
 
 <section class="card" style="margin-bottom:1rem;">
-  <h2 style="margin-top:0;">Fila de jobs</h2>
+  <h2 style="margin-top:0;">Tarefas em segundo plano</h2>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Tipo</th><th>Na fila/em execução</th><th>Espera mais antiga</th><th>Duração média (30d)</th><th>Resultados (30d)</th></tr></thead>
@@ -110,9 +110,9 @@
   </div>
 </section>
 
-<section class="card">
-  <h2 style="margin-top:0;">Configuração efetiva não sensível</h2>
-  <div class="table-wrap">
+<details class="card disclosure">
+  <summary style="cursor:pointer;font-weight:600;padding:0.2rem 0;">Configuração técnica do servidor</summary>
+  <div class="table-wrap" style="margin-top:0.65rem;">
     <table>
       <tbody>
         <tr><th>Restore pelo painel</th><td>{% if report.effective_config.allow_restore %}Habilitado{% else %}Desabilitado{% endif %}</td></tr>
@@ -123,7 +123,7 @@
       </tbody>
     </table>
   </div>
-</section>
+</details>
 {% endwith %}
 {% else %}
 <section class="alert alert-danger">As métricas que dependem do banco não estão disponíveis enquanto a conexão estiver falhando.</section>

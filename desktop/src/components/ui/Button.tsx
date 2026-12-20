@@ -2,11 +2,11 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 import styles from "./Button.module.css";
 
-export type ButtonTone = "default" | "warning" | "accent";
+export type ButtonTone = "default" | "warning" | "accent" | "danger" | "success";
 
 type CommonProps = { tone?: ButtonTone; children: ReactNode; className?: string };
 
-/** Botão de ação (Figma: surface/button, 11px SemiBold, raio 6). */
+/** Botão de ação reutilizável com estados táteis e cores semânticas. */
 export function Button({
   tone = "default",
   className,

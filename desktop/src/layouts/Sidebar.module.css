@@ -81,14 +81,17 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px;
+  padding: 9px 11px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 17px;
+  line-height: 1.35;
   color: var(--text-secondary);
   white-space: nowrap;
+  transition-property: background-color, border-color, color;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
 }
 
 .itemLabel {
@@ -129,12 +132,14 @@
 }
 
 .badge {
-  padding: 4px 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-warning);
   border-radius: var(--radius-sm);
   background: var(--surface-warning);
   font-size: 11px;
   font-weight: 600;
   line-height: 15px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-warning);
 }
 

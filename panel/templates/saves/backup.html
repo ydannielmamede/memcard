@@ -70,7 +70,7 @@
       <span class="metric-item muted">Idade: {{ backup_age_hours|floatformat:1 }}h</span>
     {% endif %}
     {% if backup_status.verified %}
-      <span class="badge badge-ok">Amostra e SQLite verificados</span>
+      <span class="badge badge-ok">Backup verificado</span>
     {% endif %}
   {% elif backup_required and not backup_dest %}
     <span class="badge badge-danger">Backup obrigatório sem destino configurado</span>
@@ -128,7 +128,7 @@
     <div>
       <h2 style="font-size:1rem;margin:0;">Automação e verificação no servidor</h2>
       <div class="muted" style="font-size:0.8rem;margin-top:0.15rem;">
-        O agendamento roda direto no worker interno do MemCard — sem precisar de <span class="mono">crontab</span> ou SSH.
+        O agendamento roda direto no próprio servidor — sem precisar configurar tarefas manuais.
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
@@ -182,7 +182,7 @@
         <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.86rem;">
           <input type="hidden" name="setting_BACKUP_VERIFY_AFTER" value="0">
           <input type="checkbox" name="setting_BACKUP_VERIFY_AFTER" value="1" {% if backup_verify_after %}checked{% endif %} {% if user_is_readonly %}disabled{% endif %}>
-          Verificar amostra e SQLite após cada backup
+          Verificar integridade após cada backup
         </label>
       </div>
       {% if not user_is_readonly %}

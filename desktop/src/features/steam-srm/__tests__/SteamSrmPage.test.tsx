@@ -22,8 +22,8 @@ describe("SteamSrmPage", () => {
   it("renders default SRM-open state with all 7 steps and publish results table", () => {
     renderSteamSrmRoute("/steam-srm");
 
-    expect(screen.getByText("INTEGRAÇÕES")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Steam e SRM" })).toBeInTheDocument();
+    expect(screen.getByText("SINCRONIZAÇÃO")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Biblioteca Steam" })).toBeInTheDocument();
     expect(screen.getByText("△ Bloqueada")).toBeInTheDocument();
     expect(
       screen.getByText(

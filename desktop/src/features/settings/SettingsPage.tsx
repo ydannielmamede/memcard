@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
 import { useOptionalUiPrefs } from "../../app/providers/UiPrefs";
 import { Button } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
@@ -32,6 +34,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const uiPrefs = useOptionalUiPrefs();
   const isReadOnly = variant === "read-only";
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
 
   const [devices, setDevices] = useState<ServerDeviceDto[]>([]);
   const [tokens, setTokens] = useState<ServerTokenDto[]>([]);
@@ -76,9 +79,9 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="PREFERÊNCIAS DO SERVIDOR"
-          title="Configurações e segurança"
-          subtitle="Gerencie o acesso, as preferências e o histórico de ações."
+          eyebrow="SISTEMA"
+          title="Configurações"
+          subtitle="Gerencie suas preferências, dispositivos e segurança da conta."
         />
         <div className={styles.content}>
           {isReadOnly ? (
@@ -101,7 +104,10 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     setMsg(null);
     setErrMsg(null);
     const saved = await backend.updateSettings({ ...backend.settings, ...patch });
-    if (saved) setMsg("Preferência local salva no SQLite deste PC.");
+    if (saved) {
+      setMsg("Preferência salva neste computador.");
+      toast.success("Preferência salva!");
+    }
   };
 
   const handleCreateDevice = async () => {
@@ -112,9 +118,12 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
       await tauriClient.createServerDevice(newDeviceName.trim());
       setNewDeviceName("");
       setMsg("Dispositivo criado no servidor.");
+      toast.success("Dispositivo criado!");
       await loadServerData();
     } catch (err) {
-      setErrMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrMsg(text);
+      toast.error(text);
     }
   };
 
@@ -123,10 +132,13 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     setErrMsg(null);
     try {
       await tauriClient.revokeServerToken(id);
-      setMsg(`Token #${id} revogado no servidor.`);
+      setMsg(`Chave #${id} revogada no servidor.`);
+      toast.warning(`Chave #${id} revogada.`);
       await loadServerData();
     } catch (err) {
-      setErrMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrMsg(text);
+      toast.error(text);
     }
   };
 
@@ -135,7 +147,9 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     setErrMsg(null);
     const parsed = Number.parseInt(keepSaves, 10);
     if (Number.isNaN(parsed) || parsed < 1 || parsed > 500) {
-      setErrMsg("Informe um inteiro entre 1 e 500 para versões de save mantidas.");
+      const text = "Informe um número entre 1 e 500 para versões mantidas.";
+      setErrMsg(text);
+      toast.warning(text);
       return;
     }
     try {
@@ -144,35 +158,38 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
         retentionKeepSaves: parsed,
       });
       setShared(updated);
-      setMsg("Política de retenção compartilhada atualizada no servidor.");
+      setMsg("Regra de retenção atualizada no servidor.");
+      toast.success("Regra de retenção salva!");
     } catch (err) {
-      setErrMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrMsg(text);
+      toast.error(text);
     }
   };
 
   return (
     <>
       <PageHeader
-        eyebrow="PREFERÊNCIAS E SEGURANÇA"
-        title="Configurações e segurança"
-        subtitle="Preferências locais deste computador separadas das configurações compartilhadas do servidor."
+        eyebrow="SISTEMA"
+        title="Configurações"
+        subtitle="Ajuste a aparência deste app e gerencie dispositivos e acessos no servidor."
       />
       <div className={styles.content}>
         {msg ? (
-          <Panel>
-            <p role="status" style={{ color: "var(--success, #4ade80)" }}>{msg}</p>
-          </Panel>
+          <Callout tone="success" onDismiss={() => setMsg(null)}>
+            {msg}
+          </Callout>
         ) : null}
         {errMsg ? (
-          <Panel>
-            <p role="alert" style={{ color: "var(--danger, #f87171)" }}>{errMsg}</p>
-          </Panel>
+          <Callout tone="error" onDismiss={() => setErrMsg(null)}>
+            {errMsg}
+          </Callout>
         ) : null}
 
         <Panel>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 className={styles.sectionTitle}>Preferências locais do desktop</h2>
-            <Tag tone="neutral">No PC local (SQLite)</Tag>
+            <h2 className={styles.sectionTitle}>Aparência deste computador</h2>
+            <Tag tone="neutral">Neste PC</Tag>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 12, alignItems: "center" }}>
             <span style={{ fontSize: 13 }}>
@@ -231,14 +248,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                       value={policy}
                       disabled={!backend.isAdminSession}
                       onChange={(e) => setPolicy(e.target.value)}
-                      style={{
-                        marginLeft: 6,
-                        padding: "6px 8px",
-                        borderRadius: 6,
-                        border: "1px solid var(--border)",
-                        background: "var(--bg)",
-                        color: "var(--text)",
-                      }}
+                      style={{ marginLeft: 6 }}
                     >
                       <option value="gfs">GFS</option>
                       <option value="linear">Linear</option>

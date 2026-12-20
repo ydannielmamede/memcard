@@ -81,7 +81,7 @@ describe("SrmParsersEditor", () => {
     expect(screen.getByText("Novo")).toBeInTheDocument();
     expect(screen.getByText("2 parser(s) externo(s) serão preservados.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+ Adicionar diretório" }));
+    await user.click(screen.getByRole("button", { name: "+ Adicionar outra pasta" }));
     expect(onAddEmpty).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));

@@ -34,9 +34,9 @@ export function IntegrationsPage(_props: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="INTEGRAÇÕES"
-          title="Outras integrações"
-          subtitle="Gerencie conexões opcionais com seus dispositivos e serviços."
+          eyebrow="SINCRONIZAÇÃO"
+          title="Conexões"
+          subtitle="Gerencie suas conexões opcionais com dispositivos e serviços."
         />
         <Panel className={styles.panel}>
           <h2 className={styles.panelTitle}>{INTEGRATIONS_PANEL_TITLE}</h2>
@@ -126,9 +126,9 @@ export function IntegrationsPage(_props: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="INTEGRAÇÕES"
-        title="Outras integrações"
-        subtitle="Status real das integrações locais confirmadas e configuração WebDAV."
+        eyebrow="SINCRONIZAÇÃO"
+        title="Conexões"
+        subtitle="Veja o status das integrações neste PC e ajuste a pasta de arquivos do servidor."
       />
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {errMsg ? (
@@ -160,11 +160,11 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Nintendo Switch / JKSV (switch-pc-sync)</h3>
+              <h3 className={styles.rowTitle}>Nintendo Switch</h3>
               <p className={styles.rowDescription}>
                 {backend.switchAgent?.installed
-                  ? `${backend.switchAgent.games.length} jogo(s) mapeado(s)/descoberto(s) · remote ${backend.switchAgent.remoteName}:`
-                  : "Agente PC ↔ JKSV disponível na aba Switch e JKSV."}
+                  ? `${backend.switchAgent.games.length} jogo(s) encontrados neste PC`
+                  : "Sincronize saves e troque de perfil entre Switch e emuladores."}
               </p>
             </div>
             <Tag
@@ -177,13 +177,13 @@ export function IntegrationsPage(_props: { variant?: string }) {
               }
             >
               {backend.switchAgent?.rcloneRemoteConfigured
-                ? "Configurado"
+                ? "Conectado"
                 : backend.switchAgent?.installed
                   ? "Configurar"
                   : "Pendente"}
             </Tag>
             <LinkButton to="/switch-sync" className={styles.selectionAction}>
-              Gerenciar Switch e JKSV
+              Abrir Nintendo Switch
             </LinkButton>
             <Tag tone="neutral">No PC local</Tag>
           </div>
@@ -191,28 +191,28 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Steam e Steam ROM Manager</h3>
+              <h3 className={styles.rowTitle}>Biblioteca Steam</h3>
               <p className={styles.rowDescription}>
                 {backend.srm?.srmUserDataDirs.length
-                  ? `${backend.srm.srmUserDataDirs.length} diretório(s) SRM detectado(s)`
-                  : "SRM não detectado automaticamente."}
+                  ? "Gerenciador de atalhos encontrado neste PC."
+                  : "Gerenciador de atalhos não encontrado automaticamente."}
               </p>
             </div>
             <Tag tone={backend.srm?.srmRunning ? "warning" : backend.appStatus?.srmDetected ? "success" : "neutral"}>
-              {backend.srm?.srmRunning ? "SRM aberto" : backend.appStatus?.srmDetected ? "Detectado" : "Ausente"}
+              {backend.srm?.srmRunning ? "Aberto" : backend.appStatus?.srmDetected ? "Encontrado" : "Ausente"}
             </Tag>
-            <LinkButton to="/steam-srm">Gerenciar</LinkButton>
+            <LinkButton to="/steam-srm">Abrir</LinkButton>
             <Tag tone="neutral">No PC local</Tag>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Agente de PC (Ludusavi + WebDAV)</h3>
+              <h3 className={styles.rowTitle}>Jogos de PC</h3>
               <p className={styles.rowDescription}>{backend.pcAgent?.message ?? "Verificando…"}</p>
             </div>
             <Tag tone={backend.pcAgent?.installed ? "success" : "warning"}>
-              {backend.pcAgent?.source === "bundled" ? "Embutido" : backend.pcAgent?.installed ? "Instalado" : "Ausente"}
+              {backend.pcAgent?.installed ? "Pronto" : "Ausente"}
             </Tag>
             <LinkButton to="/pc-sync">Abrir</LinkButton>
             <Tag tone="neutral">Híbrido</Tag>
@@ -220,9 +220,11 @@ export function IntegrationsPage(_props: { variant?: string }) {
         </Panel>
 
         <Panel>
-          <h2 className={styles.panelTitle}>WebDAV (opcional para sync de PC)</h2>
+          <h2 className={styles.panelTitle}>Pasta de saves (WebDAV)</h2>
           <p className={styles.panelSubtitle}>
-            Status: {backend.webdav ? `${backend.webdav.status} (${backend.webdav.baseUrl})` : "não configurado"}
+            {backend.webdav
+              ? `Conectado em ${backend.webdav.baseUrl}`
+              : "Ainda não configurado — também pode ser feito direto na tela Conectar."}
           </p>
           <div style={{ display: "grid", gap: 10, maxWidth: 520, marginTop: 12 }}>
             <input

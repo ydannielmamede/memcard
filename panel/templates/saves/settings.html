@@ -5,21 +5,21 @@
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Configurações do Sistema</h1>
+    <h1 class="page-title">Configurações</h1>
     <div class="page-subtitle">
-      Alterações valem imediatamente (sem reiniciar o Docker) e sobrescrevem o <span class="mono">.env</span>.
+      As alterações valem na hora, sem precisar reiniciar o servidor.
     </div>
   </div>
   <div class="page-actions">
     {% if override_count %}
-      <span class="badge badge-accent">{{ override_count }} customizada(s)</span>
-      <form method="post" action="{% url 'saves:settings_hub' %}" onsubmit="return confirm('Remover todas as sobrescritas salvas no painel e voltar aos valores do .env?');">
+      <span class="badge badge-accent">{{ override_count }} personalizado(s)</span>
+      <form method="post" action="{% url 'saves:settings_hub' %}" onsubmit="return confirm('Voltar todas as configurações para os valores padrão?');">
         {% csrf_token %}
         <input type="hidden" name="action" value="reset_all">
         <button type="submit" class="btn btn-danger btn-sm">Restaurar padrões</button>
       </form>
     {% else %}
-      <span class="badge">Usando padrões do .env</span>
+      <span class="badge">Padrão</span>
     {% endif %}
   </div>
 </header>
@@ -60,7 +60,7 @@
           </label>
           <div style="display:flex;gap:0.35rem;align-items:center;">
             {% if field.is_overridden %}
-              <span class="badge badge-accent">Editado no painel</span>
+              <span class="badge badge-accent">Personalizado</span>
             {% else %}
               <span class="badge">{{ field.env_summary }}</span>
             {% endif %}

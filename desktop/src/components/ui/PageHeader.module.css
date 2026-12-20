@@ -1,27 +1,32 @@
 .header {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
 }
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   line-height: 14px;
   color: var(--text-accent);
   white-space: pre;
 }
 
 .title {
-  font-size: 32px;
+  font-size: 26px;
   font-weight: 700;
-  line-height: 44px;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
   color: var(--text-primary);
 }
 
 .subtitle {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
   color: var(--text-secondary);
 }

@@ -1,6 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
@@ -115,6 +118,7 @@ function launcherActionLabel(action: string): { label: string; tone: "success" |
  */
 export function SteamSrmPage({ variant }: { variant?: string }) {
   const backend = useBackend();
+  const toast = useOptionalToast();
   const nextDraftKeyRef = useRef(1);
   const selectedSrmDirRef = useRef<string | null>(null);
   const [detection, setDetection] = useState<SrmDetectionDto | null>(null);
@@ -373,12 +377,14 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         summaryParts.push(`${res.removedCount} removido(s)`);
       }
       const countsText = summaryParts.length > 0 ? ` (${summaryParts.join(", ")})` : ` (${res.action})`;
-      setFeedback(
-        `Parsers aplicados: ${res.parserTitle}${countsText}${res.backupPath ? ` · backup em ${res.backupPath}` : "."}`,
-      );
+      const text = `Parsers aplicados: ${res.parserTitle}${countsText}${res.backupPath ? ` · backup em ${res.backupPath}` : "."}`;
+      setFeedback(text);
+      toast.success(`Pastas salvas: ${res.parserTitle}${countsText}`);
       await loadEnvironment(selectedSrmDir ?? undefined);
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -397,11 +403,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         managedCount: res.items.filter((i) => i.action !== "preserve_external").length,
         preservedExternalCount: res.preservedExternal,
       });
-      setFeedback(
-        `Atalhos publicados: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.preservedExternal} externo(s) preservado(s), ${res.iconsMissing} sem ícone local.`,
-      );
+      const text = `Atalhos publicados: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.preservedExternal} externo(s) preservado(s), ${res.iconsMissing} sem ícone local.`;
+      setFeedback(text);
+      toast.success(`Atalhos no menu prontos (${res.created} criado(s), ${res.updated} atualizado(s))!`);
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -416,24 +424,20 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow={STEAM_SRM_HEADER.eyebrow}
-        title={STEAM_SRM_HEADER.title}
-        subtitle="Assistente em 4 etapas com detecção, diff e atalhos .desktop reais — sem dados simulados."
+        eyebrow="SINCRONIZAÇÃO"
+        title="Biblioteca Steam"
+        subtitle="Adicione jogos de fora da Steam à sua biblioteca e crie atalhos no menu do sistema."
       />
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {errorMsg ? (
-          <Panel>
-            <p role="alert" style={{ color: "var(--text-error, #f87171)", fontSize: 13 }}>
-              {errorMsg}
-            </p>
-          </Panel>
+          <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
+            {errorMsg}
+          </Callout>
         ) : null}
         {feedback ? (
-          <Panel>
-            <p role="status" style={{ color: "var(--text-success, #4ade80)", fontSize: 13 }}>
-              {feedback}
-            </p>
-          </Panel>
+          <Callout tone="success" onDismiss={() => setFeedback(null)}>
+            {feedback}
+          </Callout>
         ) : null}
 
         <Panel className={styles.flowPanel}>
@@ -442,12 +446,11 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <h2 className={styles.stepTitle ?? ""} style={{ fontSize: 16, fontWeight: 600 }}>
-                  01 · Detectar ambiente Steam e SRM
+                  1 · Verificar instalações
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Steam: {detection?.steamRoots.join(", ") || "não encontrada"} · SRM:{" "}
-                  {detection?.srmUserDataDirs.join(", ") || "não encontrado"} · shortcuts.vdf:{" "}
-                  {detection?.shortcutsFiles.length ?? 0}
+                  {hasSteam ? "Steam encontrada" : "Steam não encontrada"} ·{" "}
+                  {hasSrmDir ? "Gerenciador de atalhos encontrado" : "Gerenciador de atalhos não encontrado"}
                 </p>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -455,14 +458,23 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                   {!hasSteam
                     ? "Steam ausente"
                     : srmRunning
-                      ? "△ SRM aberto — feche antes de editar"
-                      : "✓ SRM fechado — pronto"}
+                      ? "△ Feche o Steam ROM Manager para editar"
+                      : "✓ Pronto para editar"}
                 </Tag>
                 <Button disabled={busy} onClick={() => void loadEnvironment()}>
-                  Detectar novamente
+                  Verificar novamente
                 </Button>
               </div>
             </div>
+            <AdvancedDetails title="Detalhes técnicos da detecção">
+              <p style={{ fontSize: 12 }}>
+                Steam: <code>{detection?.steamRoots.join(", ") || "não encontrada"}</code>
+              </p>
+              <p style={{ fontSize: 12 }}>
+                SRM: <code>{detection?.srmUserDataDirs.join(", ") || "não encontrado"}</code> ·{" "}
+                shortcuts.vdf: {detection?.shortcutsFiles.length ?? 0}
+              </p>
+            </AdvancedDetails>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
@@ -472,22 +484,22 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                  02 · Configurar parsers MemCard no SRM
+                  2 · Pastas dos seus jogos
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Adicione um parser para cada diretório ou HD de jogos não-Steam. O MemCard revisa o diff em{" "}
-                  <code>userConfigurations.json</code>, preserva parsers externos e cria backup automático.
+                  Adicione uma ou mais pastas (inclusive em outro HD) com seus jogos de fora da
+                  Steam. Um backup é criado automaticamente antes de salvar.
                 </p>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Tag tone={parserResult ? "success" : srmRunning ? "warning" : hasSrmDir ? "neutral" : "warning"}>
                   {parserResult
-                    ? "✓ Parsers aplicados"
+                    ? "✓ Pastas salvas"
                     : srmRunning
-                      ? "Bloqueada (SRM aberto)"
+                      ? "Bloqueado (gerenciador aberto)"
                       : hasSrmDir
-                        ? `${parserDrafts.length} parser(s)`
-                        : "SRM não encontrado"}
+                        ? `${parserDrafts.length} pasta(s)`
+                        : "Gerenciador ausente"}
                 </Tag>
               </div>
             </div>
@@ -596,20 +608,20 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                  03 · Gerar atalhos na Steam via SRM
+                  3 · Atualizar jogos na Steam
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Abra o Steam ROM Manager, selecione/ative os parsers <strong>MemCard</strong> desejados, clique em{" "}
-                  <strong>Parse</strong> e depois em <strong>Save to Steam</strong>. Em seguida, recarregue o{" "}
-                  <code>shortcuts.vdf</code> abaixo.
+                  Abra o Steam ROM Manager, ative os grupos <strong>MemCard</strong>, clique em{" "}
+                  <strong>Parse</strong> e depois em <strong>Save to Steam</strong>. Depois volte
+                  aqui e clique em <strong>Atualizar lista</strong>.
                 </p>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <Tag tone={shortcutsCount > 0 ? "success" : "neutral"}>
-                  {shortcutsCount} atalho(s) detectado(s)
+                  {shortcutsCount} jogo(s) encontrado(s)
                 </Tag>
                 <Button disabled={busy} onClick={() => void loadEnvironment()}>
-                  Recarregar shortcuts.vdf
+                  Atualizar lista
                 </Button>
               </div>
             </div>
@@ -622,11 +634,11 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                  04 · Prévia e publicação de atalhos .desktop
+                  4 · Atalhos no menu do sistema
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Usa o GameID de 64 bits exigido pela Steam (<code>steam://rungameid/&lt;id64&gt;</code>) para
-                  abrir o jogo diretamente e preserva arquivos criados fora do MemCard.
+                  Cria atalhos no menu de aplicativos para abrir seus jogos direto pela Steam,
+                  mantendo os atalhos que você já tinha antes.
                 </p>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -640,15 +652,15 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                   disabled={busy || shortcutsCount === 0}
                   onClick={() => void handlePublishLaunchers()}
                 >
-                  Publicar atalhos .desktop
+                  Criar atalhos no menu
                 </Button>
               </div>
             </div>
 
             {!launchersPreview || launchersPreview.items.length === 0 ? (
               <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                Nenhum atalho encontrado em <code>shortcuts.vdf</code>. Conclua a etapa 03 no SRM e clique em
-                “Recarregar shortcuts.vdf”.
+                Nenhum jogo encontrado ainda. Conclua o Passo 3 e clique em{" "}
+                <strong>Atualizar lista</strong>.
               </p>
             ) : (
               <div role="table" aria-label="Atalhos .desktop detectados" style={{ display: "flex", flexDirection: "column", gap: 6 }}>

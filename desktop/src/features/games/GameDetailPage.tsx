@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -36,6 +38,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const { slug } = useParams<{ slug: string }>();
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
 
   const numericId = slug && /^\d+$/.test(slug) ? Number.parseInt(slug, 10) : null;
   const [detail, setDetail] = useState<GameDetailDto | null>(null);
@@ -254,6 +257,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const handleActionError = (err: unknown) => {
     const normalized = normalizeCommandError(err);
     setErrorMsg(normalized.message);
+    toast.error(normalized.message);
     const dialogId = mapErrorCodeToDialogId(normalized.code);
     if (dialogId) openDialog(dialogId);
   };
@@ -265,7 +269,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     try {
       const res = await tauriClient.toggleGameFavorite(detail.id, !detail.isFavorite);
       setDetail({ ...detail, isFavorite: res.isFavorite });
-      setFeedback(res.isFavorite ? "Marcado como favorito." : "Removido dos favoritos.");
+      const msg = res.isFavorite ? "Marcado como favorito." : "Removido dos favoritos.";
+      setFeedback(msg);
+      toast.success(msg);
     } catch (err) {
       handleActionError(err);
     }
@@ -366,6 +372,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           ? `Save ativo de "${localPcGameName}" carregado do servidor neste PC (${pullDetail}) — já pode abrir o jogo!`
           : `Save ativo de "${localPcGameName}" carregado do servidor neste PC — já pode abrir o jogo!`,
       );
+      toast.success(`Save de "${localPcGameName}" pronto neste PC!`);
       await backend.refreshPcAgent();
       if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -399,17 +406,21 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               ? `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC (${pullDetail}) — já pode abrir o jogo!`
               : `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC — já pode abrir o jogo!`,
           );
+          toast.success("Save restaurado e aplicado neste PC!");
           await backend.refreshPcAgent();
         } catch (pullErr) {
+          const pullMsg = normalizeCommandError(pullErr).message;
           setFeedback(
             `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}), mas não foi possível aplicar automaticamente neste PC.`,
           );
-          setErrorMsg(normalizeCommandError(pullErr).message);
+          setErrorMsg(pullMsg);
+          toast.warning("Restaurado no servidor, mas falhou ao aplicar neste PC.");
         }
       } else {
         setFeedback(
-          `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}). Para aplicar no PC, clique em "Carregar neste PC" ou sincronize na aba PC e sincronização.`,
+          `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}). Para aplicar no PC, clique em "Carregar neste PC" ou sincronize em Jogos de PC.`,
         );
+        toast.success(`Versão ${res.shortHash} restaurada no servidor!`);
       }
       await loadDetail();
       if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
@@ -628,9 +639,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       ) : null}
 
       {feedback ? (
-        <Panel>
-          <p role="status">{feedback}</p>
-        </Panel>
+        <Callout tone="success" onDismiss={() => setFeedback(null)}>
+          {feedback}
+        </Callout>
       ) : null}
 
       {detail ? (

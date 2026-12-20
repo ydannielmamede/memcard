@@ -19,7 +19,7 @@ describe("IntegrationsPage", () => {
   it("renderiza cabeçalho e as três integrações opcionais", () => {
     renderPage();
 
-    expect(screen.getByRole("heading", { level: 1, name: "Outras integrações" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Conexões" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Conexões opcionais" })).toBeInTheDocument();
     expect(screen.getByText("RetroArch")).toBeInTheDocument();
     expect(screen.getByText("WebDAV")).toBeInTheDocument();

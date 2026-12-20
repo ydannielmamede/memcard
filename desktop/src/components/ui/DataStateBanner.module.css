@@ -5,26 +5,30 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--border-default);
+  background: var(--surface-panel);
   font-size: 13px;
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .info {
-  border-color: var(--border);
-  background: var(--surface);
+  border-color: var(--border-info);
+  border-left-color: var(--text-info);
+  background: var(--surface-info);
 }
 
 .warning {
-  border-color: var(--warn-border, #7c5812);
-  background: var(--warn-bg, rgba(245, 158, 11, 0.08));
+  border-color: var(--border-warning);
+  border-left-color: var(--text-warning);
+  background: var(--surface-warning);
 }
 
 .error {
-  border-color: var(--danger-border, #7f1d1d);
-  background: var(--danger-bg, rgba(239, 68, 68, 0.1));
+  border-color: var(--border-error);
+  border-left-color: var(--text-error);
+  background: var(--surface-error);
 }
 
 .body {
@@ -36,12 +40,12 @@
 
 .title {
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .detail {
-  color: var(--text-muted);
-  font-size: 12px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
 }
 
 .actions {

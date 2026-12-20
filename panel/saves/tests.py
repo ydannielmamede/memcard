@@ -3903,7 +3903,7 @@ class SecurityNotificationsAndOpsTests(TestCase):
 
         page = self.client.get(url)
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, "Configurações do Sistema")
+        self.assertContains(page, "<h1 class=\"page-title\">Configurações</h1>")
 
         # Save overrides via UI (including a secret token, int, float, list, and bool)
         resp = self.client.post(
@@ -3936,7 +3936,7 @@ class SecurityNotificationsAndOpsTests(TestCase):
         # Secret must NEVER be echoed back in GET HTML
         page_after = self.client.get(url)
         self.assertNotContains(page_after, "ui-super-secret-webhook-token")
-        self.assertContains(page_after, "Editado no painel")
+        self.assertContains(page_after, "Personalizado")
 
         # Webhook API immediately honors the UI-configured token
         with patch("saves.views.enqueue_scan", return_value=(True, "ok")):
@@ -6307,7 +6307,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
 
             page = self.client.get(reverse("saves:operations_dashboard"))
             self.assertEqual(page.status_code, 200)
-            self.assertContains(page, "Diagnóstico operacional")
+            self.assertContains(page, "Saúde do servidor")
 
             response = self.client.get(reverse("saves:diagnostics_api"))
             self.assertEqual(response.status_code, 200)
@@ -8363,7 +8363,7 @@ class DeploymentSecurityDiagnosticsTests(TestCase):
         ):
             self.client.force_login(self.user)
             page = self.client.get(reverse("saves:security_hub"), secure=True)
-            self.assertContains(page, "Diagnóstico de deployment")
+            self.assertContains(page, "Detalhes técnicos do servidor")
             self.assertContains(page, "cookies de sessão/CSRF")
 
             output = StringIO()

@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% load saves_extras %}
 
-{% block title %}Armazenamento & Retenção — MemCard{% endblock %}
+{% block title %}Armazenamento e limpeza — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Armazenamento &amp; Retenção</h1>
+    <h1 class="page-title">Armazenamento e limpeza</h1>
     <div class="page-subtitle">
-      Espaço ocupado pelos saves ativos, snapshots históricos, capas e limpeza segura com simulação prévia.
+      Veja quanto espaço seus saves ocupam e libere espaço antigo com segurança.
     </div>
   </div>
 </header>
@@ -42,7 +42,7 @@
 
 <section class="card" style="margin-bottom:1.15rem;">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-    <h2 style="margin:0;font-size:1.1rem;">Política de Retenção &amp; Garbage Collection</h2>
+    <h2 style="margin:0;font-size:1.1rem;">Limpeza automática de versões antigas</h2>
     <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
       {% if retention_policy == "gfs" %}
         <span class="badge badge-accent">GFS ativo ({{ gfs_daily_days }}d diários · {{ gfs_weekly_weeks }}sem semanais)</span>
@@ -157,7 +157,7 @@
 <div class="conflict-grid" style="margin-bottom:1.15rem;">
   <section class="card" style="margin-bottom:0;" id="sec-verify-snapshots">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.45rem;">
-      <h2 style="margin:0;font-size:1.05rem;">Verificação de Integridade dos Snapshots</h2>
+      <h2 style="margin:0;font-size:1.05rem;">Verificar integridade dos saves</h2>
       {% if snapshot_verify_status %}
         {% if snapshot_verify_status.status == "running" %}
           <span class="badge badge-warn">Em execução / aguardando retomada</span>
@@ -171,14 +171,18 @@
       {% endif %}
     </div>
     <p class="muted" style="margin-top:0;font-size:0.82rem;">
-      Recalcula o SHA-256 original de cada blob em <span class="mono">SNAPSHOT_ARCHIVE_DIR</span> para detectar <em>bit rot</em> ou corrupção em disco antes de uma restauração crítica.
+      Confere se todas as cópias antigas salvas no servidor estão íntegras e prontas para restauração.
       {% if snapshot_verify_interval_days %}
-        Verificação automática a cada {{ snapshot_verify_interval_days }} dia(s), sem bloquear o watcher de saves.
+        Verificação automática a cada {{ snapshot_verify_interval_days }} dia(s).
       {% else %}
         Verificação automática desativada; configure a frequência nas
         <a href="{% url 'saves:settings_hub' %}#sec-notifications">Configurações</a>.
       {% endif %}
     </p>
+    <details style="margin:0 0 0.65rem;font-size:0.78rem;" class="muted">
+      <summary style="cursor:pointer;">Detalhes técnicos</summary>
+      <p style="margin:0.35rem 0 0;">Recalcula o SHA-256 original de cada blob em <span class="mono">SNAPSHOT_ARCHIVE_DIR</span> sem bloquear o watcher de saves.</p>
+    </details>
     {% if snapshot_verify_status %}
       <div class="muted" style="font-size:0.8rem;margin-bottom:0.65rem;">
         {% if snapshot_verify_status.status == "running" %}

@@ -32,14 +32,14 @@ const allRoutes = [
   ["/games/stardew-valley", "Stardew Valley"],
   ["/conflicts", "Conflitos"],
   ["/conflicts/restore-blocked", "Conflitos"],
-  ["/pc-sync", "PC e sincronização"],
-  ["/switch-sync", "Switch e JKSV"],
-  ["/steam-srm", "Steam e SRM"],
-  ["/steam-srm/closed", "Steam e SRM"],
-  ["/integrations", "Outras integrações"],
-  ["/storage", "Armazenamento e tarefas"],
-  ["/settings", "Configurações e segurança"],
-  ["/settings/read-only", "Configurações e segurança"],
+  ["/pc-sync", "Jogos de PC"],
+  ["/switch-sync", "Nintendo Switch"],
+  ["/steam-srm", "Biblioteca Steam"],
+  ["/steam-srm/closed", "Biblioteca Steam"],
+  ["/integrations", "Conexões"],
+  ["/storage", "Armazenamento"],
+  ["/settings", "Configurações"],
+  ["/settings/read-only", "Configurações"],
 ] as const;
 
 describe("AppNavigation integration", () => {
@@ -81,8 +81,8 @@ describe("AppNavigation integration", () => {
     expect(document.documentElement.dataset.compact).toBe("true");
     await user.click(screen.getByRole("button", { name: /Janela de 1440/ }));
 
-    await user.click(screen.getByRole("link", { name: /Armazenamento e tarefas/ }));
-    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento e tarefas" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /Armazenamento/ }));
+    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
   });
 
   it("navigates from a dialog action across routes", async () => {
@@ -94,6 +94,6 @@ describe("AppNavigation integration", () => {
     await user.click(screen.getByRole("button", { name: "Aplicar" }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-dialog-id", "2:3155");
     await user.click(screen.getByRole("button", { name: "Ver fila" }));
-    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento e tarefas" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
   });
 });

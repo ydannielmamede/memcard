@@ -41,8 +41,8 @@ export type PublishResultRow = {
 };
 
 export const STEAM_SRM_HEADER = {
-  eyebrow: "INTEGRAÇÕES",
-  title: "Steam e SRM",
+  eyebrow: "SINCRONIZAÇÃO",
+  title: "Biblioteca Steam",
   subtitle: "Publique atalhos do catálogo sem substituir seus launchers existentes.",
 } as const;
 

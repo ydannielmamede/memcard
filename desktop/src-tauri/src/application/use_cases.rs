@@ -1067,6 +1067,33 @@ pub async fn webdav_save_and_test(
         }
         return Err(err);
     }
+    if result.ok && !password.is_empty() {
+        let base_url_clone = result.base_url.clone();
+        let user_clone = username.to_string();
+        let pass_clone = password.to_string();
+        let sync_res = blocking(move || {
+            let cfg_path =
+                crate::infrastructure::local::switch_agent::default_switch_agent_config_path();
+            let remote_name =
+                crate::infrastructure::local::switch_agent::read_switch_remote_name(&cfg_path);
+            crate::infrastructure::local::switch_agent::provision_rclone_jksv_remote(
+                &remote_name,
+                &base_url_clone,
+                &user_clone,
+                &pass_clone,
+            )
+        })
+        .await;
+        if let Err(err) = sync_res {
+            state.logger.warn(
+                None,
+                &format!(
+                    "Servidor de arquivos salvo, mas a atualização automática da conexão do Switch foi ignorada: {}",
+                    crate::domain::redaction::redact_secrets(&err.to_string())
+                ),
+            );
+        }
+    }
     Ok(result)
 }
 

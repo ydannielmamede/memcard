@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AdvancedDetails } from "../../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../../components/ui/Button";
 import { Panel } from "../../../components/ui/Panel";
 import { Tag } from "../../../components/ui/Tag";
@@ -122,7 +123,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
       const picked = await tauriClient.pickSrmDirectory(current.trim() || undefined);
       if (picked) onSelect(picked);
     } catch {
-      // Usuário pode digitar o caminho manualmente se o diálogo nativo não estiver disponível.
+      // Usuário pode digitar o caminho manualmente se o seletor nativo não estiver disponível.
     }
   };
 
@@ -160,45 +161,20 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     <Panel className={styles.agentPanel}>
       <div className={styles.agentHeader}>
         <div className={styles.agentIdentity}>
-          <h2 className={styles.sectionTitle}>Configuração (switch-sync.json e rclone)</h2>
+          <h2 className={styles.sectionTitle}>Emuladores e preferências</h2>
           <p className={styles.sectionDescription}>
-            Configure o remote <code>{status?.remoteName ?? "memcard-jksv"}:</code>, o perfil JKSV,
-            pastas de emuladores (auto-casadas por Title ID) e mapeamentos manuais de recomps.
+            Indique onde ficam os saves dos seus emuladores de Switch neste PC para encontrar seus
+            jogos automaticamente.
           </p>
         </div>
         <Tag tone={status?.rcloneRemoteConfigured ? "success" : "warning"}>
-          {status?.rcloneRemoteConfigured
-            ? `✓ Remote ${status.remoteName}: pronto`
-            : `△ Remote ${status?.remoteName ?? "memcard-jksv"}: pendente`}
+          {status?.rcloneRemoteConfigured ? "✓ Conectado" : "△ Pendente"}
         </Tag>
-      </div>
-
-      <div className={styles.itemCard}>
-        <div className={styles.inlineRow}>
-          <Tag tone={webdav ? "success" : "warning"}>
-            {webdav ? `WebDAV salvo: ${webdav.username}` : "WebDAV não conectado"}
-          </Tag>
-          {webdav ? (
-            <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
-              <input
-                type="checkbox"
-                checked={provisionRemote}
-                onChange={(e) => setProvisionRemote(e.target.checked)}
-              />
-              Configurar remote <code>{status?.remoteName ?? "memcard-jksv"}:</code>{" "}
-              automaticamente usando o WebDAV salvo
-            </label>
-          ) : (
-            <LinkButton to="/integrations" className={styles.actionButton}>
-              Conectar WebDAV em Outras integrações
-            </LinkButton>
-          )}
-        </div>
       </div>
 
       <div className={styles.formGrid}>
         <label className={styles.field}>
-          <span>Perfil JKSV global (opcional)</span>
+          <span>Perfil padrão do Switch (opcional)</span>
           <input
             type="text"
             className={styles.input}
@@ -208,49 +184,30 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
           />
         </label>
         <label className={styles.field}>
-          <span>Política inicial de conflito</span>
+          <span>Quando houver diferença na 1ª sincronização</span>
           <select
             className={styles.select}
             value={policy}
             onChange={(e) => setPolicy(e.target.value)}
           >
-            <option value="newest">Mais recente (newest)</option>
-            <option value="switch">Priorizar Switch (switch)</option>
-            <option value="pc">Priorizar PC (pc)</option>
-            <option value="ask">Perguntar / registrar conflito (ask)</option>
+            <option value="newest">Usar o mais recente</option>
+            <option value="switch">Priorizar o Switch</option>
+            <option value="pc">Priorizar este PC</option>
+            <option value="ask">Perguntar antes</option>
           </select>
-        </label>
-      </div>
-
-      <div className={styles.checkboxRow}>
-        <label className={styles.checkboxLabel}>
-          <input
-            type="checkbox"
-            checked={autoDiscoverRecomps}
-            onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
-          />
-          Auto-descobrir recomps no PC
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input
-            type="checkbox"
-            checked={wrapEmulators}
-            onChange={(e) => setWrapEmulators(e.target.checked)}
-          />
-          Envolver emuladores ao instalar wrappers
         </label>
       </div>
 
       <div className={styles.subSection}>
         <div className={styles.inlineRow}>
-          <h3 className={styles.subTitle}>Pastas de emuladores ({emulatorRoots.length})</h3>
+          <h3 className={styles.subTitle}>Emuladores de Switch neste PC ({emulatorRoots.length})</h3>
           {status?.detectedEmulators.map((preset) => (
             <Button
               key={preset.rootDir}
               disabled={busy}
               onClick={() => addPreset(preset)}
             >
-              + {preset.name} (detectado)
+              + {preset.name}
             </Button>
           ))}
           <Button disabled={busy} onClick={addEmptyEmulator}>
@@ -260,8 +217,8 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
 
         {emulatorRoots.length === 0 ? (
           <p className={styles.sectionDescription}>
-            Nenhuma pasta de emulador configurada ainda. Adicione Eden, Sudachi, Citron ou Yuzu
-            para casar automaticamente todos os saves de <code>/jksv/</code> via Title ID.
+            Adicione Eden, Sudachi, Citron ou Yuzu para reconhecer seus jogos automaticamente. Se
+            usa Ryujinx, adicione o jogo em <strong>Jogos adicionados manualmente</strong> abaixo.
           </p>
         ) : (
           emulatorRoots.map((emu, idx) => (
@@ -279,7 +236,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Pasta do emulador ${idx + 1}`}
                   className={`${styles.input} ${styles.grow}`}
-                  placeholder="~/.local/share/eden/nand/user/save/0000000000000000"
+                  placeholder="Pasta de saves do emulador"
                   value={emu.rootDir}
                   onChange={(e) => updateEmulator(idx, { rootDir: e.target.value })}
                 />
@@ -295,28 +252,13 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                 </Button>
               </div>
               <div className={styles.inlineRow}>
-                <input
-                  type="text"
-                  aria-label={`Processos do emulador ${idx + 1}`}
-                  className={`${styles.input} ${styles.grow}`}
-                  placeholder="Processos (separados por vírgula, ex.: eden,yuzu)"
-                  value={emu.processNames.join(", ")}
-                  onChange={(e) =>
-                    updateEmulator(idx, {
-                      processNames: e.target.value
-                        .split(",")
-                        .map((p) => p.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
                 <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
                   <input
                     type="checkbox"
                     checked={emu.createMissing}
                     onChange={(e) => updateEmulator(idx, { createMissing: e.target.checked })}
                   />
-                  Criar pasta se faltar
+                  Criar pasta do jogo se ainda não existir
                 </label>
                 <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
                   <input
@@ -337,14 +279,14 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
 
       <div className={styles.subSection}>
         <div className={styles.inlineRow}>
-          <h3 className={styles.subTitle}>Mapeamentos manuais ({manualGames.length})</h3>
+          <h3 className={styles.subTitle}>Jogos adicionados manualmente ({manualGames.length})</h3>
           <Button disabled={busy} onClick={addManualGame}>
-            + Adicionar jogo manual
+            + Adicionar jogo
           </Button>
         </div>
         {manualGames.length === 0 ? (
           <p className={styles.sectionDescription}>
-            Opcional — use para Ryujinx ou recomps fora da descoberta automática.
+            Opcional — útil para Ryujinx ou saves em pastas personalizadas.
           </p>
         ) : (
           manualGames.map((game, idx) => (
@@ -354,15 +296,15 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Nome do jogo manual ${idx + 1}`}
                   className={styles.input}
-                  placeholder="Nome (ex.: Super Mario Odyssey)"
+                  placeholder="Nome do jogo"
                   value={game.name}
                   onChange={(e) => updateManualGame(idx, { name: e.target.value })}
                 />
                 <input
                   type="text"
-                  aria-label={`Pasta JKSV do jogo manual ${idx + 1}`}
+                  aria-label={`Pasta no Switch do jogo manual ${idx + 1}`}
                   className={styles.input}
-                  placeholder="Pasta JKSV (ex.: Super Mario Odyssey)"
+                  placeholder="Nome da pasta no servidor"
                   value={game.jksvFolder}
                   onChange={(e) => updateManualGame(idx, { jksvFolder: e.target.value })}
                 />
@@ -370,7 +312,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Perfil do jogo manual ${idx + 1}`}
                   className={styles.input}
-                  placeholder="Perfil JKSV (opcional)"
+                  placeholder="Perfil (opcional)"
                   value={game.jksvProfile}
                   onChange={(e) => updateManualGame(idx, { jksvProfile: e.target.value })}
                 />
@@ -380,7 +322,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Pasta local do jogo manual ${idx + 1}`}
                   className={`${styles.input} ${styles.grow}`}
-                  placeholder="/caminho/para/pasta/de/save"
+                  placeholder="Pasta do save neste PC"
                   value={game.localDir}
                   onChange={(e) => updateManualGame(idx, { localDir: e.target.value })}
                 />
@@ -402,6 +344,41 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
           ))
         )}
       </div>
+
+      <AdvancedDetails title="Opções avançadas de conexão e descoberta">
+        {webdav ? (
+          <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={provisionRemote}
+              onChange={(e) => setProvisionRemote(e.target.checked)}
+            />
+            Atualizar conexão de arquivos usando o endereço salvo em Conectar
+          </label>
+        ) : (
+          <LinkButton to="/connect" className={styles.actionButton}>
+            Configurar servidor de arquivos em Conectar
+          </LinkButton>
+        )}
+        <div className={styles.checkboxRow}>
+          <label className={styles.checkboxLabel}>
+            <input
+              type="checkbox"
+              checked={autoDiscoverRecomps}
+              onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
+            />
+            Procurar versões nativas de PC (recomps) automaticamente
+          </label>
+          <label className={styles.checkboxLabel}>
+            <input
+              type="checkbox"
+              checked={wrapEmulators}
+              onChange={(e) => setWrapEmulators(e.target.checked)}
+            />
+            Envolver atalhos de emuladores ao configurar wrappers
+          </label>
+        </div>
+      </AdvancedDetails>
 
       <div className={styles.agentActions}>
         <Button tone="accent" disabled={busy} onClick={handleSubmit}>

@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -37,6 +39,7 @@ function formatBytes(bytes: number | null | undefined): string {
 export function OverviewPage({ variant }: { variant?: string }) {
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
   const [refreshing, setRefreshing] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -84,11 +87,14 @@ export function OverviewPage({ variant }: { variant?: string }) {
     setScanMsg(null);
     try {
       const op = await tauriClient.triggerScan({ full: false, notify: true });
-      setScanMsg(op.message ?? "Varredura solicitada ao servidor.");
+      const msg = op.message ?? "Atualização de saves iniciada no servidor.";
+      setScanMsg(msg);
+      toast.success(msg);
       await backend.refreshOverview(true);
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setActionErr(normalized.message);
+      toast.error(normalized.message);
       const dialogId = mapErrorCodeToDialogId(normalized.code);
       if (dialogId) openDialog(dialogId);
     }
@@ -107,15 +113,17 @@ export function OverviewPage({ variant }: { variant?: string }) {
       />
       <div className={styles.content}>
         {backend.connectionState === "disconnected" ? (
-          <Panel>
-            <h2>Nenhum servidor conectado</h2>
-            <p>Configure a URL e o token da API para começar a sincronizar.</p>
-            <div style={{ marginTop: 12 }}>
+          <Callout
+            tone="info"
+            title="Nenhum servidor conectado"
+            actions={
               <LinkButton to="/connect" tone="accent">
                 Conectar ao MemCard
               </LinkButton>
-            </div>
-          </Panel>
+            }
+          >
+            Informe o endereço e a chave de acesso para começar a sincronizar seus saves.
+          </Callout>
         ) : (
           <DataStateBanner
             loading={refreshing || !backend.ready}
@@ -127,24 +135,23 @@ export function OverviewPage({ variant }: { variant?: string }) {
         )}
 
         {backend.connectionState === "expired" ? (
-          <Panel>
-            <Tag tone="warning">△ Token expirado ou revogado</Tag>
-            <p style={{ marginTop: 8 }}>
-              Renove seu token de API na tela de conexão para retomar leituras e escritas no servidor.
-            </p>
-            <div style={{ marginTop: 12 }}>
+          <Callout
+            tone="warning"
+            title="Acesso expirado ou revogado"
+            actions={
               <LinkButton to="/connect" tone="accent">
                 Renovar conexão
               </LinkButton>
-            </div>
-          </Panel>
+            }
+          >
+            Atualize sua chave de acesso na tela Conectar para retomar a sincronização.
+          </Callout>
         ) : null}
 
         {scanMsg ? (
-          <Panel>
-            <Tag tone="success">Varredura</Tag>
-            <p style={{ marginTop: 6 }}>{scanMsg}</p>
-          </Panel>
+          <Callout tone="success" title="Atualização iniciada" onDismiss={() => setScanMsg(null)}>
+            {scanMsg}
+          </Callout>
         ) : null}
 
         {ov ? (
@@ -163,7 +170,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
                     {ov.fromCache ? "Cache offline" : ov.dbOk ? "✓ Online" : "Degradado"}
                   </Tag>
                   <Button tone="accent" onClick={() => void handleTriggerScan()}>
-                    Disparar varredura
+                    Atualizar saves
                   </Button>
                 </div>
               </div>
@@ -185,7 +192,15 @@ export function OverviewPage({ variant }: { variant?: string }) {
                 </div>
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Conflitos abertos</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{ov.openConflicts}</div>
+                  <div
+                    style={{
+                      fontSize: 22,
+                      fontWeight: 700,
+                      color: ov.openConflicts > 0 ? "var(--text-warning)" : "var(--text-success)",
+                    }}
+                  >
+                    {ov.openConflicts}
+                  </div>
                 </div>
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Jobs pendentes</div>

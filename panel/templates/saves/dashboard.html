@@ -30,12 +30,15 @@
   <span class="metric-item"><strong>{{ stats.total_versions }}</strong> versões</span>
   <span class="metric-divider" aria-hidden="true"></span>
   <a href="{% url 'saves:conflict_list' %}" class="metric-item metric-item-link {% if stats.open_conflicts %}is-alert{% endif %}">
-    <strong>{{ stats.open_conflicts }}</strong>
-    <span>{% if stats.open_conflicts == 1 %}conflito{% else %}conflitos{% endif %}</span>
+    {% if stats.open_conflicts %}
+      <span class="badge badge-danger">{{ stats.open_conflicts }} {% if stats.open_conflicts == 1 %}conflito{% else %}conflitos{% endif %}</span>
+    {% else %}
+      <span class="badge badge-ok">✓ Sem conflitos</span>
+    {% endif %}
   </a>
   <span class="metric-divider" aria-hidden="true"></span>
   <a href="{% url 'saves:scan_history' %}" class="metric-item metric-item-link">
-    <span>Varredura:</span>
+    <span>Atualizado:</span>
     <strong>
       {% if last_scan %}
         {{ last_scan.finished_at|default:last_scan.started_at|date:"d/m H:i" }}
@@ -70,7 +73,7 @@
         type="search"
         name="q"
         value="{{ query }}"
-        placeholder="Buscar jogo, plataforma ou core..."
+        placeholder="Buscar jogo ou plataforma..."
       >
     </div>
 

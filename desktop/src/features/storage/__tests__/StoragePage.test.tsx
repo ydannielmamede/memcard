@@ -20,7 +20,7 @@ describe("StoragePage", () => {
     renderPage();
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Armazenamento e tarefas" }),
+      screen.getByRole("heading", { level: 1, name: "Armazenamento" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Fila de tarefas" })).toBeInTheDocument();
     expect(screen.getByText("Snapshot do catálogo")).toBeInTheDocument();

@@ -141,6 +141,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             stateDir: "/home/user/.local/state/memcard/switch-sync",
             remoteName: "memcard-jksv",
             rcloneRemoteConfigured: true,
+            rcloneRemoteUrl: "http://192.168.0.81:8080/jksv/",
             jksvProfile: "Daniel",
             gameProfiles: {},
             autoDiscoverRecomps: true,
@@ -198,6 +199,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             stateDir: "/home/user/.local/state/memcard/switch-sync",
             remoteName: "memcard-jksv",
             rcloneRemoteConfigured: true,
+            rcloneRemoteUrl: "http://192.168.0.81:8080/jksv/",
             jksvProfile: "Daniel",
             gameProfiles: {},
             autoDiscoverRecomps: true,
@@ -675,7 +677,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/connect");
     await waitFor(() => expect(screen.getByText(/✓ Conectado/)).toBeInTheDocument());
 
-    await user.type(screen.getByLabelText("Token de API"), "mc_live_123456");
+    await user.type(screen.getByLabelText("Chave de acesso"), "mc_live_123456");
     await user.click(screen.getByRole("button", { name: "Testar conexão" }));
 
     await waitFor(() => {
@@ -685,7 +687,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         allowInsecureLocalHttp: false,
       });
     });
-    expect(screen.getByText("✓ HTTPS válido")).toBeInTheDocument();
+    expect(screen.getByText("✓ Conexão segura")).toBeInTheDocument();
   });
 
   it("GamesPage renders live server catalog with cache indicator and numeric ID link", async () => {
@@ -715,20 +717,20 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
   it("PcSyncPage displays bundled agent origin and dependency status", async () => {
     renderLive("/pc-sync");
-    await waitFor(() => expect(screen.getByText(/Embutido no AppImage/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Versão: v1\.2\.7 \(bundled\)/)).toBeInTheDocument());
     expect(screen.getByText(/Hollow Knight/)).toBeInTheDocument();
   });
 
   it("StoragePage displays live storage snapshot", async () => {
     renderLive("/storage");
     await waitFor(() => expect(screen.getByText("Uso por categoria")).toBeInTheDocument());
-    expect(screen.getByText("Simular retenção (dry-run)")).toBeInTheDocument();
+    expect(screen.getByText("Simular limpeza")).toBeInTheDocument();
   });
 
   it("SettingsPage separates local desktop preferences from server settings", async () => {
     renderLive("/settings");
-    await waitFor(() => expect(screen.getByText("Preferências locais do desktop")).toBeInTheDocument());
-    expect(screen.getByText("No PC local (SQLite)")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Aparência deste computador")).toBeInTheDocument());
+    expect(screen.getByText("Neste PC")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Steam Deck/)).toBeInTheDocument());
     expect(screen.getByText("Desktop")).toBeInTheDocument();
     expect(screen.getByText(/Segue automaticamente o sistema/)).toBeInTheDocument();
@@ -737,10 +739,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("SteamSrmPage renders 4-step live wizard with zero mock games and 64-bit launchId", async () => {
     renderLive("/steam-srm");
     await waitFor(() => expect(screen.getByText("Chrono Trigger (SNES)")).toBeInTheDocument());
-    expect(screen.getByText(/01 · Detectar ambiente Steam e SRM/)).toBeInTheDocument();
-    expect(screen.getByText(/02 · Configurar parsers MemCard no SRM/)).toBeInTheDocument();
-    expect(screen.getByText(/03 · Gerar atalhos na Steam via SRM/)).toBeInTheDocument();
-    expect(screen.getByText(/04 · Prévia e publicação de atalhos \.desktop/)).toBeInTheDocument();
+    expect(screen.getByText(/1 · Verificar instalações/)).toBeInTheDocument();
+    expect(screen.getByText(/2 · Pastas dos seus jogos/)).toBeInTheDocument();
+    expect(screen.getByText(/3 · Atualizar jogos na Steam/)).toBeInTheDocument();
+    expect(screen.getByText(/4 · Atalhos no menu do sistema/)).toBeInTheDocument();
     expect(screen.getByText(/12078934098386288640/)).toBeInTheDocument();
     expect(screen.queryByText(/Hollow Knight/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Celeste/)).not.toBeInTheDocument();
@@ -894,16 +896,15 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
     await waitFor(() =>
-      expect(screen.getByText(/Sync automático ao abrir e fechar jogos/)).toBeInTheDocument(),
+      expect(screen.getByText(/Sincronizar ao abrir e fechar jogos/)).toBeInTheDocument(),
     );
-    expect(screen.getByText("Desligado (padrão)")).toBeInTheDocument();
 
-    const installBtn = screen.getByRole("button", { name: "Ativar wrappers (--install-wrappers)" });
+    const installBtn = screen.getByRole("button", { name: "Ativar sincronização automática" });
     expect(installBtn).toBeEnabled();
     await user.click(installBtn);
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("pc_agent_install_wrappers", undefined));
 
-    const watchBtn = screen.getByRole("button", { name: "Ativar serviço em segundo plano" });
+    const watchBtn = screen.getByRole("button", { name: /Ativar serviço em segundo plano/ });
     await user.click(watchBtn);
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true }),
@@ -921,9 +922,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
     renderLive("/pc-sync");
     await waitFor(() =>
-      expect(screen.getByText(/Steam aberta — feche antes de editar/)).toBeInTheDocument(),
+      expect(screen.getByText(/Feche a Steam antes de ativar ou desativar/)).toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "Ativar wrappers (--install-wrappers)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ativar sincronização automática" })).toBeDisabled();
   });
 
   it("GameDetailPage opens inline restore confirmation and calls server_restore_version", async () => {
@@ -1018,12 +1019,12 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("PcSyncPage Puxar do servidor button confirms and calls pc_agent_force_pull", async () => {
+  it("PcSyncPage Baixar do servidor button confirms and calls pc_agent_force_pull", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    const pullBtn = await screen.findByRole("button", { name: "Puxar do servidor" });
+    const pullBtn = await screen.findByRole("button", { name: "Baixar do servidor" });
     await user.click(pullBtn);
-    await user.click(await screen.findByRole("button", { name: "Confirmar pull" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmar" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
         gameName: "Hollow Knight",
@@ -1036,7 +1037,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/switch-sync");
     expect(await screen.findByText("Zelda BOTW")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+ Sudachi (detectado)" }));
+    await user.click(screen.getByRole("button", { name: "+ Sudachi" }));
     await user.click(screen.getByRole("button", { name: "Salvar configuração" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
@@ -1054,7 +1055,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       );
     });
 
-    await user.click(screen.getByRole("button", { name: "Detectar jogos (--scan)" }));
+    await user.click(screen.getByRole("button", { name: "Procurar jogos" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_scan", undefined);
     });
@@ -1068,7 +1069,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Puxar do Switch" }));
-    await user.click(await screen.findByRole("button", { name: "Confirmar pull" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmar" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_force_pull", {
         gameName: "Zelda BOTW",
@@ -1078,7 +1079,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await user.click(
       screen.getByRole("checkbox", { name: /Incluir atalhos de emuladores/ }),
     );
-    await user.click(screen.getByRole("button", { name: "Ativar wrappers" }));
+    await user.click(screen.getByRole("button", { name: "Ativar nos atalhos do menu" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_install_wrappers", {
         includeEmulators: true,
@@ -1093,6 +1094,46 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         profile: "Maria",
         syncNow: true,
       });
+    });
+  });
+
+  it("SwitchSyncPage shows mismatch banner and updates connection in one click", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "webdav_get_profile") {
+        return {
+          baseUrl: "http://192.168.0.81:8080",
+          username: "memcard",
+          credentialRef: "webdav-password",
+          allowInsecureLocalHttp: true,
+          status: "connected",
+          lastCheckedAt: "2026-12-20T12:00:00Z",
+          lastMessage: "OK",
+        };
+      }
+      if (cmd === "switch_agent_status") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          rcloneRemoteConfigured: true,
+          rcloneRemoteUrl: "http://192.168.0.81:8083/jksv/",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/switch-sync");
+    expect(
+      await screen.findByText("Conexão de arquivos precisa ser atualizada"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Atualizar conexão agora" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "switch_agent_configure",
+        expect.objectContaining({
+          config: expect.objectContaining({ provisionRcloneRemote: true }),
+        }),
+      );
     });
   });
 

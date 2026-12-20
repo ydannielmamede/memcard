@@ -759,30 +759,17 @@ pub fn inspect_pc_agent_with_resources(
         }
     } else if !missing_deps.is_empty() {
         format!(
-            "Agente PC ({}) pronto, mas dependências opcionais ausentes: {}.",
-            if source == "bundled" {
-                "embutido"
-            } else {
-                "instalado"
-            },
+            "Sincronização de PC pronta, mas faltam programas auxiliares: {}.",
             missing_deps.join(", ")
         )
     } else if !config_exists {
-        format!(
-            "Agente PC ({}) pronto; execute --scan para gerar config.json.",
-            if source == "bundled" {
-                "embutido"
-            } else {
-                "instalado"
-            }
-        )
+        "Tudo pronto. Clique em 'Procurar jogos no PC' para começar.".to_string()
     } else if games.is_empty() {
-        "Agente PC pronto; nenhum jogo configurado.".to_string()
+        "Nenhum jogo encontrado ainda. Clique em 'Procurar jogos no PC'.".to_string()
     } else {
         let accessible_count = games.iter().filter(|g| g.accessible).count();
         format!(
-            "Agente PC pronto ({}/{} jogo(s) com caminho acessível).",
-            accessible_count,
+            "Pronto para sincronizar ({accessible_count} de {} jogo(s) encontrados neste PC).",
             games.len()
         )
     };
@@ -1032,7 +1019,7 @@ pub async fn run_pc_agent_resolved(
     for a in args {
         full_args.push((*a).into());
     }
-    spawn_and_capture(&python3, &full_args, timeout, cancel).await
+    spawn_and_capture(&python3, &full_args, timeout, cancel, "Sincronização de PC").await
 }
 
 pub(crate) async fn spawn_and_capture(
@@ -1040,6 +1027,7 @@ pub(crate) async fn spawn_and_capture(
     args: &[std::ffi::OsString],
     timeout: Duration,
     cancel: CancellationToken,
+    agent_label: &str,
 ) -> AppResult<String> {
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -1051,12 +1039,12 @@ pub(crate) async fn spawn_and_capture(
     let mut child = cmd.spawn().map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
             DomainError::AgentNotInstalled(format!(
-                "Não foi possível executar o agente PC em {}: {err}",
+                "Não foi possível iniciar {agent_label} em {}: {err}",
                 program.display()
             ))
         }
         _ => DomainError::Unexpected(format!(
-            "Falha ao iniciar o agente PC: {}",
+            "Falha ao iniciar {agent_label}: {}",
             redact_secrets(&err.to_string())
         )),
     })?;
@@ -1082,19 +1070,19 @@ pub(crate) async fn spawn_and_capture(
             let _ = child.wait().await;
             stdout_task.abort();
             stderr_task.abort();
-            return Err(DomainError::Cancelled("Execução do agente PC cancelada.".into()));
+            return Err(DomainError::Cancelled(format!("{agent_label} cancelada.")));
         }
         _ = tokio::time::sleep(timeout) => {
             let _ = child.kill().await;
             let _ = child.wait().await;
             stdout_task.abort();
             stderr_task.abort();
-            return Err(DomainError::Timeout("Tempo limite excedido ao executar o agente PC.".into()));
+            return Err(DomainError::Timeout(format!("Tempo limite excedido em {agent_label}.")));
         }
         res = child.wait() => {
             res.map_err(|err| {
                 DomainError::Unexpected(format!(
-                    "Falha ao aguardar o agente PC: {}",
+                    "Falha ao aguardar {agent_label}: {}",
                     redact_secrets(&err.to_string())
                 ))
             })?
@@ -1130,7 +1118,7 @@ pub(crate) async fn spawn_and_capture(
             .map(|c| c.to_string())
             .unwrap_or_else(|| "sinal".into());
         return Err(DomainError::Unexpected(format!(
-            "Agente PC falhou (código {code}): {}",
+            "{agent_label} falhou (código {code}): {}",
             sanitized.trim()
         )));
     }
@@ -1180,7 +1168,7 @@ pub async fn run_pc_agent_command(
     }
 
     let os_args: Vec<std::ffi::OsString> = args.iter().map(|a| (*a).into()).collect();
-    spawn_and_capture(binary_path, &os_args, timeout, cancel).await
+    spawn_and_capture(binary_path, &os_args, timeout, cancel, "Sincronização de PC").await
 }
 
 #[cfg(test)]

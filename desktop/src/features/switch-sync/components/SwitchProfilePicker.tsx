@@ -83,8 +83,8 @@ export function SwitchProfilePicker({
       setStatusMsg(
         op.message ??
           (canSyncNow
-            ? `Perfil ${clean ? `'${clean}'` : "padrão/auto"} aplicado no PC.`
-            : "Preferência salva. Configure o remote rclone para sincronizar agora."),
+            ? `Perfil ${clean ? `'${clean}'` : "mais recente"} aplicado neste PC.`
+            : "Preferência salva. Conclua a conexão de arquivos para sincronizar."),
       );
     } catch (err) {
       setStatusMsg(null);
@@ -101,7 +101,7 @@ export function SwitchProfilePicker({
       data-testid="switch-profile-picker"
     >
       <div className={styles.inlineRow} style={{ justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 13 }}>Perfil Switch ↔ PC (JKSV)</strong>
+        <strong style={{ fontSize: 13 }}>Perfil do Nintendo Switch neste PC</strong>
         <Tag tone="neutral">{jksvFolder}</Tag>
       </div>
 
@@ -128,7 +128,7 @@ export function SwitchProfilePicker({
         })}
         <input
           type="text"
-          aria-label="Outro perfil JKSV"
+          aria-label="Outro perfil do Switch"
           className={styles.input}
           style={{ maxWidth: 160 }}
           placeholder="Outro perfil..."
@@ -144,11 +144,11 @@ export function SwitchProfilePicker({
       {!canSyncNow ? (
         <div className={styles.inlineRow}>
           <span className={styles.sectionDescription}>
-            Remote <code>{sw?.remoteName ?? "memcard-jksv"}:</code> não configurado — a escolha será
-            salva localmente.
+            A sincronização do Switch ainda não está conectada — a escolha ficará salva para
+            quando conectar.
           </span>
           <LinkButton to="/switch-sync" className={styles.actionButton}>
-            Configurar Switch e JKSV
+            Ir para Nintendo Switch
           </LinkButton>
         </div>
       ) : null}

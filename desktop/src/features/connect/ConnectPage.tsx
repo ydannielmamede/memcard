@@ -2,11 +2,18 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
-import { mapErrorCodeToDialogId, normalizeCommandError } from "../../services/tauriClient";
+import {
+  mapErrorCodeToDialogId,
+  normalizeCommandError,
+  tauriClient,
+} from "../../services/tauriClient";
 import type { ConnectionTestResultDto } from "../../services/types";
 import { CredentialsPanel } from "./components/CredentialsPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
@@ -22,6 +29,7 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveConnectVariant(rawVariant);
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
   const navigate = useNavigate();
 
   const [serverUrl, setServerUrl] = useState<string>(
@@ -39,6 +47,28 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const [testResult, setTestResult] = useState<ConnectionTestResultDto | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [davUrl, setDavUrl] = useState<string>(backend.webdav?.baseUrl ?? "");
+  const [davUser, setDavUser] = useState<string>(backend.webdav?.username ?? "");
+  const [davPass, setDavPass] = useState<string>("");
+  const [davAllowHttp, setDavAllowHttp] = useState<boolean>(
+    backend.webdav?.allowInsecureLocalHttp ?? backend.settings.allowInsecureLocalHttp,
+  );
+  const [davBusy, setDavBusy] = useState(false);
+  const [davMsg, setDavMsg] = useState<string | null>(null);
+  const [davErr, setDavErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    if (backend.webdav?.baseUrl && !davUrl) {
+      setDavUrl(backend.webdav.baseUrl);
+    }
+    if (backend.webdav?.username && !davUser) {
+      setDavUser(backend.webdav.username);
+    }
+    if (backend.webdav) {
+      setDavAllowHttp(backend.webdav.allowInsecureLocalHttp);
+    }
+  }, [backend.isTauri, backend.webdav, davUrl, davUser]);
 
   useEffect(() => {
     if (!backend.isTauri) return;
@@ -104,11 +134,18 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
         allowInsecureLocalHttp,
       );
       setTestResult(res);
-      setNoticeMsg(res.ok ? "Teste concluído com sucesso." : "Servidor respondeu degradado.");
+      if (res.ok) {
+        setNoticeMsg("Conexão funcionando! Agora clique em salvar.");
+        toast.success("Conexão com o servidor funcionando!");
+      } else {
+        setNoticeMsg("O servidor respondeu, mas com um alerta.");
+        toast.warning("Servidor respondeu com alerta.");
+      }
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setTestResult(null);
       setErrorMsg(normalized.message);
+      toast.error(normalized.message);
       const dialogId = mapErrorCodeToDialogId(normalized.code);
       if (dialogId) openDialog(dialogId);
     } finally {
@@ -125,10 +162,12 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
       await backend.connectServer(serverUrl.trim(), tokenValue.trim(), allowInsecureLocalHttp);
       setTokenValue("");
       setNoticeMsg("Conexão salva com segurança no cofre do sistema.");
+      toast.success("Conectado ao servidor MemCard!");
       navigate("/overview");
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setErrorMsg(normalized.message);
+      toast.error(normalized.message);
       const dialogId = mapErrorCodeToDialogId(normalized.code);
       if (dialogId) openDialog(dialogId);
     } finally {
@@ -144,8 +183,46 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
       setTestResult(null);
       setTokenValue("");
       setNoticeMsg("Servidor desconectado; credencial e cache local removidos.");
+      toast.info("Servidor desconectado deste PC.");
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const msg = normalizeCommandError(err).message;
+      setErrorMsg(msg);
+      toast.error(msg);
+    }
+  };
+
+  const handleSaveFilesServer = async () => {
+    setDavBusy(true);
+    setDavErr(null);
+    setDavMsg(null);
+    try {
+      if (davAllowHttp && !backend.settings.allowInsecureLocalHttp) {
+        await backend.updateSettings({
+          ...backend.settings,
+          allowInsecureLocalHttp: true,
+        });
+      }
+      const res = await tauriClient.saveAndTestWebDav(
+        davUrl.trim(),
+        davUser.trim(),
+        davPass,
+        davAllowHttp,
+      );
+      setDavPass("");
+      if (res.ok) {
+        setDavMsg("Servidor de arquivos conectado e pronto!");
+        toast.success("Pasta de saves conectada e pronta!");
+      } else {
+        setDavMsg(res.message);
+        toast.warning(res.message);
+      }
+      await backend.refresh();
+    } catch (err) {
+      const msg = normalizeCommandError(err).message;
+      setDavErr(msg);
+      toast.error(msg);
+    } finally {
+      setDavBusy(false);
     }
   };
 
@@ -155,9 +232,9 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="ACESSO AO SERVIDOR"
+        eyebrow="CONFIGURAÇÃO INICIAL"
         title="Conectar ao MemCard"
-        subtitle="Teste e salve a conexão real com seu servidor pessoal."
+        subtitle="Conecte ao seu servidor em dois passos simples para acessar e sincronizar seus saves."
       />
       <div className={styles.content}>
         {savedProfile ? (
@@ -175,17 +252,21 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
                 {backend.connectionState === "connected"
                   ? "✓ Conectado"
                   : backend.connectionState === "expired"
-                    ? "△ Token expirado/revogado"
+                    ? "△ Acesso expirado"
                     : backend.connectionState === "offline"
-                      ? "○ Offline (cache local disponível)"
-                      : "○ Perfil salvo"}
+                      ? "○ Sem conexão (usando cópia local)"
+                      : "○ Salvo"}
               </Tag>
               <span className={styles.diagnosticValue}>{savedProfile.baseUrl}</span>
             </div>
             <p className={styles.vaultDescription}>
               {backend.whoAmI
-                ? `Sessão ativa como ${backend.whoAmI.userName} (${backend.whoAmI.userRole}) · escopos: ${backend.whoAmI.scopes.join(", ") || "nenhum"} · restauração no servidor: ${backend.whoAmI.allowRestore ? "habilitada" : "desativada"}.`
-                : "Informe um novo token abaixo para renovar a conexão ou desconecte para remover o perfil local."}
+                ? `Conectado como ${backend.whoAmI.userName}. ${
+                    backend.whoAmI.allowRestore
+                      ? "Você pode restaurar e enviar saves normalmente."
+                      : "Modo somente consulta (restauração desativada no servidor)."
+                  }`
+                : "Informe uma nova chave de acesso abaixo para reconectar ou desconecte para trocar de servidor."}
             </p>
             <div className={styles.actionRow}>
               <Button onClick={() => void backend.refresh()}>Verificar agora</Button>
@@ -199,12 +280,12 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
 
         <div className={styles.topGrid}>
           <Panel className={styles.credentialsPanel}>
-            <p className={styles.sectionEyebrow}>{"01  /  CREDENCIAIS"}</p>
-            <h2 className={styles.sectionTitle}>Endereço e acesso</h2>
+            <p className={styles.sectionEyebrow}>{"PASSO 1  /  SERVIDOR"}</p>
+            <h2 className={styles.sectionTitle}>Endereço e chave de acesso</h2>
 
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor="connect-server-url">
-                URL do servidor
+                Endereço do servidor
               </label>
               <input
                 id="connect-server-url"
@@ -218,7 +299,7 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
 
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor="connect-api-token">
-                Token de API
+                Chave de acesso
               </label>
               <div className={styles.tokenField}>
                 <input
@@ -248,24 +329,22 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
                 checked={allowInsecureLocalHttp}
                 onChange={(event) => setAllowInsecureLocalHttp(event.target.checked)}
               />
-              Permitir HTTP sem TLS apenas em rede local (localhost / RFC1918 / .local / .home.arpa)
+              Permitir conexão local sem HTTPS (apenas na sua rede de casa)
             </label>
 
             <p id="connect-token-helper" className={styles.helperText}>
-              Escopos: <code>readonly</code> (leitura), <code>scan</code> (varredura),{" "}
-              <code>write</code> (favoritos, retenção, pin, conflitos, restore, upload),{" "}
-              <code>admin</code> (tokens, dispositivos e preferências globais).
+              Você gera essa chave no painel web em <strong>Sistema → Segurança</strong>.
             </p>
 
             {errorMsg ? (
-              <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: 13 }}>
+              <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
                 {errorMsg}
-              </p>
+              </Callout>
             ) : null}
             {noticeMsg ? (
-              <p role="status" style={{ color: "var(--success, #4ade80)", fontSize: 13 }}>
+              <Callout tone="success" onDismiss={() => setNoticeMsg(null)}>
                 {noticeMsg}
-              </p>
+              </Callout>
             ) : null}
 
             <div className={styles.actionRow}>
@@ -286,74 +365,159 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
           </Panel>
 
           <Panel className={styles.diagnosticsPanel}>
-            <p className={styles.sectionEyebrow}>{"02  /  DIAGNÓSTICO"}</p>
+            <p className={styles.sectionEyebrow}>{"STATUS"}</p>
             <h2 className={styles.sectionTitle}>Resultado do teste</h2>
             {!testResult && !testing ? (
               <p className={styles.diagnosticStatus}>
-                ○ Nenhum teste executado nesta sessão. Clique em Testar conexão para validar HTTPS, API e escopos.
+                ○ Clique em <strong>Testar conexão</strong> para confirmar se o servidor está acessível.
               </p>
             ) : null}
             {testing ? (
               <p className={styles.diagnosticStatus} role="status" aria-live="polite">
-                ◌ Verificando /healthz/, /api/v1/ e /api/v1/me/…
+                ◌ Testando conexão com o servidor…
               </p>
             ) : null}
             {testResult ? (
               <>
                 <div className={styles.statusTagRow}>
                   <Tag tone={testResult.httpsValid ? "success" : "warning"}>
-                    {testResult.httpsValid ? "✓ HTTPS válido" : "△ HTTP local"}
+                    {testResult.httpsValid ? "✓ Conexão segura" : "△ Rede local"}
                   </Tag>
                   <Tag tone={testResult.dbOk ? "success" : "warning"}>
-                    {testResult.dbOk ? "DB OK" : "DB degradado"}
+                    {testResult.dbOk ? "Servidor OK" : "Servidor com alerta"}
                   </Tag>
                   <Tag tone={testResult.scannerAlive ? "success" : "warning"}>
-                    {testResult.scannerAlive ? "Scanner ativo" : "Scanner inativo"}
+                    {testResult.scannerAlive ? "Atualização ativa" : "Atualização parada"}
                   </Tag>
                 </div>
                 <div className={styles.divider} />
                 <div className={styles.diagnosticRow}>
-                  <span className={styles.diagnosticLabel}>API</span>
-                  <span className={styles.diagnosticValue}>{testResult.apiVersion ?? "—"}</span>
-                </div>
-                <div className={styles.divider} />
-                <div className={styles.diagnosticRow}>
-                  <span className={styles.diagnosticLabel}>Identidade</span>
+                  <span className={styles.diagnosticLabel}>Conta</span>
                   <span className={styles.diagnosticValue}>
-                    {testResult.userName ?? "Token"} ({testResult.userRole ?? "readonly"})
+                    {testResult.userName ?? "Acesso ativo"}
                   </span>
                 </div>
                 <div className={styles.divider} />
                 <div className={styles.diagnosticRow}>
-                  <span className={styles.diagnosticLabel}>Escopos</span>
+                  <span className={styles.diagnosticLabel}>Restauração</span>
                   <span className={styles.diagnosticValue}>
-                    {testResult.scopes.length > 0 ? testResult.scopes.join(", ") : "não informados"}
+                    {testResult.allowRestore ? "Permitida" : "Somente consulta"}
                   </span>
                 </div>
-                <div className={styles.divider} />
-                <div className={styles.diagnosticRow}>
-                  <span className={styles.diagnosticLabel}>ALLOW_RESTORE</span>
-                  <span className={styles.diagnosticValue}>
-                    {testResult.allowRestore ? "Habilitado" : "Somente leitura"}
-                  </span>
-                </div>
+                <AdvancedDetails title="Detalhes técnicos do teste">
+                  <div className={styles.diagnosticRow}>
+                    <span className={styles.diagnosticLabel}>API</span>
+                    <span className={styles.diagnosticValue}>{testResult.apiVersion ?? "—"}</span>
+                  </div>
+                  <div className={styles.diagnosticRow}>
+                    <span className={styles.diagnosticLabel}>Escopos</span>
+                    <span className={styles.diagnosticValue}>
+                      {testResult.scopes.length > 0 ? testResult.scopes.join(", ") : "não informados"}
+                    </span>
+                  </div>
+                  <div className={styles.diagnosticRow}>
+                    <span className={styles.diagnosticLabel}>ALLOW_RESTORE</span>
+                    <span className={styles.diagnosticValue}>
+                      {testResult.allowRestore ? "Habilitado" : "Desativado"}
+                    </span>
+                  </div>
+                </AdvancedDetails>
               </>
             ) : null}
           </Panel>
         </div>
 
         <Panel className={styles.vaultPanel}>
-          <h2 className={styles.vaultTitle}>Armazenamento de segredos</h2>
-          <div className={styles.statusTagRow}>
-            <Tag tone={keyring?.available ? "success" : "warning"}>
-              {keyring?.available ? `✓ Cofre disponível (${keyring.backend})` : "△ Cofre indisponível"}
+          <p className={styles.sectionEyebrow}>{"PASSO 2  /  SINCRONIZAÇÃO DE ARQUIVOS"}</p>
+          <div className={styles.statusTagRow} style={{ justifyContent: "space-between" }}>
+            <h2 className={styles.vaultTitle}>Pasta de saves (PC e Nintendo Switch)</h2>
+            <Tag tone={backend.webdav ? "success" : "neutral"}>
+              {backend.webdav ? "✓ Pronto para sincronizar" : "Opcional para sincronizar"}
             </Tag>
           </div>
           <p className={styles.vaultDescription}>
-            {keyring?.message ??
-              "O token nunca é salvo no SQLite nem em arquivos de texto puro; exige o cofre do sistema operacional."}
+            Informe o endereço da pasta de arquivos do servidor para enviar e baixar saves
+            automaticamente entre este PC e o Nintendo Switch.
           </p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+            <input
+              type="url"
+              aria-label="Endereço da pasta de saves"
+              placeholder="http://192.168.0.81:8080"
+              value={davUrl}
+              onChange={(e) => setDavUrl(e.target.value)}
+              className={styles.urlInput}
+            />
+            <input
+              type="text"
+              aria-label="Usuário da pasta de saves"
+              placeholder="Usuário"
+              value={davUser}
+              onChange={(e) => setDavUser(e.target.value)}
+              className={styles.urlInput}
+            />
+            <input
+              type="password"
+              aria-label="Senha da pasta de saves"
+              placeholder="Senha"
+              value={davPass}
+              onChange={(e) => setDavPass(e.target.value)}
+              className={styles.urlInput}
+            />
+          </div>
+          <label className={styles.helperText} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input
+              type="checkbox"
+              checked={davAllowHttp}
+              onChange={(e) => setDavAllowHttp(e.target.checked)}
+            />
+            Permitir conexão local sem HTTPS (apenas na sua rede de casa)
+          </label>
+          {davErr ? (
+            <Callout tone="error" onDismiss={() => setDavErr(null)}>
+              {davErr}
+            </Callout>
+          ) : null}
+          {davMsg ? (
+            <Callout tone="success" onDismiss={() => setDavMsg(null)}>
+              {davMsg}
+            </Callout>
+          ) : null}
+          <div className={styles.actionRow}>
+            <Button
+              tone="accent"
+              disabled={davBusy || !davUrl.trim()}
+              onClick={() => void handleSaveFilesServer()}
+            >
+              {davBusy ? "Conectando…" : "Testar e salvar"}
+            </Button>
+            {backend.webdav ? (
+              <>
+                <LinkButton to="/games">Ver meus jogos</LinkButton>
+                <LinkButton to="/pc-sync">Configurar jogos de PC</LinkButton>
+                <LinkButton to="/switch-sync">Configurar Nintendo Switch</LinkButton>
+              </>
+            ) : null}
+          </div>
         </Panel>
+
+        <AdvancedDetails title="Detalhes técnicos da conexão">
+          <p className={styles.helperText}>
+            <strong>Cofre de senhas do sistema:</strong>{" "}
+            {keyring?.available
+              ? `Disponível (${keyring.backend}).`
+              : "Indisponível — ative o GNOME Keyring ou KWallet."}
+          </p>
+          <p className={styles.helperText}>
+            <strong>Escopos da chave de acesso (API v1):</strong> <code>readonly</code> (leitura),{" "}
+            <code>scan</code> (atualização), <code>write</code> (edições e restauração),{" "}
+            <code>admin</code> (dispositivos e chaves).
+          </p>
+          <p className={styles.helperText}>
+            <strong>Protocolo da pasta de saves:</strong> WebDAV (ao salvar, a conexão do Nintendo
+            Switch no computador é atualizada automaticamente).
+          </p>
+        </AdvancedDetails>
       </div>
     </>
   );

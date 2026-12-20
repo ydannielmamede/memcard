@@ -198,7 +198,7 @@ export function SrmParsersEditor({
 
               <div className={styles.parserFields}>
                 <label className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Nome do parser</span>
+                  <span className={styles.fieldLabel}>Nome do grupo de jogos</span>
                   <input
                     type="text"
                     className={styles.textInput}
@@ -211,7 +211,7 @@ export function SrmParsersEditor({
                 </label>
 
                 <label className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Diretório de jogos</span>
+                  <span className={styles.fieldLabel}>Pasta dos jogos</span>
                   <div className={styles.dirInputRow}>
                     <input
                       type="text"
@@ -245,7 +245,7 @@ export function SrmParsersEditor({
 
       <div className={styles.parserToolbar}>
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddEmpty}>
-          + Adicionar diretório
+          + Adicionar outra pasta
         </Button>
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onPickAndAdd}>
           Escolher e adicionar pasta…

@@ -271,6 +271,34 @@ pub fn is_rclone_remote_configured(remote_name: &str) -> bool {
         .any(|line| line.trim() == expected)
 }
 
+pub fn read_rclone_remote_url(remote_name: &str) -> Option<String> {
+    let clean_name = validate_remote_name(remote_name).ok()?;
+    let rclone = find_host_binary("rclone")?;
+    let mut cmd = std::process::Command::new(rclone);
+    cmd.args(["config", "show", &clean_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    sanitize_std_command(&mut cmd);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("url") {
+            let rest = rest.trim_start();
+            if let Some(val) = rest.strip_prefix('=') {
+                let cleaned = redact_secrets(val.trim());
+                if !cleaned.is_empty() {
+                    return Some(cleaned);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn provision_rclone_jksv_remote(
     remote_name: &str,
     webdav_base_url: &str,
@@ -622,6 +650,11 @@ pub fn inspect_switch_agent_with_resources(
         .to_string();
 
     let rclone_remote_configured = rclone_available && is_rclone_remote_configured(&remote_name);
+    let rclone_remote_url = if rclone_remote_configured {
+        read_rclone_remote_url(&remote_name)
+    } else {
+        None
+    };
 
     let jksv_profile = config_obj
         .as_ref()
@@ -913,25 +946,25 @@ pub fn inspect_switch_agent_with_resources(
 
     let message = if !installed {
         if source == "bundled" && !python3_available {
-            "Agente Switch/JKSV embutido disponível, mas 'python3' não foi encontrado no sistema."
+            "A sincronização do Nintendo Switch precisa do Python 3 instalado neste PC."
                 .to_string()
         } else {
-            "Agente Switch/JKSV não encontrado ou sem permissão de execução.".to_string()
+            "Sincronização do Nintendo Switch indisponível neste pacote.".to_string()
         }
     } else if !rclone_available {
-        "Agente pronto, mas 'rclone' não foi encontrado no sistema.".to_string()
+        "Para sincronizar com o servidor de arquivos, instale o programa rclone neste PC."
+            .to_string()
     } else if !rclone_remote_configured {
-        format!(
-            "Remote rclone '{remote_name}:' ainda não configurado. Salve a configuração usando seu WebDAV conectado."
-        )
+        "Conexão de arquivos pendente. Conecte o servidor de arquivos em 'Conectar' para começar."
+            .to_string()
     } else if !config_exists {
-        "Remote rclone pronto; salve a configuração para gerar switch-sync.json.".to_string()
+        "Conexão pronta! Adicione seu emulador ou jogo abaixo e clique em 'Salvar'.".to_string()
     } else if games.is_empty() {
-        "Agente Switch/JKSV pronto; configure pastas de emuladores ou execute --scan.".to_string()
+        "Tudo conectado. Adicione seu emulador e clique em 'Procurar jogos'.".to_string()
     } else {
         let accessible = games.iter().filter(|g| g.exists).count();
         format!(
-            "Agente Switch/JKSV pronto ({accessible}/{} jogo(s) com pasta local acessível).",
+            "Pronto para sincronizar ({accessible} de {} jogo(s) encontrados neste PC).",
             games.len()
         )
     };
@@ -949,6 +982,7 @@ pub fn inspect_switch_agent_with_resources(
         state_dir: state_dir.to_string_lossy().into_owned(),
         remote_name,
         rclone_remote_configured,
+        rclone_remote_url,
         jksv_profile,
         game_profiles: game_profiles_dto,
         auto_discover_recomps,
@@ -1196,7 +1230,14 @@ pub async fn run_switch_agent_command(
     }
 
     let os_args: Vec<std::ffi::OsString> = args.iter().map(|a| (*a).into()).collect();
-    spawn_and_capture(binary_path, &os_args, timeout, cancel).await
+    spawn_and_capture(
+        binary_path,
+        &os_args,
+        timeout,
+        cancel,
+        "Sincronização do Nintendo Switch",
+    )
+    .await
 }
 
 pub async fn run_switch_agent_resolved(
@@ -1264,7 +1305,14 @@ pub async fn run_switch_agent_resolved(
     for a in args {
         full_args.push((*a).into());
     }
-    spawn_and_capture(&python3, &full_args, timeout, cancel).await
+    spawn_and_capture(
+        &python3,
+        &full_args,
+        timeout,
+        cancel,
+        "Sincronização do Nintendo Switch",
+    )
+    .await
 }
 
 pub fn is_switch_watch_service_active() -> bool {

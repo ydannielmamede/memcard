@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
@@ -10,8 +13,13 @@ import { SwitchConfigCard } from "./components/SwitchConfigCard";
 import { SwitchProfilePicker } from "./components/SwitchProfilePicker";
 import styles from "./SwitchSyncPage.module.css";
 
+function normalizeBaseUrl(raw?: string | null): string {
+  return (raw ?? "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
 export function SwitchSyncPage() {
   const backend = useBackend();
+  const toast = useOptionalToast();
   const [busy, setBusy] = useState(false);
   const [includeEmulators, setIncludeEmulators] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
@@ -34,19 +42,18 @@ export function SwitchSyncPage() {
     return (
       <>
         <PageHeader
-          eyebrow="INTEGRAÇÕES"
-          title="Switch e JKSV"
-          subtitle="Sincronização bidirecional entre Nintendo Switch (JKSV via WebDAV) e emuladores ou recomps no PC."
+          eyebrow="SINCRONIZAÇÃO"
+          title="Nintendo Switch"
+          subtitle="Sincronize saves entre seu Nintendo Switch e emuladores no PC, trocando de perfil quando quiser."
         />
         <div className={styles.content}>
           <Panel className={styles.agentPanel}>
             <div className={styles.agentHeader}>
               <div className={styles.agentIdentity}>
-                <h2 className={styles.sectionTitle}>Agente memcard-switch-sync</h2>
+                <h2 className={styles.sectionTitle}>Nintendo Switch ↔ PC</h2>
                 <p className={styles.sectionDescription}>
-                  Disponível no aplicativo desktop Linux: gerencia o remote{" "}
-                  <code>memcard-jksv:</code>, pastas de emuladores (Eden, Sudachi, Citron, Yuzu),
-                  recomps, wrappers <code>.desktop</code> e serviço opcional <code>--watch</code>.
+                  Disponível no aplicativo desktop: conecta aos saves do Switch, detecta emuladores
+                  no PC (Eden, Sudachi, Citron, Yuzu) e permite trocar de perfil com um clique.
                 </p>
               </div>
               <Tag tone="neutral">Modo preview</Tag>
@@ -57,12 +64,14 @@ export function SwitchSyncPage() {
     );
   }
 
-  const sourceLabel =
-    sw?.source === "installed"
-      ? "Instalado (~/.local/bin)"
-      : sw?.source === "bundled"
-        ? "Embutido no AppImage"
-        : "Ausente";
+  const expectedUrl = backend.webdav
+    ? `${normalizeBaseUrl(backend.webdav.baseUrl)}/jksv`
+    : "";
+  const currentUrl = normalizeBaseUrl(sw?.rcloneRemoteUrl);
+  const urlMismatch = Boolean(
+    expectedUrl && sw?.rcloneRemoteConfigured && currentUrl && currentUrl !== expectedUrl,
+  );
+  const needsConnectionFix = Boolean(!sw?.rcloneRemoteConfigured || urlMismatch);
 
   const runOp = async (fn: () => Promise<{ message: string | null }>) => {
     setBusy(true);
@@ -70,10 +79,14 @@ export function SwitchSyncPage() {
     setMessage(null);
     try {
       const op = await fn();
-      setMessage(op.message ?? "Operação concluída.");
+      const text = op.message ?? "Pronto!";
+      setMessage(text);
+      toast.success(text);
       await backend.refreshSwitchAgent();
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -86,9 +99,12 @@ export function SwitchSyncPage() {
     try {
       await fn();
       setMessage(successMsg);
+      toast.success(successMsg);
       await backend.refreshSwitchAgent();
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -97,70 +113,109 @@ export function SwitchSyncPage() {
   const handleSaveConfig = async (cfg: SwitchAgentConfigInputDto) => {
     await runStatusOp(
       () => tauriClient.configureSwitchAgent(cfg),
-      cfg.provisionRcloneRemote
-        ? "Remote rclone e switch-sync.json salvos com sucesso."
-        : "Configuração switch-sync.json salva com sucesso.",
+      "Configurações salvas com sucesso!",
+    );
+  };
+
+  const handleFixConnectionNow = () => {
+    if (!sw) return;
+    void runStatusOp(
+      () =>
+        tauriClient.configureSwitchAgent({
+          jksvProfile: sw.jksvProfile,
+          autoDiscoverRecomps: sw.autoDiscoverRecomps,
+          wrapEmulators: sw.wrapEmulators,
+          initialConflictPolicy: sw.initialConflictPolicy || "newest",
+          emulatorSaveRoots: sw.emulatorSaveRoots.map((e) => ({
+            name: e.name,
+            rootDir: e.rootDir,
+            processNames: e.processNames,
+            createMissing: e.createMissing,
+            enabled: e.enabled,
+          })),
+          games: sw.games
+            .filter((g) => g.source === "manual")
+            .map((g) => ({
+              name: g.name,
+              jksvFolder: g.jksvFolder,
+              localDir: g.localDir,
+              jksvProfile:
+                g.profile && g.profile !== sw.jksvProfile ? g.profile : "",
+            })),
+          provisionRcloneRemote: true,
+        }),
+      "Conexão de arquivos atualizada! Clique em 'Procurar jogos'.",
     );
   };
 
   return (
     <>
       <PageHeader
-        eyebrow="INTEGRAÇÕES"
-        title="Switch e JKSV"
-        subtitle="Sincronização bidirecional entre Nintendo Switch (JKSV via /jksv/) e emuladores ou recomps no PC."
+        eyebrow="SINCRONIZAÇÃO"
+        title="Nintendo Switch"
+        subtitle="Sincronize saves entre seu Nintendo Switch e emuladores no PC, trocando de perfil quando quiser."
       />
       <div className={styles.content}>
+        {needsConnectionFix ? (
+          <Callout
+            tone="warning"
+            title={
+              urlMismatch
+                ? "Conexão de arquivos precisa ser atualizada"
+                : "Conecte o servidor de arquivos para começar"
+            }
+            actions={
+              backend.webdav ? (
+                <Button tone="accent" disabled={busy} onClick={handleFixConnectionNow}>
+                  Atualizar conexão agora
+                </Button>
+              ) : (
+                <LinkButton to="/connect" tone="accent">
+                  Ir para Conectar
+                </LinkButton>
+              )
+            }
+          >
+            {urlMismatch
+              ? "O endereço usado pelo Nintendo Switch neste PC está diferente do endereço salvo em Conectar."
+              : backend.webdav
+                ? "Clique ao lado para concluir a conexão automática usando os dados já salvos."
+                : "Configure o Passo 2 em Conectar para habilitar o envio e download de saves."}
+          </Callout>
+        ) : null}
+
         <Panel className={styles.agentPanel}>
           <div className={styles.agentHeader}>
             <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>Agente memcard-switch-sync</h2>
+              <h2 className={styles.sectionTitle}>Status da sincronização</h2>
               <p className={styles.sectionDescription}>
-                Origem: {sourceLabel}
-                {sw?.agentVersion ? ` · v${sw.agentVersion}` : ""} · Config:{" "}
-                {sw?.configExists ? "encontrada" : "ainda não gerada"}
+                {sw?.message ?? "Verificando configuração…"}
               </p>
-              <p className={styles.sectionDescription}>{sw?.message ?? "Carregando status…"}</p>
             </div>
-            <Tag tone={sw?.installed && sw.rcloneRemoteConfigured ? "success" : "warning"}>
-              {sw?.installed && sw.rcloneRemoteConfigured ? "Pronto" : "Atenção"}
+            <Tag tone={sw?.installed && !needsConnectionFix ? "success" : "warning"}>
+              {sw?.installed && !needsConnectionFix ? "Pronto" : "Atenção"}
             </Tag>
-          </div>
-
-          <div className={styles.badgeRow}>
-            <Tag tone={sw?.python3Available ? "success" : "warning"}>
-              python3: {sw?.python3Available ? "OK" : "ausente"}
-            </Tag>
-            <Tag tone={sw?.rcloneAvailable ? "success" : "warning"}>
-              rclone: {sw?.rcloneAvailable ? "OK" : "ausente"}
-            </Tag>
-            <Tag tone={sw?.rcloneRemoteConfigured ? "success" : "warning"}>
-              {`remote ${sw?.remoteName ?? "memcard-jksv"}: ${
-                sw?.rcloneRemoteConfigured ? "OK" : "pendente"
-              }`}
-            </Tag>
-            {sw?.configPath ? <Tag tone="neutral">{sw.configPath}</Tag> : null}
           </div>
 
           {backend.activeProgress &&
           (backend.activeProgress.kind === "switch_agent_scan" ||
             backend.activeProgress.kind === "switch_agent_sync" ||
             backend.activeProgress.kind === "switch_agent_wrappers") ? (
-            <p role="status" style={{ fontSize: 13 }}>
-              Em andamento: {backend.activeProgress.stage}
+            <Callout tone="info" title="Em andamento">
+              {backend.activeProgress.stage}
               {backend.activeProgress.message ? ` — ${backend.activeProgress.message}` : ""}
-            </p>
+            </Callout>
           ) : null}
 
           {errorMsg ? (
-            <p role="alert" className={styles.errorText}>
+            <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
               {errorMsg}
-            </p>
+            </Callout>
           ) : null}
           {message ? (
-            <p role="status" className={styles.successText}>
+            <Callout tone="success" onDismiss={() => setMessage(null)}>
               {message}
-            </p>
+            </Callout>
           ) : null}
 
           <div className={styles.agentActions}>
@@ -168,7 +223,7 @@ export function SwitchSyncPage() {
               disabled={busy || !sw?.installed || !sw.rcloneRemoteConfigured || !sw.configExists}
               onClick={() => void runOp(() => tauriClient.runSwitchAgentScan())}
             >
-              Detectar jogos (--scan)
+              Procurar jogos
             </Button>
             <Button
               tone="accent"
@@ -178,23 +233,8 @@ export function SwitchSyncPage() {
               Sincronizar agora
             </Button>
             <Button disabled={busy} onClick={() => void backend.refreshSwitchAgent()}>
-              Atualizar status
+              Atualizar
             </Button>
-            {sw?.needsInstallOrUpdate ? (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void runStatusOp(
-                    () => tauriClient.installSwitchAgentPersistent(),
-                    "Agente Switch/JKSV instalado/atualizado em ~/.local/bin/memcard-switch-sync.",
-                  )
-                }
-              >
-                {sw.persistentInstalled
-                  ? "Atualizar agente em ~/.local/bin"
-                  : "Instalar agente em ~/.local/bin"}
-              </Button>
-            ) : null}
           </div>
         </Panel>
 
@@ -207,19 +247,19 @@ export function SwitchSyncPage() {
 
         <Panel className={styles.listPanel}>
           <h2 className={styles.sectionTitle}>
-            Jogos mapeados e descobertos ({sw?.games.length ?? 0})
+            Seus jogos ({sw?.games.length ?? 0})
           </h2>
           {!sw || sw.games.length === 0 ? (
             <p className={styles.sectionDescription}>
-              Nenhum jogo encontrado ainda. Configure o remote e as pastas de emuladores acima e
-              execute “Detectar jogos (--scan)”.
+              Nenhum jogo listado ainda. Adicione seu emulador acima e clique em{" "}
+              <strong>Procurar jogos</strong>.
             </p>
           ) : (
-            <div className={styles.table} role="table" aria-label="Jogos Switch e JKSV">
+            <div className={styles.table} role="table" aria-label="Jogos Nintendo Switch">
               <div className={styles.tableHeader} role="row">
-                <span role="columnheader">JOGO / PASTA JKSV</span>
-                <span role="columnheader">ORIGEM / PERFIL</span>
-                <span role="columnheader">PASTA LOCAL</span>
+                <span role="columnheader">JOGO</span>
+                <span role="columnheader">PERFIL ATIVO</span>
+                <span role="columnheader">PASTA NO PC</span>
                 <span role="columnheader">AÇÕES</span>
               </div>
               {sw.games.map((row) => (
@@ -228,19 +268,16 @@ export function SwitchSyncPage() {
                   <div className={styles.tableRow} role="row">
                     <span className={styles.cellPrimary} role="cell">
                       {row.name}
-                      <span className={styles.cellMeta}>JKSV: {row.jksvFolder}</span>
+                      <span className={styles.cellMeta}>{row.source}</span>
                     </span>
                     <span className={styles.cellPrimary} role="cell">
-                      <Tag tone="neutral">{row.source}</Tag>
-                      <span className={styles.cellMeta}>
-                        Perfil: {row.profile || "Todos"}
-                      </span>
+                      <Tag tone="neutral">{row.profile || "Mais recente"}</Tag>
                     </span>
                     <span className={styles.cellMono} role="cell">
                       {row.localDir}
                       <span className={styles.cellMeta}>
-                        {row.exists ? "Acessível" : "Ausente"}
-                        {row.lastSyncAt ? ` · Último sync: ${row.lastSyncAt}` : ""}
+                        {row.exists ? "Acessível" : "Pasta ausente"}
+                        {row.lastSyncAt ? ` · Última sincronização: ${row.lastSyncAt}` : ""}
                       </span>
                     </span>
                     <span
@@ -254,6 +291,16 @@ export function SwitchSyncPage() {
                         }
                       >
                         Sincronizar
+                      </Button>
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          setProfileOpenGame(
+                            profileOpenGame === row.jksvFolder ? null : row.jksvFolder,
+                          )
+                        }
+                      >
+                        Trocar perfil
                       </Button>
                       <Button
                         disabled={busy || !sw.installed || !sw.rcloneRemoteConfigured}
@@ -277,17 +324,7 @@ export function SwitchSyncPage() {
                           )
                         }
                       >
-                        Enviar do PC
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          setProfileOpenGame(
-                            profileOpenGame === row.jksvFolder ? null : row.jksvFolder,
-                          )
-                        }
-                      >
-                        Trocar perfil
+                        Enviar deste PC
                       </Button>
                     </span>
                   </div>
@@ -302,8 +339,8 @@ export function SwitchSyncPage() {
                     <div className={styles.confirmBar}>
                       <span>
                         {confirmAction.kind === "pull"
-                          ? `Sobrescrever o save local de "${row.name}" com o backup mais recente do Switch (JKSV)?`
-                          : `Forçar envio do save local de "${row.name}" para /jksv/ mesmo em caso de divergência?`}
+                          ? `Substituir o save local de "${row.name}" pelo backup mais recente do Switch? (Um backup local será feito antes.)`
+                          : `Substituir o backup na nuvem de "${row.name}" pelo save atual deste PC?`}
                       </span>
                       <Button
                         tone="accent"
@@ -319,7 +356,7 @@ export function SwitchSyncPage() {
                           );
                         }}
                       >
-                        {confirmAction.kind === "pull" ? "Confirmar pull" : "Confirmar push"}
+                        Confirmar
                       </Button>
                       <Button disabled={busy} onClick={() => setConfirmAction(null)}>
                         Cancelar
@@ -333,86 +370,83 @@ export function SwitchSyncPage() {
 
           <div className={styles.actionGroup}>
             <LinkButton to="/conflicts" className={styles.actionButton}>
-              Abrir fila de conflitos
+              Ver conflitos
             </LinkButton>
-            <Tag tone="neutral">No servidor</Tag>
           </div>
         </Panel>
 
-        <Panel className={styles.agentPanel}>
-          <div className={styles.agentHeader}>
-            <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>Wrappers .desktop</h2>
-              <p className={styles.sectionDescription}>
-                Envolve atalhos <code>.desktop</code> de recomps (e opcionalmente emuladores) com{" "}
-                <code>--wrap</code> para puxar antes de abrir e enviar ao fechar, mantendo backup{" "}
-                <code>.memcard.bak</code>.
-              </p>
-            </div>
-            <Tag tone={sw?.persistentInstalled ? "success" : "warning"}>
-              {sw?.persistentInstalled
-                ? "✓ ~/.local/bin/memcard-switch-sync"
-                : "⚠ Será instalado em ~/.local/bin"}
+        <AdvancedDetails title="Detalhes técnicos e opções avançadas">
+          <div className={styles.badgeRow}>
+            <Tag tone={sw?.python3Available ? "success" : "warning"}>
+              python3: {sw?.python3Available ? "OK" : "ausente"}
             </Tag>
+            <Tag tone={sw?.rcloneAvailable ? "success" : "warning"}>
+              rclone: {sw?.rcloneAvailable ? "OK" : "ausente"}
+            </Tag>
+            <Tag tone={sw?.rcloneRemoteConfigured ? "success" : "warning"}>
+              {`remote ${sw?.remoteName ?? "memcard-jksv"}: ${
+                sw?.rcloneRemoteConfigured ? "OK" : "pendente"
+              }`}
+            </Tag>
+            {sw?.rcloneRemoteUrl ? (
+              <Tag tone="neutral">{sw.rcloneRemoteUrl}</Tag>
+            ) : null}
           </div>
-
+          <p className={styles.sectionDescription}>
+            Configuração: <code>{sw?.configPath ?? "—"}</code> · Versão:{" "}
+            {sw?.agentVersion ? `v${sw.agentVersion}` : "—"}
+          </p>
+          {sw?.needsInstallOrUpdate ? (
+            <div className={styles.agentActions}>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runStatusOp(
+                    () => tauriClient.installSwitchAgentPersistent(),
+                    "Agente instalado/atualizado em ~/.local/bin.",
+                  )
+                }
+              >
+                {sw.persistentInstalled
+                  ? "Atualizar agente em ~/.local/bin"
+                  : "Instalar agente em ~/.local/bin"}
+              </Button>
+            </div>
+          ) : null}
           <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
             <input
               type="checkbox"
               checked={includeEmulators}
               onChange={(e) => setIncludeEmulators(e.target.checked)}
             />
-            Incluir atalhos de emuladores (--wrap-emulators)
+            Incluir atalhos de emuladores ao ativar sincronização automática nos atalhos
           </label>
-
           <div className={styles.agentActions}>
             <Button
-              tone="accent"
               disabled={busy || !sw?.installed || !sw.configExists}
               onClick={() =>
                 void runOp(() => tauriClient.installSwitchAgentWrappers(includeEmulators))
               }
             >
-              Ativar wrappers
+              Ativar nos atalhos do menu
             </Button>
             <Button
               disabled={busy || !sw?.installed}
               onClick={() => void runOp(() => tauriClient.removeSwitchAgentWrappers())}
             >
-              Remover wrappers (--unwrap)
+              Remover dos atalhos
             </Button>
-          </div>
-        </Panel>
-
-        <Panel className={styles.agentPanel}>
-          <div className={styles.agentHeader}>
-            <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>
-                Serviço em segundo plano (opcional · desativado por padrão)
-              </h2>
-              <p className={styles.sectionDescription}>
-                O serviço <code>switch-sync-watch.service</code> (<code>systemd --user</code>{" "}
-                executando <code>--watch</code>) monitora alterações remotas e locais
-                automaticamente.
-              </p>
-            </div>
-            <Tag tone={sw?.watchServiceActive ? "success" : "neutral"}>
-              {sw?.watchServiceActive ? "Ativo (systemd --user)" : "Desligado (padrão)"}
-            </Tag>
-          </div>
-
-          <div className={styles.agentActions}>
             {sw?.watchServiceActive ? (
               <Button
                 disabled={busy}
                 onClick={() =>
                   void runStatusOp(
                     () => tauriClient.setSwitchAgentWatchService(false),
-                    "Serviço opcional switch-sync-watch.service parado e desativado.",
+                    "Monitoramento em segundo plano desativado.",
                   )
                 }
               >
-                Parar e desativar serviço
+                Desativar serviço em segundo plano
               </Button>
             ) : (
               <Button
@@ -420,18 +454,15 @@ export function SwitchSyncPage() {
                 onClick={() =>
                   void runStatusOp(
                     () => tauriClient.setSwitchAgentWatchService(true),
-                    "Serviço opcional switch-sync-watch.service ativado.",
+                    "Monitoramento em segundo plano ativado.",
                   )
                 }
               >
-                Ativar serviço em segundo plano
+                Ativar serviço em segundo plano (opcional)
               </Button>
             )}
-            {!sw?.systemdAvailable ? (
-              <Tag tone="warning">systemd --user indisponível</Tag>
-            ) : null}
           </div>
-        </Panel>
+        </AdvancedDetails>
       </div>
     </>
   );

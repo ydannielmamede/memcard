@@ -1,6 +1,8 @@
 import { Outlet, useMatches } from "react-router-dom";
 import { BackendProvider } from "../app/providers/BackendContext";
 import { DialogProvider } from "../app/providers/Dialogs";
+import { ToastProvider } from "../app/providers/Toast";
+import { ActivityProgressBar } from "../components/ui/ActivityProgressBar";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import type { SessionState } from "./topbarStates";
@@ -16,19 +18,22 @@ export function AppShell() {
   const profileLabel = handles.map((h) => h?.profileLabel).find(Boolean);
   return (
     <BackendProvider>
-      <DialogProvider>
-        <div className={styles.window}>
-          <Sidebar />
-          <div className={styles.workspace}>
-            <Topbar session={session} profileLabelOverride={profileLabel} />
-            <main className={styles.scroll}>
-              <div className={styles.page}>
-                <Outlet />
-              </div>
-            </main>
+      <ToastProvider>
+        <DialogProvider>
+          <div className={styles.window}>
+            <Sidebar />
+            <div className={styles.workspace}>
+              <Topbar session={session} profileLabelOverride={profileLabel} />
+              <ActivityProgressBar />
+              <main className={styles.scroll}>
+                <div className={styles.page}>
+                  <Outlet />
+                </div>
+              </main>
+            </div>
           </div>
-        </div>
-      </DialogProvider>
+        </DialogProvider>
+      </ToastProvider>
     </BackendProvider>
   );
 }

@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
 import { Button } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -28,6 +30,7 @@ function formatBytes(bytes: number): string {
 export function StoragePage(_props: { variant?: string }) {
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
   const [data, setData] = useState<StorageSnapshotDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -57,9 +60,9 @@ export function StoragePage(_props: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="DADOS DO SERVIDOR"
-          title="Armazenamento e tarefas"
-          subtitle="Acompanhe a fila e simule políticas de retenção antes de aplicá-las."
+          eyebrow="SISTEMA"
+          title="Armazenamento"
+          subtitle="Acompanhe tarefas e libere espaço removendo versões antigas com segurança."
         />
         <div className={styles.content}>
           <TaskQueuePanel />
@@ -77,14 +80,18 @@ export function StoragePage(_props: { variant?: string }) {
     try {
       const res = await tauriClient.pruneStorage(dryRun, dryRun ? undefined : confirmText.trim());
       setPruneResult(res);
-      if (!dryRun) {
+      if (dryRun) {
+        toast.info(`Simulação: ${res.versionsPruned} versão(ões) seriam removidas.`);
+      } else {
         setShowApply(false);
         setConfirmText("");
+        toast.success(`Limpeza concluída: ${formatBytes(res.bytesReclaimed)} liberados!`);
         await loadStorage();
       }
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setErrorMsg(normalized.message);
+      toast.error(normalized.message);
       const dialogId = mapErrorCodeToDialogId(normalized.code);
       if (dialogId) openDialog(dialogId);
     }
@@ -93,9 +100,9 @@ export function StoragePage(_props: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="DADOS DO SERVIDOR"
-        title="Armazenamento e tarefas"
-        subtitle="Uso real, fila do worker e simulação/aplicação de retenção no servidor."
+        eyebrow="SISTEMA"
+        title="Armazenamento"
+        subtitle="Veja quanto espaço seus saves ocupam, acompanhe tarefas e limpe versões antigas."
       />
       <div className={styles.content}>
         <DataStateBanner
@@ -151,14 +158,14 @@ export function StoragePage(_props: { variant?: string }) {
               </p>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
                 <Button disabled={!canWrite} onClick={() => void handlePrune(true)}>
-                  Simular retenção (dry-run)
+                  Simular limpeza
                 </Button>
                 <Button
                   tone="accent"
                   disabled={!canWrite}
                   onClick={() => setShowApply((v) => !v)}
                 >
-                  Aplicar retenção…
+                  Limpar versões antigas…
                 </Button>
               </div>
               {showApply ? (
@@ -168,13 +175,6 @@ export function StoragePage(_props: { variant?: string }) {
                     placeholder="CONFIRMAR"
                     value={confirmText}
                     onChange={(e) => setConfirmText(e.target.value)}
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      border: "1px solid var(--border)",
-                      background: "var(--bg)",
-                      color: "var(--text)",
-                    }}
                   />
                   <Button
                     tone="accent"
@@ -186,13 +186,15 @@ export function StoragePage(_props: { variant?: string }) {
                 </div>
               ) : null}
               {pruneResult ? (
-                <p role="status" style={{ marginTop: 10, fontSize: 13 }}>
-                  <Tag tone={pruneResult.dryRun ? "neutral" : "success"}>
-                    {pruneResult.dryRun ? "Simulação" : "Aplicado"}
-                  </Tag>{" "}
-                  {pruneResult.versionsPruned} versão(ões) · {pruneResult.snapshotsRemoved}{" "}
-                  snapshot(s) · {formatBytes(pruneResult.bytesReclaimed)} liberados.
-                </p>
+                <div style={{ marginTop: 10 }}>
+                  <Callout tone={pruneResult.dryRun ? "info" : "success"}>
+                    <Tag tone={pruneResult.dryRun ? "info" : "success"}>
+                      {pruneResult.dryRun ? "Simulação" : "Aplicado"}
+                    </Tag>{" "}
+                    {pruneResult.versionsPruned} versão(ões) · {pruneResult.snapshotsRemoved}{" "}
+                    snapshot(s) · {formatBytes(pruneResult.bytesReclaimed)} liberados.
+                  </Callout>
+                </div>
               ) : null}
             </Panel>
 

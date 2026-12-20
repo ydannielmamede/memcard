@@ -21,7 +21,7 @@ describe("SettingsPage", () => {
     renderPage("default");
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Configurações e segurança" }),
+      screen.getByRole("heading", { level: 1, name: "Configurações" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(

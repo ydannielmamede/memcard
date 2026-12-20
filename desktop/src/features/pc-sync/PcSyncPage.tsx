@@ -1,6 +1,9 @@
 import { Fragment, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
@@ -8,12 +11,12 @@ import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { AgentCard } from "./components/AgentCard";
 import { AutomationCard } from "./components/AutomationCard";
 import { ConfiguredGamesCard } from "./components/ConfiguredGamesCard";
-import { PC_SYNC_HEADER } from "./mocks/pcSyncData";
 import styles from "./PcSyncPage.module.css";
 
-/** PC e sincronização — Figma frame 2:391 (`/pc-sync`). */
+/** Jogos de PC (`/pc-sync`). */
 export function PcSyncPage(_props: { variant?: string }) {
   const backend = useBackend();
+  const toast = useOptionalToast();
   const [busy, setBusy] = useState(false);
   const [confirmPullGame, setConfirmPullGame] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -23,9 +26,9 @@ export function PcSyncPage(_props: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow={PC_SYNC_HEADER.eyebrow}
-          title={PC_SYNC_HEADER.title}
-          subtitle={PC_SYNC_HEADER.subtitle}
+          eyebrow="SINCRONIZAÇÃO"
+          title="Jogos de PC"
+          subtitle="Mantenha os saves dos seus jogos de PC sincronizados com o servidor."
         />
         <div className={styles.content}>
           <AgentCard />
@@ -37,12 +40,8 @@ export function PcSyncPage(_props: { variant?: string }) {
   }
 
   const pc = backend.pcAgent;
-  const sourceLabel =
-    pc?.source === "installed"
-      ? "Instalado (~/.local/bin)"
-      : pc?.source === "bundled"
-        ? "Embutido no AppImage"
-        : "Ausente";
+  const missingEssential =
+    !pc?.python3Available || !pc?.rcloneAvailable || !pc?.ludusaviAvailable;
 
   const runAction = async (fn: () => Promise<{ message: string | null }>) => {
     setBusy(true);
@@ -50,10 +49,14 @@ export function PcSyncPage(_props: { variant?: string }) {
     setMessage(null);
     try {
       const op = await fn();
-      setMessage(op.message ?? "Operação concluída.");
+      const text = op.message ?? "Pronto!";
+      setMessage(text);
+      toast.success(text);
       await backend.refreshPcAgent();
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -69,9 +72,12 @@ export function PcSyncPage(_props: { variant?: string }) {
     try {
       await fn();
       setMessage(successMsg);
+      toast.success(successMsg);
       await backend.refresh();
     } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -80,68 +86,61 @@ export function PcSyncPage(_props: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow={PC_SYNC_HEADER.eyebrow}
-        title={PC_SYNC_HEADER.title}
-        subtitle="Sincronização bidirecional de saves de PC (Ludusavi + WebDAV via agente local ou embutido)."
+        eyebrow="SINCRONIZAÇÃO"
+        title="Jogos de PC"
+        subtitle="Mantenha os saves dos seus jogos de PC sincronizados automaticamente com o servidor."
       />
       <div className={styles.content}>
         <Panel className={styles.agentPanel}>
           <div className={styles.agentHeader}>
             <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>Agente memcard-pc-sync</h2>
+              <h2 className={styles.sectionTitle}>Sincronização neste computador</h2>
               <p className={styles.sectionDescription}>
-                Origem: {sourceLabel}
-                {pc?.agentVersion ? ` · v${pc.agentVersion}` : ""} · Config:{" "}
-                {pc?.configExists ? "encontrada" : "ainda não gerada"}
+                {pc?.message ?? "Verificando jogos neste PC…"}
               </p>
-              <p className={styles.sectionDescription}>{pc?.message ?? "Carregando status…"}</p>
             </div>
-            <Tag tone={pc?.installed ? "success" : "warning"}>
-              {pc?.installed ? "Pronto" : "Atenção"}
+            <Tag tone={pc?.installed && !missingEssential ? "success" : "warning"}>
+              {pc?.installed && !missingEssential ? "Pronto" : "Atenção"}
             </Tag>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <Tag tone={pc?.python3Available ? "success" : "warning"}>
-              python3: {pc?.python3Available ? "OK" : "ausente"}
-            </Tag>
-            <Tag tone={pc?.ludusaviAvailable ? "success" : "warning"}>
-              ludusavi: {pc?.ludusaviAvailable ? "OK" : "ausente"}
-            </Tag>
-            <Tag tone={pc?.rcloneAvailable ? "success" : "warning"}>
-              rclone: {pc?.rcloneAvailable ? "OK" : "ausente"}
-            </Tag>
-            {pc?.lastSyncAt ? <Tag tone="neutral">Último sync: {pc.lastSyncAt}</Tag> : null}
+            {missingEssential ? (
+              <Tag tone="warning">
+                Faltam programas auxiliares (veja Detalhes técnicos abaixo)
+              </Tag>
+            ) : null}
+            {pc?.lastSyncAt ? <Tag tone="neutral">Última sincronização: {pc.lastSyncAt}</Tag> : null}
             {(pc?.pendingCount ?? 0) > 0 ? (
               <Tag tone="warning">{pc?.pendingCount} pendente(s)</Tag>
             ) : null}
           </div>
 
           {pc?.lastError ? (
-            <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: 13 }}>
-              Último erro do agente: {pc.lastError}
-            </p>
+            <Callout tone="warning" title="Último aviso">
+              {pc.lastError}
+            </Callout>
           ) : null}
 
           {backend.activeProgress &&
           (backend.activeProgress.kind === "pc_agent_scan" ||
             backend.activeProgress.kind === "pc_agent_sync" ||
             backend.activeProgress.kind === "pc_agent_wrappers") ? (
-            <p role="status" style={{ fontSize: 13 }}>
-              Em andamento: {backend.activeProgress.stage}
+            <Callout tone="info" title="Em andamento">
+              {backend.activeProgress.stage}
               {backend.activeProgress.message ? ` — ${backend.activeProgress.message}` : ""}
-            </p>
+            </Callout>
           ) : null}
 
           {errorMsg ? (
-            <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: 13 }}>
+            <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
               {errorMsg}
-            </p>
+            </Callout>
           ) : null}
           {message ? (
-            <p role="status" style={{ color: "var(--success, #4ade80)", fontSize: 13 }}>
+            <Callout tone="success" onDismiss={() => setMessage(null)}>
               {message}
-            </p>
+            </Callout>
           ) : null}
 
           <div className={styles.agentActions}>
@@ -149,66 +148,40 @@ export function PcSyncPage(_props: { variant?: string }) {
               disabled={busy || !pc?.installed}
               onClick={() => void runAction(() => tauriClient.runPcAgentScan())}
             >
-              Detectar jogos (--scan)
+              Procurar jogos no PC
             </Button>
             <Button
               tone="accent"
               disabled={busy || !pc?.installed}
               onClick={() => void runAction(() => tauriClient.runPcAgentSync())}
             >
-              Sincronizar agora (--mode sync)
+              Sincronizar agora
             </Button>
             <Button disabled={busy} onClick={() => void backend.refreshPcAgent()}>
-              Atualizar status
+              Atualizar
             </Button>
-            {pc?.needsInstallOrUpdate ? (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void runStatusAction(
-                    () => tauriClient.installPcAgentPersistent(),
-                    "Agente PC instalado/atualizado em ~/.local/bin/memcard-pc-sync.",
-                  )
-                }
-              >
-                {pc.persistentInstalled
-                  ? "Atualizar agente em ~/.local/bin"
-                  : "Instalar agente em ~/.local/bin"}
-              </Button>
-            ) : null}
           </div>
         </Panel>
 
         <Panel className={styles.agentPanel}>
           <div className={styles.agentHeader}>
             <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>
-                Sync automático ao abrir e fechar jogos (Wrappers)
-              </h2>
+              <h2 className={styles.sectionTitle}>Sincronizar ao abrir e fechar jogos</h2>
               <p className={styles.sectionDescription}>
-                Gravado diretamente nos launchers (<code>LaunchOptions</code> na Steam, Heroic,
-                Lutris e <code>.desktop</code> standalone) com backup <code>.memcard.bak</code> —{" "}
-                <strong>zero serviço em segundo plano</strong>. Exibe notificação ao abrir o jogo
-                (<em>MemCard ativo</em>) e ao fechar (<em>Save enviado para o servidor</em>).
+                Quando ativado, seus saves são baixados antes de abrir o jogo e enviados ao fechar —
+                sem deixar nenhum programa rodando em segundo plano.
               </p>
             </div>
             <Tag tone={(pc?.wrappedCount ?? 0) > 0 ? "success" : "neutral"}>
-              {`${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} jogo(s)`}
+              {`${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} ativo(s)`}
             </Tag>
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <Tag tone={pc?.steamRunning ? "warning" : "success"}>
-              {pc?.steamRunning
-                ? "△ Steam aberta — feche antes de editar"
-                : "✓ Steam fechada — pronto"}
-            </Tag>
-            <Tag tone={pc?.persistentInstalled ? "success" : "warning"}>
-              {pc?.persistentInstalled
-                ? "✓ ~/.local/bin/memcard-pc-sync"
-                : "⚠ Será instalado em ~/.local/bin"}
-            </Tag>
-          </div>
+          {pc?.steamRunning ? (
+            <Callout tone="warning">
+              Feche a Steam antes de ativar ou desativar a sincronização automática.
+            </Callout>
+          ) : null}
 
           <div className={styles.agentActions}>
             <Button
@@ -216,48 +189,48 @@ export function PcSyncPage(_props: { variant?: string }) {
               disabled={busy || Boolean(pc?.steamRunning) || (pc?.games.length ?? 0) === 0}
               onClick={() => void runAction(() => tauriClient.installPcAgentWrappers())}
             >
-              Ativar wrappers (--install-wrappers)
+              Ativar sincronização automática
             </Button>
             <Button
               disabled={busy || Boolean(pc?.steamRunning) || (pc?.wrappedCount ?? 0) === 0}
               onClick={() => void runAction(() => tauriClient.removePcAgentWrappers())}
             >
-              Remover wrappers (--unwrap)
+              Desativar sincronização automática
             </Button>
           </div>
         </Panel>
 
         <Panel className={styles.listPanel}>
-          <h2 className={styles.sectionTitle}>Jogos configurados ({pc?.games.length ?? 0})</h2>
+          <h2 className={styles.sectionTitle}>Seus jogos ({pc?.games.length ?? 0})</h2>
           {!pc || pc.games.length === 0 ? (
             <p className={styles.sectionDescription}>
-              Nenhum jogo configurado em <code>{pc?.configPath ?? "config.json"}</code>. Execute
-              “Detectar jogos (--scan)” após configurar o Ludusavi e o rclone.
+              Nenhum jogo encontrado ainda. Clique em <strong>Procurar jogos no PC</strong> acima.
             </p>
           ) : (
             <div className={styles.table} role="table" aria-label="Jogos configurados">
               <div className={styles.tableHeader} role="row">
                 <span role="columnheader">JOGO</span>
-                <span role="columnheader">CAMINHO LOCAL</span>
-                <span role="columnheader">ESTADO / AÇÃO</span>
+                <span role="columnheader">PASTA DOS SAVES</span>
+                <span role="columnheader">AÇÕES</span>
               </div>
               {pc.games.map((row) => (
                 <Fragment key={`${row.launcher}-${row.name}`}>
                   <div className={styles.divider} aria-hidden="true" />
                   <div className={styles.tableRow} role="row">
                     <span className={styles.cellPrimary} role="cell">
-                      {row.name} ({row.launcher})
+                      {row.name}
                     </span>
                     <span className={styles.cellMono} role="cell">
                       {row.path ?? "—"}
                     </span>
-                    <span role="cell" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <span
+                      role="cell"
+                      style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+                    >
                       <Tag tone={row.wrapped ? "success" : "neutral"}>
-                        {row.wrapped ? "☁ Wrapper ativo" : "Manual"}
+                        {row.wrapped ? "Automático" : "Manual"}
                       </Tag>
-                      <Tag tone={row.accessible ? "success" : "warning"}>
-                        {row.accessible ? "Acessível" : "Caminho ausente"}
-                      </Tag>
+                      {!row.accessible ? <Tag tone="warning">Pasta ausente</Tag> : null}
                       <Button
                         disabled={busy || !pc.installed}
                         onClick={() =>
@@ -272,7 +245,7 @@ export function PcSyncPage(_props: { variant?: string }) {
                           setConfirmPullGame(confirmPullGame === row.name ? null : row.name)
                         }
                       >
-                        Puxar do servidor
+                        Baixar do servidor
                       </Button>
                     </span>
                   </div>
@@ -291,8 +264,8 @@ export function PcSyncPage(_props: { variant?: string }) {
                       }}
                     >
                       <span>
-                        Sobrescrever save local de <strong>{row.name}</strong> com o do servidor?
-                        (Feche o jogo antes.)
+                        Substituir o save local de <strong>{row.name}</strong> pelo do servidor?
+                        Um backup de segurança será criado antes.
                       </span>
                       <Button
                         tone="accent"
@@ -303,7 +276,7 @@ export function PcSyncPage(_props: { variant?: string }) {
                           void runAction(() => tauriClient.forcePullPcGame(target));
                         }}
                       >
-                        Confirmar pull
+                        Confirmar
                       </Button>
                       <Button disabled={busy} onClick={() => setConfirmPullGame(null)}>
                         Cancelar
@@ -317,42 +290,58 @@ export function PcSyncPage(_props: { variant?: string }) {
 
           <div className={styles.actionGroup}>
             <LinkButton to="/conflicts" className={styles.actionButton}>
-              Abrir fila de conflitos
+              Ver conflitos
             </LinkButton>
-            <Tag tone="neutral">No servidor</Tag>
           </div>
         </Panel>
 
-        <Panel className={styles.agentPanel}>
-          <div className={styles.agentHeader}>
-            <div className={styles.agentIdentity}>
-              <h2 className={styles.sectionTitle}>
-                Serviço em segundo plano (opcional · desativado por padrão)
-              </h2>
-              <p className={styles.sectionDescription}>
-                O serviço <code>memcard-pc-watch.service</code> (<code>systemd --user</code>{" "}
-                executando <code>--watch</code>) é totalmente opcional e começa desligado. Ative
-                apenas se quiser enviar saves durante a partida ou aplicar wrappers pendentes
-                automaticamente quando a Steam fechar.
-              </p>
-            </div>
-            <Tag tone={pc?.watchServiceActive ? "success" : "neutral"}>
-              {pc?.watchServiceActive ? "Ativo (systemd --user)" : "Desligado (padrão)"}
+        <AdvancedDetails title="Detalhes técnicos e opções avançadas">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <Tag tone={pc?.python3Available ? "success" : "warning"}>
+              python3: {pc?.python3Available ? "OK" : "ausente"}
+            </Tag>
+            <Tag tone={pc?.ludusaviAvailable ? "success" : "warning"}>
+              ludusavi: {pc?.ludusaviAvailable ? "OK" : "ausente"}
+            </Tag>
+            <Tag tone={pc?.rcloneAvailable ? "success" : "warning"}>
+              rclone: {pc?.rcloneAvailable ? "OK" : "ausente"}
+            </Tag>
+            <Tag tone="neutral">
+              {`Versão: ${pc?.agentVersion ? `v${pc.agentVersion}` : "—"} (${pc?.source ?? "—"})`}
             </Tag>
           </div>
-
+          <p className={styles.sectionDescription}>
+            Configuração: <code>{pc?.configPath ?? "—"}</code> · Wrappers gravam backup{" "}
+            <code>.memcard.bak</code> nos launchers (Steam <code>localconfig.vdf</code>, Heroic,
+            Lutris e <code>.desktop</code>).
+          </p>
           <div className={styles.agentActions}>
+            {pc?.needsInstallOrUpdate ? (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runStatusAction(
+                    () => tauriClient.installPcAgentPersistent(),
+                    "Agente local instalado/atualizado.",
+                  )
+                }
+              >
+                {pc.persistentInstalled
+                  ? "Atualizar agente em ~/.local/bin"
+                  : "Instalar agente em ~/.local/bin"}
+              </Button>
+            ) : null}
             {pc?.watchServiceActive ? (
               <Button
                 disabled={busy}
                 onClick={() =>
                   void runStatusAction(
                     () => tauriClient.setPcAgentWatchService(false),
-                    "Serviço opcional memcard-pc-watch.service parado e desativado.",
+                    "Monitoramento em segundo plano desativado.",
                   )
                 }
               >
-                Parar e desativar serviço
+                Desativar serviço em segundo plano
               </Button>
             ) : (
               <Button
@@ -360,20 +349,16 @@ export function PcSyncPage(_props: { variant?: string }) {
                 onClick={() =>
                   void runStatusAction(
                     () => tauriClient.setPcAgentWatchService(true),
-                    "Serviço opcional memcard-pc-watch.service ativado.",
+                    "Monitoramento em segundo plano ativado.",
                   )
                 }
               >
-                Ativar serviço em segundo plano
+                Ativar serviço em segundo plano (opcional)
               </Button>
             )}
-            {!pc?.systemdAvailable ? (
-              <Tag tone="warning">systemd --user indisponível</Tag>
-            ) : null}
           </div>
-        </Panel>
-
-        <AutomationCard />
+          <AutomationCard />
+        </AdvancedDetails>
       </div>
     </>
   );
