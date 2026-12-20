@@ -73,7 +73,7 @@ export type BackendContextValue = {
 const BackendContext = createContext<BackendContextValue | null>(null);
 
 const DEFAULT_SETTINGS: AppSettingsDto = {
-  theme: "dark",
+  theme: "system",
   compact: false,
   allowInsecureLocalHttp: false,
 };
@@ -105,7 +105,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const isTauri = isTauriRuntime();
   const uiPrefs = useOptionalUiPrefs();
   const applyPrefs = useCallback(
-    (next: { theme?: "dark" | "light"; compact?: boolean }) => {
+    (next: { compact?: boolean }) => {
       uiPrefs?.applyPrefs(next);
     },
     [uiPrefs],
@@ -176,7 +176,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       ]);
       setAppStatus(status);
       setSettings(savedSettings);
-      applyPrefs({ theme: savedSettings.theme, compact: savedSettings.compact });
+      applyPrefs({ compact: savedSettings.compact });
       setAutomations(autoList);
       setPcAgent(pc);
       setSrm(srmDet);
@@ -228,13 +228,13 @@ export function BackendProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(
     async (next: AppSettingsDto): Promise<AppSettingsDto | null> => {
-      applyPrefs({ theme: next.theme, compact: next.compact });
+      applyPrefs({ compact: next.compact });
       setSettings(next);
       if (!isTauri) return next;
       try {
         const saved = await tauriClient.updateSettings(next);
         setSettings(saved);
-        applyPrefs({ theme: saved.theme, compact: saved.compact });
+        applyPrefs({ compact: saved.compact });
         return saved;
       } catch (err) {
         setLastError(normalizeCommandError(err));

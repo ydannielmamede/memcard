@@ -21,8 +21,8 @@ import styles from "./ConflictsPage.module.css";
 
 /**
  * Conflitos. Frames Figma: 2:312 (default), 2:2125 (restore-blocked).
- * Em runtime Tauri, lista conflitos reais do servidor e permite baixar, marcar
- * como resolvido ou restaurar a versão escolhida.
+ * Em runtime Tauri, lista conflitos reais do servidor com filtro de status e
+ * atualiza o badge da barra lateral após cada resolução.
  */
 export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveConflictsVariant(rawVariant);
@@ -30,6 +30,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const { openDialog } = useDialog();
   const isBlocked = variant === "restore-blocked";
 
+  const [statusFilter, setStatusFilter] = useState<"open" | "resolved" | "all">("open");
   const [listData, setListData] = useState<ConflictsListDto | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ConflictDetailDto | null>(null);
@@ -45,14 +46,13 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await tauriClient.listConflicts("open");
+      const res = await tauriClient.listConflicts(statusFilter);
       setListData(res);
-      const nextId =
-        selectedId && res.conflicts.some((c) => c.id === selectedId)
-          ? selectedId
-          : (res.conflicts[0]?.id ?? null);
-      setSelectedId(nextId);
-      if (!nextId) {
+      setSelectedId((prev) => {
+        if (prev && res.conflicts.some((c) => c.id === prev)) return prev;
+        return res.conflicts[0]?.id ?? null;
+      });
+      if (res.conflicts.length === 0) {
         setDetail(null);
         setChosenVersionId(null);
       }
@@ -61,19 +61,22 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     } finally {
       setLoading(false);
     }
-  }, [backend.isTauri, selectedId]);
+  }, [backend.isTauri, statusFilter]);
 
-  const loadDetail = useCallback(async (conflictId: number) => {
-    if (!backend.isTauri) return;
-    setErrorMsg(null);
-    try {
-      const det = await tauriClient.getConflictDetail(conflictId);
-      setDetail(det);
-      setChosenVersionId(det.candidates[0]?.id ?? null);
-    } catch (err) {
-      setErrorMsg(normalizeCommandError(err).message);
-    }
-  }, [backend.isTauri]);
+  const loadDetail = useCallback(
+    async (conflictId: number) => {
+      if (!backend.isTauri) return;
+      setErrorMsg(null);
+      try {
+        const det = await tauriClient.getConflictDetail(conflictId);
+        setDetail(det);
+        setChosenVersionId(det.candidates[0]?.id ?? null);
+      } catch (err) {
+        setErrorMsg(normalizeCommandError(err).message);
+      }
+    },
+    [backend.isTauri],
+  );
 
   useEffect(() => {
     if (backend.isTauri) void loadConflicts();
@@ -168,7 +171,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
       setFeedback(
         `Conflito #${res.conflictId} resolvido (${res.action})${res.directivePublished ? " · diretiva publicada ao agente." : "."}`,
       );
-      await loadConflicts();
+      await Promise.all([loadConflicts(), backend.refreshOverview(true)]);
     } catch (err) {
       handleActionError(err);
     }
@@ -182,6 +185,27 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
         subtitle="Compare os candidatos reais do servidor e registre a decisão."
       />
       <div className={styles.content}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button
+            tone={statusFilter === "open" ? "accent" : "default"}
+            onClick={() => setStatusFilter("open")}
+          >
+            Abertos
+          </Button>
+          <Button
+            tone={statusFilter === "resolved" ? "accent" : "default"}
+            onClick={() => setStatusFilter("resolved")}
+          >
+            Resolvidos
+          </Button>
+          <Button
+            tone={statusFilter === "all" ? "accent" : "default"}
+            onClick={() => setStatusFilter("all")}
+          >
+            Todos
+          </Button>
+        </div>
+
         <DataStateBanner
           loading={loading}
           error={errorMsg}
@@ -190,7 +214,9 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
           onRefresh={() => void loadConflicts()}
           emptyText={
             !loading && !errorMsg && listData && listData.conflicts.length === 0
-              ? "Nenhum conflito aberto no servidor."
+              ? statusFilter === "open"
+                ? "Nenhum conflito aberto no servidor."
+                : "Nenhum conflito encontrado para este filtro."
               : null
           }
         />
@@ -206,7 +232,9 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
             <Panel className={styles.inboxPanel}>
               <h2 className={styles.inboxTitle}>Caixa de entrada</h2>
               <div className={styles.tagRow}>
-                <Tag tone="warning">{listData.conflicts.length} aberto(s)</Tag>
+                <Tag tone={statusFilter === "open" ? "warning" : "neutral"}>
+                  {listData.conflicts.length} item(ns)
+                </Tag>
               </div>
               {listData.conflicts.map((item) => (
                 <button
@@ -215,7 +243,10 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                   className={`${styles.inboxItem} ${item.id === selectedId ? styles.inboxItemActive : ""}`}
                   onClick={() => setSelectedId(item.id)}
                 >
-                  <span className={styles.inboxItemTitle}>{item.gameName}</span>
+                  <span className={styles.inboxItemTitle}>
+                    {item.isOpen ? "△ " : "✓ "}
+                    {item.gameName}
+                  </span>
                   <span className={styles.inboxItemSummary}>{item.reasonLabel}</span>
                 </button>
               ))}
@@ -250,7 +281,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                               {cand.integrityStatus}
                             </Tag>
                           </div>
-                          <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
+                          <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>
                             Dispositivo: {cand.device ?? "desconhecido"} · {cand.size} bytes · SHA{" "}
                             <code>{cand.sha256.slice(0, 12)}</code>
                           </p>
@@ -264,74 +295,83 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                     })}
                   </div>
 
-                  <Panel className={styles.decisionPanel}>
-                    <label style={{ fontSize: 13, display: "block" }}>
-                      Nota da resolução (opcional)
-                      <input
-                        type="text"
-                        value={note}
-                        disabled={!canWrite}
-                        onChange={(e) => setNote(e.target.value)}
-                        style={{
-                          width: "100%",
-                          marginTop: 6,
-                          padding: "8px 10px",
-                          borderRadius: 6,
-                          border: "1px solid var(--border)",
-                          background: "var(--bg)",
-                          color: "var(--text)",
-                        }}
-                      />
-                    </label>
-                    <div className={styles.decisionRow}>
-                      <p className={styles.decisionDescription}>
-                        Marca o conflito como resolvido mantendo o arquivo atual.
-                      </p>
-                      <Button
-                        disabled={!canWrite || !chosenVersionId}
-                        onClick={() => void handleResolve("mark")}
-                      >
-                        Marcar como resolvido
-                      </Button>
-                    </div>
-                    <div className={styles.divider} />
-                    <div className={styles.decisionRow}>
-                      <div>
+                  {detail.conflict.isOpen ? (
+                    <Panel className={styles.decisionPanel}>
+                      <label style={{ fontSize: 13, display: "block" }}>
+                        Nota da resolução (opcional)
+                        <input
+                          type="text"
+                          value={note}
+                          disabled={!canWrite}
+                          onChange={(e) => setNote(e.target.value)}
+                          style={{
+                            width: "100%",
+                            marginTop: 6,
+                            padding: "8px 10px",
+                            borderRadius: 6,
+                            border: "1px solid var(--border-default)",
+                            background: "var(--surface-panel)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                      </label>
+                      <div className={styles.decisionRow}>
                         <p className={styles.decisionDescription}>
-                          {canRestore
-                            ? "Substitui o save ativo no servidor. Digite CONFIRMAR para habilitar."
-                            : "Restauração direta bloqueada (ALLOW_RESTORE=False ou sessão somente leitura)."}
+                          Marca o conflito como resolvido mantendo o arquivo atual.
                         </p>
-                        {canRestore ? (
-                          <input
-                            type="text"
-                            placeholder="CONFIRMAR"
-                            value={confirmText}
-                            onChange={(e) => setConfirmText(e.target.value)}
-                            style={{
-                              marginTop: 6,
-                              padding: "6px 10px",
-                              borderRadius: 6,
-                              border: "1px solid var(--border)",
-                              background: "var(--bg)",
-                              color: "var(--text)",
-                            }}
-                          />
-                        ) : null}
+                        <Button
+                          disabled={!canWrite || !chosenVersionId}
+                          onClick={() => void handleResolve("mark")}
+                        >
+                          Marcar como resolvido
+                        </Button>
                       </div>
-                      <Button
-                        tone="accent"
-                        disabled={
-                          !canRestore ||
-                          !chosenVersionId ||
-                          confirmText.trim().toUpperCase() !== "CONFIRMAR"
-                        }
-                        onClick={() => void handleResolve("restore")}
-                      >
-                        Restaurar escolhida
-                      </Button>
-                    </div>
-                  </Panel>
+                      <div className={styles.divider} />
+                      <div className={styles.decisionRow}>
+                        <div>
+                          <p className={styles.decisionDescription}>
+                            {canRestore
+                              ? "Substitui o save ativo no servidor. Digite CONFIRMAR para habilitar."
+                              : "Restauração direta bloqueada (ALLOW_RESTORE=False ou sessão somente leitura)."}
+                          </p>
+                          {canRestore ? (
+                            <input
+                              type="text"
+                              placeholder="CONFIRMAR"
+                              value={confirmText}
+                              onChange={(e) => setConfirmText(e.target.value)}
+                              style={{
+                                marginTop: 6,
+                                padding: "6px 10px",
+                                borderRadius: 6,
+                                border: "1px solid var(--border-default)",
+                                background: "var(--surface-panel)",
+                                color: "var(--text-primary)",
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                        <Button
+                          tone="accent"
+                          disabled={
+                            !canRestore ||
+                            !chosenVersionId ||
+                            confirmText.trim().toUpperCase() !== "CONFIRMAR"
+                          }
+                          onClick={() => void handleResolve("restore")}
+                        >
+                          Restaurar escolhida
+                        </Button>
+                      </div>
+                    </Panel>
+                  ) : (
+                    <Panel>
+                      <Tag tone="success">✓ Conflito resolvido</Tag>
+                      {detail.resolutionNote ? (
+                        <p style={{ marginTop: 8, fontSize: 13 }}>{detail.resolutionNote}</p>
+                      ) : null}
+                    </Panel>
+                  )}
                 </>
               ) : null}
             </div>

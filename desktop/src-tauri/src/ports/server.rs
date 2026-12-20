@@ -266,4 +266,13 @@ pub trait MemCardServerPort: Send + Sync {
         token: &str,
         allow_insecure_local_http: bool,
     ) -> AppResult<Vec<AuditEventDto>>;
+
+    async fn fetch_game_media(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+    ) -> AppResult<Option<(String, Vec<u8>)>>;
 }

@@ -67,6 +67,7 @@ pub fn run() {
             commands::server_writes::server_get_shared_settings,
             commands::server_writes::server_update_shared_settings,
             commands::server_writes::server_list_audit_events,
+            commands::server_writes::server_get_game_media,
             // local
             commands::local::credentials_status,
             commands::local::pc_agent_status,

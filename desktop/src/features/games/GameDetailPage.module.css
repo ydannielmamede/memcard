@@ -12,6 +12,8 @@
 }
 
 .hero {
+  position: relative;
+  overflow: hidden;
   background: var(--surface-server);
   gap: 0;
 }

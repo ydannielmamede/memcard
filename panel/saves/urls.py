@@ -33,6 +33,16 @@ urlpatterns = [
         name="api_v1_game_detail",
     ),
     path(
+        "api/v1/games/<int:game_id>/cover/",
+        api_v1_writes.api_v1_game_cover,
+        name="api_v1_game_cover",
+    ),
+    path(
+        "api/v1/games/<int:game_id>/banner/",
+        api_v1_writes.api_v1_game_banner,
+        name="api_v1_game_banner",
+    ),
+    path(
         "api/v1/games/<int:game_id>/favorite/",
         api_v1_writes.api_v1_game_favorite,
         name="api_v1_game_favorite",

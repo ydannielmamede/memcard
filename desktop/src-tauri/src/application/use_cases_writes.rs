@@ -2,6 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use crate::domain::errors::{AppResult, DomainError};
@@ -590,4 +591,123 @@ pub async fn server_list_audit_events(state: &AppState) -> AppResult<Vec<AuditEv
         .server
         .fetch_audit_events(&profile.base_url, &token, profile.allow_insecure_local_http)
         .await
+}
+
+fn media_cache_ext(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "bin",
+    }
+}
+
+fn media_mime_from_ext(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn encode_data_url(mime: &str, bytes: &[u8]) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{b64}")
+}
+
+fn read_cached_media(cache_dir: &Path, game_id: i64, kind: &str) -> Option<String> {
+    for ext in ["png", "jpg", "webp", "gif"] {
+        let candidate = cache_dir.join(format!("{kind}-{game_id}.{ext}"));
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+            continue;
+        }
+        if let (Ok(bytes), Some(mime)) = (fs::read(&candidate), media_mime_from_ext(ext)) {
+            if !bytes.is_empty() {
+                return Some(encode_data_url(mime, &bytes));
+            }
+        }
+    }
+    None
+}
+
+fn write_cached_media(cache_dir: &Path, game_id: i64, kind: &str, mime: &str, bytes: &[u8]) {
+    if fs::create_dir_all(cache_dir).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(cache_dir, fs::Permissions::from_mode(0o700));
+    }
+    let ext = media_cache_ext(mime);
+    let path = cache_dir.join(format!("{kind}-{game_id}.{ext}"));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut fh) = opts.open(&path) {
+        let _ = fh.write_all(bytes);
+    }
+}
+
+pub async fn server_get_game_media(
+    state: &AppState,
+    game_id: i64,
+    kind: &str,
+) -> AppResult<Option<String>> {
+    if game_id <= 0 {
+        return Err(DomainError::Validation("ID de jogo inválido.".into()));
+    }
+    let media_kind = match kind.trim().to_ascii_lowercase().as_str() {
+        "cover" => "cover",
+        "banner" => "banner",
+        other => {
+            return Err(DomainError::Validation(format!(
+                "Tipo de mídia inválido: '{other}'. Use 'cover' ou 'banner'."
+            )));
+        }
+    };
+
+    let cache_dir = state.data_dir.join("media-cache");
+    let cache_dir_read = cache_dir.clone();
+    let kind_owned = media_kind.to_string();
+    if let Some(hit) =
+        blocking(move || Ok(read_cached_media(&cache_dir_read, game_id, &kind_owned))).await?
+    {
+        return Ok(Some(hit));
+    }
+
+    let (profile, token) = load_active_server(state).await?;
+    let Some((mime, bytes)) = state
+        .server
+        .fetch_game_media(
+            &profile.base_url,
+            &token,
+            profile.allow_insecure_local_http,
+            game_id,
+            media_kind,
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+
+    let data_url = encode_data_url(&mime, &bytes);
+    let kind_save = media_kind.to_string();
+    let _ = blocking(move || {
+        write_cached_media(&cache_dir, game_id, &kind_save, &mime, &bytes);
+        Ok(())
+    })
+    .await;
+
+    Ok(Some(data_url))
 }

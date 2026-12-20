@@ -231,3 +231,14 @@ pub async fn server_list_audit_events(
         .await
         .map_err(Into::into)
 }
+
+#[tauri::command]
+pub async fn server_get_game_media(
+    state: State<'_, Arc<AppState>>,
+    game_id: i64,
+    kind: String,
+) -> Result<Option<String>, CommandErrorDto> {
+    use_cases_writes::server_get_game_media(&state, game_id, &kind)
+        .await
+        .map_err(Into::into)
+}

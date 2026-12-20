@@ -35,7 +35,7 @@ export type CommandErrorDto = {
 };
 
 export type AppSettingsDto = {
-  theme: "dark" | "light";
+  theme: "system" | "dark" | "light";
   compact: boolean;
   allowInsecureLocalHttp: boolean;
 };
@@ -223,6 +223,8 @@ export type GameSummaryDto = {
   retentionKeepOverride: number | null;
   versionCount: number;
   openConflicts: number;
+  hasCover?: boolean;
+  hasBanner?: boolean;
   lastModified: string | null;
 };
 
@@ -259,6 +261,8 @@ export type GameDetailDto = {
   core: string;
   isFavorite: boolean;
   retentionKeepOverride: number | null;
+  hasCover?: boolean;
+  hasBanner?: boolean;
   versions: SaveVersionDto[];
   fromCache: boolean;
   fetchedAt: string;
@@ -430,6 +434,7 @@ export type ParserApplyResultDto = {
 
 export type DesktopLauncherItemDto = {
   appId: string;
+  launchId?: string;
   name: string;
   iconStatus: "local" | "missing" | string;
   iconPath: string | null;

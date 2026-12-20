@@ -1027,4 +1027,72 @@ impl HttpMemCardServerAdapter {
             })
             .collect())
     }
+
+    pub(crate) async fn do_fetch_game_media(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+    ) -> AppResult<Option<(String, Vec<u8>)>> {
+        if game_id <= 0 {
+            return Err(DomainError::Validation("ID de jogo inválido.".into()));
+        }
+        let media_kind = match kind.trim().to_ascii_lowercase().as_str() {
+            "cover" => "cover",
+            "banner" => "banner",
+            other => {
+                return Err(DomainError::Validation(format!(
+                    "Tipo de mídia inválido: '{other}'. Use 'cover' ou 'banner'."
+                )));
+            }
+        };
+        let base = validate_base_url(base_url, allow_insecure_local_http)?;
+        let tok = ensure_token(token)?;
+        let path = format!("/api/v1/games/{game_id}/{media_kind}/");
+        let client = build_http_client(
+            &base,
+            allow_insecure_local_http,
+            CONNECT_TIMEOUT,
+            REQUEST_TIMEOUT,
+        )?;
+        let url = join_endpoint(&base, &path)?;
+        let resp = client
+            .get(url)
+            .bearer_auth(tok)
+            .send()
+            .await
+            .map_err(|err| map_reqwest_error(err, &path))?;
+
+        let status = resp.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let body = read_body_limited(resp, MAX_JSON_RESPONSE_BYTES, &path).await?;
+        if !status.is_success() {
+            return Err(map_status_error(status, &body, &path));
+        }
+
+        let mime = detect_image_mime(&body).ok_or_else(|| {
+            DomainError::ServerIncompatible(format!(
+                "Conteúdo de imagem inválido recebido em {path}."
+            ))
+        })?;
+        Ok(Some((mime.to_string(), body)))
+    }
+}
+
+fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }

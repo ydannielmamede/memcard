@@ -163,6 +163,8 @@ impl MemCardServerPort for FakeServer {
             core: "".into(),
             is_favorite: true,
             retention_keep_override: None,
+            has_cover: true,
+            has_banner: false,
             versions: vec![],
             from_cache: false,
             fetched_at: "2026-12-19T22:01:00Z".into(),
@@ -507,6 +509,23 @@ impl MemCardServerPort for FakeServer {
     ) -> AppResult<Vec<AuditEventDto>> {
         self.check_error()?;
         Ok(vec![])
+    }
+
+    async fn fetch_game_media(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        _game_id: i64,
+        kind: &str,
+    ) -> AppResult<Option<(String, Vec<u8>)>> {
+        self.check_error()?;
+        if kind == "cover" {
+            let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+            Ok(Some(("image/png".into(), png)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -903,4 +922,41 @@ async fn http_write_adapter_maps_401_403_scopes_restore_disabled_and_422() {
             .code(),
         ErrorCode::ValidationError
     );
+}
+
+#[tokio::test]
+async fn game_media_caches_data_url_and_clears_on_disconnect() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = Arc::new(FakeServer::online());
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::clone(&server),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_img", false)
+        .await
+        .unwrap();
+
+    let cover = use_cases_writes::server_get_game_media(&state, 7, "cover")
+        .await
+        .unwrap()
+        .expect("cover should be returned");
+    assert!(cover.starts_with("data:image/png;base64,"));
+
+    let banner = use_cases_writes::server_get_game_media(&state, 7, "banner")
+        .await
+        .unwrap();
+    assert!(banner.is_none());
+
+    // Offline ainda lê do media-cache em disco
+    server.set_offline();
+    let cached = use_cases_writes::server_get_game_media(&state, 7, "cover")
+        .await
+        .unwrap()
+        .expect("cached cover should work offline");
+    assert_eq!(cover, cached);
+
+    // Desconectar remove media-cache
+    use_cases::server_disconnect(&state).unwrap();
+    assert!(!tmp.path().join("media-cache").exists());
 }

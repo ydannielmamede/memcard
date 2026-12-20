@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
-import { Button, LinkButton } from "../../components/ui/Button";
-import { DataStateBanner } from "../../components/ui/DataStateBanner";
+import { Button } from "../../components/ui/Button";
+import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GamesPageDto } from "../../services/types";
 import { GameCard } from "./components/GameCard";
+import { GameCover } from "./components/GameCover";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
@@ -21,7 +23,7 @@ import styles from "./GamesPage.module.css";
 
 /**
  * Catálogo de jogos. Frames Figma: 2:233, 2:865, 2:4372, 2:4504, 2:4635.
- * Em runtime Tauri, consulta `/api/v1/games/` com busca, filtros, paginação e IDs reais.
+ * Em runtime Tauri, consulta `/api/v1/games/` com capas reais, filtros, tabela/grade e paginação.
  */
 export function GamesPage({ variant }: { variant?: string }) {
   const activeVariant = normalizeGamesVariant(variant);
@@ -30,6 +32,10 @@ export function GamesPage({ variant }: { variant?: string }) {
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState(activeVariant === "platform-pc" ? "PC" : "");
   const [favoritesOnly, setFavoritesOnly] = useState(activeVariant === "favorites");
+  const [conflictsOnly, setConflictsOnly] = useState(false);
+  const [viewMode, setViewMode] = useState<"cards" | "table">(
+    activeVariant === "table" ? "table" : "cards",
+  );
   const [page, setPage] = useState(1);
   const [data, setData] = useState<GamesPageDto | null>(null);
   const [loading, setLoading] = useState(false);
@@ -72,6 +78,18 @@ export function GamesPage({ variant }: { variant?: string }) {
     () => (backend.isTauri ? "" : getCatalogSummary(activeVariant, filteredGames.length, query)),
     [activeVariant, backend.isTauri, filteredGames.length, query],
   );
+
+  const livePlatforms = useMemo(() => {
+    if (!data) return [];
+    return Array.from(
+      new Set(data.games.map((g) => g.platform.trim()).filter(Boolean)),
+    ).sort();
+  }, [data]);
+
+  const displayedLiveGames = useMemo(() => {
+    const base = data?.games ?? [];
+    return conflictsOnly ? base.filter((g) => g.openConflicts > 0) : base;
+  }, [conflictsOnly, data]);
 
   if (!backend.isTauri) {
     return (
@@ -116,14 +134,12 @@ export function GamesPage({ variant }: { variant?: string }) {
     );
   }
 
-  const games = data?.games ?? [];
-
   return (
     <>
       <PageHeader
         eyebrow="BIBLIOTECA"
         title="Jogos"
-        subtitle="Catálogo em tempo real sincronizado com o servidor MemCard."
+        subtitle="Catálogo em tempo real com capas, versões e status de conflito do servidor MemCard."
       />
       <div className={styles.content}>
         <DataStateBanner
@@ -133,7 +149,7 @@ export function GamesPage({ variant }: { variant?: string }) {
           fetchedAt={data?.fetchedAt ?? null}
           onRefresh={() => void loadGames()}
           emptyText={
-            !loading && !errorMsg && data && data.games.length === 0
+            !loading && !errorMsg && data && displayedLiveGames.length === 0
               ? "Nenhum jogo encontrado para os filtros informados."
               : null
           }
@@ -152,79 +168,237 @@ export function GamesPage({ variant }: { variant?: string }) {
               }}
               style={{
                 flex: "1 1 240px",
-                padding: "8px 12px",
+                padding: "9px 12px",
                 borderRadius: 8,
-                border: "1px solid var(--border)",
-                background: "var(--bg)",
-                color: "var(--text)",
+                border: "1px solid var(--border-default)",
+                background: "var(--surface-base, var(--bg))",
+                color: "var(--text-primary)",
+                fontSize: 13,
               }}
             />
-            <input
-              type="text"
-              aria-label="Filtrar plataforma"
-              placeholder="Plataforma (ex.: PC, SNES)"
-              value={platform}
-              onChange={(e) => {
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <Button
+                tone={viewMode === "cards" ? "accent" : "default"}
+                onClick={() => setViewMode("cards")}
+              >
+                Grade
+              </Button>
+              <Button
+                tone={viewMode === "table" ? "accent" : "default"}
+                onClick={() => setViewMode("table")}
+              >
+                Tabela
+              </Button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
+            <Button
+              tone={!favoritesOnly && !conflictsOnly && !platform ? "accent" : "default"}
+              onClick={() => {
                 setPage(1);
-                setPlatform(e.target.value);
+                setFavoritesOnly(false);
+                setConflictsOnly(false);
+                setPlatform("");
               }}
-              style={{
-                width: 190,
-                padding: "8px 12px",
-                borderRadius: 8,
-                border: "1px solid var(--border)",
-                background: "var(--bg)",
-                color: "var(--text)",
+            >
+              Todos
+            </Button>
+            <Button
+              tone={favoritesOnly ? "accent" : "default"}
+              onClick={() => {
+                setPage(1);
+                setFavoritesOnly((v) => !v);
               }}
-            />
-            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
-              <input
-                type="checkbox"
-                checked={favoritesOnly}
-                onChange={(e) => {
+            >
+              ★ Favoritos
+            </Button>
+            <Button
+              tone={conflictsOnly ? "accent" : "default"}
+              onClick={() => setConflictsOnly((v) => !v)}
+            >
+              △ Com conflitos
+            </Button>
+            {livePlatforms.map((plat) => (
+              <Button
+                key={plat}
+                tone={platform === plat ? "accent" : "default"}
+                onClick={() => {
                   setPage(1);
-                  setFavoritesOnly(e.target.checked);
+                  setPlatform((cur) => (cur === plat ? "" : plat));
                 }}
-              />
-              Somente favoritos
-            </label>
+              >
+                {plat}
+              </Button>
+            ))}
           </div>
         </Panel>
 
         {data ? (
           <p className={styles.summary}>
-            Página {data.page} de {Math.max(1, data.numPages)} · {data.total} jogo(s) encontrado(s)
+            Página {data.page} de {Math.max(1, data.numPages)} · {data.total} jogo(s) catalogado(s)
           </p>
         ) : null}
 
-        <div className={styles.cards}>
-          {games.map((game) => (
-            <Panel key={game.id}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                <div>
-                  <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+        {viewMode === "table" ? (
+          <Panel>
+            <div role="table" aria-label="Tabela de jogos" style={{ display: "flex", flexDirection: "column" }}>
+              <div
+                role="row"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "2.2fr 1fr 0.8fr 1.2fr 1fr",
+                  gap: 12,
+                  padding: "8px 6px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "var(--text-secondary)",
+                  borderBottom: "1px solid var(--border-default)",
+                }}
+              >
+                <span role="columnheader">JOGO</span>
+                <span role="columnheader">PLATAFORMA</span>
+                <span role="columnheader">VERSÕES</span>
+                <span role="columnheader">ÚLTIMA ATIVIDADE</span>
+                <span role="columnheader">STATUS</span>
+              </div>
+              {displayedLiveGames.map((game) => (
+                <Fragment key={game.id}>
+                  <Link
+                    to={`/games/${game.id}`}
+                    role="row"
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "2.2fr 1fr 0.8fr 1.2fr 1fr",
+                      gap: 12,
+                      padding: "10px 6px",
+                      alignItems: "center",
+                      borderBottom: "1px solid var(--border-default)",
+                      fontSize: 13,
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span role="cell" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                      <span
+                        style={{
+                          width: 44,
+                          height: 30,
+                          borderRadius: 6,
+                          overflow: "hidden",
+                          flexShrink: 0,
+                          display: "block",
+                        }}
+                      >
+                        <GameCover
+                          gameId={game.id}
+                          name={game.name}
+                          platform={game.platform}
+                          hasMedia={game.hasCover ?? true}
+                        />
+                      </span>
+                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {game.isFavorite ? "★ " : ""}
+                        {game.name}
+                      </span>
+                    </span>
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                      {game.platform}
+                      {game.core ? ` · ${game.core}` : ""}
+                    </span>
+                    <span role="cell">{game.versionCount}</span>
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                      {formatShortTimestamp(game.lastModified) || "—"}
+                    </span>
+                    <span role="cell">
+                      {game.openConflicts > 0 ? (
+                        <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
+                      ) : (
+                        <Tag tone="success">Sincronizado</Tag>
+                      )}
+                    </span>
+                  </Link>
+                </Fragment>
+              ))}
+            </div>
+          </Panel>
+        ) : (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+              gap: 14,
+            }}
+          >
+            {displayedLiveGames.map((game) => (
+              <Link
+                key={game.id}
+                to={`/games/${game.id}`}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: "var(--radius-lg)",
+                  background: "var(--surface-panel)",
+                  border: "1px solid var(--border-default)",
+                  color: "inherit",
+                  transition: "border-color 120ms ease",
+                }}
+              >
+                <div
+                  style={{
+                    width: "100%",
+                    height: 126,
+                    borderRadius: "var(--radius-md)",
+                    overflow: "hidden",
+                    background: "var(--surface-server)",
+                  }}
+                >
+                  <GameCover
+                    gameId={game.id}
+                    name={game.name}
+                    platform={game.platform}
+                    hasMedia={game.hasCover ?? true}
+                  />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                  <h2
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 600,
+                      lineHeight: "20px",
+                      color: "var(--text-primary)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {game.isFavorite ? "★ " : ""}
                     {game.name}
                   </h2>
-                  <p className={styles.emptyBody}>
+                  <p style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                     {game.platform}
-                    {game.core ? ` · ${game.core}` : ""} · {game.versionCount} versão(ões)
+                    {game.core ? ` · ${game.core}` : ""}
+                  </p>
+                  <p style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                    {game.versionCount} versão(ões)
+                    {game.lastModified ? ` · ${formatShortTimestamp(game.lastModified)}` : ""}
                   </p>
                 </div>
-                {game.openConflicts > 0 ? (
-                  <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
-                ) : (
-                  <Tag tone="neutral">ID #{game.id}</Tag>
-                )}
-              </div>
-              <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
-                <LinkButton to={`/games/${game.id}`} tone="accent">
-                  Abrir detalhes
-                </LinkButton>
-              </div>
-            </Panel>
-          ))}
-        </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "space-between", marginTop: "auto" }}>
+                  {game.openConflicts > 0 ? (
+                    <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
+                  ) : (
+                    <Tag tone="success">OK</Tag>
+                  )}
+                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-primary)" }}>
+                    Abrir →
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
 
         {data && data.numPages > 1 ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end" }}>

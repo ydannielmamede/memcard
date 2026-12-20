@@ -88,6 +88,8 @@ def api_v1_index(request):
                 "me": "GET /api/v1/me/",
                 "games": "GET /api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
                 "game_detail": "GET /api/v1/games/<id>/",
+                "game_cover": "GET /api/v1/games/<id>/cover/",
+                "game_banner": "GET /api/v1/games/<id>/banner/",
                 "game_favorite": "POST /api/v1/games/<id>/favorite/ (escopos: write, admin)",
                 "game_retention": "POST /api/v1/games/<id>/retention/ (escopos: write, admin)",
                 "game_upload_save": "POST /api/v1/games/<id>/upload-save/ (escopos: write, admin)",
@@ -151,6 +153,8 @@ def api_v1_games(request):
             "retention_keep_override": g.retention_keep_override,
             "version_count": g.version_count,
             "open_conflicts": g.open_conflicts_count,
+            "has_cover": bool(g.cover),
+            "has_banner": bool(g.banner),
             "last_modified": g.last_modified.isoformat() if g.last_modified else None,
         }
         for g in page.object_list
@@ -199,6 +203,8 @@ def api_v1_game_detail(request, game_id: int):
                 "core": game.core,
                 "is_favorite": game.is_favorite,
                 "retention_keep_override": game.retention_keep_override,
+                "has_cover": bool(game.cover),
+                "has_banner": bool(game.banner),
             },
             "versions": versions,
         }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalUiPrefs } from "../../app/providers/UiPrefs";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -28,6 +29,7 @@ import styles from "./SettingsPage.module.css";
 export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveSettingsVariant(rawVariant);
   const backend = useBackend();
+  const uiPrefs = useOptionalUiPrefs();
   const isReadOnly = variant === "read-only";
   const { openDialog } = useDialog();
 
@@ -172,26 +174,13 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
             <h2 className={styles.sectionTitle}>Preferências locais do desktop</h2>
             <Tag tone="neutral">No PC local (SQLite)</Tag>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 12 }}>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              Tema:
-              <select
-                value={backend.settings.theme}
-                onChange={(e) =>
-                  void handleLocalChange({ theme: e.target.value as "dark" | "light" })
-                }
-                style={{
-                  padding: "6px 8px",
-                  borderRadius: 6,
-                  border: "1px solid var(--border)",
-                  background: "var(--bg)",
-                  color: "var(--text)",
-                }}
-              >
-                <option value="dark">Escuro</option>
-                <option value="light">Claro</option>
-              </select>
-            </label>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 12, alignItems: "center" }}>
+            <span style={{ fontSize: 13 }}>
+              Tema:{" "}
+              <strong>
+                Segue automaticamente o sistema ({uiPrefs?.theme === "light" ? "Claro" : "Escuro"})
+              </strong>
+            </span>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
               <input
                 type="checkbox"

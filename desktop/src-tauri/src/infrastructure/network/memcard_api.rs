@@ -519,6 +519,8 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             core: raw.game.core,
             is_favorite: raw.game.is_favorite,
             retention_keep_override: raw.game.retention_keep_override,
+            has_cover: raw.game.has_cover,
+            has_banner: raw.game.has_banner,
             versions: raw.versions.into_iter().map(Into::into).collect(),
             from_cache: false,
             fetched_at: Utc::now().to_rfc3339(),
@@ -940,6 +942,18 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
         self.do_fetch_audit_events(base_url, token, allow_insecure_local_http)
             .await
     }
+
+    async fn fetch_game_media(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        kind: &str,
+    ) -> AppResult<Option<(String, Vec<u8>)>> {
+        self.do_fetch_game_media(base_url, token, allow_insecure_local_http, game_id, kind)
+            .await
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -993,6 +1007,10 @@ struct RawGameSummary {
     #[serde(default)]
     open_conflicts: i64,
     #[serde(default)]
+    has_cover: bool,
+    #[serde(default)]
+    has_banner: bool,
+    #[serde(default)]
     last_modified: Option<String>,
 }
 
@@ -1008,6 +1026,8 @@ impl From<RawGameSummary> for GameSummaryDto {
             retention_keep_override: v.retention_keep_override,
             version_count: v.version_count,
             open_conflicts: v.open_conflicts,
+            has_cover: v.has_cover,
+            has_banner: v.has_banner,
             last_modified: v.last_modified,
         }
     }
@@ -1037,6 +1057,10 @@ struct RawGameHeader {
     is_favorite: bool,
     #[serde(default)]
     retention_keep_override: Option<i64>,
+    #[serde(default)]
+    has_cover: bool,
+    #[serde(default)]
+    has_banner: bool,
 }
 
 #[derive(Debug, Deserialize)]

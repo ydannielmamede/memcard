@@ -19,7 +19,7 @@ pub struct AppSettingsDto {
 impl Default for AppSettingsDto {
     fn default() -> Self {
         Self {
-            theme: "dark".to_string(),
+            theme: "system".to_string(),
             compact: false,
             allow_insecure_local_http: false,
         }
@@ -252,6 +252,10 @@ pub struct GameSummaryDto {
     pub retention_keep_override: Option<i64>,
     pub version_count: i64,
     pub open_conflicts: i64,
+    #[serde(default)]
+    pub has_cover: bool,
+    #[serde(default)]
+    pub has_banner: bool,
     pub last_modified: Option<String>,
 }
 
@@ -294,6 +298,10 @@ pub struct GameDetailDto {
     pub core: String,
     pub is_favorite: bool,
     pub retention_keep_override: Option<i64>,
+    #[serde(default)]
+    pub has_cover: bool,
+    #[serde(default)]
+    pub has_banner: bool,
     pub versions: Vec<SaveVersionDto>,
     pub from_cache: bool,
     pub fetched_at: String,
@@ -519,6 +527,8 @@ pub struct ParserApplyResultDto {
 #[serde(rename_all = "camelCase")]
 pub struct DesktopLauncherItemDto {
     pub app_id: String,
+    #[serde(default)]
+    pub launch_id: String,
     pub name: String,
     pub icon_status: String, // "local" | "missing"
     pub icon_path: Option<String>,

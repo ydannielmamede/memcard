@@ -3,20 +3,29 @@ import { useParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { Button, LinkButton } from "../../components/ui/Button";
-import { DataStateBanner } from "../../components/ui/DataStateBanner";
+import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameDetailDto } from "../../services/types";
+import { GameCover } from "./components/GameCover";
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(2)} MB`;
+}
+
 /**
  * Detalhe do jogo. Frames Figma: 2:786, 2:3979, 2:4110, 2:4241.
- * Em runtime Tauri, consulta `/api/v1/games/<id>/` e suporta favorito, retenção,
- * pin/nota, download isolado, restore com CONFIRMAR e upload manual.
+ * Em runtime Tauri, exibe capa e banner reais do servidor, histórico completo,
+ * favorito, retenção por jogo, pin/nota, download isolado, restore com CONFIRMAR e upload.
  */
 export function GameDetailPage({ readOnly = false }: { variant?: string; readOnly?: boolean }) {
   const { slug } = useParams<{ slug: string }>();
@@ -29,6 +38,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [retentionInput, setRetentionInput] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
   const [restoreVersionId, setRestoreVersionId] = useState<number | null>(null);
   const [confirmText, setConfirmText] = useState("");
   const [uploadTarget, setUploadTarget] = useState("");
@@ -196,6 +207,29 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
+  const handleSaveNote = async (versionId: number) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.updateVersionPin(versionId, true, noteDraft.trim());
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              versions: prev.versions.map((v) =>
+                v.id === versionId ? { ...v, pinned: res.pinned, note: res.note } : v,
+              ),
+            }
+          : prev,
+      );
+      setEditingNoteId(null);
+      setNoteDraft("");
+      setFeedback("Nota salva e versão protegida.");
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
+
   const handleDownload = async (versionId: number, sha256: string) => {
     if (!detail) return;
     setErrorMsg(null);
@@ -293,80 +327,173 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
         {detail ? (
           <>
-            <Panel>
-              <p className={styles.gameEyebrow}>
-                {detail.platform}
-                {detail.core ? ` · ${detail.core}` : ""} · ID #{detail.id}
-              </p>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 10 }}>
-                <label style={{ fontSize: 13 }}>
-                  Retenção personalizada (1–500, vazio = global):
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    value={retentionInput}
-                    disabled={!canWrite}
-                    onChange={(e) => setRetentionInput(e.target.value)}
-                    style={{
-                      marginLeft: 8,
-                      width: 90,
-                      padding: "6px 8px",
-                      borderRadius: 6,
-                      border: "1px solid var(--border)",
-                      background: "var(--bg)",
-                      color: "var(--text)",
-                    }}
+            <Panel className={styles.hero}>
+              {detail.hasBanner ? (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    opacity: 0.16,
+                    pointerEvents: "none",
+                  }}
+                >
+                  <GameCover
+                    gameId={detail.id}
+                    name={detail.name}
+                    platform={detail.platform}
+                    kind="banner"
+                    hasMedia={true}
                   />
-                </label>
-                <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
-                  Salvar retenção
-                </Button>
+                </div>
+              ) : null}
+              <div className={styles.heroRow} style={{ position: "relative", zIndex: 1 }}>
+                <div className={styles.coverFrame} style={{ background: "var(--surface-panel)" }}>
+                  <GameCover
+                    gameId={detail.id}
+                    name={detail.name}
+                    platform={detail.platform}
+                    kind="cover"
+                    hasMedia={detail.hasCover ?? true}
+                  />
+                </div>
+                <div className={styles.heroInfo}>
+                  <p className={styles.gameEyebrow}>
+                    {detail.platform}
+                    {detail.core ? `  /  ${detail.core}` : ""}
+                    {`  /  ID #${detail.id}`}
+                  </p>
+                  <h2 className={styles.versionsTitle}>
+                    {detail.versions.length} versão(ões) preservada(s)
+                  </h2>
+                  <p className={styles.meta}>
+                    {detail.versions[0]?.modifiedAt
+                      ? `Última atualização em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
+                      : "Sem registros de modificação"}
+                    {"  ·  "}
+                    {detail.retentionKeepOverride !== null
+                      ? `Retenção personalizada: ${detail.retentionKeepOverride} versões`
+                      : "Retenção padrão global"}
+                  </p>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 4 }}>
+                    <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                      Retenção (1–500):
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        placeholder="global"
+                        value={retentionInput}
+                        disabled={!canWrite}
+                        onChange={(e) => setRetentionInput(e.target.value)}
+                        style={{
+                          marginLeft: 6,
+                          width: 84,
+                          padding: "5px 8px",
+                          borderRadius: 6,
+                          border: "1px solid var(--border-default)",
+                          background: "var(--surface-panel)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </label>
+                    <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
+                      Salvar retenção
+                    </Button>
+                  </div>
+                </div>
               </div>
             </Panel>
 
             <Panel>
-              <h2 className={styles.versionsTitle}>Versões ({detail.versions.length})</h2>
+              <h2 className={styles.versionsTitle}>Linha do tempo ({detail.versions.length})</h2>
               {detail.versions.map((v) => (
                 <div
                   key={v.id}
                   style={{
                     padding: "12px 0",
-                    borderTop: "1px solid var(--border)",
+                    borderTop: "1px solid var(--border-default)",
                     display: "flex",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between",
-                    gap: 10,
-                    alignItems: "center",
+                    flexDirection: "column",
+                    gap: 8,
                   }}
                 >
-                  <div>
-                    <div style={{ fontWeight: 600 }}>
-                      {v.pinned ? "📌 " : ""}
-                      {v.filename} ({v.sha256.slice(0, 12)})
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      alignItems: "center",
+                    }}
+                  >
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <div style={{ fontWeight: 600, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <span>
+                          {v.pinned ? "📌 " : ""}
+                          {v.filename}
+                        </span>
+                        <Tag tone={v.integrityStatus === "ok" ? "success" : "warning"}>
+                          {v.integrityStatus}
+                        </Tag>
+                        <code style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                          {v.sha256.slice(0, 12)}
+                        </code>
+                      </div>
+                      <div className={styles.meta}>
+                        {v.device ?? "dispositivo desconhecido"} · {formatBytes(v.size)} ·{" "}
+                        {formatShortTimestamp(v.modifiedAt) || "data indisponível"}
+                        {v.note ? ` · "${v.note}"` : ""}
+                      </div>
                     </div>
-                    <div className={styles.meta}>
-                      {v.relativePath} · {v.size} bytes · {v.device ?? "dispositivo desconhecido"} ·{" "}
-                      integridade: {v.integrityStatus}
-                      {v.note ? ` · "${v.note}"` : ""}
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <Button onClick={() => void handleDownload(v.id, v.sha256)}>Baixar</Button>
+                      <Button disabled={!canWrite} onClick={() => void handleTogglePin(v.id, v.pinned)}>
+                        {v.pinned ? "Desfixar" : "Fixar"}
+                      </Button>
+                      <Button
+                        disabled={!canWrite}
+                        onClick={() => {
+                          setEditingNoteId(editingNoteId === v.id ? null : v.id);
+                          setNoteDraft(v.note);
+                        }}
+                      >
+                        Nota
+                      </Button>
+                      <Button
+                        tone="accent"
+                        disabled={!canRestore}
+                        onClick={() => {
+                          setRestoreVersionId(v.id);
+                          setConfirmText("");
+                        }}
+                      >
+                        Restaurar
+                      </Button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <Button onClick={() => void handleDownload(v.id, v.sha256)}>Baixar</Button>
-                    <Button disabled={!canWrite} onClick={() => void handleTogglePin(v.id, v.pinned)}>
-                      {v.pinned ? "Desfixar" : "Fixar"}
-                    </Button>
-                    <Button
-                      tone="accent"
-                      disabled={!canRestore}
-                      onClick={() => {
-                        setRestoreVersionId(v.id);
-                        setConfirmText("");
-                      }}
-                    >
-                      Restaurar
-                    </Button>
-                  </div>
+                  {editingNoteId === v.id ? (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        placeholder="Ex.: antes do chefe final"
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        style={{
+                          flex: "1 1 240px",
+                          padding: "6px 10px",
+                          borderRadius: 6,
+                          border: "1px solid var(--border-default)",
+                          background: "var(--surface-panel)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      <Button tone="accent" onClick={() => void handleSaveNote(v.id)}>
+                        Salvar nota
+                      </Button>
+                      <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </Panel>
@@ -386,9 +513,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     style={{
                       padding: "6px 10px",
                       borderRadius: 6,
-                      border: "1px solid var(--border)",
-                      background: "var(--bg)",
-                      color: "var(--text)",
+                      border: "1px solid var(--border-default)",
+                      background: "var(--surface-panel)",
+                      color: "var(--text-primary)",
                     }}
                   />
                   <Button
@@ -421,9 +548,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     flex: "1 1 220px",
                     padding: "8px 10px",
                     borderRadius: 6,
-                    border: "1px solid var(--border)",
-                    background: "var(--bg)",
-                    color: "var(--text)",
+                    border: "1px solid var(--border-default)",
+                    background: "var(--surface-panel)",
+                    color: "var(--text-primary)",
                   }}
                 />
                 <input
@@ -436,9 +563,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     flex: "1 1 220px",
                     padding: "8px 10px",
                     borderRadius: 6,
-                    border: "1px solid var(--border)",
-                    background: "var(--bg)",
-                    color: "var(--text)",
+                    border: "1px solid var(--border-default)",
+                    background: "var(--surface-panel)",
+                    color: "var(--text-primary)",
                   }}
                 />
                 <Button

@@ -205,6 +205,8 @@ export const tauriClient = {
   updateSharedServerSettings: (update: Partial<Omit<SharedServerSettingsDto, "allowRestore">>) =>
     call<SharedServerSettingsDto>("server_update_shared_settings", update),
   listAuditEvents: () => call<AuditEventDto[]>("server_list_audit_events"),
+  getGameMedia: (gameId: number, kind: "cover" | "banner") =>
+    call<string | null>("server_get_game_media", { gameId, kind }),
 
   // Operações locais
   getCredentialsStatus: () => call<CredentialStoreStatusDto>("credentials_status"),

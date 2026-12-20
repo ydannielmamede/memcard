@@ -12,6 +12,9 @@ import { ConflictsPage } from "../../../features/conflicts/ConflictsPage";
 import { PcSyncPage } from "../../../features/pc-sync/PcSyncPage";
 import { StoragePage } from "../../../features/storage/StoragePage";
 import { SettingsPage } from "../../../features/settings/SettingsPage";
+import { SteamSrmPage } from "../../../features/steam-srm/SteamSrmPage";
+import { clearGameMediaCache } from "../../../features/games/components/GameCover";
+import { Sidebar } from "../../../layouts/Sidebar";
 
 const invokeMock = vi.fn();
 
@@ -37,6 +40,8 @@ function renderLive(initialPath: string) {
               <Route path="/pc-sync" element={<PcSyncPage />} />
               <Route path="/storage" element={<StoragePage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/steam-srm" element={<SteamSrmPage />} />
+              <Route path="/shell" element={<Sidebar />} />
               <Route path="/overview" element={<div data-testid="overview-landed">OK</div>} />
             </Routes>
           </DialogProvider>
@@ -48,6 +53,7 @@ function renderLive(initialPath: string) {
 
 describe("Live Tauri IPC flows (isTauri = true)", () => {
   beforeEach(() => {
+    clearGameMediaCache();
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (cmd: string) => {
@@ -114,12 +120,31 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           };
         case "srm_detect":
           return {
-            steamRoots: [],
-            srmUserDataDirs: [],
-            srmConfigExists: false,
+            steamRoots: ["/home/deck/.local/share/Steam"],
+            srmUserDataDirs: ["/home/deck/.config/steam-rom-manager/userData"],
+            srmConfigExists: true,
             srmRunning: false,
-            shortcutsFiles: [],
+            shortcutsFiles: ["/home/deck/.local/share/Steam/userdata/1/config/shortcuts.vdf"],
           };
+        case "srm_preview_desktop_launchers":
+          return {
+            items: [
+              {
+                appId: "2812345678",
+                launchId: "12078934098386288640",
+                name: "Chrono Trigger (SNES)",
+                desktopPath: "/home/deck/.local/share/applications/memcard-srm-2812345678.desktop",
+                iconPath: "/home/deck/.local/share/Steam/userdata/1/config/grid/2812345678_icon.png",
+                iconStatus: "local",
+                action: "update",
+              },
+            ],
+            totalFound: 1,
+            managedCount: 1,
+            preservedExternalCount: 0,
+          };
+        case "server_get_game_media":
+          return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         case "webdav_get_profile":
           return null;
         case "operations_list":
@@ -185,6 +210,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
                 retentionKeepOverride: null,
                 versionCount: 2,
                 openConflicts: 1,
+                hasCover: true,
+                hasBanner: true,
                 lastModified: "2026-12-19T22:00:00Z",
               },
             ],
@@ -344,7 +371,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/games");
     await waitFor(() => expect(screen.getByText(/Chrono Trigger/)).toBeInTheDocument());
     expect(screen.getByText(/Exibindo dados do cache local/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Abrir detalhes" })).toHaveAttribute("href", "/games/7");
+    expect(screen.getByRole("link", { name: /Chrono Trigger/ })).toHaveAttribute("href", "/games/7");
   });
 
   it("GameDetailPage toggles favorite via real write IPC", async () => {
@@ -383,5 +410,80 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText("No PC local (SQLite)")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Steam Deck/)).toBeInTheDocument());
     expect(screen.getByText("Desktop")).toBeInTheDocument();
+    expect(screen.getByText(/Segue automaticamente o sistema/)).toBeInTheDocument();
+  });
+
+  it("SteamSrmPage renders 4-step live wizard with zero mock games and 64-bit launchId", async () => {
+    renderLive("/steam-srm");
+    await waitFor(() => expect(screen.getByText("Chrono Trigger (SNES)")).toBeInTheDocument());
+    expect(screen.getByText(/01 · Detectar ambiente Steam e SRM/)).toBeInTheDocument();
+    expect(screen.getByText(/02 · Configurar parser MemCard no SRM/)).toBeInTheDocument();
+    expect(screen.getByText(/03 · Gerar atalhos na Steam via SRM/)).toBeInTheDocument();
+    expect(screen.getByText(/04 · Prévia e publicação de atalhos \.desktop/)).toBeInTheDocument();
+    expect(screen.getByText(/12078934098386288640/)).toBeInTheDocument();
+    expect(screen.queryByText(/Hollow Knight/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Celeste/)).not.toBeInTheDocument();
+  });
+
+  it("GamesPage fetches real game cover via IPC and renders img element", async () => {
+    renderLive("/games");
+    const img = await screen.findByAltText("Capa de Chrono Trigger");
+    expect(img.tagName).toBe("IMG");
+    expect(img).toHaveAttribute("src", expect.stringContaining("data:image/png;base64,"));
+    expect(invokeMock).toHaveBeenCalledWith("server_get_game_media", {
+      gameId: 7,
+      kind: "cover",
+    });
+  });
+
+  it("Sidebar hides Conflitos badge when openConflicts is 0", async () => {
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_overview") {
+        const base = await prevImpl?.(cmd, args);
+        return { ...(base as Record<string, unknown>), openConflicts: 0 };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/shell");
+    await waitFor(() => expect(screen.getByText("Conflitos")).toBeInTheDocument());
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_get_overview", { forceRefresh: false }));
+    const conflictsLink = screen.getByRole("link", { name: "Conflitos" });
+    expect(conflictsLink.textContent).toBe("Conflitos");
+  });
+
+  it("Sidebar displays live openConflicts count from server instead of static 2", async () => {
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_get_overview") {
+        const base = await prevImpl?.(cmd, args);
+        return { ...(base as Record<string, unknown>), openConflicts: 3 };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/shell");
+    await waitFor(() => expect(screen.getByRole("link", { name: /Conflitos.*3/ })).toBeInTheDocument());
+  });
+
+  it("UiPrefs follows system light theme in Tauri mode without manual toggle button", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-color-scheme: light)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    try {
+      renderLive("/shell");
+      await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
+      expect(screen.getByText("Tema do sistema · Claro")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Tema claro|Tema escuro/ })).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

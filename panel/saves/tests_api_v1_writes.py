@@ -338,3 +338,35 @@ class ApiV1WritesTests(TestCase):
             self.assertEqual(r2.status_code, 200)
             self.assertEqual(r3.status_code, 429)
             self.assertIn("Retry-After", r3)
+
+    def test_game_cover_and_banner_media_endpoints(self):
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01"
+            b"\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        # Sem capa inicialmente
+        resp = self.client.get(f"/api/v1/games/{self.game.pk}/", **self._auth(self.ro_token))
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.json()["game"]["has_cover"])
+        self.assertFalse(resp.json()["game"]["has_banner"])
+
+        resp = self.client.get(f"/api/v1/games/{self.game.pk}/cover/", **self._auth(self.ro_token))
+        self.assertEqual(resp.status_code, 404)
+
+        resp = self.client.get(f"/api/v1/games/{self.game.pk}/cover/")
+        self.assertEqual(resp.status_code, 401)
+
+        # Com capa salva no MEDIA_ROOT temporário
+        media_root = Path(self.tmpdir.name) / "media"
+        with override_settings(MEDIA_ROOT=media_root):
+            self.game.cover.save("chrono_test.png", SimpleUploadedFile("chrono_test.png", png_bytes, content_type="image/png"))
+            resp = self.client.get("/api/v1/games/", **self._auth(self.ro_token))
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.json()["games"][0]["has_cover"])
+
+            resp = self.client.get(f"/api/v1/games/{self.game.pk}/cover/", **self._auth(self.ro_token))
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp["Content-Type"], "image/png")
+            self.assertEqual(b"".join(resp.streaming_content), png_bytes)

@@ -222,13 +222,19 @@ def desktop_escape(value: str) -> str:
     )
 
 
+def steam_rungameid_64(app_id: str | int) -> int:
+    unsigned_32bit = int(app_id) & 0xFFFFFFFF
+    return (unsigned_32bit << 32) | 0x02000000
+
+
 def launcher_contents(entry: dict, icon_path: Path | None) -> str:
+    launch_id = steam_rungameid_64(entry["app_id"])
     lines = [
         "[Desktop Entry]",
         "Version=1.0",
         "Type=Application",
         f"Name={desktop_escape(entry['name'])}",
-        f"Exec=xdg-open steam://rungameid/{entry['app_id']}",
+        f"Exec=xdg-open steam://rungameid/{launch_id}",
         "TryExec=xdg-open",
         "Terminal=false",
         "Categories=Game;",

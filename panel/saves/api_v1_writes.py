@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import io
 import json
+import mimetypes
 from pathlib import Path
 from typing import Any
 
@@ -915,3 +916,36 @@ def api_v1_audit(request):
         for e in AuditEvent.objects.all()[:50]
     ]
     return _no_store(JsonResponse({"ok": True, "events": events}))
+
+
+def _serve_game_media(request, game_id: int, field_name: str):
+    _ctx, err = _authorize_v1(request, READ_SCOPES)
+    if err is not None:
+        return err
+    game = get_object_or_404(Game, pk=game_id)
+    media_field = getattr(game, field_name, None)
+    if not media_field:
+        return _json_error("not_found", f"Mídia ({field_name}) não disponível para este jogo.", 404)
+    try:
+        media_path = Path(media_field.path)
+    except ValueError:
+        return _json_error("not_found", f"Mídia ({field_name}) não disponível para este jogo.", 404)
+    if not media_path.is_file():
+        return _json_error("not_found", f"Arquivo de {field_name} ausente no servidor.", 404)
+    content_type, _ = mimetypes.guess_type(str(media_path))
+    resp = FileResponse(
+        media_path.open("rb"),
+        content_type=content_type or "image/png",
+    )
+    resp["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+@require_GET
+def api_v1_game_cover(request, game_id: int):
+    return _serve_game_media(request, game_id, "cover")
+
+
+@require_GET
+def api_v1_game_banner(request, game_id: int):
+    return _serve_game_media(request, game_id, "banner")

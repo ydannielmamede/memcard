@@ -750,13 +750,26 @@ fn is_valid_app_id(app_id: &str) -> bool {
     !app_id.is_empty() && app_id.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Converte o AppID de 32 bits do `shortcuts.vdf` no GameID de 64 bits exigido pelo Steam
+/// para `steam://rungameid/<id>` em atalhos não-Steam: `(appid_u32 << 32) | 0x02000000`.
+pub fn steam_rungameid_64(app_id: &str) -> Option<u64> {
+    let parsed: u32 = app_id.trim().parse().ok()?;
+    if parsed == 0 {
+        return None;
+    }
+    Some((u64::from(parsed) << 32) | 0x0200_0000)
+}
+
 fn launcher_contents(entry: &ShortcutEntry, icon_path: Option<&Path>) -> String {
+    let launch_id = steam_rungameid_64(&entry.app_id)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| entry.app_id.clone());
     let mut lines = vec![
         "[Desktop Entry]".to_string(),
         "Version=1.0".to_string(),
         "Type=Application".to_string(),
         format!("Name={}", desktop_escape(&entry.name)),
-        format!("Exec=xdg-open steam://rungameid/{}", entry.app_id),
+        format!("Exec=xdg-open steam://rungameid/{launch_id}"),
     ];
     if let Some(icon) = icon_path {
         lines.push(format!("Icon={}", desktop_escape(&icon.to_string_lossy())));
@@ -895,8 +908,12 @@ pub fn preview_desktop_launchers(
             (act.to_string(), desktop_dir.join(&filename))
         };
 
+        let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| shortcut.entry.app_id.clone());
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
+            launch_id,
             name: shortcut.entry.name,
             icon_status: if icon.is_some() {
                 "local".to_string()
@@ -974,8 +991,12 @@ pub fn apply_desktop_launchers(
             (act.to_string(), desktop_dir.join(&filename))
         };
 
+        let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| shortcut.entry.app_id.clone());
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
+            launch_id,
             name: shortcut.entry.name,
             icon_status: if icon.is_some() {
                 "local".to_string()
@@ -1157,10 +1178,24 @@ mod tests {
 
         let created_file = apps_dir.join("memcard-srm-987654.desktop");
         let created_content = fs::read_to_string(&created_file).unwrap();
+        let expected_launch_id = ((987654_u64) << 32) | 0x0200_0000;
         assert!(created_content.contains("Name=Hollow\\nKnight"));
-        assert!(created_content.contains("Exec=xdg-open steam://rungameid/987654"));
+        assert!(created_content.contains(&format!(
+            "Exec=xdg-open steam://rungameid/{expected_launch_id}"
+        )));
+        assert_eq!(preview.items[0].launch_id, expected_launch_id.to_string());
         assert!(created_content.contains(MANAGED_MARKER));
         assert!(created_content.contains("X-MemCard-SRM-AppId=987654"));
         assert!(!created_content.contains("Icon="));
+    }
+
+    #[test]
+    fn steam_rungameid_64_computes_non_steam_shortcut_id() {
+        assert_eq!(
+            steam_rungameid_64("3472891030"),
+            Some(((3472891030_u64) << 32) | 0x0200_0000)
+        );
+        assert_eq!(steam_rungameid_64("0"), None);
+        assert_eq!(steam_rungameid_64("invalid"), None);
     }
 }

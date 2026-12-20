@@ -130,9 +130,9 @@ pub fn get_settings(state: &AppState) -> AppResult<AppSettingsDto> {
 }
 
 pub fn update_settings(state: &AppState, settings: AppSettingsDto) -> AppResult<AppSettingsDto> {
-    if settings.theme != "dark" && settings.theme != "light" {
+    if settings.theme != "system" && settings.theme != "dark" && settings.theme != "light" {
         return Err(DomainError::Validation(
-            "Tema inválido; use 'dark' ou 'light'.".to_string(),
+            "Tema inválido; use 'system', 'dark' ou 'light'.".to_string(),
         ));
     }
     state.repo.save_settings(&settings)?;
@@ -215,6 +215,10 @@ pub fn server_disconnect(state: &AppState) -> AppResult<()> {
     state.credentials.delete(CREDENTIAL_REF_MEMCARD_TOKEN)?;
     state.repo.clear_server_profile()?;
     state.repo.clear_cache()?;
+    let media_dir = state.data_dir.join("media-cache");
+    if media_dir.is_dir() {
+        let _ = std::fs::remove_dir_all(&media_dir);
+    }
     state.logger.info(
         None,
         "Servidor MemCard desconectado; credencial e cache removidos.",
