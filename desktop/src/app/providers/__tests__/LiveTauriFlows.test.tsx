@@ -333,6 +333,13 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           };
         case "server_toggle_game_favorite":
           return { gameId: 7, isFavorite: true };
+        case "server_restore_version":
+          return {
+            versionId: 99,
+            gameId: 7,
+            restoredPath: "retroarch/saves/chrono.srm",
+            shortHash: "aaaaaaaaaaaa",
+          };
         case "server_list_conflicts":
           return {
             count: 1,
@@ -647,5 +654,26 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       expect(screen.getByText(/Steam aberta — feche antes de editar/)).toBeInTheDocument(),
     );
     expect(screen.getByRole("button", { name: "Ativar wrappers (--install-wrappers)" })).toBeDisabled();
+  });
+
+  it("GameDetailPage opens inline restore confirmation and calls server_restore_version", async () => {
+    const user = userEvent.setup();
+    renderLive("/games/7");
+    await waitFor(() => expect(screen.getByText("chrono.srm")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Restaurar" }));
+    const confirmInput = await screen.findByPlaceholderText("CONFIRMAR");
+    await user.type(confirmInput, "CONFIRMAR");
+    await user.click(screen.getByRole("button", { name: "Aplicar restauração" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_restore_version", {
+        versionId: 99,
+        confirmText: "CONFIRMAR",
+      });
+    });
+    expect(
+      await screen.findByText(/restaurada no servidor \(retroarch\/saves\/chrono\.srm\)/),
+    ).toBeInTheDocument();
   });
 });

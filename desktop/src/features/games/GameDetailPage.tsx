@@ -41,6 +41,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [restoreVersionId, setRestoreVersionId] = useState<number | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [uploadTarget, setUploadTarget] = useState("");
   const [uploadLocalPath, setUploadLocalPath] = useState("");
@@ -320,16 +321,27 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
   const handleRestoreConfirm = async () => {
     if (!restoreVersionId) return;
+    setRestoreBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
       const res = await tauriClient.restoreVersion(restoreVersionId, confirmText.trim());
       setRestoreVersionId(null);
       setConfirmText("");
-      setFeedback(`Versão ${res.shortHash} restaurada para ${res.restoredPath}.`);
+      setFeedback(
+        `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}). Para aplicar no PC, sincronize o jogo na aba PC e sincronização (ou use --force-pull).`,
+      );
       await loadDetail();
+      if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     } catch (err) {
       handleActionError(err);
+      if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -569,8 +581,13 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                       <Button
                         tone="accent"
                         disabled={!canRestore}
+                        title={
+                          !canRestore
+                            ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                            : "Restaurar esta versão como save ativo no servidor"
+                        }
                         onClick={() => {
-                          setRestoreVersionId(v.id);
+                          setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
                           setConfirmText("");
                         }}
                       >
@@ -600,41 +617,72 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                       <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
                     </div>
                   ) : null}
+                  {restoreVersionId === v.id ? (
+                    <div
+                      role="region"
+                      aria-label={`Confirmar restauração de ${v.filename}`}
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: "1px solid var(--accent-primary)",
+                        background: "var(--surface-server)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <h4 style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
+                        Confirmar restauração de {v.filename} (#{v.id})
+                      </h4>
+                      <p className={styles.meta}>
+                        Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
+                      </p>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="CONFIRMAR"
+                          value={confirmText}
+                          onChange={(e) => setConfirmText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              confirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                              !restoreBusy
+                            ) {
+                              void handleRestoreConfirm();
+                            }
+                          }}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: 6,
+                            border: "1px solid var(--border-default)",
+                            background: "var(--surface-panel)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <Button
+                          tone="accent"
+                          disabled={restoreBusy || confirmText.trim().toUpperCase() !== "CONFIRMAR"}
+                          onClick={() => void handleRestoreConfirm()}
+                        >
+                          {restoreBusy ? "Restaurando..." : "Aplicar restauração"}
+                        </Button>
+                        <Button
+                          disabled={restoreBusy}
+                          onClick={() => {
+                            setRestoreVersionId(null);
+                            setConfirmText("");
+                          }}
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </Panel>
-
-            {restoreVersionId ? (
-              <Panel>
-                <h3>Confirmar restauração da versão #{restoreVersionId}</h3>
-                <p className={styles.meta}>
-                  Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
-                </p>
-                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                  <input
-                    type="text"
-                    placeholder="CONFIRMAR"
-                    value={confirmText}
-                    onChange={(e) => setConfirmText(e.target.value)}
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      border: "1px solid var(--border-default)",
-                      background: "var(--surface-panel)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                  <Button
-                    tone="accent"
-                    disabled={confirmText.trim().toUpperCase() !== "CONFIRMAR"}
-                    onClick={() => void handleRestoreConfirm()}
-                  >
-                    Aplicar restauração
-                  </Button>
-                  <Button onClick={() => setRestoreVersionId(null)}>Cancelar</Button>
-                </div>
-              </Panel>
-            ) : null}
 
             <Panel>
               <h3>Enviar save manual (API v1)</h3>
