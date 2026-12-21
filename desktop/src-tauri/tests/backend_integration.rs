@@ -721,36 +721,6 @@ fn operation_manager_blocks_concurrent_resource_lock_and_releases_on_drop() {
     assert_eq!(done.progress_pct, Some(100));
 }
 
-#[test]
-fn server_write_capability_notice_returns_honest_error() {
-    let err = use_cases::server_write_capability_notice("resolver conflito");
-    assert_eq!(err.code(), ErrorCode::ServerWriteApiUnavailable);
-    assert!(err.to_string().contains("painel web"));
-}
-
-#[test]
-fn conflict_download_copy_rejects_unauthorized_source_path() {
-    let tmp = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    let secret_file = outside.path().join("id_rsa");
-    std::fs::write(&secret_file, b"private").unwrap();
-
-    let state = setup_state(
-        Arc::new(InMemoryCredentialStore::new()),
-        Arc::new(FakeServer::online()),
-        tmp.path(),
-    );
-
-    let err = use_cases::conflict_download_copy(
-        &state,
-        &secret_file.to_string_lossy(),
-        "Hollow Knight",
-        None,
-    )
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::PermissionDenied);
-}
-
 #[tokio::test]
 async fn server_disconnect_purges_cache_and_rejects_invalid_conflict_status() {
     let tmp = tempfile::tempdir().unwrap();

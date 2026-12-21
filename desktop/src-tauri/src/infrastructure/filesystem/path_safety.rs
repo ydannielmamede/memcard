@@ -1,17 +1,11 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use crate::domain::errors::{AppResult, DomainError};
-use crate::domain::models::DownloadCopyResultDto;
 
-use super::atomic::{map_io_error, unique_temp_path, TempFileGuard};
+use super::atomic::map_io_error;
 
 const MAX_SLUG_LEN: usize = 64;
-const MAX_UNIQUE_FILENAME_ATTEMPTS: usize = 10_000;
-const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Converte um nome arbitrário em slug ASCII kebab-case seguro (fallback: `"game"`).
 pub fn slugify(name: &str) -> String {
@@ -226,205 +220,10 @@ pub fn ensure_within_root(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
     Ok(resolved)
 }
 
-const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
-
-/// Copia um save para `<target_root>/<slug>/` com nome único (sem sobrescrever),
-/// escrita atômica e verificação opcional de SHA-256.
-pub fn copy_isolated_for_testing(
-    source: &Path,
-    target_root: &Path,
-    game_name: &str,
-    expected_sha256: Option<&str>,
-) -> AppResult<DownloadCopyResultDto> {
-    if let Some(expected) = expected_sha256 {
-        let trimmed = expected.trim();
-        if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(DomainError::Validation(
-                "SHA-256 esperado inválido: informe exatamente 64 caracteres hexadecimais."
-                    .to_string(),
-            ));
-        }
-    }
-
-    let source_meta = fs::symlink_metadata(source)
-        .map_err(|err| map_io_error("Arquivo de origem não encontrado", source, err))?;
-    if source_meta.file_type().is_symlink() {
-        return Err(DomainError::Validation(
-            "Links simbólicos não são permitidos como origem da cópia.".to_string(),
-        ));
-    }
-    if !source_meta.is_file() {
-        return Err(DomainError::Validation(
-            "A origem da cópia precisa ser um arquivo regular.".to_string(),
-        ));
-    }
-    if source_meta.len() > MAX_COPY_BYTES {
-        return Err(DomainError::Validation(format!(
-            "Arquivo de origem excede o limite de cópia ({MAX_COPY_BYTES} bytes)."
-        )));
-    }
-
-    fs::create_dir_all(target_root)
-        .map_err(|err| map_io_error("Falha ao criar diretório de destino", target_root, err))?;
-
-    let slug = slugify(game_name);
-    let game_dir = ensure_within_root(target_root, &target_root.join(&slug))?;
-    fs::create_dir_all(&game_dir)
-        .map_err(|err| map_io_error("Falha ao criar subdiretório do jogo", &game_dir, err))?;
-    let safe_game_dir = ensure_within_root(target_root, &game_dir)?;
-
-    let (stem, ext) = split_safe_filename(source);
-    let mut dest_path = pick_unique_dest(&safe_game_dir, &stem, ext.as_deref())?;
-    dest_path = ensure_within_root(target_root, &dest_path)?;
-
-    let base_name = dest_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "save.bin".to_string());
-    let tmp_path = unique_temp_path(&safe_game_dir, &base_name);
-
-    let mut reader = File::open(source)
-        .map_err(|err| map_io_error("Falha ao abrir arquivo de origem", source, err))?;
-    let mut writer = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|err| map_io_error("Falha ao criar cópia temporária", &tmp_path, err))?;
-    let mut guard = TempFileGuard::new(tmp_path.clone());
-
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; COPY_BUFFER_BYTES];
-    let mut total_bytes: u64 = 0;
-
-    loop {
-        let read = reader
-            .read(&mut buf)
-            .map_err(|err| map_io_error("Falha ao ler arquivo de origem", source, err))?;
-        if read == 0 {
-            break;
-        }
-        writer
-            .write_all(&buf[..read])
-            .map_err(|err| map_io_error("Falha ao gravar cópia temporária", &tmp_path, err))?;
-        hasher.update(&buf[..read]);
-        total_bytes = total_bytes.saturating_add(read as u64);
-        if total_bytes > MAX_COPY_BYTES {
-            return Err(DomainError::Validation(format!(
-                "Arquivo de origem excede o limite de cópia ({MAX_COPY_BYTES} bytes)."
-            )));
-        }
-    }
-
-    writer
-        .sync_all()
-        .map_err(|err| map_io_error("Falha ao sincronizar cópia temporária", &tmp_path, err))?;
-    drop(writer);
-
-    let actual_sha256 = hex::encode(hasher.finalize());
-    let verified = match expected_sha256 {
-        Some(expected) => {
-            let expected_norm = expected.trim().to_ascii_lowercase();
-            if actual_sha256 != expected_norm {
-                // TempFileGuard remove o arquivo parcial automaticamente no retorno.
-                return Err(DomainError::IntegrityMismatch(
-                    "O checksum SHA-256 da cópia não corresponde ao valor esperado.".to_string(),
-                ));
-            }
-            true
-        }
-        None => false,
-    };
-
-    // Revalida ausência de colisão imediatamente antes do rename para nunca sobrescrever.
-    if fs::symlink_metadata(&dest_path).is_ok() {
-        dest_path = pick_unique_dest(&safe_game_dir, &stem, ext.as_deref())?;
-        dest_path = ensure_within_root(target_root, &dest_path)?;
-    }
-
-    fs::rename(&tmp_path, &dest_path)
-        .map_err(|err| map_io_error("Falha ao finalizar cópia atômica", &dest_path, err))?;
-    guard.disarm();
-
-    if let Ok(dir) = File::open(&safe_game_dir) {
-        let _ = dir.sync_all();
-    }
-
-    Ok(DownloadCopyResultDto {
-        destination_path: dest_path.to_string_lossy().into_owned(),
-        bytes: total_bytes,
-        sha256: actual_sha256,
-        verified,
-    })
-}
-
-fn split_safe_filename(source: &Path) -> (String, Option<String>) {
-    let raw_stem = source
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "save".to_string());
-    let raw_ext = source
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .filter(|e| !e.is_empty());
-
-    let clean_stem = sanitize_component(&raw_stem, "save");
-    let clean_ext = raw_ext.and_then(|ext| {
-        let cleaned = sanitize_component(&ext, "");
-        if cleaned.is_empty() {
-            None
-        } else {
-            Some(cleaned)
-        }
-    });
-    (clean_stem, clean_ext)
-}
-
-fn sanitize_component(raw: &str, fallback: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        fallback.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn pick_unique_dest(dir: &Path, stem: &str, ext: Option<&str>) -> AppResult<PathBuf> {
-    for attempt in 0..=MAX_UNIQUE_FILENAME_ATTEMPTS {
-        let file_name = match (attempt, ext) {
-            (0, Some(e)) => format!("{stem}.{e}"),
-            (0, None) => stem.to_string(),
-            (n, Some(e)) => format!("{stem}-{n}.{e}"),
-            (n, None) => format!("{stem}-{n}"),
-        };
-        let candidate = dir.join(file_name);
-        match fs::symlink_metadata(&candidate) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(candidate),
-            Ok(_) => continue,
-            Err(err) => {
-                return Err(map_io_error(
-                    "Falha ao verificar destino da cópia",
-                    &candidate,
-                    err,
-                ));
-            }
-        }
-    }
-
-    Err(DomainError::Conflict(
-        "Não foi possível encontrar um nome de arquivo único para a cópia.".to_string(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::errors::ErrorCode;
-    use crate::infrastructure::filesystem::atomic::sha256_bytes;
 
     #[test]
     fn slugify_produces_safe_ascii_kebab_case_with_fallback() {
@@ -500,60 +299,5 @@ mod tests {
         // Folha inexistente legítima dentro da raiz deve ser aceita.
         let safe = ensure_within_root(&root, &root.join("sub/novo.sav")).unwrap();
         assert!(safe.starts_with(fs::canonicalize(&root).unwrap()));
-    }
-
-    #[test]
-    fn copy_isolated_never_overwrites_and_verifies_sha256() {
-        let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("zelda.srm");
-        let target_root = tmp.path().join("downloads");
-        let data = b"save-data-zelda-v1";
-        fs::write(&source, data).unwrap();
-        let expected = sha256_bytes(data);
-
-        let first = copy_isolated_for_testing(
-            &source,
-            &target_root,
-            "The Legend of Zelda",
-            Some(&expected),
-        )
-        .unwrap();
-        assert!(first.verified);
-        assert_eq!(first.bytes, data.len() as u64);
-        assert_eq!(first.sha256, expected);
-        assert!(first.destination_path.contains("the-legend-of-zelda"));
-        assert!(first.destination_path.ends_with("zelda.srm"));
-
-        let second =
-            copy_isolated_for_testing(&source, &target_root, "The Legend of Zelda", None).unwrap();
-        assert!(!second.verified);
-        assert_ne!(first.destination_path, second.destination_path);
-        assert!(second.destination_path.ends_with("zelda-1.srm"));
-        assert_eq!(fs::read(&first.destination_path).unwrap(), data);
-        assert_eq!(fs::read(&second.destination_path).unwrap(), data);
-    }
-
-    #[test]
-    fn copy_isolated_rejects_hash_mismatch_and_cleans_partial() {
-        let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("mario.srm");
-        let target_root = tmp.path().join("downloads");
-        fs::write(&source, b"conteudo-real").unwrap();
-
-        let err = copy_isolated_for_testing(
-            &source,
-            &target_root,
-            "Super Mario",
-            Some("0000000000000000000000000000000000000000000000000000000000000000"),
-        )
-        .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::IntegrityMismatch);
-
-        let game_dir = target_root.join("super-mario");
-        let leftover: Vec<_> = fs::read_dir(&game_dir).unwrap().collect();
-        assert!(
-            leftover.is_empty(),
-            "não deve restar arquivo parcial após falha de hash"
-        );
     }
 }

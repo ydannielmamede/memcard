@@ -39,7 +39,8 @@ export function SwitchRecompsPanel() {
             <h2 className={styles.sectionTitle}>Switch Recomps (Nativos no PC)</h2>
             <p className={styles.sectionDescription}>
               Disponível no aplicativo desktop: detecta automaticamente versões recompiladas
-              (Super Odyssey, SuperWonders, LAS Recomp, Metroid Dread, TOTK) em todos os discos,
+              (Super Odyssey, SuperWonders, LAS Recomp, Metroid Dread, TOTK) nas pastas configuradas
+              e bibliotecas locais,
               ativa wrappers no Menu e na Steam e permite trocar de perfil com um clique.
             </p>
           </div>

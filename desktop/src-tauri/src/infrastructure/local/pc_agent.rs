@@ -658,6 +658,7 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
 }
 
 /// Inspeciona o agente de PC local (instalado ou embutido no AppImage) em modo somente leitura.
+#[cfg(test)]
 pub fn inspect_pc_agent(
     config_path: &Path,
     state_dir: &Path,

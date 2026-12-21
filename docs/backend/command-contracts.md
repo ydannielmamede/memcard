@@ -13,14 +13,12 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `server_test_connection({ baseUrl, token, allowInsecureLocalHttp })` → `ConnectionTestResultDto` (consulta `/healthz/`, `/api/v1/` e `/api/v1/me/`)
 - `server_connect({ baseUrl, token, allowInsecureLocalHttp })` → `ServerProfileDto`
 - `server_disconnect()` → `void`
-- `server_sync_catalog()` → `OverviewSnapshotDto`
 - `server_get_overview({ forceRefresh? })` → `OverviewSnapshotDto`
 - `server_list_games({ query?, platform?, favoritesOnly?, page?, perPage? })` → `GamesPageDto` (inclui `hasCover` e `hasBanner`)
 - `server_get_game_detail({ gameId })` → `GameDetailDto` (inclui `hasCover`, `hasBanner`, `coverChecked`, `bannerChecked` e `steamgriddbConfigured`)
 - `server_list_conflicts({ status? })` → `ConflictsListDto`
 - `server_get_storage()` → `StorageSnapshotDto`
 - `server_trigger_scan({ full?, notify?, prune?, fetchCovers? })` → `OperationRecordDto`
-- `server_write_capability_notice({ action })` → erro tipado `SERVER_WRITE_API_UNAVAILABLE` (mantido apenas para ações não suportadas/legado)
 
 ## Servidor MemCard — escrita, detalhes e administração (`commands/server_writes.rs`)
 - `server_fetch_me()` → `ServerWhoAmIDto` (`GET /api/v1/me/`)
@@ -44,7 +42,6 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `server_list_audit_events()` → `AuditEventDto[]` (`GET /api/v1/audit/`)
 
 ## Operações locais (`commands/local.rs`)
-- `credentials_status()` → `CredentialStoreStatusDto`
 - `pc_agent_status()` → `PcAgentStatusDto` (inclui `persistentInstalled`, `installedVersion`, `needsInstallOrUpdate`, `steamRunning`, `wrappedCount`, `systemdAvailable`, `watchServiceActive`)
 - `pc_agent_run_scan()` → `OperationRecordDto` (executa `--scan --no-auto-wrap`)
 - `pc_agent_run_sync({ gameName? })` → `OperationRecordDto` (executa `--mode sync --no-auto-wrap`)
@@ -55,7 +52,6 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `pc_agent_force_pull({ gameName, archiveName? })` → `OperationRecordDto` (executa `--game <nome> --force-pull [--archive <arquivo.zip>] --no-auto-wrap` para carregar o save ativo — ou um `.zip` recém-restaurado, contornando o cache VFS — com propagação automática cross-prefix entre Wine/Windows/Steam Proton)
 - `automations_list()` → `LocalAutomationDto[]`
 - `automation_set({ key, enabled })` → `LocalAutomationDto`
-- `conflict_download_copy({ sourcePath, gameName, expectedSha256? })` → `DownloadCopyResultDto`
 - `retroarch_scan_local({ customPath? })` → `RetroArchScanResultDto`
 
 ## Switch e JKSV (`commands/switch_sync.rs`)

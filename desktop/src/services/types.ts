@@ -547,13 +547,6 @@ export type WebDavTestResultDto = {
   checkedAt: string;
 };
 
-export type DownloadCopyResultDto = {
-  destinationPath: string;
-  bytes: number;
-  sha256: string;
-  verified: boolean;
-};
-
 export type RetroArchSaveFileDto = {
   relativePath: string;
   bytes: number;

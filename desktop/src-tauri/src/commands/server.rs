@@ -51,15 +51,6 @@ pub fn server_disconnect(state: State<'_, Arc<AppState>>) -> Result<(), CommandE
 }
 
 #[tauri::command]
-pub async fn server_sync_catalog(
-    state: State<'_, Arc<AppState>>,
-) -> Result<OverviewSnapshotDto, CommandErrorDto> {
-    use_cases::server_get_overview(&state, true)
-        .await
-        .map_err(Into::into)
-}
-
-#[tauri::command]
 pub async fn server_get_overview(
     state: State<'_, Arc<AppState>>,
     force_refresh: Option<bool>,
@@ -136,9 +127,4 @@ pub async fn server_trigger_scan(
     use_cases::server_trigger_scan(&state, options)
         .await
         .map_err(Into::into)
-}
-
-#[tauri::command]
-pub fn server_write_capability_notice(action: String) -> Result<(), CommandErrorDto> {
-    Err(use_cases::server_write_capability_notice(&action).into())
 }

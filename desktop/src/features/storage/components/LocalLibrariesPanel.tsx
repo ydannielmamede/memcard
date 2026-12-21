@@ -21,10 +21,9 @@ import styles from "../StoragePage.module.css";
 
 type LocalLibrariesPanelProps = {
   isTauri: boolean;
-  extraFooter?: React.ReactNode;
 };
 
-export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPanelProps) {
+export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
   const toast = useOptionalToast();
   const [libraries, setLibraries] = useState<StorageLibraryDto[]>(() =>
     isTauri ? [] : MOCK_STORAGE_LIBRARIES,
@@ -354,8 +353,6 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
       )}
 
       <LegacyMigrationPanel isTauri={isTauri} defaultLibrary={defaultLibrary} />
-
-      {extraFooter}
 
       <AddLibraryDialog
         open={dialogOpen}

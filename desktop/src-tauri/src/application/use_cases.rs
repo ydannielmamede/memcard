@@ -6,14 +6,14 @@ use chrono::Utc;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AppSettingsDto, AppStatusDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
-    DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, DownloadCopyResultDto, GameDetailDto,
+    DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, GameDetailDto,
     GamesPageDto, LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto,
     ParserApplyResultDto, ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto,
     ServerProfileDto, SrmDetectionDto, SrmParserSpecDto, SrmParsersListDto, StorageSnapshotDto,
     WebDavProfileDto, WebDavTestResultDto, CREDENTIAL_REF_MEMCARD_TOKEN,
     CREDENTIAL_REF_WEBDAV_PASSWORD,
 };
-use crate::infrastructure::filesystem::{copy_isolated_for_testing, ensure_within_root};
+use crate::infrastructure::filesystem::ensure_within_root;
 use crate::infrastructure::local::pc_agent::{
     default_pc_agent_binary_path, default_pc_agent_config_path, default_pc_agent_state_dir,
     inspect_pc_agent_with_resources, install_persistent_pc_agent, is_steam_running,
@@ -564,12 +564,6 @@ pub async fn server_trigger_scan(
     }
 }
 
-pub fn server_write_capability_notice(action: &str) -> DomainError {
-    DomainError::ServerWriteApiUnavailable(format!(
-        "A ação '{action}' ainda não possui endpoint JSON de escrita na API v1 do servidor MemCard. Use o painel web do servidor para concluir esta operação com segurança."
-    ))
-}
-
 pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
     let res_dir = state.resource_dir();
     inspect_pc_agent_with_resources(
@@ -835,28 +829,6 @@ pub fn automation_set(state: &AppState, key: &str, enabled: bool) -> AppResult<L
         &format!("Automação local '{key}' alterada para enabled={enabled}"),
     );
     Ok(updated)
-}
-
-pub fn conflict_download_copy(
-    state: &AppState,
-    source_path: &str,
-    game_name: &str,
-    expected_sha256: Option<&str>,
-) -> AppResult<DownloadCopyResultDto> {
-    if source_path.trim().is_empty() {
-        return Err(DomainError::Validation(
-            "Informe o caminho do arquivo de origem.".to_string(),
-        ));
-    }
-    let source = PathBuf::from(source_path.trim());
-    // Restringe a cópia a diretórios explicitamente autorizados (ou Downloads/MemCard).
-    let safe_source = ensure_allowed_path(state, &source, &[state.downloads_dir.clone()])?;
-    copy_isolated_for_testing(
-        &safe_source,
-        &state.downloads_dir,
-        game_name,
-        expected_sha256,
-    )
 }
 
 pub fn retroarch_scan_local(

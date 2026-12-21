@@ -63,7 +63,7 @@ describe("tauriClient", () => {
       retryable: false,
       details: null,
     });
-    await expect(tauriClient.notifyWriteApiUnavailable("pin")).rejects.toMatchObject({
+    await expect(tauriClient.updateVersionPin(1, true)).rejects.toMatchObject({
       code: "SERVER_WRITE_API_UNAVAILABLE",
     });
   });

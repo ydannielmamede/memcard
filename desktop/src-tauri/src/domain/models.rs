@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 pub const CREDENTIAL_REF_MEMCARD_TOKEN: &str = "memcard-server-token";
 pub const CREDENTIAL_REF_WEBDAV_PASSWORD: &str = "webdav-password";
-pub const CREDENTIAL_REF_SGDB_API_KEY: &str = "steamgriddb-api-key";
 
 pub const AUTOMATION_SAVE_MONITORING: &str = "save_monitoring";
 pub const AUTOMATION_PERIODIC_DISCOVERY: &str = "periodic_discovery";
@@ -822,15 +821,6 @@ pub struct WebDavTestResultDto {
     pub entry_count: Option<usize>,
     pub message: String,
     pub checked_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadCopyResultDto {
-    pub destination_path: String,
-    pub bytes: u64,
-    pub sha256: String,
-    pub verified: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

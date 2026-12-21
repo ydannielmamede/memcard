@@ -33,7 +33,6 @@ Todos os assets foram exportados diretamente do Figma (`ErLKUiRggvPIDUJjZeUaYu`)
 | Marca / status / tema (claro) | `light/brand-memory.svg` (22×22), `light/status-shield.svg` (17×17), `light/theme-light.svg` (16×16) | 16–22px | `Sidebar` e `Topbar` (tema claro) |
 | Navegação (tema escuro) | `nav-connect.svg`, `nav-overview.svg`, `nav-games.svg`, `nav-conflicts.svg`, `nav-pc-sync.svg`, `nav-steam-srm.svg`, `nav-integrations.svg`, `nav-storage.svg`, `nav-settings.svg` | 17×17 | `Sidebar` via CSS `mask-image` + `currentColor` |
 | Navegação (tema claro) | `light/nav-*.svg` (mesmos 9 nomes) | 17×17 | Exportados do Figma (`2:3358`); atualmente substituídos dinamicamente por `mask-image` sobre os SVGs base (evita troca redundante de DOM) |
-| Legado | `icons/activity-trace.svg` | 262×72 | Cópia inicial substituída por `overview/activity-trace-*.svg` (candidata a limpeza futura) |
 
 ## Fontes empacotadas (`@fontsource/*`)
 

@@ -28,12 +28,6 @@ export type AutomationItem = {
   revokeDialogId: DialogId;
 };
 
-export const PC_SYNC_HEADER = {
-  eyebrow: "ESTE COMPUTADOR",
-  title: "PC e sincronização",
-  subtitle: "Gerencie o agente local e os caminhos de saves deste PC.",
-} as const;
-
 export const AURORA_AGENT = {
   title: "Aurora · agente local",
   meta: "Última sincronização hoje às 14:42 · instalado em ~/.local/bin/memcard-agent",

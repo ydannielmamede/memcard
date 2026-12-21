@@ -41,14 +41,12 @@ pub fn run() {
             commands::server::server_test_connection,
             commands::server::server_connect,
             commands::server::server_disconnect,
-            commands::server::server_sync_catalog,
             commands::server::server_get_overview,
             commands::server::server_list_games,
             commands::server::server_get_game_detail,
             commands::server::server_list_conflicts,
             commands::server::server_get_storage,
             commands::server::server_trigger_scan,
-            commands::server::server_write_capability_notice,
             // server writes & admin (API v1)
             commands::server_writes::server_fetch_me,
             commands::server_writes::server_get_conflict_detail,
@@ -72,7 +70,6 @@ pub fn run() {
             commands::server_writes::server_delete_version,
             commands::server_writes::server_delete_game,
             // local
-            commands::local::credentials_status,
             commands::local::pc_agent_status,
             commands::local::pc_agent_run_scan,
             commands::local::pc_agent_run_sync,
@@ -83,7 +80,6 @@ pub fn run() {
             commands::local::pc_agent_force_pull,
             commands::local::automations_list,
             commands::local::automation_set,
-            commands::local::conflict_download_copy,
             commands::local::retroarch_scan_local,
             // switch-jksv
             commands::switch_sync::switch_agent_status,

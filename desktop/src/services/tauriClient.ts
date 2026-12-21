@@ -10,11 +10,9 @@ import type {
   ConflictResolveResultDto,
   ConflictsListDto,
   ConnectionTestResultDto,
-  CredentialStoreStatusDto,
   DeleteSaveResultDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
-  DownloadCopyResultDto,
   FavoriteResultDto,
   GameDetailDto,
   GameMediaFetchResultDto,
@@ -141,7 +139,6 @@ export const tauriClient = {
       allowInsecureLocalHttp,
     }),
   disconnectServer: () => call<void>("server_disconnect"),
-  syncCatalog: () => call<OverviewSnapshotDto>("server_sync_catalog"),
   getOverview: (forceRefresh = false) =>
     call<OverviewSnapshotDto>("server_get_overview", { forceRefresh }),
   listGames: (params?: {
@@ -162,8 +159,6 @@ export const tauriClient = {
     prune?: boolean;
     fetchCovers?: boolean;
   }) => call<OperationRecordDto>("server_trigger_scan", options),
-  notifyWriteApiUnavailable: (action: string) =>
-    call<void>("server_write_capability_notice", { action }),
 
   // Servidor MemCard — escrita, detalhes e administração (API v1)
   fetchServerMe: () => call<ServerWhoAmIDto>("server_fetch_me"),
@@ -230,7 +225,6 @@ export const tauriClient = {
     call<GameMediaFetchResultDto>("server_fetch_game_media_sgdb", { gameId, kind, force }),
 
   // Operações locais
-  getCredentialsStatus: () => call<CredentialStoreStatusDto>("credentials_status"),
   getPcAgentStatus: () => call<PcAgentStatusDto>("pc_agent_status"),
   runPcAgentScan: () => call<OperationRecordDto>("pc_agent_run_scan"),
   runPcAgentSync: (gameName?: string) =>
@@ -277,12 +271,6 @@ export const tauriClient = {
   listAutomations: () => call<LocalAutomationDto[]>("automations_list"),
   setAutomation: (key: string, enabled: boolean) =>
     call<LocalAutomationDto>("automation_set", { key, enabled }),
-  downloadConflictCopy: (sourcePath: string, gameName: string, expectedSha256?: string) =>
-    call<DownloadCopyResultDto>("conflict_download_copy", {
-      sourcePath,
-      gameName,
-      expectedSha256,
-    }),
   scanRetroArchLocal: (customPath?: string) =>
     call<RetroArchScanResultDto>("retroarch_scan_local", { customPath }),
 

@@ -116,7 +116,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
           checked={autoDiscoverRecomps}
           onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
         />
-        Detectar Switch Recomps automaticamente em todos os discos
+        Detectar Switch Recomps automaticamente nas pastas configuradas
       </label>
 
       <div className={styles.formGrid}>

@@ -195,91 +195,6 @@ pub fn install_persistent_switch_agent(
     ))
 }
 
-pub fn detect_linux_switch_emulators() -> Vec<SwitchEmulatorPresetDto> {
-    let candidates: &[(&str, &str, &[&str])] = &[
-        (
-            "Eden",
-            "~/.local/share/eden/nand/user/save/0000000000000000",
-            &["eden"],
-        ),
-        (
-            "Eden (Flatpak)",
-            "~/.var/app/dev.eden_emu.eden/data/eden/nand/user/save/0000000000000000",
-            &["eden"],
-        ),
-        (
-            "Eden (Flatpak)",
-            "~/.var/app/org.eden_emu.eden/data/eden/nand/user/save/0000000000000000",
-            &["eden"],
-        ),
-        (
-            "Sudachi",
-            "~/.local/share/sudachi/nand/user/save/0000000000000000",
-            &["sudachi"],
-        ),
-        (
-            "Sudachi (Flatpak)",
-            "~/.var/app/dev.sudachi_emu.sudachi/data/sudachi/nand/user/save/0000000000000000",
-            &["sudachi"],
-        ),
-        (
-            "Citron",
-            "~/.local/share/citron/nand/user/save/0000000000000000",
-            &["citron"],
-        ),
-        (
-            "Citron (Flatpak)",
-            "~/.var/app/org.citron_emu.citron/data/citron/nand/user/save/0000000000000000",
-            &["citron"],
-        ),
-        (
-            "Yuzu",
-            "~/.local/share/yuzu/nand/user/save/0000000000000000",
-            &["yuzu"],
-        ),
-        (
-            "Yuzu (Flatpak)",
-            "~/.var/app/org.yuzu_emu.yuzu/data/yuzu/nand/user/save/0000000000000000",
-            &["yuzu"],
-        ),
-        (
-            "Suyu",
-            "~/.local/share/suyu/nand/user/save/0000000000000000",
-            &["suyu"],
-        ),
-        (
-            "Suyu (Flatpak)",
-            "~/.var/app/dev.suyu_emu.suyu/data/suyu/nand/user/save/0000000000000000",
-            &["suyu"],
-        ),
-        (
-            "Torzu",
-            "~/.local/share/torzu/nand/user/save/0000000000000000",
-            &["torzu"],
-        ),
-    ];
-
-    let mut seen_canonical = HashSet::new();
-    let mut out = Vec::new();
-    for (name, raw_dir, procs) in candidates {
-        let expanded = expand_tilde(raw_dir);
-        if !expanded.is_dir() {
-            continue;
-        }
-        let canon = fs::canonicalize(&expanded).unwrap_or(expanded);
-        if !seen_canonical.insert(canon) {
-            continue;
-        }
-        out.push(SwitchEmulatorPresetDto {
-            name: (*name).to_string(),
-            root_dir: (*raw_dir).to_string(),
-            process_names: procs.iter().map(|s| (*s).to_string()).collect(),
-            exists: true,
-        });
-    }
-    out
-}
-
 pub fn is_rclone_remote_configured(remote_name: &str) -> bool {
     let Ok(clean_name) = validate_remote_name(remote_name) else {
         return false;
@@ -467,32 +382,6 @@ pub fn write_switch_sync_config(
 
     let jksv_profile = validate_no_control(&input.jksv_profile, "Perfil JKSV")?;
 
-    let mut emu_values = Vec::with_capacity(input.emulator_save_roots.len());
-    for (idx, item) in input.emulator_save_roots.iter().enumerate() {
-        let name = validate_no_control(&item.name, &format!("Nome do emulador #{}", idx + 1))?;
-        let root_dir = validate_no_control(&item.root_dir, &format!("Pasta do emulador #{}", idx + 1))?;
-        if name.is_empty() || root_dir.is_empty() {
-            return Err(DomainError::Validation(format!(
-                "Emulador #{} precisa de nome e pasta raiz.",
-                idx + 1
-            )));
-        }
-        let mut procs = Vec::new();
-        for p in &item.process_names {
-            let clean = validate_no_control(p, "Processo do emulador")?;
-            if !clean.is_empty() {
-                procs.push(Value::String(clean));
-            }
-        }
-        emu_values.push(json!({
-            "name": name,
-            "root_dir": root_dir,
-            "process_names": procs,
-            "create_missing": item.create_missing,
-            "enabled": item.enabled,
-        }));
-    }
-
     let mut game_values = Vec::with_capacity(input.games.len());
     for (idx, g) in input.games.iter().enumerate() {
         let name = validate_no_control(&g.name, &format!("Nome do jogo #{}", idx + 1))?;
@@ -587,7 +476,6 @@ pub fn inspect_switch_agent_with_resources(
             });
     let systemd_available = is_systemd_user_available();
     let watch_service_active = is_switch_watch_service_active();
-    let detected_emulators = detect_linux_switch_emulators();
 
     let (installed, source, resolved_binary) = if user_installed {
         (
@@ -662,7 +550,6 @@ pub fn inspect_switch_agent_with_resources(
         .unwrap_or_default();
 
     let emulator_save_roots = Vec::new();
-    let _ = &detected_emulators;
     let detected_emulators = Vec::new();
 
     let games_state = state_obj
@@ -973,6 +860,7 @@ pub fn list_switch_game_profiles(config_path: &Path, jksv_folder: &str) -> AppRe
     Ok(profiles)
 }
 
+#[cfg(test)]
 pub fn set_switch_game_profile(
     config_path: &Path,
     jksv_folder: &str,

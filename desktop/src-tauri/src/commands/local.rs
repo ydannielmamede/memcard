@@ -6,16 +6,8 @@ use crate::application::state::AppState;
 use crate::application::use_cases;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
-    CredentialStoreStatusDto, DownloadCopyResultDto, LocalAutomationDto, OperationRecordDto,
-    PcAgentStatusDto, RetroArchScanResultDto,
+    LocalAutomationDto, OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto,
 };
-
-#[tauri::command]
-pub fn credentials_status(
-    state: State<'_, Arc<AppState>>,
-) -> Result<CredentialStoreStatusDto, CommandErrorDto> {
-    Ok(state.credentials.status())
-}
 
 #[tauri::command]
 pub fn pc_agent_status(
@@ -103,17 +95,6 @@ pub fn automation_set(
     enabled: bool,
 ) -> Result<LocalAutomationDto, CommandErrorDto> {
     use_cases::automation_set(&state, &key, enabled).map_err(Into::into)
-}
-
-#[tauri::command]
-pub fn conflict_download_copy(
-    state: State<'_, Arc<AppState>>,
-    source_path: String,
-    game_name: String,
-    expected_sha256: Option<String>,
-) -> Result<DownloadCopyResultDto, CommandErrorDto> {
-    use_cases::conflict_download_copy(&state, &source_path, &game_name, expected_sha256.as_deref())
-        .map_err(Into::into)
 }
 
 #[tauri::command]
