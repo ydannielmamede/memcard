@@ -7312,16 +7312,16 @@ class Section6PcSteamCloudTests(TestCase):
         mod = self._load_pc_agent()
         sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
 
-        # A descoberta periódica e o auto-wrap ficam habilitados por padrão.
+        # A descoberta fica manual/sob demanda por padrão; o auto-wrap segue habilitado.
         cfg = mod.PcSyncConfig.from_dict({})
-        self.assertTrue(cfg.auto_discover)
+        self.assertFalse(cfg.auto_discover)
         self.assertTrue(cfg.auto_wrap)
         legacy_cfg = mod.PcSyncConfig.from_dict({"auto_discover": False})
-        self.assertTrue(legacy_cfg.auto_discover)
-        opt_out_cfg = mod.PcSyncConfig.from_dict(
-            {"config_version": mod.PC_CONFIG_VERSION, "auto_discover": False}
+        self.assertFalse(legacy_cfg.auto_discover)
+        opt_in_cfg = mod.PcSyncConfig.from_dict(
+            {"config_version": mod.PC_CONFIG_VERSION, "auto_discover": True}
         )
-        self.assertFalse(opt_out_cfg.auto_discover)
+        self.assertTrue(opt_in_cfg.auto_discover)
 
         # Steam userdata localconfig.vdf
         steam_root = self.tmp_data / "Steam"
@@ -7642,7 +7642,7 @@ class Section6PcSteamCloudTests(TestCase):
             self.assertIn(expected_snippet, text, artifact)
             if artifact == "pc-sync-config":
                 payload = json.loads(text)
-                self.assertTrue(payload["auto_discover"])
+                self.assertFalse(payload["auto_discover"])
                 self.assertEqual(payload["config_version"], 2)
             if artifact == "pc-sync-windows":
                 self.assertIn("Add-Member -NotePropertyName agent_url", text)
@@ -7652,6 +7652,8 @@ class Section6PcSteamCloudTests(TestCase):
                 self.assertIn("config['agent_url'] = sys.argv[2]", text)
                 self.assertIn("--mode sync", text)
             if artifact == "pc-sync-all-in-one":
+                self.assertIn("Nice=19", text)
+                self.assertIn("IOSchedulingClass=idle", text)
                 self.assertIn(
                     "systemctl --user restart memcard-pc-sync-watch.service",
                     text,
@@ -7671,6 +7673,61 @@ class Section6PcSteamCloudTests(TestCase):
                     self.assertEqual(proc.returncode, 0, f"{artifact}: {proc.stderr}")
                 finally:
                     tpath.unlink(missing_ok=True)
+
+    def test_pc_watch_never_runs_periodic_autodiscover_and_throttles_steam_check(self):
+        mod = self._load_pc_agent()
+        cfg_path = self.tmp_data / "pc-watch-config.json"
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "config_version": mod.PC_CONFIG_VERSION,
+                    "state_dir": str(self.tmp_data / "pc-watch-state"),
+                    "auto_discover": True,
+                    "auto_wrap": True,
+                    "auto_update": False,
+                    "games": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # Init: steam=0.0, update=0.0. Loop ticks: 16, 18, 20, 32, 350, 650.
+        monotonic_values = iter([0.0, 0.0, 16.0, 18.0, 20.0, 32.0, 350.0, 650.0])
+        watcher_calls = {"count": 0}
+
+        class FakeWatcher:
+            def __init__(self, watch_map):
+                self.watch_map = watch_map
+
+            def wait_dirty_slugs(self, timeout_s=2.0):
+                watcher_calls["count"] += 1
+                if watcher_calls["count"] > 6:
+                    raise KeyboardInterrupt
+                return set()
+
+            def close(self):
+                pass
+
+        class FakeBackend:
+            def __init__(self, remote, rclone_bin="rclone"):
+                pass
+
+            def stat_root_file(self, rel_name):
+                return ""
+
+        with (
+            patch.object(mod, "LocalDirWatcher", FakeWatcher),
+            patch.object(mod, "RclonePcBackend", FakeBackend),
+            patch.object(mod.time, "monotonic", side_effect=lambda: next(monotonic_values)),
+            patch.object(mod, "scan_installed_pc_games") as mock_scan,
+            patch.object(mod, "_is_steam_running", return_value=True) as mock_steam,
+        ):
+            rc = mod.main(["--config", str(cfg_path), "--watch"])
+
+        self.assertEqual(rc, 0)
+        mock_scan.assert_not_called()
+        # Called once at startup + at 16.0, 32.0, 350.0, 650.0 (not at 18.0 or 20.0)
+        self.assertEqual(mock_steam.call_count, 5)
 
     def test_backup_hub_view_and_partial_settings_save(self):
         from saves.services.runtime_settings import get_setting

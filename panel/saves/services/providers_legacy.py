@@ -1873,7 +1873,7 @@ def render_pc_sync_config_json(*, agent_url: str = "") -> str:
         "rclone_bin": "rclone",
         "agent_url": agent_url,
         "auto_update": True,
-        "auto_discover": True,
+        "auto_discover": False,
         "auto_wrap": True,
         "notify_on_sync": True,
         "save_debounce_seconds": 5,
@@ -1957,6 +1957,9 @@ def render_pc_sync_all_in_one_installer(
         "After=network-online.target\n\n"
         "[Service]\n"
         "ExecStart=%h/.local/bin/memcard-pc-sync --watch\n"
+        "Nice=19\n"
+        "IOSchedulingClass=idle\n"
+        "CPUQuota=25%\n"
         "Restart=on-failure\n"
         "RestartSec=10\n\n"
         "[Install]\n"

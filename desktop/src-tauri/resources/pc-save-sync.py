@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.10"
+AGENT_VERSION = "1.2.11"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -300,7 +300,7 @@ class PcSyncConfig:
     device_id: str = ""
     agent_url: str = ""
     auto_update: bool = True
-    auto_discover: bool = True
+    auto_discover: bool = False
     auto_wrap: bool = True
     notify_on_sync: bool = True
     save_debounce_seconds: float = 5.0
@@ -340,7 +340,7 @@ class PcSyncConfig:
     @classmethod
     def from_dict(cls, raw: dict) -> "PcSyncConfig":
         try:
-            config_version = int(raw.get("config_version", 1))
+            int(raw.get("config_version", 1))
         except (TypeError, ValueError) as exc:
             raise ValueError("config_version inválida na configuração PC Sync.") from exc
         state_dir = (
@@ -370,11 +370,7 @@ class PcSyncConfig:
             device_id=str(raw.get("device_id") or "").strip(),
             agent_url=str(raw.get("agent_url") or "").strip(),
             auto_update=bool(raw.get("auto_update", True)),
-            auto_discover=(
-                True
-                if config_version < PC_CONFIG_VERSION
-                else bool(raw.get("auto_discover", True))
-            ),
+            auto_discover=bool(raw.get("auto_discover", False)),
             auto_wrap=bool(raw.get("auto_wrap", True)),
             notify_on_sync=bool(raw.get("notify_on_sync", True)),
             save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),
@@ -4061,8 +4057,8 @@ def main(argv: list[str] | None = None) -> int:
         watch_map = _build_watch_map(config.games)
         watcher = LocalDirWatcher(watch_map)
         last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
-        last_check = time.monotonic()
-        last_autodiscover = time.monotonic()
+        last_steam_check = time.monotonic()
+        last_update_check = time.monotonic()
         was_steam_running = _is_steam_running()
         try:
             print(f"MemCard PC Sync v{AGENT_VERSION} monitorando {len(watch_map)} jogo(s)...")
@@ -4082,7 +4078,8 @@ def main(argv: list[str] | None = None) -> int:
                     publish_pc_client_status(backend, config, results)
                 now_m = time.monotonic()
                 # Se a Steam acabou de fechar, aplica wrappers Steam pendentes imediatamente
-                if config.auto_wrap and (now_m - last_check >= 15.0):
+                if config.auto_wrap and (now_m - last_steam_check >= 15.0):
+                    last_steam_check = now_m
                     steam_now = _is_steam_running()
                     if was_steam_running and not steam_now:
                         persistent_bin = resolve_persistent_sync_bin(sync_bin)
@@ -4096,23 +4093,8 @@ def main(argv: list[str] | None = None) -> int:
                             publish_pc_client_status(backend, config, [])
                             print(f"[auto-wrap] Steam fechada — {w_cnt} jogo(s) ativado(s) como Steam Cloud.")
                     was_steam_running = steam_now
-                # Descoberta + auto-wrap periódicos (5 min) para jogos recém-instalados
-                if config.auto_discover and (now_m - last_autodiscover >= 300.0):
-                    last_autodiscover = now_m
-                    try:
-                        _, w_cnt, _ = _merge_discovered_and_autowrap(sync_bin=sync_bin)
-                        new_map = _build_watch_map(config.games)
-                        if new_map != watch_map:
-                            watcher.close()
-                            watch_map = new_map
-                            watcher = LocalDirWatcher(watch_map)
-                        if w_cnt:
-                            publish_pc_client_status(backend, config, [])
-                            print(f"[auto-discover] {w_cnt} novo(s) jogo(s) configurado(s) como Steam Cloud.")
-                    except Exception as exc:
-                        logger.debug("Falha no auto-discover periódico: %s", exc)
-                if config.auto_update and (now_m - last_check >= 60.0):
-                    last_check = now_m
+                if config.auto_update and (now_m - last_update_check >= 60.0):
+                    last_update_check = now_m
                     marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
                     if marker and marker != last_agent_marker:
                         last_agent_marker = marker

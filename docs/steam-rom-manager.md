@@ -118,11 +118,11 @@ são sincronizados pelo MemCard. Não abra o mesmo jogo simultaneamente pelos
 dois atalhos.
 
 Após atualizar o agente, execute `~/.local/bin/memcard-pc-sync --scan` uma vez
-com a Steam fechada para envolver atalhos já existentes. Novos jogos são
-descobertos automaticamente a cada cinco minutos quando `auto_discover` está
-habilitado na configuração do agente (habilitado por padrão em instalações
-novas). O nome do atalho SRM precisa corresponder ao título reconhecido pelo
-Ludusavi; verifique o resultado com `~/.local/bin/memcard-pc-sync --status`.
+com a Steam fechada para envolver atalhos já existentes. A descoberta de novos
+jogos é manual/sob demanda via `~/.local/bin/memcard-pc-sync --scan` (o monitor
+`--watch` não executa varreduras periódicas automáticas do Ludusavi). O nome do
+atalho SRM precisa corresponder ao título reconhecido pelo Ludusavi; verifique
+o resultado com `~/.local/bin/memcard-pc-sync --status`.
 
 ## Capas, ícones e imagens
 
