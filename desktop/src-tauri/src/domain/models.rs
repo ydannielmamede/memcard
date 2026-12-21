@@ -664,12 +664,18 @@ pub struct SrmDetectionDto {
     pub shortcuts_files: Vec<String>,
 }
 
+fn default_srm_parser_kind() -> String {
+    "windows".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SrmParserEntryDto {
     pub parser_id: String,
     pub config_title: String,
     pub rom_directory: String,
+    #[serde(default = "default_srm_parser_kind")]
+    pub parser_kind: String,
     pub compat_tool_name: String,
     pub disabled: bool,
     pub directory_exists: bool,
@@ -692,6 +698,8 @@ pub struct SrmParserSpecDto {
     pub parser_id: Option<String>,
     pub config_title: String,
     pub rom_directory: String,
+    #[serde(default)]
+    pub parser_kind: Option<String>,
     #[serde(default)]
     pub disabled: Option<bool>,
 }

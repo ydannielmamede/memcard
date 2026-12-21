@@ -8,8 +8,8 @@ use crate::domain::models::{
 };
 use crate::infrastructure::local::switch_agent::{
     default_switch_agent_binary_path, default_switch_agent_config_path,
-    default_switch_agent_state_dir, detect_linux_switch_emulators,
-    inspect_switch_agent_with_resources, install_persistent_switch_agent,
+    default_switch_agent_state_dir, inspect_switch_agent_with_resources,
+    install_persistent_switch_agent,
     is_switch_missing_local_mapping_error, list_switch_game_profiles, provision_rclone_jksv_remote,
     read_switch_remote_name, run_switch_agent_command, run_switch_agent_resolved,
     set_switch_game_profile_with_auto_emulators, set_switch_watch_service_enabled,
@@ -108,7 +108,7 @@ pub async fn switch_agent_run_scan(state: &AppState) -> AppResult<OperationRecor
         ops.begin(
             "switch_agent_scan",
             Some("switch-agent"),
-            "Detectando jogos Switch/JKSV (emuladores e recomps)",
+            "Detectando Switch Recomps neste PC",
         )
     })
     .await?;
@@ -118,7 +118,7 @@ pub async fn switch_agent_run_scan(state: &AppState) -> AppResult<OperationRecor
         &binary,
         res_dir.as_deref(),
         &["--scan", "--no-auto-update"],
-        Duration::from_secs(90),
+        Duration::from_secs(150),
         guard.cancel.clone(),
     )
     .await
@@ -261,14 +261,14 @@ pub async fn switch_agent_force_push(
 
 pub async fn switch_agent_install_wrappers(
     state: &AppState,
-    include_emulators: bool,
+    _include_emulators: bool,
 ) -> AppResult<OperationRecordDto> {
     let ops = state.operations.clone();
     let guard = blocking(move || {
         ops.begin(
             "switch_agent_wrappers",
             Some("switch-agent"),
-            "Ativando wrappers .desktop (Switch/JKSV)",
+            "Ativando wrappers (Menu + Steam) para Switch Recomps",
         )
     })
     .await?;
@@ -292,12 +292,8 @@ pub async fn switch_agent_install_wrappers(
             return Err(err);
         }
     }
-    let args: &[&str] = if include_emulators {
-        &["--install-wrappers", "--wrap-emulators", "--no-auto-update"]
-    } else {
-        &["--install-wrappers", "--no-auto-update"]
-    };
-    match run_switch_agent_command(&binary, args, Duration::from_secs(60), guard.cancel.clone())
+    let args: &[&str] = &["--install-wrappers", "--no-auto-update"];
+    match run_switch_agent_command(&binary, args, Duration::from_secs(120), guard.cancel.clone())
         .await
     {
         Ok(output) => Ok(guard.complete("Concluído", Some(output))),
@@ -414,13 +410,12 @@ pub async fn switch_agent_set_game_profile(
     let cfg_path = default_switch_agent_config_path();
     let folder_for_cfg = clean_folder.clone();
     let profile_for_cfg = clean_profile.clone();
-    let detected = detect_linux_switch_emulators();
     let (_effective_profile, _has_local_mapping_sources) = match blocking(move || {
         set_switch_game_profile_with_auto_emulators(
             &cfg_path,
             &folder_for_cfg,
             &profile_for_cfg,
-            &detected,
+            &[],
         )
     })
     .await
@@ -486,7 +481,7 @@ pub async fn switch_agent_set_game_profile(
         Err(err) => {
             if is_switch_missing_local_mapping_error(&err) {
                 let msg = format!(
-                    "Perfil '{label_prof}' salvo para '{clean_folder}'! Porém este jogo ainda não tem pasta de save detectada neste PC — abra a aba Nintendo Switch para conferir o emulador ou mapear a pasta do jogo."
+                    "Perfil '{label_prof}' salvo para '{clean_folder}'! Porém este jogo ainda não tem pasta de recomp detectada neste PC — abra Jogos no PC → Switch Recomps para procurar ou adicionar a pasta manualmente."
                 );
                 state.logger.info(None, &msg);
                 return Ok(guard.complete("Perfil salvo (sem pasta local)", Some(msg)));

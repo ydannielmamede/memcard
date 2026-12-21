@@ -220,4 +220,57 @@ describe("SrmParsersEditor", () => {
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("supports switching parser kind to switch_recomp and allows same folder across kinds", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onAddRecomp = vi.fn();
+
+    render(
+      <SrmParsersEditor
+        drafts={[
+          {
+            key: "win",
+            parserId: null,
+            configTitle: "MemCard — Jogos Windows",
+            romDirectory: "/mnt/hd500",
+            parserKind: "windows",
+            disabled: false,
+          },
+          {
+            key: "recomp",
+            parserId: null,
+            configTitle: "MemCard — Switch Recomps",
+            romDirectory: "/mnt/hd500",
+            parserKind: "switch_recomp",
+            disabled: false,
+          },
+        ]}
+        externalParsersCount={0}
+        srmUserDataDirs={["/home/user/.config/steam-rom-manager/userData"]}
+        disabled={false}
+        isDirty={true}
+        onChange={onChange}
+        onAddEmpty={vi.fn()}
+        onAddRecomp={onAddRecomp}
+        onPickAndAdd={vi.fn()}
+        onPickForRow={vi.fn()}
+        onRemove={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.selectOptions(
+      screen.getByLabelText("Tipo de jogos do parser 1"),
+      "switch_recomp",
+    );
+    expect(onChange).toHaveBeenCalledWith("win", { parserKind: "switch_recomp" });
+
+    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta de Recomps" }));
+    expect(onAddRecomp).toHaveBeenCalledTimes(1);
+    expect(suggestParserTitle("/mnt/hd500", [], "switch_recomp")).toBe(
+      "MemCard — Switch Recomps (hd500)",
+    );
+  });
 });

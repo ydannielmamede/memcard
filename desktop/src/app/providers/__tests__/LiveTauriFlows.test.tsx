@@ -776,12 +776,14 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           parserId: "179768919582479927",
           configTitle: "MemCard — Jogos Windows",
           romDirectory: "/home/dannielmamede/hydra-games",
+          parserKind: "windows",
           disabled: false,
         },
         {
           parserId: null,
           configTitle: "MemCard — Jogos (Jogos)",
           romDirectory: "/mnt/hd2/Jogos",
+          parserKind: "windows",
           disabled: false,
         },
       ],
@@ -904,7 +906,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await user.click(installBtn);
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("pc_agent_install_wrappers", undefined));
 
-    const watchBtn = screen.getByRole("button", { name: /Ativar serviço em segundo plano/ });
+    const watchBtn = screen.getByRole("button", { name: /Ativar monitoramento em segundo plano/ });
     await user.click(watchBtn);
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true }),
@@ -1032,13 +1034,13 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("SwitchSyncPage configures emulator preset, scans, syncs, force-pulls and wraps", async () => {
+  it("SwitchRecomps tab saves recomp-only prefs, scans, syncs, force-pulls and wraps", async () => {
     const user = userEvent.setup();
     renderLive("/switch-sync");
     expect(await screen.findByText("Zelda BOTW")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Sudachi" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+ Sudachi" }));
-    await user.click(screen.getByRole("button", { name: "Salvar configuração" }));
+    await user.click(screen.getByRole("button", { name: "Salvar preferências" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
         "switch_agent_configure",
@@ -1046,21 +1048,19 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           config: expect.objectContaining({
             jksvProfile: "Daniel",
             autoDiscoverRecomps: true,
-            emulatorSaveRoots: expect.arrayContaining([
-              expect.objectContaining({ name: "Eden" }),
-              expect.objectContaining({ name: "Sudachi" }),
-            ]),
+            wrapEmulators: false,
+            emulatorSaveRoots: [],
           }),
         }),
       );
     });
 
-    await user.click(screen.getByRole("button", { name: "Procurar jogos" }));
+    await user.click(screen.getByRole("button", { name: "Procurar Recomps" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_scan", undefined);
     });
 
-    await user.click(screen.getByRole("button", { name: "Sincronizar agora" }));
+    await user.click(screen.getByRole("button", { name: "Sincronizar todos" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_sync", {
         gameName: undefined,
@@ -1076,13 +1076,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
 
-    await user.click(
-      screen.getByRole("checkbox", { name: /Incluir atalhos de emuladores/ }),
-    );
-    await user.click(screen.getByRole("button", { name: "Ativar nos atalhos do menu" }));
+    await user.click(screen.getByRole("button", { name: "Ativar nos atalhos (Menu + Steam)" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_install_wrappers", {
-        includeEmulators: true,
+        includeEmulators: false,
       });
     });
 
@@ -1236,9 +1233,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(
       await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Configurar Nintendo Switch" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Configurar Switch Recomps" })).toHaveAttribute(
       "href",
-      "/switch-sync",
+      "/pc-sync?tab=recomps",
     );
   });
 });

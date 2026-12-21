@@ -952,6 +952,18 @@ pub fn srm_apply_parser(
     )?;
     match apply_parser(safe_dir.as_deref(), parsers, false) {
         Ok(res) => {
+            let needs_switch_bin = parsers.is_some_and(|list| {
+                list.iter()
+                    .any(|spec| spec.parser_kind.as_deref() == Some("switch_recomp"))
+            });
+            if needs_switch_bin {
+                let res_dir = state.resource_dir();
+                let bin = crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
+                let _ = crate::infrastructure::local::switch_agent::install_persistent_switch_agent(
+                    &bin,
+                    res_dir.as_deref(),
+                );
+            }
             guard.complete(
                 "Concluído",
                 Some(format!("Parser {} em {}", res.action, res.config_path)),

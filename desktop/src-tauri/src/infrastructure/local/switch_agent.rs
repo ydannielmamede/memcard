@@ -9,8 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    SwitchAgentConfigInputDto, SwitchAgentStatusDto, SwitchEmulatorPresetDto,
-    SwitchEmulatorRootDto, SwitchGameDto,
+    SwitchAgentConfigInputDto, SwitchAgentStatusDto, SwitchEmulatorPresetDto, SwitchGameDto,
 };
 use crate::domain::redaction::redact_secrets;
 use crate::infrastructure::filesystem::atomic::atomic_write_bytes;
@@ -534,12 +533,12 @@ pub fn write_switch_sync_config(
         "auto_discover_recomps".into(),
         Value::Bool(input.auto_discover_recomps),
     );
-    base.insert("wrap_emulators".into(), Value::Bool(input.wrap_emulators));
+    base.insert("wrap_emulators".into(), Value::Bool(false));
     base.insert(
         "initial_conflict_policy".into(),
         Value::String(effective_policy),
     );
-    base.insert("emulator_save_roots".into(), Value::Array(emu_values));
+    base.insert("emulator_save_roots".into(), Value::Array(Vec::new()));
     base.insert("games".into(), Value::Array(game_values));
     base.insert("remote_config_sync".into(), Value::Bool(false));
 
@@ -547,69 +546,6 @@ pub fn write_switch_sync_config(
         .map_err(|err| DomainError::Unexpected(format!("Falha ao serializar switch-sync.json: {err}")))?;
     atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
     Ok(())
-}
-
-fn is_switch_tid(name: &str) -> bool {
-    name.len() == 16 && name.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-fn find_emulator_dir_for_tid(root_dir: &Path, title_id: &str, create_missing: bool) -> Option<PathBuf> {
-    if !root_dir.is_dir() {
-        return None;
-    }
-    let tid_upper = title_id.to_ascii_uppercase();
-    let entries = fs::read_dir(root_dir).ok()?;
-    let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    children.sort();
-
-    for child in &children {
-        if child.is_dir()
-            && child
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(|s| s.eq_ignore_ascii_case(&tid_upper))
-                .unwrap_or(false)
-        {
-            return Some(child.clone());
-        }
-    }
-
-    let mut profile_dirs = Vec::new();
-    for child in &children {
-        if !child.is_dir() {
-            continue;
-        }
-        let Some(cname) = child.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if cname.starts_with('.') {
-            continue;
-        }
-        if !is_switch_tid(cname) {
-            profile_dirs.push(child.clone());
-        }
-        if let Ok(sub_entries) = fs::read_dir(child) {
-            let mut subs: Vec<PathBuf> = sub_entries.flatten().map(|e| e.path()).collect();
-            subs.sort();
-            for sub in subs {
-                if sub.is_dir()
-                    && sub
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .map(|s| s.eq_ignore_ascii_case(&tid_upper))
-                        .unwrap_or(false)
-                {
-                    return Some(sub);
-                }
-            }
-        }
-    }
-
-    if create_missing {
-        let base = profile_dirs.first().map(PathBuf::as_path).unwrap_or(root_dir);
-        return Some(base.join(&tid_upper));
-    }
-    None
 }
 
 fn read_json_object_bounded(path: &Path, max_bytes: u64) -> Option<Map<String, Value>> {
@@ -705,13 +641,9 @@ pub fn inspect_switch_agent_with_resources(
         .as_ref()
         .and_then(|o| o.get("auto_discover_recomps"))
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(true);
 
-    let wrap_emulators = config_obj
-        .as_ref()
-        .and_then(|o| o.get("wrap_emulators"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let wrap_emulators = false;
 
     let initial_conflict_policy = config_obj
         .as_ref()
@@ -729,58 +661,9 @@ pub fn inspect_switch_agent_with_resources(
         .cloned()
         .unwrap_or_default();
 
-    let mut emulator_save_roots = Vec::new();
-    if let Some(arr) = config_obj
-        .as_ref()
-        .and_then(|o| o.get("emulator_save_roots"))
-        .and_then(Value::as_array)
-    {
-        for item in arr {
-            let Some(obj) = item.as_object() else {
-                continue;
-            };
-            let name = obj
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("Emulador")
-                .trim()
-                .to_string();
-            let root_dir = obj
-                .get("root_dir")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if root_dir.is_empty() {
-                continue;
-            }
-            let process_names = obj
-                .get("process_names")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let create_missing = obj
-                .get("create_missing")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            let exists = expand_tilde(&root_dir).is_dir();
-            emulator_save_roots.push(SwitchEmulatorRootDto {
-                name,
-                root_dir,
-                process_names,
-                create_missing,
-                enabled,
-                exists,
-            });
-        }
-    }
+    let emulator_save_roots = Vec::new();
+    let _ = &detected_emulators;
+    let detected_emulators = Vec::new();
 
     let games_state = state_obj
         .as_ref()
@@ -879,45 +762,6 @@ pub fn inspect_switch_agent_with_resources(
         }
     }
 
-    if let Some(tid_map) = state_obj
-        .as_ref()
-        .and_then(|o| o.get("title_ids"))
-        .and_then(Value::as_object)
-    {
-        let mut sorted_tids: Vec<(&String, &Value)> = tid_map.iter().collect();
-        sorted_tids.sort_by_key(|(k, _)| *k);
-        for (folder, val) in sorted_tids {
-            if known_folders.contains(&folder.to_ascii_lowercase()) {
-                continue;
-            }
-            let Some(tid) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            for emu in emulator_save_roots.iter().filter(|e| e.enabled) {
-                let root_path = expand_tilde(&emu.root_dir);
-                if let Some(matched) = find_emulator_dir_for_tid(&root_path, tid, emu.create_missing)
-                {
-                    let eff_profile = profile_for_folder(folder, "");
-                    let (last_sync_at, last_remote_zip) = lookup_game_state(folder);
-                    let exists = matched.exists();
-                    known_folders.insert(folder.to_ascii_lowercase());
-                    games.push(SwitchGameDto {
-                        name: folder.clone(),
-                        jksv_folder: folder.clone(),
-                        source: format!("emulador:{}", emu.name),
-                        profile: eff_profile,
-                        local_dir: matched.to_string_lossy().into_owned(),
-                        exists,
-                        wrapped: false,
-                        last_sync_at,
-                        last_remote_zip,
-                    });
-                    break;
-                }
-            }
-        }
-    }
-
     if let Some(recomp_map) = state_obj
         .as_ref()
         .and_then(|o| o.get("discovered_recomps"))
@@ -995,13 +839,15 @@ pub fn inspect_switch_agent_with_resources(
         "Conexão de arquivos pendente. Conecte o servidor de arquivos em 'Conectar' para começar."
             .to_string()
     } else if !config_exists {
-        "Conexão pronta! Adicione seu emulador ou jogo abaixo e clique em 'Salvar'.".to_string()
+        "Conexão pronta! Clique em 'Procurar Recomps' para detectar seus jogos automaticamente."
+            .to_string()
     } else if games.is_empty() {
-        "Tudo conectado. Adicione seu emulador e clique em 'Procurar jogos'.".to_string()
+        "Tudo conectado. Clique em 'Procurar Recomps' para encontrar seus jogos nativos neste PC."
+            .to_string()
     } else {
         let accessible = games.iter().filter(|g| g.exists).count();
         format!(
-            "Pronto para sincronizar ({accessible} de {} jogo(s) encontrados neste PC).",
+            "Pronto para sincronizar ({accessible} de {} recomp(s) encontrados neste PC).",
             games.len()
         )
     };
@@ -1168,30 +1014,12 @@ pub fn set_switch_game_profile_with_auto_emulators(
     }
     base.insert("game_profiles".into(), Value::Object(game_profiles));
 
-    let emu_empty = base
-        .get("emulator_save_roots")
-        .and_then(Value::as_array)
-        .map(|a| a.is_empty())
-        .unwrap_or(true);
-    let games_empty = base
-        .get("games")
-        .and_then(Value::as_array)
-        .map(|a| a.is_empty())
-        .unwrap_or(true);
-    if emu_empty && games_empty && !auto_emulators.is_empty() {
-        let roots: Vec<Value> = auto_emulators
-            .iter()
-            .map(|emu| {
-                json!({
-                    "name": emu.name,
-                    "root_dir": emu.root_dir,
-                    "process_names": emu.process_names,
-                    "create_missing": true,
-                    "enabled": true,
-                })
-            })
-            .collect();
-        base.insert("emulator_save_roots".into(), Value::Array(roots));
+    // Modo Recomp-only: nunca popula emuladores; mantém descoberta automática de recomps ligada.
+    let _ = auto_emulators;
+    base.insert("emulator_save_roots".into(), Value::Array(Vec::new()));
+    base.insert("wrap_emulators".into(), Value::Bool(false));
+    if !base.contains_key("auto_discover_recomps") {
+        base.insert("auto_discover_recomps".into(), Value::Bool(true));
     }
 
     let mut has_matching_manual_game = false;
@@ -1212,30 +1040,11 @@ pub fn set_switch_game_profile_with_auto_emulators(
         }
     }
 
-    let has_enabled_emu_root = base
-        .get("emulator_save_roots")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter().any(|item| {
-                let Some(obj) = item.as_object() else {
-                    return false;
-                };
-                if !obj.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
-                    return false;
-                }
-                obj.get("root_dir")
-                    .and_then(Value::as_str)
-                    .map(|raw| expand_tilde(raw.trim()).is_dir())
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false);
     let has_recomp_discovery = base
         .get("auto_discover_recomps")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let has_local_mapping_sources =
-        has_enabled_emu_root || has_matching_manual_game || has_recomp_discovery;
+        .unwrap_or(true);
+    let has_local_mapping_sources = has_matching_manual_game || has_recomp_discovery;
 
     base.insert("remote_config_sync".into(), Value::Bool(false));
 
@@ -1645,9 +1454,9 @@ mod tests {
         assert_eq!(saved["agent_url"], "https://example.com/agent");
         assert_eq!(saved["jksv_profile"], "Daniel");
         assert_eq!(saved["auto_discover_recomps"], true);
-        assert_eq!(saved["wrap_emulators"], true);
+        assert_eq!(saved["wrap_emulators"], false);
         assert_eq!(saved["initial_conflict_policy"], "switch");
-        assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 0);
         assert_eq!(saved["games"].as_array().unwrap().len(), 1);
     }
 
@@ -1726,9 +1535,9 @@ mod tests {
         assert!(status.installed);
         assert_eq!(status.source, "installed");
         assert_eq!(status.agent_version.as_deref(), Some("2.3.1"));
-        assert_eq!(status.games.len(), 3);
+        assert_eq!(status.games.len(), 2);
         assert!(status.games.iter().any(|g| g.source == "manual" && g.name == "Odyssey" && g.last_sync_at.is_some()));
-        assert!(status.games.iter().any(|g| g.source == "emulador:Eden" && g.name == "Zelda BOTW"));
+        assert!(!status.games.iter().any(|g| g.source.starts_with("emulador:")));
         assert!(status.games.iter().any(|g| g.source == "recomp" && g.name == "Zelda TOTK"));
     }
 
@@ -1819,10 +1628,11 @@ mod tests {
         assert_eq!(eff, "Daniel");
         assert!(has_local);
         let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
-        assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 1);
-        assert_eq!(saved["emulator_save_roots"][0]["name"], "Eden");
+        assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 0);
+        assert_eq!(saved["wrap_emulators"], false);
+        assert_eq!(saved["auto_discover_recomps"], true);
 
-        // Does not overwrite existing emulator_save_roots
+        // Keeps emulator_save_roots empty even when presets are passed
         let extra = vec![SwitchEmulatorPresetDto {
             name: "Sudachi".to_string(),
             root_dir: dir.path().join("sudachi").to_string_lossy().into_owned(),
@@ -1837,8 +1647,8 @@ mod tests {
         )
         .unwrap();
         let saved2: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
-        assert_eq!(saved2["emulator_save_roots"].as_array().unwrap().len(), 1);
-        assert_eq!(saved2["emulator_save_roots"][0]["name"], "Eden");
+        assert_eq!(saved2["emulator_save_roots"].as_array().unwrap().len(), 0);
+        assert_eq!(saved2["auto_discover_recomps"], true);
 
         // Empty config with auto_discover_recomps=false -> has_local = false
         let empty_cfg = dir.path().join("empty.json");

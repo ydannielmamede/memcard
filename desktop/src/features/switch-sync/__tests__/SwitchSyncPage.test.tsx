@@ -16,8 +16,12 @@ describe("SwitchSyncPage (browser preview mode)", () => {
         </UiPrefsProvider>
       </MemoryRouter>,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "Nintendo Switch" })).toBeInTheDocument();
-    expect(screen.getByText("Nintendo Switch ↔ PC")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Jogos no PC" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Switch Recomps/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("Switch Recomps (Nativos no PC)")).toBeInTheDocument();
     expect(screen.getByText("Modo preview")).toBeInTheDocument();
   });
 });

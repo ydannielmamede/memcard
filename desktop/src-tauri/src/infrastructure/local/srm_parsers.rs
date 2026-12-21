@@ -16,8 +16,8 @@ use crate::domain::models::{
 use crate::infrastructure::local::pc_agent;
 use crate::infrastructure::local::srm::{
     expand_tilde, format_value_brief, is_srm_running, load_user_configurations, next_backup_path,
-    parse_preset_template, resolve_srm_user_data_dir, write_file_atomic, DIFF_FIELDS,
-    MAX_SRM_CONFIG_BYTES, SRM_CONFIG_FILENAME,
+    parse_preset_template, parse_preset_template_for_kind, resolve_srm_user_data_dir,
+    write_file_atomic, DIFF_FIELDS, MAX_SRM_CONFIG_BYTES, SRM_CONFIG_FILENAME,
 };
 
 pub const DEFAULT_MEMCARD_PARSER_ID: &str = "179768919582479927";
@@ -97,10 +97,53 @@ fn normalize_rom_directory(raw: &str, title: &str) -> AppResult<String> {
     Ok(normalized)
 }
 
+fn normalize_parser_kind(raw: Option<&str>) -> AppResult<String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("windows") => Ok("windows".to_string()),
+        Some("switch_recomp") => Ok("switch_recomp".to_string()),
+        Some(other) => Err(DomainError::Validation(format!(
+            "Tipo de parser inválido: '{other}'. Use 'windows' ou 'switch_recomp'."
+        ))),
+    }
+}
+
+fn infer_parser_kind(obj: &Map<String, Value>) -> String {
+    let compat = obj
+        .get("compatToolName")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if compat.is_empty() {
+        let exec_args = obj
+            .get("executableArgs")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let exec_path = obj
+            .get("executable")
+            .and_then(Value::as_object)
+            .and_then(|e| e.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let title_low = obj
+            .get("configTitle")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        if exec_args.contains("--wrap-auto")
+            || exec_path.contains("memcard-switch-sync")
+            || title_low.contains("recomp")
+        {
+            return "switch_recomp".to_string();
+        }
+    }
+    "windows".to_string()
+}
+
 struct NormalizedSpec {
     parser_id: Option<String>,
     config_title: String,
     rom_directory: String,
+    parser_kind: String,
     disabled: Option<bool>,
 }
 
@@ -166,10 +209,11 @@ fn validate_and_normalize_specs(
             )));
         }
 
+        let parser_kind = normalize_parser_kind(spec.parser_kind.as_deref())?;
         let rom_directory = normalize_rom_directory(&spec.rom_directory, &title)?;
-        if !rom_directory.is_empty() && !seen_dirs.insert(rom_directory.clone()) {
+        if !rom_directory.is_empty() && !seen_dirs.insert((parser_kind.clone(), rom_directory.clone())) {
             return Err(DomainError::Validation(format!(
-                "O diretório '{rom_directory}' está duplicado em mais de um parser."
+                "O diretório '{rom_directory}' está duplicado em mais de um parser do mesmo tipo."
             )));
         }
 
@@ -177,6 +221,7 @@ fn validate_and_normalize_specs(
             parser_id,
             config_title: title,
             rom_directory,
+            parser_kind,
             disabled: spec.disabled,
         });
     }
@@ -259,10 +304,12 @@ pub fn list_memcard_parsers(user_data_dir: Option<&str>) -> AppResult<SrmParsers
             .unwrap_or(false);
         let directory_exists = !rom_directory.is_empty() && Path::new(&rom_directory).is_dir();
 
+        let parser_kind = infer_parser_kind(obj);
         parsers.push(SrmParserEntryDto {
             parser_id,
             config_title,
             rom_directory,
+            parser_kind,
             compat_tool_name,
             disabled,
             directory_exists,
@@ -494,6 +541,7 @@ fn build_multi_parsers_plan(
     let mut unchanged_count = 0usize;
 
     for spec in &specs {
+        let spec_template = parse_preset_template_for_kind(&spec.parser_kind)?;
         if let Some(idx) = find_unclaimed_memcard_match(existing, &memcard_indices, &claimed, spec) {
             claimed.insert(idx);
             let current = existing[idx]
@@ -515,7 +563,7 @@ fn build_multi_parsers_plan(
                 .or_else(|| current.get("disabled").and_then(Value::as_bool))
                 .unwrap_or(false);
             let candidate = apply_spec_to_template(
-                base_template.clone(),
+                spec_template,
                 spec,
                 parser_id,
                 disabled,
@@ -571,7 +619,7 @@ fn build_multi_parsers_plan(
             used_ids.insert(parser_id.clone());
             let disabled = spec.disabled.unwrap_or(false);
             let created = apply_spec_to_template(
-                base_template.clone(),
+                spec_template,
                 spec,
                 parser_id,
                 disabled,
@@ -1007,12 +1055,14 @@ mod tests {
                 parser_id: Some(DEFAULT_MEMCARD_PARSER_ID.into()),
                 config_title: "MemCard — Jogos Windows".into(),
                 rom_directory: "/home/user/hydra-games/".into(),
+                parser_kind: None,
                 disabled: Some(false),
             },
             SrmParserSpecDto {
                 parser_id: None,
                 config_title: "MemCard — HD2".into(),
                 rom_directory: "/mnt/hd2/games".into(),
+                parser_kind: None,
                 disabled: Some(false),
             },
         ];
@@ -1053,7 +1103,8 @@ mod tests {
             parser_id: None,
             config_title: "MemCard — Principal".into(),
             rom_directory: "/home/user/hydra-games".into(),
-            disabled: Some(false),
+            parser_kind: None,
+                disabled: Some(false),
         }];
         apply_parser(Some(&user_data), Some(&specs_initial), true).expect("initial apply");
         let first_id = read_configs(dir.path())[0]["parserId"]
@@ -1065,7 +1116,8 @@ mod tests {
             parser_id: Some(first_id.clone()),
             config_title: "MemCard — Hydra".into(),
             rom_directory: "/home/user/hydra-games".into(),
-            disabled: Some(false),
+            parser_kind: None,
+                disabled: Some(false),
         }];
         let diff = preview_parser_diff(Some(&user_data), Some(&renamed)).expect("rename diff");
         assert_eq!(diff.action, "update");
@@ -1111,7 +1163,8 @@ mod tests {
             parser_id: Some(DEFAULT_MEMCARD_PARSER_ID.into()),
             config_title: "MemCard — Principal".into(),
             rom_directory: "/home/user/hydra-games".into(),
-            disabled: Some(false),
+            parser_kind: None,
+                disabled: Some(false),
         }];
         let diff = preview_parser_diff(Some(&user_data), Some(&keep_one)).expect("remove diff");
         assert_eq!(diff.action, "sync");
@@ -1156,6 +1209,7 @@ mod tests {
                 parser_id: None,
                 config_title: format!("MemCard — Dir {i}"),
                 rom_directory: format!("/mnt/hd{i}/games"),
+                parser_kind: None,
                 disabled: None,
             })
             .collect();
@@ -1171,7 +1225,8 @@ mod tests {
             parser_id: None,
             config_title: "Jogos HD2".into(),
             rom_directory: "/mnt/hd2/games".into(),
-            disabled: None,
+            parser_kind: None,
+                disabled: None,
         }];
         assert_eq!(
             preview_parser_diff(Some(&user_data), Some(&no_prefix))
@@ -1186,12 +1241,14 @@ mod tests {
                 parser_id: None,
                 config_title: "MemCard — HD".into(),
                 rom_directory: "/mnt/hd1/games".into(),
+                parser_kind: None,
                 disabled: None,
             },
             SrmParserSpecDto {
                 parser_id: None,
                 config_title: "memcard — hd".into(),
                 rom_directory: "/mnt/hd2/games".into(),
+                parser_kind: None,
                 disabled: None,
             },
         ];
@@ -1208,12 +1265,14 @@ mod tests {
                 parser_id: None,
                 config_title: "MemCard — A".into(),
                 rom_directory: "/mnt/hd1/games".into(),
+                parser_kind: None,
                 disabled: None,
             },
             SrmParserSpecDto {
                 parser_id: None,
                 config_title: "MemCard — B".into(),
                 rom_directory: "/mnt/hd1/games/".into(),
+                parser_kind: None,
                 disabled: None,
             },
         ];
@@ -1230,6 +1289,7 @@ mod tests {
                 parser_id: None,
                 config_title: "MemCard — Bad".into(),
                 rom_directory: bad_dir.into(),
+                parser_kind: None,
                 disabled: None,
             }];
             assert_eq!(
@@ -1247,7 +1307,8 @@ mod tests {
             parser_id: None,
             config_title: "MemCard — Externo".into(),
             rom_directory: "/mnt/hd2".into(),
-            disabled: None,
+            parser_kind: None,
+                disabled: None,
         }];
         assert_eq!(
             validate_and_normalize_specs(&conflict_spec, &ext_titles)
@@ -1304,12 +1365,14 @@ mod tests {
                 parser_id: Some(DEFAULT_MEMCARD_PARSER_ID.into()),
                 config_title: "Hydra Principal".into(),
                 rom_directory: "/home/user/hydra-games".into(),
+                parser_kind: None,
                 disabled: Some(false),
             },
             SrmParserSpecDto {
                 parser_id: None,
                 config_title: "MemCard — HD2".into(),
                 rom_directory: "/mnt/hd2/games".into(),
+                parser_kind: None,
                 disabled: Some(false),
             },
         ];
@@ -1324,5 +1387,46 @@ mod tests {
         assert_eq!(after[0]["configTitle"], "Hydra Principal");
         assert_eq!(after[1]["configTitle"], "MemCard — HD2");
         assert_eq!(after[1]["romDirectory"], "/mnt/hd2/games");
+    }
+
+    #[test]
+    fn switch_recomp_parser_coexists_with_windows_on_same_dir_and_round_trips() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let user_data = dir.path().to_string_lossy().into_owned();
+        let specs = vec![
+            SrmParserSpecDto {
+                parser_id: None,
+                config_title: "MemCard — Jogos Windows".into(),
+                rom_directory: "/mnt/hd500".into(),
+                parser_kind: Some("windows".into()),
+                disabled: Some(false),
+            },
+            SrmParserSpecDto {
+                parser_id: None,
+                config_title: "MemCard — Switch Recomps".into(),
+                rom_directory: "/mnt/hd500".into(),
+                parser_kind: Some("switch_recomp".into()),
+                disabled: Some(false),
+            },
+        ];
+
+        let diff = preview_parser_diff(Some(&user_data), Some(&specs)).expect("preview");
+        assert_eq!(diff.created_count, 2);
+
+        apply_parser(Some(&user_data), Some(&specs), true).expect("apply");
+        let configs = read_configs(dir.path());
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0]["compatToolName"], "proton_experimental");
+        assert_eq!(configs[1]["compatToolName"], "");
+        assert_eq!(configs[1]["executableArgs"], "--wrap-auto -- \"${filePath}\"");
+        assert!(configs[1]["executable"]["path"]
+            .as_str()
+            .unwrap_or("")
+            .contains("memcard-switch-sync"));
+
+        let listed = list_memcard_parsers(Some(&user_data)).expect("list");
+        assert_eq!(listed.parsers.len(), 2);
+        assert_eq!(listed.parsers[0].parser_kind, "windows");
+        assert_eq!(listed.parsers[1].parser_kind, "switch_recomp");
     }
 }

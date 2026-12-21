@@ -163,8 +163,8 @@ export function IntegrationsPage(_props: { variant?: string }) {
               <h3 className={styles.rowTitle}>Nintendo Switch</h3>
               <p className={styles.rowDescription}>
                 {backend.switchAgent?.installed
-                  ? `${backend.switchAgent.games.length} jogo(s) encontrados neste PC`
-                  : "Sincronize saves e troque de perfil entre Switch e emuladores."}
+                  ? `${backend.switchAgent.games.length} recomp(s) encontrados neste PC`
+                  : "Sincronize saves e troque de perfil entre Switch e Recomps nativos no PC."}
               </p>
             </div>
             <Tag
@@ -182,8 +182,8 @@ export function IntegrationsPage(_props: { variant?: string }) {
                   ? "Configurar"
                   : "Pendente"}
             </Tag>
-            <LinkButton to="/switch-sync" className={styles.selectionAction}>
-              Abrir Nintendo Switch
+            <LinkButton to="/pc-sync?tab=recomps" className={styles.selectionAction}>
+              Abrir Switch Recomps
             </LinkButton>
             <Tag tone="neutral">No PC local</Tag>
           </div>

@@ -378,12 +378,16 @@ class SwitchPcSyncDiscoveryTests(SimpleTestCase):
                 game_profiles={"SUPER MARIO ODYSSEY": "Odyssey"},
             )
 
-            # 1. ~/Odyssey/Super-Odyssey-Recomp descoberto mesmo sem prefixo hd*/games*
+            # 1. ~/Odyssey/Super-Odyssey-Recomp descoberto (pela pasta pai ~/Odyssey) mesmo sem prefixo hd*/games*
             roots, extras = mod.resolve_recomp_scan_roots(
                 config, mounted_roots=(), home_dir=fake_home
             )
-            self.assertIn(recomp_root, roots)
-            self.assertIn(recomp_root, extras)
+            self.assertTrue(
+                any(r == recomp_root or r in recomp_root.parents for r in roots)
+            )
+            self.assertTrue(
+                any(r == recomp_root or r in recomp_root.parents for r in extras)
+            )
 
             # 2. Com nomes diferentes (fallback por extensão .bin) e irmãos save_0 / save_1,
             #    escolhe exatamente o slot folha mais recente: save/save_0
@@ -527,3 +531,380 @@ class SwitchPcSyncDiscoveryTests(SimpleTestCase):
             self.assertEqual(res.action, "pulled")
             self.assertEqual((save_0 / "File1.bin").read_bytes(), b"cloud-odyssey-file1")
             self.assertEqual((backup_dump / "File1.bin").read_bytes(), b"dump-file1")
+
+
+def _encode_binary_vdf_shortcuts(entries: list[dict]) -> bytes:
+    buf = bytearray()
+    buf.append(0)
+    buf.extend(b"shortcuts\x00")
+    for idx, entry in enumerate(entries):
+        buf.append(0)
+        buf.extend(f"{idx}\x00".encode("utf-8"))
+        for key, val in entry.items():
+            if isinstance(val, int):
+                buf.append(2)
+                buf.extend(f"{key}\x00".encode("utf-8"))
+                buf.extend(struct.pack("<i", val))
+            else:
+                buf.append(1)
+                buf.extend(f"{key}\x00".encode("utf-8"))
+                buf.extend(f"{val}\x00".encode("utf-8"))
+        buf.append(8)
+    buf.append(8)
+    buf.append(8)
+    return bytes(buf)
+
+
+class SwitchPcSyncUniversalRecompTests(SimpleTestCase):
+    def test_universal_discovery_all_five_recomps_and_config_or_shortcut_roots(self):
+        mod = _load_switch_pc_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            custom_disk = root / "other-disk"
+            desktop_dir = fake_home / ".local" / "share" / "applications"
+            desktop_dir.mkdir(parents=True)
+            steam_root = fake_home / ".local" / "share" / "Steam"
+            steam_cfg = steam_root / "userdata" / "12345" / "config"
+            steam_cfg.mkdir(parents=True)
+
+            # 1. Super-Odyssey-Recomp em disco custom apontado via ~/.config/super-odyssey-pc-recomp/data-folder.txt
+            ody_root = custom_disk / "Super-Odyssey-Recomp"
+            ody_save = ody_root / "save" / "save_0"
+            ody_save.mkdir(parents=True)
+            (ody_root / "settings.ini").write_text("[General]\n", encoding="utf-8")
+            (ody_save / "File1.bin").write_bytes(b"ody1")
+            (ody_save / "Common.bin").write_bytes(b"odyc")
+            ody_cfg = fake_home / ".config" / "super-odyssey-pc-recomp"
+            ody_cfg.mkdir(parents=True)
+            (ody_cfg / "data-folder.txt").write_text(f"{ody_root}\n", encoding="utf-8")
+
+            # 2. LAS Recomp em ~/.local/share/lasrecomp (alias -> Link's Awakening)
+            las_root = fake_home / ".local" / "share" / "lasrecomp"
+            las_save = las_root / "save"
+            las_save.mkdir(parents=True)
+            (las_root / "larecomp.ini").write_text("[main]\n", encoding="utf-8")
+            (las_save / "slot1.sav").write_bytes(b"las1")
+
+            # 3. SuperWonders em ~/hd500/SuperWonders/save (alias -> Super Mario Bros. Wonder, sem palavra "recomp")
+            sw_root = fake_home / "hd500" / "SuperWonders"
+            sw_save = sw_root / "save"
+            sw_save.mkdir(parents=True)
+            (sw_root / "SuperWonders.AppImage").write_bytes(b"app")
+            (sw_save / "game_data.sav").write_bytes(b"wonder1")
+
+            # 4. Metroid Dread Recomp em ~/.local/share/MetroidDreadRecomp/Metroid Dread_data/save
+            md_root = fake_home / ".local" / "share" / "MetroidDreadRecomp"
+            md_save = md_root / "Metroid Dread_data" / "save"
+            md_save.mkdir(parents=True)
+            (md_save / "profile0.bmssv").write_bytes(b"md1")
+
+            # 5. TOTK Recomp apontado via totk.ini (profile_dir=...) em outro disco
+            totk_root = custom_disk / "TOTK"
+            totk_prof = totk_root / "profile"
+            totk_prof.mkdir(parents=True)
+            (totk_prof / "progress.sav").write_bytes(b"totk1")
+            totk_cfg = fake_home / ".config" / "totk-recomp"
+            totk_cfg.mkdir(parents=True)
+            (totk_cfg / "totk.ini").write_text(f"profile_dir={totk_prof}\n", encoding="utf-8")
+
+            # Atalho .desktop apontando para SuperWonders e atalho Steam apontando para TOTK
+            (desktop_dir / "LAS Recomp.desktop").write_text(
+                f"[Desktop Entry]\nName=LAS Recomp\nExec={las_root}/LAS.AppImage\n",
+                encoding="utf-8",
+            )
+            (desktop_dir / "TOTK.desktop").write_text(
+                f"[Desktop Entry]\nName=TOTK\nExec={totk_root}/TOTK.AppImage\n",
+                encoding="utf-8",
+            )
+            (steam_cfg / "shortcuts.vdf").write_bytes(
+                _encode_binary_vdf_shortcuts(
+                    [
+                        {
+                            "appid": 123456789,
+                            "appname": "SuperWonders",
+                            "exe": f'"{sw_root}/SuperWonders.AppImage"',
+                            "StartDir": f'"{sw_root}"',
+                            "LaunchOptions": "",
+                        }
+                    ]
+                )
+            )
+
+            state_dir = root / "state"
+            state_dir.mkdir()
+            remote_dir = root / "remote"
+            remote_dir.mkdir()
+            game_specs = {
+                "SUPER MARIO ODYSSEY": ("File1.bin", "Common.bin"),
+                "The Legend of Zelda Link's Awakening": ("slot1.sav",),
+                "Super Mario Bros. Wonder": ("game_data.sav",),
+                "Metroid Dread": ("profile0.bmssv",),
+                "The Legend of Zelda Tears of the Kingdom": ("progress.sav",),
+            }
+            for folder, files in game_specs.items():
+                zpath = remote_dir / f"{folder}.zip"
+                with zipfile.ZipFile(zpath, "w") as zf:
+                    for fn in files:
+                        zf.writestr(fn, b"cloud-" + fn.encode("utf-8"))
+
+            class FakeBackend:
+                def list_folders(self):
+                    return list(game_specs.keys())
+
+                def list_zips(self, folder):
+                    return [SimpleNamespace(name=f"{folder}.zip", mod_time="2026-12-20T12:00:00Z")]
+
+                def download_file(self, folder, _name, dest: Path):
+                    dest.write_bytes((remote_dir / f"{folder}.zip").read_bytes())
+
+            config = mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=state_dir,
+                pc_prefix="PC - ",
+                games=(),
+                auto_discover_recomps=True,
+                auto_scan_mounted_drives=True,
+                recomp_scan_roots=(fake_home / ".local" / "share",),
+            )
+
+            # resolve_recomp_scan_roots encontra data-folder.txt, totk.ini, shortcuts.vdf e ~/hd500
+            roots, _extras = mod.resolve_recomp_scan_roots(
+                config,
+                mounted_roots=(),
+                home_dir=fake_home,
+                desktop_dirs=(desktop_dir,),
+                steam_roots=(steam_root,),
+            )
+            roots_resolved = {p.resolve() for p in roots}
+            self.assertIn(ody_root.resolve(), roots_resolved)
+            self.assertIn(totk_prof.resolve(), roots_resolved)
+            self.assertIn(sw_root.resolve(), roots_resolved)
+
+            # discover_recomp_games encontra todos os 5 recomps com suas pastas exatas
+            discovered = mod.discover_recomp_games(
+                config,
+                FakeBackend(),
+                {},
+                mounted_roots=(fake_home / ".local" / "share", fake_home / "hd500", custom_disk),
+                desktop_dirs=(desktop_dir,),
+                force_rescan=True,
+            )
+            found_map = {g.jksv_folder: g.local_dir for g in discovered}
+            self.assertEqual(found_map["SUPER MARIO ODYSSEY"], ody_save)
+            self.assertEqual(found_map["The Legend of Zelda Link's Awakening"], las_save)
+            self.assertEqual(found_map["Super Mario Bros. Wonder"], sw_save)
+            self.assertEqual(found_map["Metroid Dread"], md_save)
+            self.assertEqual(found_map["The Legend of Zelda Tears of the Kingdom"], totk_prof)
+
+            # find_matching_desktop_entry casa LAS Recomp.desktop e TOTK.desktop via alias
+            las_desk = mod.find_matching_desktop_entry(
+                "The Legend of Zelda Link's Awakening", las_save, desktop_dirs=(desktop_dir,)
+            )
+            totk_desk = mod.find_matching_desktop_entry(
+                "The Legend of Zelda Tears of the Kingdom", totk_prof, desktop_dirs=(desktop_dir,)
+            )
+            self.assertIsNotNone(las_desk)
+            self.assertEqual(las_desk[0].name, "LAS Recomp.desktop")
+            self.assertIsNotNone(totk_desk)
+            self.assertEqual(totk_desk[0].name, "TOTK.desktop")
+
+            # --wrap-auto target resolver identifica o jogo pelo caminho do executável
+            resolved_sw = mod._resolve_wrap_target_from_command(
+                [str(sw_root / "SuperWonders.AppImage")], discovered
+            )
+            self.assertEqual([g.jksv_folder for g in resolved_sw], ["Super Mario Bros. Wonder"])
+            resolved_none = mod._resolve_wrap_target_from_command(
+                ["/opt/unknown/SomeOtherGame.AppImage"], discovered
+            )
+            self.assertEqual(resolved_none, [])
+
+    def test_steam_wrappers_install_idempotent_skip_srm_and_unwrap(self):
+        mod = _load_switch_pc_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam_root = root / "Steam"
+            cfg_dir = steam_root / "userdata" / "999" / "config"
+            cfg_dir.mkdir(parents=True)
+
+            ody_root = root / "hd500" / "Super-Odyssey-Recomp"
+            ody_save = ody_root / "save" / "save_0"
+            ody_save.mkdir(parents=True)
+            totk_root = root / "hd500" / "TOTK"
+            totk_prof = totk_root / "profile"
+            totk_prof.mkdir(parents=True)
+
+            # Atalho 1: manual (deve ser envolvido em localconfig.vdf)
+            # Atalho 2: criado pelo SRM Recomp parser com --wrap-auto (deve ser pulado)
+            shortcuts_bytes = _encode_binary_vdf_shortcuts(
+                [
+                    {
+                        "appid": 2001,
+                        "appname": "Super Mario Odyssey",
+                        "exe": f'"{ody_root}/Odyssey.AppImage"',
+                        "StartDir": f'"{ody_root}"',
+                        "LaunchOptions": "",
+                    },
+                    {
+                        "appid": 2002,
+                        "appname": "TOTK",
+                        "exe": '"/home/u/.local/bin/memcard-switch-sync"',
+                        "StartDir": f'"{totk_root}"',
+                        "LaunchOptions": f'--wrap-auto -- "{totk_root}/TOTK.AppImage"',
+                    },
+                ]
+            )
+            (cfg_dir / "shortcuts.vdf").write_bytes(shortcuts_bytes)
+
+            localconfig = cfg_dir / "localconfig.vdf"
+            localconfig.write_text(
+                '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n\t\t\t\t\t"2001"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"0"\n\t\t\t\t\t}\n\t\t\t\t\t"2002"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"0"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+                encoding="utf-8",
+            )
+
+            games = [
+                mod.GameMapping("SUPER MARIO ODYSSEY", "SUPER MARIO ODYSSEY", ody_save),
+                mod.GameMapping(
+                    "The Legend of Zelda Tears of the Kingdom",
+                    "The Legend of Zelda Tears of the Kingdom",
+                    totk_prof,
+                ),
+            ]
+            orig_running = mod._is_steam_running
+            mod._is_steam_running = lambda: False
+            try:
+                fake_bin = root / "memcard-switch-sync"
+                reports, warnings = mod.install_steam_wrappers(
+                    games, steam_roots=(steam_root,), sync_bin=fake_bin, dry_run=False
+                )
+                self.assertEqual(warnings, [])
+                self.assertEqual(len(reports), 2)
+                self.assertTrue(any("SRM --wrap-auto já ativo" in r for r in reports))
+                self.assertTrue(localconfig.with_name("localconfig.vdf.memcard.bak").is_file())
+                updated_text = localconfig.read_text(encoding="utf-8")
+                self.assertIn("memcard-switch-sync", updated_text)
+                self.assertIn("--wrap -- %command%", updated_text)
+
+                # Idempotente: segunda chamada não duplica wrapper
+                reports_2, warnings_2 = mod.install_steam_wrappers(
+                    games, steam_roots=(steam_root,), sync_bin=fake_bin, dry_run=False
+                )
+                self.assertEqual(warnings_2, [])
+                self.assertFalse(any("Steam wrapper ativado" in r for r in reports_2))
+
+                # Unwrap remove wrapper limpo
+                un_reports, un_warnings = mod.unwrap_steam_wrappers(
+                    steam_roots=(steam_root,), dry_run=False
+                )
+                self.assertEqual(un_warnings, [])
+                self.assertEqual(len(un_reports), 1)
+                self.assertNotIn("memcard-switch-sync", localconfig.read_text(encoding="utf-8"))
+            finally:
+                mod._is_steam_running = orig_running
+
+    def test_merge_discovered_games_keeps_recomp_and_drops_synthetic_emu(self):
+        mod = _load_switch_pc_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_emu_dir = root / "eden" / "0100000000010000"
+            real_emu_dir.mkdir(parents=True)
+            synthetic_emu_dir = root / "eden" / "0100152000022000"  # não existe
+            recomp_dir = root / "hd500" / "Odyssey" / "save_0"
+            recomp_dir.mkdir(parents=True)
+            mk_recomp_dir = root / "hd500" / "MK8" / "save"
+            mk_recomp_dir.mkdir(parents=True)
+
+            merged = mod._merge_discovered_games(
+                [],
+                [
+                    mod.GameMapping("SUPER MARIO ODYSSEY", "SUPER MARIO ODYSSEY", real_emu_dir),
+                    mod.GameMapping("Mario Kart 8 Deluxe", "Mario Kart 8 Deluxe", synthetic_emu_dir),
+                ],
+                [
+                    mod.GameMapping("SUPER MARIO ODYSSEY", "SUPER MARIO ODYSSEY", recomp_dir),
+                    mod.GameMapping("Mario Kart 8 Deluxe", "Mario Kart 8 Deluxe", mk_recomp_dir),
+                ],
+            )
+            names_and_dirs = {(g.name, g.local_dir) for g in merged}
+            self.assertIn(("SUPER MARIO ODYSSEY", real_emu_dir), names_and_dirs)
+            self.assertIn(("SUPER MARIO ODYSSEY (Recomp)", recomp_dir), names_and_dirs)
+            self.assertIn(("Mario Kart 8 Deluxe", mk_recomp_dir), names_and_dirs)
+            self.assertNotIn(("Mario Kart 8 Deluxe", synthetic_emu_dir), names_and_dirs)
+
+    def test_discover_recomp_games_skips_remote_downloads_for_uninstalled_games_and_uses_signature_cache(self):
+        mod = _load_switch_pc_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hd500 = root / "hd500"
+            ody_save = hd500 / "Super-Odyssey-Recomp" / "save" / "save_0"
+            ody_save.mkdir(parents=True)
+            (hd500 / "Super-Odyssey-Recomp" / "settings.ini").write_text("[General]\n", encoding="utf-8")
+            (ody_save / "File1.bin").write_bytes(b"local1")
+            (ody_save / "Common.bin").write_bytes(b"localc")
+
+            state_dir = root / "state"
+            state_dir.mkdir()
+            remote_dir = root / "remote"
+            remote_dir.mkdir()
+            ody_zip = remote_dir / "Odyssey - 2026-12-20.zip"
+            with zipfile.ZipFile(ody_zip, "w") as zf:
+                zf.writestr("File1.bin", b"cloud1")
+                zf.writestr("Common.bin", b"cloudc")
+
+            all_folders = [f"Unrelated Game {i}" for i in range(49)] + ["SUPER MARIO ODYSSEY"]
+
+            class CountingBackend:
+                def __init__(self):
+                    self.list_zips_calls = []
+                    self.download_calls = []
+
+                def list_folders(self):
+                    return all_folders
+
+                def list_zips(self, folder):
+                    self.list_zips_calls.append(folder)
+                    if folder == "SUPER MARIO ODYSSEY":
+                        return [SimpleNamespace(name=ody_zip.name, mod_time="2026-12-20T12:00:00Z")]
+                    return [SimpleNamespace(name="dummy.zip", mod_time="2026-12-20T12:00:00Z")]
+
+                def download_file(self, folder, name, dest: Path):
+                    self.download_calls.append((folder, name))
+                    dest.write_bytes(ody_zip.read_bytes())
+
+            config = mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=state_dir,
+                pc_prefix="PC - ",
+                games=(),
+                auto_discover_recomps=True,
+                auto_scan_mounted_drives=True,
+                recomp_scan_roots=(),
+            )
+            state: dict = {}
+            backend = CountingBackend()
+
+            # 1ª passada: entre 50 jogos remotos, baixa APENAS o único jogo com pasta local compatível
+            found_1 = mod.discover_recomp_games(
+                config,
+                backend,
+                state,
+                mounted_roots=(hd500,),
+                force_rescan=True,
+            )
+            self.assertEqual(len(found_1), 1)
+            self.assertEqual(found_1[0].local_dir, ody_save)
+            self.assertEqual(backend.download_calls, [("SUPER MARIO ODYSSEY", ody_zip.name)])
+            self.assertEqual(backend.list_zips_calls, ["SUPER MARIO ODYSSEY"])
+
+            # 2ª passada com force_rescan=True: reutiliza state["remote_signatures"] (0 downloads!)
+            backend.download_calls.clear()
+            found_2 = mod.discover_recomp_games(
+                config,
+                backend,
+                state,
+                mounted_roots=(hd500,),
+                force_rescan=True,
+            )
+            self.assertEqual(len(found_2), 1)
+            self.assertEqual(found_2[0].local_dir, ody_save)
+            self.assertEqual(backend.download_calls, [])

@@ -5,6 +5,64 @@
   width: 100%;
 }
 
+.tabBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-panel, var(--surface-server));
+  width: fit-content;
+  max-width: 100%;
+}
+
+.tabButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 7px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.tabButton:hover {
+  color: var(--text-primary);
+  background: var(--surface-button);
+}
+
+.tabButtonActive {
+  color: var(--text-on-accent);
+  background: var(--surface-accent);
+  border-color: var(--surface-accent);
+}
+
+.tabButtonActive:hover {
+  color: var(--text-on-accent);
+  background: var(--surface-accent-hover);
+}
+
+.tabCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .agentPanel {
   gap: 10px;
   background: var(--surface-server);

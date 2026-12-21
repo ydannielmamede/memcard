@@ -161,8 +161,8 @@ export function SwitchProfilePicker({
             A sincronização do Switch ainda não está conectada — a escolha ficará salva para
             quando conectar.
           </span>
-          <LinkButton to="/switch-sync" className={styles.actionButton}>
-            Ir para Nintendo Switch
+          <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
+            Ir para Switch Recomps
           </LinkButton>
         </div>
       ) : null}
@@ -178,8 +178,8 @@ export function SwitchProfilePicker({
           onDismiss={() => setStatusMsg(null)}
           actions={
             statusTone === "warning" ? (
-              <LinkButton to="/switch-sync" className={styles.actionButton}>
-                Configurar Nintendo Switch
+              <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
+                Configurar Switch Recomps
               </LinkButton>
             ) : undefined
           }

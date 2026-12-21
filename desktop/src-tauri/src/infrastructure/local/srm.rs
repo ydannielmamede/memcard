@@ -19,6 +19,8 @@ pub use crate::infrastructure::local::srm_parsers::{
 use crate::infrastructure::local::vdf::{parse_shortcuts_file, ShortcutEntry};
 
 const SRM_PRESET_RAW: &str = include_str!("../../../resources/srm-memcard-preset.json");
+const SRM_RECOMP_PRESET_RAW: &str =
+    include_str!("../../../resources/srm-memcard-recomp-preset.json");
 pub(crate) const SRM_CONFIG_FILENAME: &str = "userConfigurations.json";
 const MANAGED_MARKER: &str = "X-MemCard-SRM=true";
 const APP_ID_KEY: &str = "X-MemCard-SRM-AppId";
@@ -38,6 +40,8 @@ pub(crate) const DIFF_FIELDS: &[&str] = &[
     "romDirectory",
     "steamDirectory",
     "compatToolName",
+    "executable",
+    "executableArgs",
     "steamInputEnabled",
     "disabled",
     "parserInputs",
@@ -242,6 +246,38 @@ pub(crate) fn parse_preset_template() -> AppResult<Map<String, Value>> {
             DomainError::Unexpected("Preset SRM embutido não contém um objeto de parser.".into())
         })?;
     Ok(first.clone())
+}
+
+pub(crate) fn parse_preset_template_for_kind(kind: &str) -> AppResult<Map<String, Value>> {
+    if kind == "switch_recomp" {
+        let parsed: Value = serde_json::from_str(SRM_RECOMP_PRESET_RAW).map_err(|err| {
+            DomainError::Unexpected(format!("Preset SRM Switch Recomp embutido inválido: {err}"))
+        })?;
+        let mut template = parsed
+            .as_array()
+            .and_then(|items| items.first())
+            .and_then(Value::as_object)
+            .cloned()
+            .ok_or_else(|| {
+                DomainError::Unexpected(
+                    "Preset SRM Switch Recomp embutido não contém um objeto de parser.".into(),
+                )
+            })?;
+        let switch_bin =
+            crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
+        let mut exec_obj = template
+            .get("executable")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        exec_obj.insert(
+            "path".into(),
+            Value::String(switch_bin.to_string_lossy().into_owned()),
+        );
+        template.insert("executable".into(), Value::Object(exec_obj));
+        return Ok(template);
+    }
+    parse_preset_template()
 }
 
 pub(crate) fn resolve_srm_user_data_dir(user_data_dir: Option<&str>) -> AppResult<PathBuf> {

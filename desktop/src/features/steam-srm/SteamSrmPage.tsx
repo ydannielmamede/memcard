@@ -42,6 +42,7 @@ function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraf
         parserId: null,
         configTitle: DEFAULT_PARSER_TITLE,
         romDirectory: "",
+        parserKind: "windows",
         disabled: false,
       },
     ];
@@ -51,6 +52,7 @@ function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraf
     parserId: entry.parserId || null,
     configTitle: entry.configTitle,
     romDirectory: entry.romDirectory,
+    parserKind: entry.parserKind ?? "windows",
     disabled: entry.disabled,
     saved: entry,
   }));
@@ -61,6 +63,7 @@ function specsFromDrafts(drafts: readonly SrmParserDraft[]): SrmParserSpecDto[] 
     parserId: draft.parserId ?? null,
     configTitle: draft.configTitle.trim(),
     romDirectory: draft.romDirectory.trim(),
+    parserKind: draft.parserKind ?? "windows",
     disabled: draft.disabled,
   }));
 }
@@ -77,6 +80,7 @@ function areDraftsEqualToSaved(
       (draft.parserId ?? "") === entry.parserId &&
       draft.configTitle.trim() === entry.configTitle.trim() &&
       normalizeDirKey(draft.romDirectory) === normalizeDirKey(entry.romDirectory) &&
+      (draft.parserKind ?? "windows") === (entry.parserKind ?? "windows") &&
       draft.disabled === entry.disabled
     );
   });
@@ -240,10 +244,27 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
 
   const handleDraftChange = (
     key: string,
-    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "disabled">>,
+    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "parserKind" | "disabled">>,
   ) => {
     updateDrafts((prev) =>
-      prev.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        const nextKind = patch.parserKind ?? item.parserKind ?? "windows";
+        const kindChanged = patch.parserKind && patch.parserKind !== (item.parserKind ?? "windows");
+        const shouldUpdateTitle =
+          kindChanged &&
+          !item.saved &&
+          (item.configTitle.startsWith("MemCard — Jogos") ||
+            item.configTitle.startsWith("MemCard — Switch Recomps"));
+        const otherTitles = prev.filter((d) => d.key !== key).map((d) => d.configTitle);
+        return {
+          ...item,
+          ...patch,
+          configTitle: shouldUpdateTitle
+            ? suggestParserTitle(patch.romDirectory ?? item.romDirectory, otherTitles, nextKind)
+            : (patch.configTitle ?? item.configTitle),
+        };
+      }),
     );
   };
 
@@ -253,8 +274,23 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
       {
         key: allocateDraftKey(),
         parserId: null,
-        configTitle: suggestParserTitle("", prev.map((d) => d.configTitle)),
+        configTitle: suggestParserTitle("", prev.map((d) => d.configTitle), "windows"),
         romDirectory: "",
+        parserKind: "windows",
+        disabled: false,
+      },
+    ]);
+  };
+
+  const handleAddRecompDraft = () => {
+    updateDrafts((prev) => [
+      ...prev,
+      {
+        key: allocateDraftKey(),
+        parserId: null,
+        configTitle: suggestParserTitle("", prev.map((d) => d.configTitle), "switch_recomp"),
+        romDirectory: "",
+        parserKind: "switch_recomp",
         disabled: false,
       },
     ]);
@@ -270,15 +306,17 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         const otherTitles = prev.filter((item) => item.key !== key).map((item) => item.configTitle);
         return prev.map((item) => {
           if (item.key !== key) return item;
+          const kind = item.parserKind ?? "windows";
           const shouldSuggestTitle =
             !item.saved &&
             (item.configTitle.trim() === "" ||
-              item.configTitle.startsWith("MemCard — Jogos Adicionais"));
+              item.configTitle.startsWith("MemCard — Jogos Adicionais") ||
+              item.configTitle === "MemCard — Switch Recomps");
           return {
             ...item,
             romDirectory: selected,
             configTitle: shouldSuggestTitle
-              ? suggestParserTitle(selected, otherTitles)
+              ? suggestParserTitle(selected, otherTitles, kind)
               : item.configTitle,
           };
         });
@@ -301,8 +339,9 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         {
           key: allocateDraftKey(),
           parserId: null,
-          configTitle: suggestParserTitle(selected, prev.map((d) => d.configTitle)),
+          configTitle: suggestParserTitle(selected, prev.map((d) => d.configTitle), "windows"),
           romDirectory: selected,
+          parserKind: "windows",
           disabled: false,
         },
       ]);
@@ -540,6 +579,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
               isDirty={isDraftDirty}
               onChange={handleDraftChange}
               onAddEmpty={handleAddEmptyDraft}
+              onAddRecomp={handleAddRecompDraft}
               onPickAndAdd={() => void handlePickAndAddDraft()}
               onPickForRow={(key, currentDir) => void handlePickForRow(key, currentDir)}
               onRemove={handleRemoveDraft}

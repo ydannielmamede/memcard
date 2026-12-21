@@ -427,10 +427,13 @@ export type SrmDetectionDto = {
   shortcutsFiles: string[];
 };
 
+export type SrmParserKind = "windows" | "switch_recomp";
+
 export type SrmParserEntryDto = {
   parserId: string;
   configTitle: string;
   romDirectory: string;
+  parserKind?: SrmParserKind;
   compatToolName: string;
   disabled: boolean;
   directoryExists: boolean;
@@ -448,6 +451,7 @@ export type SrmParserSpecDto = {
   parserId?: string | null;
   configTitle: string;
   romDirectory: string;
+  parserKind?: SrmParserKind;
   disabled?: boolean;
 };
 

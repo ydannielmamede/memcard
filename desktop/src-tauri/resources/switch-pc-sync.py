@@ -44,6 +44,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -60,7 +61,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.3.6"
+AGENT_VERSION = "2.5.0"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -252,6 +253,38 @@ RECOMP_SCAN_SKIP_DIRS = {
     "yuzu",
     "sudachi",
     "citron",
+    "ryujinx",
+    "hydra-games",
+    "steamapps",
+    "compatdata",
+    "pfx",
+    "drive_c",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "common",
+    "depotcache",
+    "downloading",
+    "workshop",
+    "unrealengine",
+    "engine",
+    "paks",
+    "movies",
+    "videos",
+    "cutscenes",
+    "audio",
+    "sound",
+    "sounds",
+    "music",
+    "textures",
+    "models",
+    "meshes",
+    "i18n",
+    "target",
+    "dist",
+    "build",
+    "runtime",
+    "repo",
     "ryujinx",
     "longshot",
     "nand",
@@ -715,7 +748,7 @@ class SyncConfig:
     pc_prefix: str
     games: tuple[GameMapping, ...]
     emulator_save_roots: tuple[EmulatorSaveRoot, ...] = ()
-    auto_discover_recomps: bool = False
+    auto_discover_recomps: bool = True
     auto_scan_mounted_drives: bool = True
     recomp_scan_roots: tuple[Path, ...] = tuple(
         _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
@@ -757,7 +790,7 @@ class SyncConfig:
         state_dir = _expand_path(str(raw.get("state_dir") or DEFAULT_STATE_DIR))
         pc_prefix = str(raw.get("pc_prefix", DEFAULT_PC_PREFIX))
 
-        auto_discover_recomps = bool(raw.get("auto_discover_recomps", False))
+        auto_discover_recomps = bool(raw.get("auto_discover_recomps", True))
         auto_scan_mounted_drives = bool(raw.get("auto_scan_mounted_drives", True))
         raw_scan_roots = raw.get("recomp_scan_roots")
         if isinstance(raw_scan_roots, list) and raw_scan_roots:
@@ -2118,16 +2151,30 @@ def _tokenize_identifier(text: str) -> set[str]:
     return {t for t in raw_tokens if len(t) >= 3 and t not in NAME_STOPWORDS}
 
 
+def _expand_recomp_aliases(text: str) -> set[str]:
+    """Expande siglas/nomes curtos de recomps conhecidos (ex.: totk, lasrecomp, superwonders) em tokens."""
+    low = (text or "").lower()
+    if not low:
+        return set()
+    compact = re.sub(r"[^a-z0-9]+", "", low)
+    raw_tokens = set(re.findall(r"[a-z0-9]+", low))
+    expanded: set[str] = set()
+    for key, mapped in RECOMP_NAME_ALIASES.items():
+        if key in raw_tokens or (len(key) >= 4 and key in compact):
+            expanded.update(mapped)
+    return expanded
+
+
 def _name_affinity_score(game_name: str, candidate_path: Path) -> float:
     """Mede afinidade léxica [0.0, 1.0] entre o nome do jogo no JKSV e o caminho da pasta no PC."""
-    game_tokens = _tokenize_identifier(game_name)
+    game_tokens = _tokenize_identifier(game_name) | _expand_recomp_aliases(game_name)
     if not game_tokens:
         return 0.0
     # Usa os últimos 6 componentes do caminho para cobrir recomps em pastas aninhadas (ex.: ~/hd500/Jogo/Recomp/save)
     rel_parts = [p.lower() for p in candidate_path.parts[-6:]]
     path_joined = " ".join(rel_parts)
     path_compact = re.sub(r"[^a-z0-9]+", "", path_joined)
-    path_tokens = _tokenize_identifier(path_joined)
+    path_tokens = _tokenize_identifier(path_joined) | _expand_recomp_aliases(path_joined)
 
     hits = 0.0
     for tok in game_tokens:
@@ -2212,8 +2259,37 @@ HOME_EXTRA_SCAN_PREFIXES = (
     "games",
     "jogos",
     "recomp",
-    "hydra",
 )
+HOME_RECOMP_KEYWORDS = (
+    "odyssey",
+    "wonder",
+    "dread",
+    "metroid",
+    "zelda",
+    "totk",
+    "botw",
+    "mario",
+    "switch",
+    "nintendo",
+    "lasrecomp",
+)
+RECOMP_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    "totk": ("tears", "kingdom", "zelda"),
+    "botw": ("breath", "wild", "zelda"),
+    "lasrecomp": ("link", "links", "awakening", "zelda"),
+    "larecomp": ("link", "links", "awakening", "zelda"),
+    "superwonders": ("super", "mario", "bros", "wonder"),
+    "mariowonder": ("super", "mario", "bros", "wonder"),
+    "dreadrecomp": ("metroid", "dread"),
+    "metroiddread": ("metroid", "dread"),
+    "odysseyrecomp": ("super", "mario", "odyssey"),
+    "superodyssey": ("super", "mario", "odyssey"),
+}
+_WRAP_SKIP_TOKENS = frozenset(
+    {"env", "sh", "bash", "reaper", "pressure-vessel-wrap", "gamemoderun", "mangohud", "setsid", "nohup"}
+)
+_RECOMP_INI_DIR_KEYS = frozenset({"profile_dir", "save_dir", "data_dir", "data_root"})
+_NON_GAME_BINARY_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/snap/", "/var/lib/flatpak/", "/lib/", "/opt/steam")
 HOME_NON_GAME_DIRS = {
     "desktop",
     "downloads",
@@ -2230,9 +2306,323 @@ HOME_NON_GAME_DIRS = {
 
 def _is_save_like_dir(path: Path) -> bool:
     low = (path.name or "").strip().lower()
-    if low in {"save", "saves", "savedata", "save_data", "userdata"}:
+    if low in {"save", "saves", "savedata", "save_data", "userdata", "profile", "profiles"}:
         return True
-    return low.startswith(("save_", "save-", "slot_", "slot-"))
+    if low.startswith(("save_", "save-", "slot_", "slot-", "profile_", "profile-")):
+        return True
+    parent_low = (path.parent.name or "").strip().lower()
+    if parent_low.endswith("_data") and low in {"save", "saves", "profile", "profiles"}:
+        return True
+    return False
+
+
+def _read_vdf_cstring(data: bytes, offset: int) -> tuple[str, int]:
+    end = data.find(b"\0", offset)
+    if end == -1:
+        raise ValueError("String VDF binária sem terminador.")
+    return data[offset:end].decode("utf-8", errors="replace"), end + 1
+
+
+def _parse_steam_binary_vdf(data: bytes) -> dict:
+    """Lê os tipos usados por `shortcuts.vdf` sem depender de bibliotecas externas."""
+
+    def parse_object(offset: int, depth: int) -> tuple[dict, int]:
+        if depth > 16:
+            raise ValueError("Profundidade excessiva em shortcuts.vdf.")
+        values: dict = {}
+        while offset < len(data):
+            kind = data[offset]
+            offset += 1
+            if kind == 8:
+                return values, offset
+            key, offset = _read_vdf_cstring(data, offset)
+            if kind == 0:
+                value, offset = parse_object(offset, depth + 1)
+            elif kind == 1:
+                value, offset = _read_vdf_cstring(data, offset)
+            elif kind in {2, 3, 4, 6}:
+                if offset + 4 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                value = struct.unpack_from("<i", data, offset)[0]
+                offset += 4
+            elif kind == 5:
+                end = offset
+                while end + 1 < len(data) and data[end : end + 2] != b"\0\0":
+                    end += 2
+                if end + 1 >= len(data):
+                    raise ValueError("String UTF-16 VDF binária sem terminador.")
+                value = data[offset:end].decode("utf-16-le", errors="replace")
+                offset = end + 2
+            elif kind == 7:
+                if offset + 8 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                value = struct.unpack_from("<Q", data, offset)[0]
+                offset += 8
+            else:
+                raise ValueError(f"Tipo VDF binário desconhecido: {kind}.")
+            values[key] = value
+        raise ValueError("Objeto VDF binário sem terminador.")
+
+    if not data or data[0] != 0:
+        raise ValueError("Cabeçalho shortcuts.vdf inválido.")
+    root_key, offset = _read_vdf_cstring(data, 1)
+    root, _offset = parse_object(offset, 0)
+    return {root_key: root}
+
+
+def _discover_steam_roots(home_dir: Path | None = None) -> tuple[Path, ...]:
+    base = home_dir or Path.home()
+    candidates = (
+        base / ".steam" / "steam",
+        base / ".steam" / "root",
+        base / ".local" / "share" / "Steam",
+        base / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+    )
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for p in candidates:
+        if not p.is_dir():
+            continue
+        try:
+            res = p.resolve()
+        except OSError:
+            res = p
+        if res in seen:
+            continue
+        seen.add(res)
+        roots.append(p)
+    return tuple(roots)
+
+
+def _parse_steam_shortcuts_vdf(path: Path) -> list[dict[str, str]]:
+    """Lê `shortcuts.vdf` e retorna entradas normalizadas (app_id, app_name, exe, start_dir, launch_options)."""
+    if not path.is_file():
+        return []
+    try:
+        payload = _parse_steam_binary_vdf(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        logger.debug("Não foi possível ler %s: %s", path, exc)
+        return []
+    rows = payload.get("shortcuts", payload)
+    if not isinstance(rows, dict):
+        return []
+    out: list[dict[str, str]] = []
+    for entry in rows.values():
+        if not isinstance(entry, dict):
+            continue
+        app_name = str(entry.get("appname") or entry.get("AppName") or "").strip()
+        exe = str(entry.get("exe") or entry.get("Exe") or "").strip()
+        start_dir = str(entry.get("StartDir") or entry.get("startdir") or "").strip()
+        launch_options = str(
+            entry.get("LaunchOptions") or entry.get("launchoptions") or ""
+        ).strip()
+        raw_id = entry.get("appid")
+        if isinstance(raw_id, int):
+            app_id = str(raw_id & 0xFFFFFFFF)
+        elif exe or app_name:
+            crc = zlib.crc32(f"{exe}{app_name}".encode("utf-8", errors="ignore")) & 0xFFFFFFFF
+            app_id = str(crc | 0x80000000)
+        else:
+            continue
+        if not app_name and not exe:
+            continue
+        out.append(
+            {
+                "app_id": app_id,
+                "app_name": app_name,
+                "exe": exe,
+                "start_dir": start_dir,
+                "launch_options": launch_options,
+            }
+        )
+    return out
+
+
+def _iter_steam_shortcuts(
+    steam_roots: tuple[Path, ...] | None = None,
+    *,
+    home_dir: Path | None = None,
+) -> list[tuple[Path, dict[str, str]]]:
+    """Itera sobre `(userdata_config_dir, shortcut_dict)` em todas as raízes da Steam."""
+    roots = steam_roots if steam_roots is not None else _discover_steam_roots(home_dir=home_dir)
+    results: list[tuple[Path, dict[str, str]]] = []
+    seen_files: set[Path] = set()
+    for root in roots:
+        userdata = root / "userdata"
+        if not userdata.is_dir():
+            continue
+        for vdf_path in sorted(userdata.glob("*/config/shortcuts.vdf")):
+            try:
+                res_file = vdf_path.resolve()
+            except OSError:
+                res_file = vdf_path
+            if res_file in seen_files:
+                continue
+            seen_files.add(res_file)
+            cfg_dir = vdf_path.parent
+            for item in _parse_steam_shortcuts_vdf(vdf_path):
+                results.append((cfg_dir, item))
+    return results
+
+
+def _strip_outer_quotes(raw: str) -> str:
+    s = (raw or "").strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in {'"', "'"}:
+        return s[1:-1].strip()
+    return s
+
+
+def _expand_path_with_home(raw: str, base_home: Path) -> Path:
+    s = _strip_outer_quotes(raw)
+    if s.startswith("~/"):
+        return base_home / s[2:]
+    if s == "~":
+        return base_home
+    return Path(os.path.expandvars(s))
+
+
+def _discover_recomp_config_roots(home_dir: Path) -> list[Path]:
+    """Descobre raízes de dados/saves apontadas por `data-folder.txt` ou arquivos `.ini` de recomps."""
+    roots: list[Path] = []
+    cfg_dir = home_dir / ".config"
+    if cfg_dir.is_dir():
+        try:
+            for child in sorted(cfg_dir.iterdir(), key=lambda p: p.name.lower()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                marker = child / "data-folder.txt"
+                if marker.is_file():
+                    try:
+                        if marker.stat().st_size <= 8192:
+                            for line in marker.read_text(encoding="utf-8", errors="ignore").splitlines():
+                                cleaned = line.strip()
+                                if cleaned:
+                                    cand = _expand_path_with_home(cleaned, home_dir)
+                                    if cand.is_dir() and os.access(cand, os.R_OK | os.X_OK):
+                                        roots.append(cand)
+                                    break
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    for base in (cfg_dir, home_dir / ".local" / "share"):
+        if not base.is_dir():
+            continue
+        try:
+            for child in sorted(base.iterdir(), key=lambda p: p.name.lower()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                low_child = child.name.lower()
+                if low_child in {"memcard", "steam", "eden", "yuzu", "sudachi", "citron", "ryujinx"}:
+                    continue
+                try:
+                    ini_files = list(child.glob("*.ini"))
+                except OSError:
+                    continue
+                for ini in ini_files[:8]:
+                    try:
+                        if ini.stat().st_size > 131_072:
+                            continue
+                        text = ini.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:
+                        continue
+                    for raw_line in text.splitlines():
+                        line = raw_line.strip()
+                        if not line or line.startswith(("#", ";", "[")) or "=" not in line:
+                            continue
+                        key, val = line.split("=", 1)
+                        if key.strip().lower() not in _RECOMP_INI_DIR_KEYS:
+                            continue
+                        val_clean = _strip_outer_quotes(val)
+                        if not val_clean or val_clean.startswith(("http://", "https://")):
+                            continue
+                        cand = _expand_path_with_home(val_clean, home_dir)
+                        if not cand.is_absolute():
+                            cand = ini.parent / cand
+                        if cand.is_dir() and os.access(cand, os.R_OK | os.X_OK):
+                            roots.append(cand)
+        except OSError:
+            pass
+    return roots
+
+
+def _discover_shortcut_recomp_roots(
+    home_dir: Path,
+    *,
+    desktop_dirs: tuple[Path, ...] | None = None,
+    steam_roots: tuple[Path, ...] | None = None,
+) -> list[Path]:
+    """Coleta pastas de instalação de jogos apontadas por atalhos `.desktop` e Steam `shortcuts.vdf`."""
+    candidates: list[Path] = []
+    try:
+        home_resolved = home_dir.resolve()
+    except OSError:
+        home_resolved = home_dir
+
+    def _consider_dir(raw_dir: Path) -> None:
+        if not raw_dir.is_dir():
+            return
+        raw_str = str(raw_dir)
+        if any(raw_str.startswith(pfx) for pfx in _NON_GAME_BINARY_PREFIXES):
+            return
+        try:
+            res = raw_dir.resolve()
+        except OSError:
+            res = raw_dir
+        if res == home_resolved or len(res.parts) <= 2:
+            return
+        if res.name.lower() in HOME_NON_GAME_DIRS:
+            return
+        if res.parent == home_resolved and res.name.startswith("."):
+            return
+        if os.access(res, os.R_OK | os.X_OK):
+            candidates.append(res)
+
+    dirs = (
+        desktop_dirs
+        if desktop_dirs is not None
+        else tuple(_expand_path(d) for d in DEFAULT_DESKTOP_DIRS)
+    )
+    for ddir in dirs:
+        if not ddir.is_dir():
+            continue
+        for entry in sorted(ddir.glob("*.desktop")):
+            try:
+                lines = entry.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            in_main = False
+            exec_line = ""
+            for raw_line in lines:
+                s = raw_line.strip()
+                if s.startswith("["):
+                    in_main = s == "[Desktop Entry]"
+                    continue
+                if in_main and s.startswith("Exec=") and not exec_line:
+                    exec_line = s.split("=", 1)[1].strip()
+                    break
+            if not exec_line:
+                continue
+            if "--wrap" in exec_line and " -- " in exec_line:
+                exec_line = exec_line.split(" -- ", 1)[1].strip()
+            binary = _extract_exec_binary(exec_line)
+            if not binary:
+                continue
+            bin_path = _expand_path_with_home(binary, home_dir)
+            if bin_path.is_absolute():
+                _consider_dir(bin_path.parent)
+
+    for _cfg_dir, sc in _iter_steam_shortcuts(steam_roots, home_dir=home_dir):
+        start_dir = _strip_outer_quotes(sc.get("start_dir", ""))
+        exe = _strip_outer_quotes(sc.get("exe", ""))
+        if start_dir:
+            _consider_dir(_expand_path_with_home(start_dir, home_dir))
+        if exe and "memcard-switch-sync" not in exe and "memcard-pc-sync" not in exe:
+            exe_path = _expand_path_with_home(exe, home_dir)
+            if exe_path.is_absolute():
+                _consider_dir(exe_path.parent)
+    return candidates
 
 
 def _newest_direct_file_mtime(path: Path) -> float:
@@ -2254,6 +2644,8 @@ def resolve_recomp_scan_roots(
     mounted_roots: tuple[Path, ...] | None = None,
     excluded_dirs: set[Path] | None = None,
     home_dir: Path | None = None,
+    desktop_dirs: tuple[Path, ...] | None = None,
+    steam_roots: tuple[Path, ...] | None = None,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Retorna `(todas_as_raizes, discos_extras_adicionados)` sem duplicatas ou exclusões."""
     resolved_excluded: set[Path] = set()
@@ -2288,6 +2680,12 @@ def resolve_recomp_scan_roots(
         candidates: list[Path] = list(raw_mounted)
         base_home = home_dir or Path.home()
         if base_home.is_dir():
+            candidates.extend(_discover_recomp_config_roots(base_home))
+            candidates.extend(
+                _discover_shortcut_recomp_roots(
+                    base_home, desktop_dirs=desktop_dirs, steam_roots=steam_roots
+                )
+            )
             try:
                 for entry in sorted(base_home.iterdir(), key=lambda p: p.name.lower()):
                     if entry.name.startswith("."):
@@ -2302,7 +2700,7 @@ def resolve_recomp_scan_roots(
                         continue
                     if not entry.is_dir() or not os.access(entry, os.R_OK | os.X_OK):
                         continue
-                    if "recomp" in low_name:
+                    if "recomp" in low_name or any(kw in low_name for kw in HOME_RECOMP_KEYWORDS):
                         candidates.append(entry)
                         continue
                     try:
@@ -2311,9 +2709,13 @@ def resolve_recomp_scan_roots(
                         ):
                             if idx >= 64:
                                 break
+                            clow = child.name.lower()
                             if (
                                 not child.name.startswith(".")
-                                and "recomp" in child.name.lower()
+                                and (
+                                    "recomp" in clow
+                                    or any(kw in clow for kw in HOME_RECOMP_KEYWORDS)
+                                )
                                 and child.is_dir()
                                 and os.access(child, os.R_OK | os.X_OK)
                             ):
@@ -2433,13 +2835,15 @@ def _has_game_install_markers(cand_dir: Path) -> bool:
         except OSError:
             break
         if len(entries) <= 200:
+            if parent.name.lower().endswith((".appimage.home", "_data")):
+                return True
             for entry in entries:
                 try:
                     name_low = entry.name.lower()
                     if entry.is_dir() and name_low in _GAME_INSTALL_MARKER_DIRS:
                         return True
                     if entry.is_file() and not entry.is_symlink():
-                        if name_low in _GAME_INSTALL_MARKER_FILES:
+                        if name_low in _GAME_INSTALL_MARKER_FILES or name_low.endswith(".ini"):
                             return True
                         if name_low.endswith(_GAME_INSTALL_EXEC_SUFFIXES):
                             return True
@@ -2522,12 +2926,15 @@ def _index_local_save_candidates(
     excluded_dirs: set[Path],
     *,
     extra_skip_names: set[str] | None = None,
-    max_depth: int = 7,
+    max_depth: int = 6,
     max_files_per_dir: int = 250,
     max_files_per_subdir: int = 40,
     max_nested_total: int = 400,
+    max_dirs_per_root: int = 2500,
+    max_total_dirs: int = 12000,
+    time_budget_seconds: float = 12.0,
 ) -> list[tuple[Path, set[str]]]:
-    """Varre raízes padrão do PC em 1 passada rápida e indexa pastas candidatas com seus arquivos relativos."""
+    """Varre raízes padrão do PC em 1 passada rápida com orçamento de tempo/diretórios."""
     candidates: list[tuple[Path, set[str]]] = []
     seen_dirs: set[Path] = set()
     resolved_excluded = set()
@@ -2547,7 +2954,13 @@ def _index_local_save_candidates(
                 return True
         return False
 
+    started_mono = time.monotonic()
+    total_dirs = 0
+
     for root_dir in scan_roots:
+        if total_dirs >= max_total_dirs or (time.monotonic() - started_mono) >= time_budget_seconds:
+            logger.debug("[auto:recomp] Orçamento de varredura atingido (%d pastas).", total_dirs)
+            break
         if not root_dir.is_dir():
             continue
         try:
@@ -2555,8 +2968,25 @@ def _index_local_save_candidates(
         except OSError:
             continue
         root_depth = len(root_resolved.parts)
+        root_dirs = 0
 
         for current_str, dirnames, filenames in os.walk(root_resolved):
+            total_dirs += 1
+            root_dirs += 1
+            if (
+                root_dirs > max_dirs_per_root
+                or total_dirs > max_total_dirs
+                or (time.monotonic() - started_mono) >= time_budget_seconds
+            ):
+                dirnames[:] = []
+                logger.debug(
+                    "[auto:recomp] Limite de varredura atingido em %s (%d/%d pastas).",
+                    root_resolved,
+                    root_dirs,
+                    total_dirs,
+                )
+                break
+
             current = Path(current_str)
             depth = len(current.parts) - root_depth
 
@@ -2567,11 +2997,23 @@ def _index_local_save_candidates(
             if depth >= max_depth:
                 dirnames[:] = []
             else:
-                dirnames[:] = sorted(
-                    d
-                    for d in dirnames
-                    if not _is_skipped_scan_dir(d, extra_skip_names, parent_path=current)
+                has_exe = any(f.lower().endswith(".exe") for f in filenames)
+                cur_low = current.name.lower()
+                is_recomp_named = "recomp" in cur_low or any(
+                    kw in cur_low for kw in HOME_RECOMP_KEYWORDS
                 )
+                has_recomp_hint_child = any(
+                    d.lower() in {"save", "saves", "profile", "profiles"}
+                    for d in dirnames
+                ) or any(f.lower().endswith(".ini") for f in filenames)
+                if has_exe and not is_recomp_named and not has_recomp_hint_child:
+                    dirnames[:] = []
+                else:
+                    dirnames[:] = sorted(
+                        d
+                        for d in dirnames
+                        if not _is_skipped_scan_dir(d, extra_skip_names, parent_path=current)
+                    )
 
             if current == root_resolved or current in seen_dirs:
                 continue
@@ -2644,7 +3086,8 @@ def _score_recomp_candidate(
         # Fallback conservador para slots de recomp recém-criados (ex.: .../Super-Odyssey-Recomp/save/save_0)
         # que ainda não têm os mesmos nomes de arquivo do backup JKSV.
         has_recomp_segment = any("recomp" in p.lower() for p in cand_dir.parts[-5:])
-        if has_recomp_segment and affinity >= 0.6 and _is_save_like_dir(cand_dir):
+        has_markers = _has_game_install_markers(cand_dir)
+        if (has_recomp_segment or has_markers) and affinity >= 0.6 and _is_save_like_dir(cand_dir):
             remote_exts = {
                 PurePosixPath(f).suffix.lower()
                 for f in remote_files
@@ -2658,7 +3101,7 @@ def _score_recomp_candidate(
                 )
                 if has_direct_ext_file:
                     ext_score = affinity * 4.0 + 1.5
-                    if _has_game_install_markers(cand_dir):
+                    if has_markers:
                         ext_score += 1.5
                     return ext_score, ["(ext-fallback)"], affinity
         return 0.0, [], 0.0
@@ -2746,8 +3189,10 @@ def find_matching_desktop_entry(
             break
     app_parts = [app_dir_candidate.name] if app_dir_candidate is not None else []
 
-    game_tokens = _tokenize_identifier(game_name)
-    app_tokens = _tokenize_identifier(" ".join(app_parts))
+    game_tokens = _tokenize_identifier(game_name) | _expand_recomp_aliases(game_name)
+    app_tokens = _tokenize_identifier(" ".join(app_parts)) | _expand_recomp_aliases(
+        " ".join(app_parts)
+    )
     app_compact = [re.sub(r"[^a-z0-9]+", "", p.lower()) for p in app_parts if len(p) >= 4]
     app_dir_resolved: Path | None = None
     if app_dir_candidate is not None:
@@ -2795,7 +3240,7 @@ def find_matching_desktop_entry(
 
             haystack = f"{entry.stem} {desk_name} {effective_exec}".lower()
             haystack_compact = re.sub(r"[^a-z0-9]+", "", haystack)
-            haystack_tokens = _tokenize_identifier(haystack)
+            haystack_tokens = _tokenize_identifier(haystack) | _expand_recomp_aliases(haystack)
 
             score = 0.0
             if app_dir_resolved is not None and binary:
@@ -2945,8 +3390,28 @@ def discover_recomp_games(
         return discovered
 
     used_dirs: set[Path] = {g.local_dir.resolve() for g in discovered if g.local_dir.exists()}
+    remote_sig_cache = state.setdefault("remote_signatures", {})
+    targeted_single = len(need_scan) == 1 and bool(only_folders)
 
     for folder in need_scan:
+        # Pré-filtro local por afinidade de nome/alias ANTES de qualquer chamada de rede:
+        # evita baixar dezenas de .zip de jogos que nem estão instalados neste PC.
+        if targeted_single:
+            likely_candidates = candidates
+        else:
+            likely_candidates = [
+                (cand_dir, cand_files)
+                for cand_dir, cand_files in candidates
+                if _name_affinity_score(folder, cand_dir) >= 0.30
+            ]
+            if not likely_candidates:
+                if not dry_run:
+                    unmatched_cache[folder] = {
+                        "reason": "no_local_candidate",
+                        "checked_at": time.time(),
+                    }
+                continue
+
         folder_profile = config.profile_for_folder(folder)
         inspect_folder, zips = _resolve_remote_folder_and_zips(
             backend, folder, folder_profile, config.pc_prefix
@@ -2965,23 +3430,43 @@ def discover_recomp_games(
             continue
         latest = zips[-1]
         slug = slugify_name(folder)
-        try:
-            with tempfile.TemporaryDirectory(prefix="memcard-recomp-") as tmpdir:
-                zpath = Path(tmpdir) / latest.name
-                backend.download_file(inspect_folder, latest.name, zpath)
-                remote_payload, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
-                if not dry_run and meta:
-                    _cache_meta_files(config.state_dir, slug, meta)
-        except Exception as exc:
-            logger.debug("Não foi possível inspecionar '%s' para descoberta de recomp: %s", folder, exc)
-            continue
 
-        remote_files = {rel.lower() for rel in remote_payload}
+        remote_files: set[str] = set()
+        cached_sig = remote_sig_cache.get(folder)
+        if (
+            isinstance(cached_sig, dict)
+            and cached_sig.get("zip") == latest.name
+            and isinstance(cached_sig.get("files"), list)
+            and cached_sig["files"]
+        ):
+            remote_files = {str(f).lower() for f in cached_sig["files"] if str(f).strip()}
+        else:
+            try:
+                with tempfile.TemporaryDirectory(prefix="memcard-recomp-") as tmpdir:
+                    zpath = Path(tmpdir) / latest.name
+                    backend.download_file(inspect_folder, latest.name, zpath)
+                    remote_payload, meta = read_jksv_zip(zpath, tuple(DEFAULT_IGNORE_PATTERNS))
+                    if not dry_run and meta:
+                        _cache_meta_files(config.state_dir, slug, meta)
+            except Exception as exc:
+                logger.debug(
+                    "Não foi possível inspecionar '%s' para descoberta de recomp: %s",
+                    folder,
+                    exc,
+                )
+                continue
+            remote_files = {rel.lower() for rel in remote_payload}
+            if not dry_run and remote_files:
+                remote_sig_cache[folder] = {
+                    "zip": latest.name,
+                    "files": sorted(remote_files),
+                }
+
         if not remote_files:
             continue
 
         scored: list[tuple[float, Path, list[str], float]] = []
-        for cand_dir, cand_files in candidates:
+        for cand_dir, cand_files in likely_candidates:
             try:
                 if cand_dir.resolve() in used_dirs:
                     continue
@@ -3268,10 +3753,374 @@ def install_desktop_wrappers(
             f"--wrap -- {current_exec}"
         )
         report = _replace_desktop_exec_line(desk_path, new_exec, dry_run=dry_run)
-        if report:
-            wrapped_reports.append(report)
-
     return wrapped_reports
+
+
+def _is_steam_running() -> bool:
+    """Detecta se o cliente Steam está em execução (editar localconfig.vdf com Steam aberta é sobrescrito)."""
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq steam.exe"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "steam.exe" in (proc.stdout or "").lower()
+        except Exception:
+            return False
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return False
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if comm in {"steam", "steamwebhelper"}:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
+    """Encontra `(inicio_body, fim_body)` do bloco `"<app_id>" { ... }` respeitando sub-blocos aninhados."""
+    for m in re.finditer(rf'"{re.escape(app_id)}"[ \t]*\r?\n([ \t]*)\{{', text):
+        body_start = m.end()
+        depth = 1
+        in_str = False
+        escaped = False
+        i = body_start
+        n = len(text)
+        while i < n and depth > 0:
+            ch = text[i]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return body_start, i
+            i += 1
+    return None
+
+
+def _wrap_steam_launch_options(
+    localconfig_vdf: Path,
+    *,
+    app_id: str,
+    game_name: str,
+    sync_bin: Path,
+    dry_run: bool = False,
+) -> bool:
+    """Injeta `--wrap` do `memcard-switch-sync` no nível raiz de `app_id` em `localconfig.vdf` (idempotente + backup `.memcard.bak`)."""
+    if not localconfig_vdf.is_file() or not app_id.isdigit():
+        return False
+    text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
+    span = _find_vdf_app_block(text, app_id)
+    if span is None:
+        return False
+    body_start, body_end = span
+    body = text[body_start:body_end]
+    top_prefix = body.split("{", 1)[0]
+    if "memcard-switch-sync" in top_prefix or "memcard-pc-sync" in top_prefix:
+        return False
+
+    launch_opt = format_launch_options(game_name, sync_bin=sync_bin)["steam"].replace('"', '\\"')
+    m_indent = re.search(r"\r?\n([ \t]+)\"", body)
+    indent = m_indent.group(1) if m_indent else "\t\t\t\t\t\t"
+
+    lo_re = re.compile(r'("LaunchOptions"[ \t]+")([^"]*)(")')
+    m_lo = lo_re.search(body)
+    if m_lo:
+        existing = m_lo.group(2).strip()
+        if "memcard-switch-sync" in existing or "memcard-pc-sync" in existing:
+            return False
+        new_val = (
+            f"{launch_opt} {existing}"
+            if (existing and "%command%" not in existing)
+            else (existing or launch_opt)
+        )
+        new_body = body[: m_lo.start(2)] + new_val + body[m_lo.end(2) :]
+    else:
+        new_body = f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"' + body
+
+    if dry_run:
+        return True
+    bak_path = localconfig_vdf.with_name(f"{localconfig_vdf.name}.memcard.bak")
+    if not bak_path.exists():
+        shutil.copy2(localconfig_vdf, bak_path)
+    updated = text[:body_start] + new_body + text[body_end:]
+    tmp_path = localconfig_vdf.with_name(f".{localconfig_vdf.name}.memcard.tmp")
+    tmp_path.write_text(updated, encoding="utf-8")
+    os.replace(tmp_path, localconfig_vdf)
+    return True
+
+
+def _unwrap_steam_launch_options(
+    localconfig_vdf: Path,
+    *,
+    app_id: str | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Remove o wrapper `memcard-switch-sync` de `LaunchOptions` em `localconfig.vdf`."""
+    if not localconfig_vdf.is_file():
+        return 0
+    text = localconfig_vdf.read_text(encoding="utf-8", errors="ignore")
+    if "memcard-switch-sync" not in text:
+        return 0
+    pattern = re.compile(
+        r'\r?\n?[ \t]*"LaunchOptions"[ \t]+"[^\r\n]*memcard-switch-sync[^\r\n]*--wrap(?:-auto)?[^\r\n]*"'
+    )
+    if app_id:
+        span = _find_vdf_app_block(text, app_id)
+        if span is None:
+            return 0
+        body = text[span[0] : span[1]]
+        new_body, count = pattern.subn("", body)
+        updated = text[: span[0]] + new_body + text[span[1] :]
+    else:
+        updated, count = pattern.subn("", text)
+    if count and not dry_run:
+        tmp_path = localconfig_vdf.with_name(f".{localconfig_vdf.name}.memcard.tmp")
+        tmp_path.write_text(updated, encoding="utf-8")
+        os.replace(tmp_path, localconfig_vdf)
+    return count
+
+
+def _non_generic_install_root(path: Path) -> Path | None:
+    for parent in (path, *path.parents):
+        if parent.name and not _is_generic_or_id_dir(parent.name):
+            return parent
+    return None
+
+
+def _paths_share_install_root(a: Path, b: Path) -> bool:
+    root_a = _non_generic_install_root(a)
+    root_b = _non_generic_install_root(b)
+    if root_a is None or root_b is None:
+        return False
+    try:
+        ra = root_a.resolve()
+        rb = root_b.resolve()
+    except OSError:
+        ra, rb = root_a, root_b
+    return ra == rb or ra in rb.parents or rb in ra.parents
+
+
+def _match_game_to_steam_shortcut(game: GameMapping, sc: dict[str, str]) -> float:
+    exe_raw = _strip_outer_quotes(sc.get("exe", ""))
+    start_raw = _strip_outer_quotes(sc.get("start_dir", ""))
+    app_name = sc.get("app_name", "")
+    for raw_p in (start_raw, str(Path(exe_raw).parent) if exe_raw else ""):
+        if raw_p:
+            p = Path(raw_p)
+            if p.is_absolute() and _paths_share_install_root(game.local_dir, p):
+                return 1.0
+    hay = f"{app_name} {Path(exe_raw).name if exe_raw else ''} {Path(start_raw).name if start_raw else ''}"
+    game_tokens = _tokenize_identifier(game.name) | _expand_recomp_aliases(game.name)
+    hay_tokens = _tokenize_identifier(hay) | _expand_recomp_aliases(hay)
+    hay_compact = re.sub(r"[^a-z0-9]+", "", hay.lower())
+    if not game_tokens:
+        return 0.0
+    hits = 0.0
+    for tok in game_tokens:
+        if tok in hay_tokens:
+            hits += 1.0
+        elif len(tok) >= 4 and tok in hay_compact:
+            hits += 0.9
+    return min(1.0, hits / max(1, min(len(game_tokens), 3)))
+
+
+def install_steam_wrappers(
+    games: list[GameMapping],
+    *,
+    steam_roots: tuple[Path, ...] | None = None,
+    sync_bin: Path | None = None,
+    dry_run: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Envolve atalhos não-Steam correspondentes aos recomps em `localconfig.vdf` (pula atalhos SRM `--wrap-auto`)."""
+    binary = sync_bin or (Path.home() / ".local" / "bin" / "memcard-switch-sync")
+    shortcuts = _iter_steam_shortcuts(steam_roots)
+    reports: list[str] = []
+    warnings: list[str] = []
+    pending_edits: list[tuple[Path, str, GameMapping, str]] = []
+
+    for cfg_dir, sc in shortcuts:
+        exe_raw = sc.get("exe", "")
+        launch_opts = sc.get("launch_options", "")
+        if "memcard-switch-sync" in exe_raw or "switch-pc-sync.py" in exe_raw:
+            reports.append(f"Steam (SRM --wrap-auto já ativo): {sc.get('app_name') or exe_raw}")
+            continue
+        if "memcard-switch-sync" in launch_opts or "memcard-pc-sync" in launch_opts:
+            continue
+        best: tuple[float, GameMapping] | None = None
+        for game in games:
+            score = _match_game_to_steam_shortcut(game, sc)
+            if score >= 0.65 and (best is None or score > best[0]):
+                best = (score, game)
+        if best is None:
+            continue
+        localconfig = cfg_dir / "localconfig.vdf"
+        if not localconfig.is_file():
+            continue
+        pending_edits.append((localconfig, sc["app_id"], best[1], sc.get("app_name") or best[1].name))
+
+    if not pending_edits:
+        return reports, warnings
+
+    if not dry_run and _is_steam_running():
+        warnings.append(
+            f"Feche a Steam e clique novamente em 'Ativar nos atalhos' para envolver {len(pending_edits)} atalho(s) da Steam."
+        )
+        return reports, warnings
+
+    for localconfig, app_id, game, sc_name in pending_edits:
+        changed = _wrap_steam_launch_options(
+            localconfig,
+            app_id=app_id,
+            game_name=game.name,
+            sync_bin=binary,
+            dry_run=dry_run,
+        )
+        if changed:
+            prefix = "[dry-run] " if dry_run else ""
+            msg = f"{prefix}Steam wrapper ativado: '{sc_name}' -> {game.name} ({localconfig})"
+            logger.info("[wrap:steam] %s", msg)
+            reports.append(msg)
+    return reports, warnings
+
+
+def unwrap_steam_wrappers(
+    *,
+    steam_roots: tuple[Path, ...] | None = None,
+    dry_run: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Remove wrappers `memcard-switch-sync` de `localconfig.vdf` em todas as instalações Steam."""
+    roots = steam_roots if steam_roots is not None else _discover_steam_roots()
+    reports: list[str] = []
+    warnings: list[str] = []
+    vdf_files: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        userdata = root / "userdata"
+        if not userdata.is_dir():
+            continue
+        for vdf in sorted(userdata.glob("*/config/localconfig.vdf")):
+            try:
+                res = vdf.resolve()
+            except OSError:
+                res = vdf
+            if res in seen:
+                continue
+            seen.add(res)
+            try:
+                if "memcard-switch-sync" in vdf.read_text(encoding="utf-8", errors="ignore"):
+                    vdf_files.append(vdf)
+            except OSError:
+                continue
+    if not vdf_files:
+        return reports, warnings
+    if not dry_run and _is_steam_running():
+        warnings.append(
+            f"Feche a Steam e tente novamente para remover wrappers de {len(vdf_files)} arquivo(s) localconfig.vdf."
+        )
+        return reports, warnings
+    for vdf in vdf_files:
+        removed = _unwrap_steam_launch_options(vdf, dry_run=dry_run)
+        if removed:
+            prefix = "[dry-run] " if dry_run else ""
+            msg = f"{prefix}Removido(s) {removed} wrapper(s) Steam de {vdf}"
+            logger.info("[unwrap:steam] %s", msg)
+            reports.append(msg)
+    return reports, warnings
+
+
+def _extract_target_exec_from_wrap_cmd(wrap_cmd: list[str]) -> str:
+    for part in wrap_cmd:
+        cleaned = _strip_outer_quotes(part)
+        if not cleaned:
+            continue
+        if "=" in cleaned and not cleaned.startswith(("/", "./", "~")):
+            continue
+        if Path(cleaned).name.lower() in _WRAP_SKIP_TOKENS:
+            continue
+        if cleaned.startswith("-"):
+            continue
+        return cleaned
+    return ""
+
+
+def _resolve_wrap_target_from_command(
+    wrap_cmd: list[str],
+    games: list[GameMapping],
+) -> list[GameMapping]:
+    """Identifica automaticamente qual jogo JKSV corresponde ao executável passado para `--wrap-auto`."""
+    if not games or not wrap_cmd:
+        return []
+    target_raw = _extract_target_exec_from_wrap_cmd(wrap_cmd)
+    if not target_raw:
+        return []
+    target_path = Path(os.path.expanduser(target_raw))
+    target_hay = f"{target_path.parent.name} {target_path.stem} {target_path.name}"
+
+    best: tuple[float, GameMapping] | None = None
+    for game in games:
+        score = 0.0
+        if target_path.is_absolute() and _paths_share_install_root(game.local_dir, target_path.parent):
+            score = 10.0
+        else:
+            aff = _name_affinity_score(game.name, Path(target_hay))
+            if aff >= 0.6:
+                score = aff * 5.0
+        if score > 0 and (best is None or score > best[0]):
+            best = (score, game)
+    return [best[1]] if best else []
+
+
+def _merge_discovered_games(
+    manual_games: list[GameMapping],
+    discovered_emu: list[GameMapping],
+    discovered_recomps: list[GameMapping],
+) -> list[GameMapping]:
+    """Combina jogos manuais + emuladores + recomps (descarta emulador sintético quando há recomp real)."""
+    recomp_folders_lower = {g.jksv_folder.lower() for g in discovered_recomps}
+    real_emu_folders_lower = {
+        g.jksv_folder.lower() for g in discovered_emu if g.local_dir.is_dir()
+    }
+    filtered_emu = [
+        g
+        for g in discovered_emu
+        if g.local_dir.is_dir() or g.jksv_folder.lower() not in recomp_folders_lower
+    ]
+    adjusted_recomps = [
+        GameMapping(
+            name=f"{r.name} (Recomp)",
+            jksv_folder=r.jksv_folder,
+            local_dir=r.local_dir,
+            process_names=r.process_names,
+            required_files=r.required_files,
+            slot_map=r.slot_map,
+            ignore_patterns=r.ignore_patterns,
+            jksv_profile=r.jksv_profile,
+            enabled=r.enabled,
+        )
+        if r.jksv_folder.lower() in real_emu_folders_lower
+        else r
+        for r in discovered_recomps
+    ]
+    return list(manual_games) + filtered_emu + adjusted_recomps
 
 
 def find_emulator_desktop_entries(
@@ -4098,6 +4947,7 @@ def run_watch_loop(
         max_interval,
         "ativo" if watcher.using_inotify else "fallback mtime",
     )
+    initial_discovery_done = False
     try:
         while max_iterations is None or iterations < max_iterations:
             iterations += 1
@@ -4123,8 +4973,9 @@ def run_watch_loop(
                                 logger.warning("[watch] Falha no auto-update do agente: %s", exc)
 
                     marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
-                    if marker is not None and marker != last_marker:
-                        logger.info("[watch] Nova configuração detectada no painel; sincronizando agora...")
+                    if (not initial_discovery_done) or (marker is not None and marker != last_marker):
+                        initial_discovery_done = True
+                        logger.info("[watch] Atualizando descoberta e sincronizando jogos...")
                         try:
                             with acquire_local_lock(config.state_dir, blocking=False):
                                 if not no_remote_config:
@@ -4137,14 +4988,11 @@ def run_watch_loop(
                                 force_remote_scan = bool(remote_scan_req) and (
                                     remote_scan_req != str(state.get("last_remote_scan_at") or "")
                                 )
-                                discovered_emu = discover_emulator_games(
-                                    config, backend, state, dry_run=dry_run
-                                )
                                 discovered_recomps = discover_recomp_games(
                                     config,
                                     backend,
                                     state,
-                                    already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                                    already_mapped_folders=None,
                                     dry_run=dry_run,
                                     force_rescan=force_remote_scan,
                                 )
@@ -4154,11 +5002,7 @@ def run_watch_loop(
                                     install_desktop_wrappers(
                                         list(config.games) + discovered_recomps, dry_run=dry_run
                                     )
-                                if config.wrap_emulators:
-                                    install_emulator_desktop_wrappers(
-                                        config.emulator_save_roots, dry_run=dry_run
-                                    )
-                                games = list(config.games) + discovered_emu + discovered_recomps
+                                games = list(config.games) + discovered_recomps
                                 watcher.update_games(games)
                                 recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
                                 for game in games:
@@ -4336,6 +5180,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--wrap",
         action="store_true",
         help="Wrapper estilo Steam Cloud: faz --pull (com fallback offline), executa o comando após '--' e faz --push ao encerrar.",
+    )
+    mode_group.add_argument(
+        "--wrap-auto",
+        action="store_true",
+        help="Wrapper automático para SRM/Steam: identifica o jogo pelo caminho do executável após '--', puxa antes de abrir e envia ao fechar.",
     )
     force_group = parser.add_mutually_exclusive_group()
     force_group.add_argument(
@@ -4715,12 +5564,22 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if args.unwrap:
-        reports = unwrap_desktop_entries(
+        desk_reports = unwrap_desktop_entries(
             game_filter=args.game,
             dry_run=args.dry_run,
         )
-        if not reports:
-            logger.info("Nenhum atalho .desktop envolvido pelo MemCard foi encontrado.")
+        steam_reports, steam_warnings = unwrap_steam_wrappers(dry_run=args.dry_run)
+        for warn in steam_warnings:
+            logger.warning("%s", warn)
+        total = len(desk_reports) + len(steam_reports)
+        if not total and not steam_warnings:
+            logger.info("Nenhum atalho envolvido pelo MemCard foi encontrado.")
+        else:
+            logger.info(
+                "Wrappers removidos: %d (.desktop) + %d (Steam).",
+                len(desk_reports),
+                len(steam_reports),
+            )
         return 0
 
     if not args.config.is_file():
@@ -4753,6 +5612,7 @@ def main(argv: list[str] | None = None) -> int:
         config.auto_update
         and not args.no_auto_update
         and not args.wrap
+        and not args.wrap_auto
         and not args.dry_run
         and not args.status
         and not args.launch_options
@@ -4766,15 +5626,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             logger.debug("Auto-update via WebDAV ignorado nesta execução: %s", exc)
 
-    if args.wrap:
+    if args.wrap or args.wrap_auto:
         wrap_cmd = list(args.wrap_cmd)
         if wrap_cmd and wrap_cmd[0] == "--":
             wrap_cmd = wrap_cmd[1:]
         if not wrap_cmd:
-            logger.error("--wrap exige um comando após '--'.")
+            logger.error("--wrap / --wrap-auto exige um comando após '--'.")
             return 2
 
-        # Em --wrap, falhas de rede no refresh/descoberta NÃO podem impedir o jogo de abrir!
+        # Em --wrap / --wrap-auto, falhas de rede no refresh/descoberta NÃO podem impedir o jogo de abrir!
         if not args.no_remote_config:
             try:
                 config = refresh_config_from_remote(
@@ -4786,18 +5646,14 @@ def main(argv: list[str] | None = None) -> int:
         state = _load_state(state_file)
         offline_tagged = _load_cached_games_offline(config, state)
         try:
-            emu_errors: list[str] = []
-            discovered_emu = discover_emulator_games(
-                config, backend, state, dry_run=args.dry_run, errors=emu_errors
-            )
             discovered_recomps = discover_recomp_games(
                 config,
                 backend,
                 state,
-                already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                already_mapped_folders=None,
                 dry_run=args.dry_run,
             )
-            games = list(config.games) + discovered_emu + discovered_recomps
+            games = list(config.games) + discovered_recomps
         except Exception as exc:
             logger.warning("[wrap] Descoberta remota ignorada (offline): %s", exc)
             games = [g for g, _ in offline_tagged]
@@ -4805,7 +5661,16 @@ def main(argv: list[str] | None = None) -> int:
         if not games and offline_tagged:
             games = [g for g, _ in offline_tagged]
 
-        if args.game:
+        if args.wrap_auto:
+            games = _resolve_wrap_target_from_command(wrap_cmd, games)
+            if not games:
+                logger.warning(
+                    "[wrap-auto] Nenhum jogo JKSV corresponde a '%s' — abrindo diretamente.",
+                    " ".join(wrap_cmd),
+                )
+                return subprocess.run(wrap_cmd, check=False).returncode
+            label = games[0].name
+        elif args.game:
             wanted = args.game.strip().lower()
             games = [
                 g
@@ -4856,17 +5721,15 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:
                 pass
         try:
-            discovered_emu = discover_emulator_games(config, backend, state, dry_run=True)
             discovered_recomps = discover_recomp_games(
                 config,
                 backend,
                 state,
-                already_mapped_folders={g.jksv_folder for g in discovered_emu},
+                already_mapped_folders=None,
                 dry_run=True,
             )
             tagged_games = (
                 [(g, "manual") for g in config.games]
-                + [(g, "emulador") for g in discovered_emu]
                 + [(g, "recomp") for g in discovered_recomps]
             )
         except Exception:
@@ -4941,20 +5804,9 @@ def main(argv: list[str] | None = None) -> int:
 
             state = _load_state(state_file)
 
-            emu_errors: list[str] = []
             target_game_filter: set[str] | None = (
                 {args.game.strip()} if (args.game and not args.scan) else None
             )
-            discovered_emu = discover_emulator_games(
-                config,
-                backend,
-                state,
-                only_folders=target_game_filter,
-                dry_run=args.dry_run,
-                errors=emu_errors,
-            )
-            # Não bloqueia busca de recomps por emuladores: `discover_recomp_games` já exclui
-            # `emulator_save_roots` e assim consegue atualizar tanto Eden quanto um recomp (ex.: ~/hd500/...).
             recomp_only_folders: set[str] | None = None
             force_recomp_rescan = bool(args.scan)
             if target_game_filter:
@@ -4984,35 +5836,7 @@ def main(argv: list[str] | None = None) -> int:
                 if (config.auto_discover_recomps or force_recomp_rescan)
                 else []
             )
-            recomp_folders_lower = {g.jksv_folder.lower() for g in discovered_recomps}
-            real_emu_folders_lower = {
-                g.jksv_folder.lower() for g in discovered_emu if g.local_dir.is_dir()
-            }
-            # Descarta apenas caminhos sintéticos `create_missing` quando há um recomp real no disco.
-            filtered_emu = [
-                g
-                for g in discovered_emu
-                if g.local_dir.is_dir() or g.jksv_folder.lower() not in recomp_folders_lower
-            ]
-            # Se existir TANTO emulador real QUANTO recomp real para o mesmo jogo, usa nome/slug
-            # distintos para manter estados separados e atualizar ambos no `--game ... --force-pull`.
-            adjusted_recomps = [
-                GameMapping(
-                    name=f"{r.name} (Recomp)",
-                    jksv_folder=r.jksv_folder,
-                    local_dir=r.local_dir,
-                    process_names=r.process_names,
-                    required_files=r.required_files,
-                    slot_map=r.slot_map,
-                    ignore_patterns=r.ignore_patterns,
-                    jksv_profile=r.jksv_profile,
-                    enabled=r.enabled,
-                )
-                if r.jksv_folder.lower() in real_emu_folders_lower
-                else r
-                for r in discovered_recomps
-            ]
-            games = list(config.games) + filtered_emu + adjusted_recomps
+            games = list(config.games) + discovered_recomps
 
             if args.scan:
                 if config.auto_discover_recomps:
@@ -5044,13 +5868,22 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.install_wrappers or args.wrap_emulators or config.auto_wrap_desktop:
                 wrap_targets = list(config.games) + discovered_recomps
+                desk_reports: list[str] = []
+                steam_reports: list[str] = []
+                steam_warnings: list[str] = []
                 if args.install_wrappers or config.auto_wrap_desktop:
-                    install_desktop_wrappers(wrap_targets, dry_run=args.dry_run)
-                if args.wrap_emulators or config.wrap_emulators:
-                    install_emulator_desktop_wrappers(
-                        config.emulator_save_roots, dry_run=args.dry_run
+                    desk_reports = install_desktop_wrappers(wrap_targets, dry_run=args.dry_run)
+                    steam_reports, steam_warnings = install_steam_wrappers(
+                        wrap_targets, dry_run=args.dry_run
                     )
+                for warn in steam_warnings:
+                    logger.warning("%s", warn)
                 if args.install_wrappers or args.wrap_emulators:
+                    logger.info(
+                        "Wrappers configurados: %d (.desktop), %d (Steam).",
+                        len(desk_reports),
+                        len(steam_reports),
+                    )
                     if not args.dry_run:
                         _save_state(state_file, state)
                     return 0
@@ -5073,22 +5906,8 @@ def main(argv: list[str] | None = None) -> int:
                     ]
                 games = matched
                 if not games:
-                    if emu_errors:
-                        logger.error(
-                            "Não foi possível acessar /jksv/ no servidor para localizar '%s': %s",
-                            args.game,
-                            emu_errors[0],
-                        )
-                        return 1
-                    if not any(e.enabled for e in config.emulator_save_roots) and not config.games:
-                        logger.error(
-                            "NO_LOCAL_MAPPING: Nenhum emulador ou pasta local configurado para '%s' em %s.",
-                            args.game,
-                            args.config,
-                        )
-                        return 2
                     logger.error(
-                        "NO_LOCAL_MAPPING: Jogo '%s' não possui pasta local mapeada (verifique os emuladores ou mapeamento manual em %s).",
+                        "NO_LOCAL_MAPPING: Jogo '%s' não possui pasta local de recomp encontrada (crie o primeiro save no recomp ou adicione manualmente em %s).",
                         args.game,
                         args.config,
                     )

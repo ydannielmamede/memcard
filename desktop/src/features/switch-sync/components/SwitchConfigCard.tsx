@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ActionIcon } from "../../../components/ui/ActionIcon";
 import { AdvancedDetails } from "../../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../../components/ui/Button";
 import { Panel } from "../../../components/ui/Panel";
@@ -7,12 +8,10 @@ import { tauriClient } from "../../../services/tauriClient";
 import type {
   SwitchAgentConfigInputDto,
   SwitchAgentStatusDto,
-  SwitchEmulatorPresetDto,
-  SwitchEmulatorRootInputDto,
   SwitchManualGameInputDto,
   WebDavProfileDto,
 } from "../../../services/types";
-import styles from "../SwitchSyncPage.module.css";
+import styles from "../../switch-sync/SwitchSyncPage.module.css";
 
 type SwitchConfigCardProps = {
   status: SwitchAgentStatusDto | null;
@@ -24,9 +23,7 @@ type SwitchConfigCardProps = {
 export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigCardProps) {
   const [jksvProfile, setJksvProfile] = useState("");
   const [policy, setPolicy] = useState("newest");
-  const [autoDiscoverRecomps, setAutoDiscoverRecomps] = useState(false);
-  const [wrapEmulators, setWrapEmulators] = useState(false);
-  const [emulatorRoots, setEmulatorRoots] = useState<SwitchEmulatorRootInputDto[]>([]);
+  const [autoDiscoverRecomps, setAutoDiscoverRecomps] = useState(true);
   const [manualGames, setManualGames] = useState<SwitchManualGameInputDto[]>([]);
   const [provisionRemote, setProvisionRemote] = useState(false);
 
@@ -34,17 +31,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     if (!status) return;
     setJksvProfile(status.jksvProfile);
     setPolicy(status.initialConflictPolicy || "newest");
-    setAutoDiscoverRecomps(status.autoDiscoverRecomps);
-    setWrapEmulators(status.wrapEmulators);
-    setEmulatorRoots(
-      status.emulatorSaveRoots.map((e) => ({
-        name: e.name,
-        rootDir: e.rootDir,
-        processNames: e.processNames,
-        createMissing: e.createMissing,
-        enabled: e.enabled,
-      })),
-    );
+    setAutoDiscoverRecomps(status.configExists ? status.autoDiscoverRecomps : true);
     setManualGames(
       status.games
         .filter((g) => g.source === "manual")
@@ -57,46 +44,6 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     );
     setProvisionRemote(Boolean(webdav) && !status.rcloneRemoteConfigured);
   }, [status, webdav]);
-
-  const addPreset = (preset: SwitchEmulatorPresetDto) => {
-    const already = emulatorRoots.some(
-      (item) => item.rootDir.trim().toLowerCase() === preset.rootDir.trim().toLowerCase(),
-    );
-    if (already) return;
-    setEmulatorRoots((prev) => [
-      ...prev,
-      {
-        name: preset.name,
-        rootDir: preset.rootDir,
-        processNames: preset.processNames,
-        createMissing: true,
-        enabled: true,
-      },
-    ]);
-  };
-
-  const addEmptyEmulator = () => {
-    setEmulatorRoots((prev) => [
-      ...prev,
-      {
-        name: "Emulador Switch",
-        rootDir: "",
-        processNames: [],
-        createMissing: true,
-        enabled: true,
-      },
-    ]);
-  };
-
-  const updateEmulator = (index: number, patch: Partial<SwitchEmulatorRootInputDto>) => {
-    setEmulatorRoots((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, ...patch } : item)),
-    );
-  };
-
-  const removeEmulator = (index: number) => {
-    setEmulatorRoots((prev) => prev.filter((_, i) => i !== index));
-  };
 
   const addManualGame = () => {
     setManualGames((prev) => [
@@ -128,15 +75,6 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
   };
 
   const handleSubmit = () => {
-    const cleanEmus = emulatorRoots
-      .map((e) => ({
-        ...e,
-        name: e.name.trim(),
-        rootDir: e.rootDir.trim(),
-        processNames: e.processNames.map((p) => p.trim()).filter(Boolean),
-      }))
-      .filter((e) => e.name && e.rootDir);
-
     const cleanGames = manualGames
       .map((g) => ({
         name: g.name.trim(),
@@ -149,9 +87,9 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     void onSave({
       jksvProfile: jksvProfile.trim(),
       autoDiscoverRecomps,
-      wrapEmulators,
+      wrapEmulators: false,
       initialConflictPolicy: policy,
-      emulatorSaveRoots: cleanEmus,
+      emulatorSaveRoots: [],
       games: cleanGames,
       provisionRcloneRemote: provisionRemote && Boolean(webdav),
     });
@@ -161,16 +99,25 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     <Panel className={styles.agentPanel}>
       <div className={styles.agentHeader}>
         <div className={styles.agentIdentity}>
-          <h2 className={styles.sectionTitle}>Emuladores e preferências</h2>
+          <h2 className={styles.sectionTitle}>Preferências de Switch Recomps</h2>
           <p className={styles.sectionDescription}>
-            Indique onde ficam os saves dos seus emuladores de Switch neste PC para encontrar seus
-            jogos automaticamente.
+            Os saves do Nintendo Switch são sincronizados exclusivamente com versões nativas
+            recompiladas neste PC.
           </p>
         </div>
         <Tag tone={status?.rcloneRemoteConfigured ? "success" : "warning"}>
           {status?.rcloneRemoteConfigured ? "✓ Conectado" : "△ Pendente"}
         </Tag>
       </div>
+
+      <label className={styles.checkboxLabel}>
+        <input
+          type="checkbox"
+          checked={autoDiscoverRecomps}
+          onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
+        />
+        Detectar Switch Recomps automaticamente em todos os discos
+      </label>
 
       <div className={styles.formGrid}>
         <label className={styles.field}>
@@ -200,93 +147,17 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
 
       <div className={styles.subSection}>
         <div className={styles.inlineRow}>
-          <h3 className={styles.subTitle}>Emuladores de Switch neste PC ({emulatorRoots.length})</h3>
-          {status?.detectedEmulators.map((preset) => (
-            <Button
-              key={preset.rootDir}
-              disabled={busy}
-              onClick={() => addPreset(preset)}
-            >
-              + {preset.name}
-            </Button>
-          ))}
-          <Button disabled={busy} onClick={addEmptyEmulator}>
-            + Adicionar emulador
-          </Button>
-        </div>
-
-        {emulatorRoots.length === 0 ? (
-          <p className={styles.sectionDescription}>
-            Adicione Eden, Sudachi, Citron ou Yuzu para reconhecer seus jogos automaticamente. Se
-            usa Ryujinx, adicione o jogo em <strong>Jogos adicionados manualmente</strong> abaixo.
-          </p>
-        ) : (
-          emulatorRoots.map((emu, idx) => (
-            <div key={`emu-${idx}`} className={styles.itemCard}>
-              <div className={styles.inlineRow}>
-                <input
-                  type="text"
-                  aria-label={`Nome do emulador ${idx + 1}`}
-                  className={styles.input}
-                  placeholder="Ex.: Eden"
-                  value={emu.name}
-                  onChange={(e) => updateEmulator(idx, { name: e.target.value })}
-                />
-                <input
-                  type="text"
-                  aria-label={`Pasta do emulador ${idx + 1}`}
-                  className={`${styles.input} ${styles.grow}`}
-                  placeholder="Pasta de saves do emulador"
-                  value={emu.rootDir}
-                  onChange={(e) => updateEmulator(idx, { rootDir: e.target.value })}
-                />
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void pickDirectory(emu.rootDir, (chosen) =>
-                      updateEmulator(idx, { rootDir: chosen }),
-                    )
-                  }
-                >
-                  Escolher pasta
-                </Button>
-              </div>
-              <div className={styles.inlineRow}>
-                <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={emu.createMissing}
-                    onChange={(e) => updateEmulator(idx, { createMissing: e.target.checked })}
-                  />
-                  Criar pasta do jogo se ainda não existir
-                </label>
-                <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={emu.enabled}
-                    onChange={(e) => updateEmulator(idx, { enabled: e.target.checked })}
-                  />
-                  Ativo
-                </label>
-                <Button disabled={busy} onClick={() => removeEmulator(idx)}>
-                  Remover
-                </Button>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className={styles.subSection}>
-        <div className={styles.inlineRow}>
-          <h3 className={styles.subTitle}>Jogos adicionados manualmente ({manualGames.length})</h3>
+          <h3 className={styles.subTitle}>
+            Recomps adicionados manualmente ({manualGames.length})
+          </h3>
           <Button disabled={busy} onClick={addManualGame}>
-            + Adicionar jogo
+            <ActionIcon name="plus" />
+            Adicionar recomp
           </Button>
         </div>
         {manualGames.length === 0 ? (
           <p className={styles.sectionDescription}>
-            Opcional — útil para Ryujinx ou saves em pastas personalizadas.
+            Opcional — use apenas se algum recomp não for detectado automaticamente.
           </p>
         ) : (
           manualGames.map((game, idx) => (
@@ -304,7 +175,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Pasta no Switch do jogo manual ${idx + 1}`}
                   className={styles.input}
-                  placeholder="Nome da pasta no servidor"
+                  placeholder="Nome da pasta no servidor (/jksv/)"
                   value={game.jksvFolder}
                   onChange={(e) => updateManualGame(idx, { jksvFolder: e.target.value })}
                 />
@@ -322,7 +193,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                   type="text"
                   aria-label={`Pasta local do jogo manual ${idx + 1}`}
                   className={`${styles.input} ${styles.grow}`}
-                  placeholder="Pasta do save neste PC"
+                  placeholder="Pasta do save neste PC (ex.: .../save/save_0)"
                   value={game.localDir}
                   onChange={(e) => updateManualGame(idx, { localDir: e.target.value })}
                 />
@@ -334,9 +205,11 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                     )
                   }
                 >
+                  <ActionIcon name="folder" />
                   Escolher pasta
                 </Button>
                 <Button disabled={busy} onClick={() => removeManualGame(idx)}>
+                  <ActionIcon name="trash" />
                   Remover
                 </Button>
               </div>
@@ -345,7 +218,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
         )}
       </div>
 
-      <AdvancedDetails title="Opções avançadas de conexão e descoberta">
+      <AdvancedDetails title="Opções avançadas de conexão">
         {webdav ? (
           <label className={styles.checkboxLabel} style={{ fontSize: 12 }}>
             <input
@@ -357,32 +230,16 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
           </label>
         ) : (
           <LinkButton to="/connect" className={styles.actionButton}>
+            <ActionIcon name="plug" />
             Configurar servidor de arquivos em Conectar
           </LinkButton>
         )}
-        <div className={styles.checkboxRow}>
-          <label className={styles.checkboxLabel}>
-            <input
-              type="checkbox"
-              checked={autoDiscoverRecomps}
-              onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
-            />
-            Procurar versões nativas de PC (recomps) automaticamente
-          </label>
-          <label className={styles.checkboxLabel}>
-            <input
-              type="checkbox"
-              checked={wrapEmulators}
-              onChange={(e) => setWrapEmulators(e.target.checked)}
-            />
-            Envolver atalhos de emuladores ao configurar wrappers
-          </label>
-        </div>
       </AdvancedDetails>
 
       <div className={styles.agentActions}>
         <Button tone="accent" disabled={busy} onClick={handleSubmit}>
-          Salvar configuração
+          <ActionIcon name="check" />
+          Salvar preferências
         </Button>
       </div>
     </Panel>

@@ -494,8 +494,8 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
             {backend.webdav ? (
               <>
                 <LinkButton to="/games">Ver meus jogos</LinkButton>
-                <LinkButton to="/pc-sync">Configurar jogos de PC</LinkButton>
-                <LinkButton to="/switch-sync">Configurar Nintendo Switch</LinkButton>
+                <LinkButton to="/pc-sync">Configurar Jogos no PC</LinkButton>
+                <LinkButton to="/pc-sync?tab=recomps">Configurar Switch Recomps</LinkButton>
               </>
             ) : null}
           </div>

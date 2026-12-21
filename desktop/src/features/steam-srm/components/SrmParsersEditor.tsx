@@ -1,6 +1,6 @@
 import { Button } from "../../../components/ui/Button";
 import { Tag } from "../../../components/ui/Tag";
-import type { SrmParserEntryDto } from "../../../services/types";
+import type { SrmParserEntryDto, SrmParserKind } from "../../../services/types";
 import styles from "../SteamSrmPage.module.css";
 
 export type SrmParserDraft = {
@@ -8,6 +8,7 @@ export type SrmParserDraft = {
   parserId?: string | null;
   configTitle: string;
   romDirectory: string;
+  parserKind?: SrmParserKind;
   disabled: boolean;
   saved?: SrmParserEntryDto;
 };
@@ -32,9 +33,20 @@ function folderBasename(dirPath: string): string {
 /**
  * Sugere um título único começando com "MemCard" a partir do caminho da pasta.
  */
-export function suggestParserTitle(dirPath: string, existingTitles: readonly string[]): string {
+export function suggestParserTitle(
+  dirPath: string,
+  existingTitles: readonly string[],
+  parserKind: SrmParserKind = "windows",
+): string {
   const baseName = folderBasename(dirPath);
-  const base = baseName ? `MemCard — Jogos (${baseName})` : "MemCard — Jogos Adicionais";
+  const base =
+    parserKind === "switch_recomp"
+      ? baseName
+        ? `MemCard — Switch Recomps (${baseName})`
+        : "MemCard — Switch Recomps"
+      : baseName
+        ? `MemCard — Jogos (${baseName})`
+        : "MemCard — Jogos Adicionais";
   const taken = new Set(existingTitles.map((t) => t.trim().toLowerCase()));
   if (!taken.has(base.toLowerCase())) {
     return base;
@@ -74,7 +86,9 @@ export function validateParserDrafts(drafts: readonly SrmParserDraft[]): {
     }
     const dirKey = normalizeDirKey(draft.romDirectory);
     if (dirKey) {
-      dirCounts.set(dirKey, (dirCounts.get(dirKey) ?? 0) + 1);
+      const kind = draft.parserKind ?? "windows";
+      const scopedKey = `${kind}::${dirKey}`;
+      dirCounts.set(scopedKey, (dirCounts.get(scopedKey) ?? 0) + 1);
     }
   }
 
@@ -96,7 +110,9 @@ export function validateParserDrafts(drafts: readonly SrmParserDraft[]): {
     }
 
     const dirKey = normalizeDirKey(draft.romDirectory);
-    if (dirKey && (dirCounts.get(dirKey) ?? 0) > 1) {
+    const kind = draft.parserKind ?? "windows";
+    const scopedKey = `${kind}::${dirKey}`;
+    if (dirKey && (dirCounts.get(scopedKey) ?? 0) > 1) {
       const msg = `Diretório duplicado: "${dirKey}".`;
       addRowError(draft.key, msg);
       errors.push(msg);
@@ -125,8 +141,9 @@ function draftStatus(draft: SrmParserDraft): { label: string; tone: "success" | 
   }
   const sameTitle = draft.configTitle.trim() === draft.saved.configTitle.trim();
   const sameDir = normalizeDirKey(draft.romDirectory) === normalizeDirKey(draft.saved.romDirectory);
+  const sameKind = (draft.parserKind ?? "windows") === (draft.saved.parserKind ?? "windows");
   const sameDisabled = draft.disabled === draft.saved.disabled;
-  if (sameTitle && sameDir && sameDisabled) {
+  if (sameTitle && sameDir && sameKind && sameDisabled) {
     return { label: "Salvo", tone: "success" };
   }
   return { label: "Editado", tone: "warning" };
@@ -138,8 +155,12 @@ type SrmParsersEditorProps = {
   srmUserDataDirs: readonly string[];
   disabled: boolean;
   isDirty: boolean;
-  onChange: (key: string, patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "disabled">>) => void;
+  onChange: (
+    key: string,
+    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "parserKind" | "disabled">>,
+  ) => void;
   onAddEmpty: () => void;
+  onAddRecomp?: () => void;
   onPickAndAdd: () => void;
   onPickForRow: (key: string, currentDir: string) => void;
   onRemove: (key: string) => void;
@@ -154,6 +175,7 @@ export function SrmParsersEditor({
   isDirty,
   onChange,
   onAddEmpty,
+  onAddRecomp,
   onPickAndAdd,
   onPickForRow,
   onRemove,
@@ -198,6 +220,26 @@ export function SrmParsersEditor({
 
               <div className={styles.parserFields}>
                 <label className={styles.fieldGroup}>
+                  <span className={styles.fieldLabel}>Tipo de jogos</span>
+                  <select
+                    className={styles.textInput}
+                    aria-label={`Tipo de jogos do parser ${index + 1}`}
+                    value={draft.parserKind ?? "windows"}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChange(draft.key, {
+                        parserKind: e.target.value as SrmParserKind,
+                      })
+                    }
+                  >
+                    <option value="windows">Jogos Windows (.exe + Proton)</option>
+                    <option value="switch_recomp">
+                      Switch Recomps (Linux nativo + Sync automático)
+                    </option>
+                  </select>
+                </label>
+
+                <label className={styles.fieldGroup}>
                   <span className={styles.fieldLabel}>Nome do grupo de jogos</span>
                   <input
                     type="text"
@@ -205,7 +247,11 @@ export function SrmParsersEditor({
                     aria-label={`Nome do parser ${index + 1}`}
                     value={draft.configTitle}
                     disabled={disabled}
-                    placeholder="MemCard — Jogos HD2"
+                    placeholder={
+                      (draft.parserKind ?? "windows") === "switch_recomp"
+                        ? "MemCard — Switch Recomps"
+                        : "MemCard — Jogos HD2"
+                    }
                     onChange={(e) => onChange(draft.key, { configTitle: e.target.value })}
                   />
                 </label>
@@ -219,7 +265,11 @@ export function SrmParsersEditor({
                       aria-label={`Diretório de jogos do parser ${index + 1}`}
                       value={draft.romDirectory}
                       disabled={disabled}
-                      placeholder="/home/usuario/hydra-games ou /mnt/hd2/jogos"
+                      placeholder={
+                        (draft.parserKind ?? "windows") === "switch_recomp"
+                          ? "/home/usuario/hd500 ou /mnt/hd2/recomps"
+                          : "/home/usuario/hydra-games ou /mnt/hd2/jogos"
+                      }
                       onChange={(e) => onChange(draft.key, { romDirectory: e.target.value })}
                     />
                     <Button
@@ -247,6 +297,11 @@ export function SrmParsersEditor({
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddEmpty}>
           + Adicionar outra pasta
         </Button>
+        {onAddRecomp ? (
+          <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddRecomp}>
+            + Adicionar pasta de Recomps
+          </Button>
+        ) : null}
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onPickAndAdd}>
           Escolher e adicionar pasta…
         </Button>
