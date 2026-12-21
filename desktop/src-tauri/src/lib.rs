@@ -110,6 +110,16 @@ pub fn run() {
             commands::webdav::webdav_get_profile,
             commands::webdav::webdav_save_and_test,
             commands::webdav::webdav_disconnect,
+            // storage libraries
+            commands::storage_libraries::storage_list_system_disks,
+            commands::storage_libraries::storage_list_libraries,
+            commands::storage_libraries::storage_add_library,
+            commands::storage_libraries::storage_update_library,
+            commands::storage_libraries::storage_remove_library,
+            commands::storage_libraries::storage_set_default_library,
+            commands::storage_libraries::storage_sync_agent_roots,
+            commands::storage_libraries::storage_scan_library,
+            commands::storage_libraries::storage_open_library_dir,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar o MemCard Desktop");

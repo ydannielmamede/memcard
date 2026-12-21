@@ -1,3 +1,4 @@
+pub mod agent_sync;
 pub mod disks;
 
 use std::collections::BTreeMap;
