@@ -1052,3 +1052,13 @@ pub struct SrmLibrarySuggestionDto {
     pub rom_directory: String,
     pub parser_kind: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyGameDirDto {
+    pub path: String,
+    pub suggested_subdir: String,
+    pub entry_count: usize,
+    pub sample_entries: Vec<String>,
+    pub reason: String,
+}

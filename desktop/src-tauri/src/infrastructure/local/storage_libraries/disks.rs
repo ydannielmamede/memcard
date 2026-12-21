@@ -598,4 +598,15 @@ portal /run/user/1000/doc fuse.portal rw,nosuid,nodev 0 0
             ]
         );
     }
+
+    #[test]
+    fn host_list_system_disks_excludes_pseudo_filesystems() {
+        let disks = list_system_disks();
+        for disk in &disks {
+            assert!(!matches!(
+                disk.filesystem.as_str(),
+                "proc" | "sysfs" | "tmpfs" | "squashfs" | "overlay"
+            ));
+        }
+    }
 }

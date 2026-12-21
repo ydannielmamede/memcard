@@ -766,3 +766,11 @@ export type SrmLibrarySuggestionDto = {
   romDirectory: string;
   parserKind: "windows" | "switch_recomp" | string;
 };
+
+export type LegacyGameDirDto = {
+  path: string;
+  suggestedSubdir: string;
+  entryCount: number;
+  sampleEntries: string[];
+  reason: string;
+};

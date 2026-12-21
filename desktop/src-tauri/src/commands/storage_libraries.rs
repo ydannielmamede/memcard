@@ -6,7 +6,7 @@ use crate::application::state::AppState;
 use crate::application::use_cases_storage;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
-    SrmLibrarySuggestionDto, StorageLibraryCreateInputDto, StorageLibraryDto,
+    LegacyGameDirDto, SrmLibrarySuggestionDto, StorageLibraryCreateInputDto, StorageLibraryDto,
     StorageLibraryScanResultDto, StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto,
     StoragePrefixProvisionResultDto, SystemDiskDto,
 };
@@ -93,4 +93,11 @@ pub fn storage_srm_suggestions(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<SrmLibrarySuggestionDto>, CommandErrorDto> {
     use_cases_storage::storage_srm_suggestions(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn storage_detect_legacy_dirs(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<LegacyGameDirDto>, CommandErrorDto> {
+    use_cases_storage::storage_detect_legacy_dirs(&state).map_err(Into::into)
 }

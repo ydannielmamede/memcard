@@ -16,6 +16,7 @@ import type {
 import { MOCK_STORAGE_LIBRARIES, MOCK_SYSTEM_DISKS } from "../mocks/storageData";
 import { AddLibraryDialog } from "./AddLibraryDialog";
 import { DiskLibraryCard } from "./DiskLibraryCard";
+import { LegacyMigrationPanel } from "./LegacyMigrationPanel";
 import styles from "../StoragePage.module.css";
 
 type LocalLibrariesPanelProps = {
@@ -271,6 +272,7 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
   const onlineCount = libraries.filter((l) => l.status === "online").length;
   const offlineCount = libraries.filter((l) => l.status === "offline").length;
   const degradedCount = libraries.filter((l) => l.status === "degraded").length;
+  const defaultLibrary = libraries.find((l) => l.isDefault) ?? libraries[0] ?? null;
 
   return (
     <Panel>
@@ -350,6 +352,8 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
           ))}
         </div>
       )}
+
+      <LegacyMigrationPanel isTauri={isTauri} defaultLibrary={defaultLibrary} />
 
       {extraFooter}
 

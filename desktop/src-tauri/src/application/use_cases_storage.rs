@@ -7,18 +7,18 @@ use uuid::Uuid;
 use crate::application::state::AppState;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    LibraryStatus, OperationRecordDto, OperationStatus, SrmLibrarySuggestionDto,
+    LegacyGameDirDto, LibraryStatus, OperationRecordDto, OperationStatus, SrmLibrarySuggestionDto,
     StorageLibraryCreateInputDto, StorageLibraryDto, StorageLibraryScanResultDto,
     StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto, StoragePrefixProvisionResultDto,
     SystemDiskDto,
 };
-use crate::infrastructure::local::pc_agent::sanitize_std_command;
+use crate::infrastructure::local::pc_agent::{home_dir, sanitize_std_command};
 use crate::infrastructure::local::storage_libraries::agent_sync::{
     sync_libraries_to_agents, AgentConfigPaths,
 };
 use crate::infrastructure::local::storage_libraries::disks::{list_system_disks, read_system_mounts};
 use crate::infrastructure::local::storage_libraries::workflows::{
-    build_srm_library_suggestions, provision_isolated_prefix,
+    build_srm_library_suggestions, detect_legacy_game_dirs, provision_isolated_prefix,
 };
 use crate::infrastructure::local::storage_libraries::{
     create_or_adopt_library_with, inspect_library_status, scan_library_shallow,
@@ -279,6 +279,12 @@ pub fn storage_provision_prefix(
 pub fn storage_srm_suggestions(state: &AppState) -> AppResult<Vec<SrmLibrarySuggestionDto>> {
     let libs = storage_list_libraries(state)?;
     Ok(build_srm_library_suggestions(&libs))
+}
+
+pub fn storage_detect_legacy_dirs(state: &AppState) -> AppResult<Vec<LegacyGameDirDto>> {
+    let mounts = read_system_mounts();
+    let libs = state.repo.list_storage_libraries()?;
+    Ok(detect_legacy_game_dirs(&home_dir(), &mounts, &libs))
 }
 
 pub fn storage_sync_agent_roots_with_paths(

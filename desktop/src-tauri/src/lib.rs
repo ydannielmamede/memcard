@@ -122,6 +122,7 @@ pub fn run() {
             commands::storage_libraries::storage_open_library_dir,
             commands::storage_libraries::storage_provision_prefix,
             commands::storage_libraries::storage_srm_suggestions,
+            commands::storage_libraries::storage_detect_legacy_dirs,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar o MemCard Desktop");

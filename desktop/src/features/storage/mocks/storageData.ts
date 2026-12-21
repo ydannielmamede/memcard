@@ -1,4 +1,5 @@
 import type {
+  LegacyGameDirDto,
   StorageLibraryDto,
   SystemDiskDto,
 } from "../../../services/types";
@@ -259,5 +260,22 @@ export const MOCK_STORAGE_LIBRARIES: StorageLibraryDto[] = [
     createdAt: "2026-12-12T09:00:00Z",
     updatedAt: "2026-12-20T09:00:00Z",
     lastScannedAt: null,
+  },
+];
+
+export const MOCK_LEGACY_GAME_DIRS: LegacyGameDirDto[] = [
+  {
+    path: "/home/usuario/hydra-games",
+    suggestedSubdir: "pc-games",
+    entryCount: 3,
+    sampleEntries: ["Hades II", "Megabonk", "Silksong"],
+    reason: "Pasta padrão legada de jogos Hydra fora de MemCardLibrary/",
+  },
+  {
+    path: "/mnt/hd500/recomps",
+    suggestedSubdir: "recomps",
+    entryCount: 2,
+    sampleEntries: ["TotK Recomp", "Wonder Recomp"],
+    reason: "Pasta recomps/ fora de MemCardLibrary/",
   },
 ];

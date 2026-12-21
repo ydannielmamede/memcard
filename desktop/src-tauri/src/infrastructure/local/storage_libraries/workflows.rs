@@ -1,14 +1,20 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    LibraryStatus, SrmLibrarySuggestionDto, StorageLibraryDto, StorageLibraryRecord,
+    LegacyGameDirDto, LibraryStatus, SrmLibrarySuggestionDto, StorageLibraryDto,
+    StorageLibraryRecord,
 };
 use crate::infrastructure::filesystem::path_safety::{ensure_within_root, slugify};
 
-use super::disks::MountEntry;
-use super::{inspect_library_status, SUBDIR_PC_GAMES, SUBDIR_PREFIXES, SUBDIR_RECOMPS};
+use super::disks::{should_include_mount, MountEntry};
+use super::{
+    inspect_library_status, LIBRARY_DIR_NAME, SUBDIR_PC_GAMES, SUBDIR_PREFIXES, SUBDIR_RECOMPS,
+};
+
+const MAX_LEGACY_SAMPLES: usize = 8;
 
 /// Cria `<root>/prefixes/<slug>/pfx` em biblioteca online POSIX com `prefixes/` habilitado.
 pub fn provision_isolated_prefix(
@@ -97,6 +103,123 @@ pub fn build_srm_library_suggestions(
         }
     }
     suggestions
+}
+
+fn is_inside_any_library(candidate: &Path, library_roots: &[PathBuf]) -> bool {
+    let canon = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    library_roots.iter().any(|root| {
+        let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        canon == canon_root || canon.starts_with(&canon_root)
+    })
+}
+
+fn inspect_legacy_candidate(
+    candidate: &Path,
+    suggested_subdir: &str,
+    reason: &str,
+    library_roots: &[PathBuf],
+    seen: &mut BTreeSet<PathBuf>,
+) -> Option<LegacyGameDirDto> {
+    if !candidate.is_dir() {
+        return None;
+    }
+    let canon = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    if is_inside_any_library(&canon, library_roots) || !seen.insert(canon.clone()) {
+        return None;
+    }
+    let entries_iter = fs::read_dir(&canon).ok()?;
+    let mut names = Vec::new();
+    for entry in entries_iter.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == LIBRARY_DIR_NAME || name == "SteamLibrary" {
+            continue;
+        }
+        names.push(name);
+    }
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    let entry_count = names.len();
+    let sample_entries = names.into_iter().take(MAX_LEGACY_SAMPLES).collect();
+    Some(LegacyGameDirDto {
+        path: candidate.to_string_lossy().into_owned(),
+        suggested_subdir: suggested_subdir.to_string(),
+        entry_count,
+        sample_entries,
+        reason: reason.to_string(),
+    })
+}
+
+/// Detecta pastas legadas de jogos/recomps fora das bibliotecas cadastradas (somente leitura).
+pub fn detect_legacy_game_dirs(
+    home_dir: &Path,
+    mounts: &[MountEntry],
+    libraries: &[StorageLibraryRecord],
+) -> Vec<LegacyGameDirDto> {
+    let library_roots: Vec<PathBuf> = libraries
+        .iter()
+        .map(|l| PathBuf::from(&l.root_path))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+
+    for (rel, subdir, reason) in [
+        (
+            "hydra-games",
+            SUBDIR_PC_GAMES,
+            "Pasta padrão legada de jogos Hydra fora de MemCardLibrary/",
+        ),
+        (
+            "Games",
+            SUBDIR_PC_GAMES,
+            "Pasta ~/Games fora de MemCardLibrary/",
+        ),
+    ] {
+        if let Some(dto) = inspect_legacy_candidate(
+            &home_dir.join(rel),
+            subdir,
+            reason,
+            &library_roots,
+            &mut seen,
+        ) {
+            found.push(dto);
+        }
+    }
+
+    for mount in mounts.iter().filter(|m| should_include_mount(m)) {
+        if mount.mount_point == "/" || mount.mount_point == "/home" {
+            continue;
+        }
+        collect_mount_legacy_dirs(Path::new(&mount.mount_point), &library_roots, &mut seen, &mut found);
+    }
+
+    found
+}
+
+fn collect_mount_legacy_dirs(
+    mp: &Path,
+    library_roots: &[PathBuf],
+    seen: &mut BTreeSet<PathBuf>,
+    found: &mut Vec<LegacyGameDirDto>,
+) {
+    for (rel, subdir, reason) in [
+        ("Games", SUBDIR_PC_GAMES, "Pasta Games/ na raiz do disco"),
+        ("pc-games", SUBDIR_PC_GAMES, "Pasta pc-games/ fora de MemCardLibrary/"),
+        ("PC-Games", SUBDIR_PC_GAMES, "Pasta PC-Games/ fora de MemCardLibrary/"),
+        ("recomps", SUBDIR_RECOMPS, "Pasta recomps/ fora de MemCardLibrary/"),
+        ("Recomps", SUBDIR_RECOMPS, "Pasta Recomps/ fora de MemCardLibrary/"),
+    ] {
+        if let Some(dto) = inspect_legacy_candidate(
+            &mp.join(rel),
+            subdir,
+            reason,
+            library_roots,
+            seen,
+        ) {
+            found.push(dto);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,5 +341,59 @@ mod tests {
         assert_eq!(suggestions[0].rom_directory, "/mnt/ssd/MemCardLibrary/pc-games");
         assert_eq!(suggestions[1].parser_kind, "switch_recomp");
         assert_eq!(suggestions[1].rom_directory, "/mnt/ssd/MemCardLibrary/recomps");
+    }
+
+    #[test]
+    fn detect_legacy_game_dirs_is_read_only_and_excludes_managed_libraries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let hd = tmp.path().join("hd500");
+
+        let hydra = home.join("hydra-games/Hades II");
+        let legacy_recomps = hd.join("recomps/TotK");
+        let managed = hd.join("MemCardLibrary/pc-games/ManagedGame");
+        fs::create_dir_all(&hydra).unwrap();
+        fs::create_dir_all(&legacy_recomps).unwrap();
+        fs::create_dir_all(&managed).unwrap();
+        fs::create_dir_all(home.join("Games/SteamLibrary")).unwrap();
+
+        let mounts = vec![MountEntry {
+            device: "/dev/sdb1".into(),
+            mount_point: hd.to_string_lossy().into_owned(),
+            filesystem: "ext4".into(),
+            options: "rw".into(),
+        }];
+        let libs = vec![StorageLibraryRecord {
+            id: "lib-1".into(),
+            label: "HD".into(),
+            root_path: hd.join("MemCardLibrary").to_string_lossy().into_owned(),
+            mount_point: Some(hd.to_string_lossy().into_owned()),
+            filesystem: Some("ext4".into()),
+            disk_kind: DiskKind::Hdd,
+            is_default: true,
+            subdirs: StorageLibrarySubdirsDto::default(),
+            created_at: "".into(),
+            updated_at: "".into(),
+            last_scanned_at: None,
+        }];
+
+        // Verifica detecção em ~/hydra-games e exclusão de ~/Games que só contém SteamLibrary.
+        let mut found = detect_legacy_game_dirs(&home, &mounts, &libs);
+        // Em testes Linux, /tmp é filtrado por should_include_mount; testa o scanner de disco diretamente.
+        let lib_roots = vec![PathBuf::from(&libs[0].root_path)];
+        let mut seen = BTreeSet::new();
+        collect_mount_legacy_dirs(&hd, &lib_roots, &mut seen, &mut found);
+        assert_eq!(found.len(), 2);
+        assert!(found
+            .iter()
+            .any(|d| d.path.ends_with("hydra-games") && d.suggested_subdir == "pc-games"));
+        assert!(found
+            .iter()
+            .any(|d| d.path.ends_with("hd500/recomps") && d.suggested_subdir == "recomps"));
+        // Pasta contendo apenas SteamLibrary não entra na lista, e arquivos não são alterados.
+        assert!(!found.iter().any(|d| d.path.ends_with("home/Games")));
+        assert!(hydra.is_dir());
+        assert!(legacy_recomps.is_dir());
+        assert!(managed.is_dir());
     }
 }

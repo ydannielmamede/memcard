@@ -155,4 +155,18 @@ describe("StoragePage", () => {
       within(card).getByText(/WINEPREFIX=\/home\/MemCardLibrary\/prefixes\/hades-ii\/pfx/i),
     ).toBeInTheDocument();
   });
+
+  it("detecta pastas legadas em modo somente leitura e exibe destino sugerido", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(
+      screen.getByText(/Somente leitura: nenhum arquivo é movido ou apagado automaticamente/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Detectar pastas antigas" }));
+    expect(screen.getByText("/home/usuario/hydra-games")).toBeInTheDocument();
+    expect(screen.getByText("/home/MemCardLibrary/pc-games")).toBeInTheDocument();
+    expect(screen.getByText("/mnt/hd500/recomps")).toBeInTheDocument();
+    expect(screen.getByText("/home/MemCardLibrary/recomps")).toBeInTheDocument();
+  });
 });

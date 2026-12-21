@@ -19,6 +19,7 @@ import type {
   GameDetailDto,
   GameMediaFetchResultDto,
   GamesPageDto,
+  LegacyGameDirDto,
   LocalAutomationDto,
   OperationProgressEventDto,
   OperationRecordDto,
@@ -336,6 +337,8 @@ export const tauriClient = {
     call<StoragePrefixProvisionResultDto>("storage_provision_prefix", { id, gameName }),
   listStorageSrmSuggestions: () =>
     call<SrmLibrarySuggestionDto[]>("storage_srm_suggestions"),
+  detectLegacyGameDirs: () =>
+    call<LegacyGameDirDto[]>("storage_detect_legacy_dirs"),
 
   // Eventos em segundo plano
   subscribeOperationProgress: async (
