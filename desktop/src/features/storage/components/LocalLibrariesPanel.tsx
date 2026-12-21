@@ -10,6 +10,7 @@ import type {
   StorageLibraryScanResultDto,
   StorageLibrarySyncResultDto,
   StorageLibraryUpdateInputDto,
+  StoragePrefixProvisionResultDto,
   SystemDiskDto,
 } from "../../../services/types";
 import { MOCK_STORAGE_LIBRARIES, MOCK_SYSTEM_DISKS } from "../mocks/storageData";
@@ -37,6 +38,7 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<StorageLibrarySyncResultDto | null>(null);
   const [scanByLib, setScanByLib] = useState<Record<string, StorageLibraryScanResultDto>>({});
+  const [prefixByLib, setPrefixByLib] = useState<Record<string, StoragePrefixProvisionResultDto>>({});
 
   const loadLibraries = useCallback(async () => {
     if (!isTauri) return;
@@ -230,6 +232,42 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
     }
   };
 
+  const handleProvisionPrefix = async (id: string, gameName: string) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (isTauri) {
+        const res = await tauriClient.provisionStoragePrefix(id, gameName);
+        setPrefixByLib((prev) => ({ ...prev, [id]: res }));
+        toast.success(`Prefixo ${res.created ? "criado" : "encontrado"} em ${res.pfxPath}`);
+      } else {
+        const target = libraries.find((l) => l.id === id);
+        const slug = gameName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "game";
+        const base = `${target?.rootPath ?? "/home/MemCardLibrary"}/prefixes/${slug}`;
+        setPrefixByLib((prev) => ({
+          ...prev,
+          [id]: {
+            libraryId: id,
+            gameName,
+            slug,
+            prefixPath: base,
+            pfxPath: `${base}/pfx`,
+            created: true,
+            ludusaviUpdated: true,
+            warnings: [],
+          },
+        }));
+      }
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onlineCount = libraries.filter((l) => l.status === "online").length;
   const offlineCount = libraries.filter((l) => l.status === "offline").length;
   const degradedCount = libraries.filter((l) => l.status === "degraded").length;
@@ -301,11 +339,13 @@ export function LocalLibrariesPanel({ isTauri, extraFooter }: LocalLibrariesPane
               library={lib}
               busy={busy}
               scanResult={scanByLib[lib.id] ?? null}
+              prefixResult={prefixByLib[lib.id] ?? null}
               onSetDefault={(id) => void handleSetDefault(id)}
               onScan={(id) => void handleScanLibrary(id)}
               onOpenDir={(id) => void handleOpenDir(id)}
               onUpdate={(input) => void handleUpdateLibrary(input)}
               onRemove={(id) => void handleRemoveLibrary(id)}
+              onProvisionPrefix={(id, gameName) => handleProvisionPrefix(id, gameName)}
             />
           ))}
         </div>

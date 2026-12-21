@@ -747,3 +747,22 @@ export type StorageLibraryScanResultDto = {
   durationMs: number;
   scannedAt: string;
 };
+
+export type StoragePrefixProvisionResultDto = {
+  libraryId: string;
+  gameName: string;
+  slug: string;
+  prefixPath: string;
+  pfxPath: string;
+  created: boolean;
+  ludusaviUpdated: boolean;
+  warnings: string[];
+};
+
+export type SrmLibrarySuggestionDto = {
+  libraryId: string;
+  libraryLabel: string;
+  configTitle: string;
+  romDirectory: string;
+  parserKind: "windows" | "switch_recomp" | string;
+};

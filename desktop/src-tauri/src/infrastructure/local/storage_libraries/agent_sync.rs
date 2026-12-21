@@ -54,14 +54,37 @@ fn yaml_quote_single(value: &str) -> String {
 fn unquote_yaml_value(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('\'') {
-        if let Some(inner) = rest.strip_suffix('\'') {
-            return inner.replace("''", "'");
+        let mut out = String::new();
+        let mut chars = rest.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    out.push('\'');
+                    chars.next();
+                } else {
+                    return out;
+                }
+            } else {
+                out.push(ch);
+            }
         }
+        return out;
     }
     if let Some(rest) = trimmed.strip_prefix('"') {
-        if let Some(inner) = rest.strip_suffix('"') {
-            return inner.replace("\\\"", "\"").replace("\\\\", "\\");
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(esc) = chars.next() {
+                    out.push(esc);
+                }
+            } else if ch == '"' {
+                return out;
+            } else {
+                out.push(ch);
+            }
         }
+        return out;
     }
     // Remove eventual comentário inline após espaço.
     if let Some(pos) = trimmed.find(" #") {
@@ -116,7 +139,8 @@ fn collect_ludusavi_managed_roots(libraries: &[StorageLibraryDto]) -> Vec<(Strin
 
 fn is_root_path_in_yaml_line(line: &str) -> Option<String> {
     let trimmed = line.trim();
-    if let Some(rest) = trimmed.strip_prefix("path:") {
+    let key_part = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim();
+    if let Some(rest) = key_part.strip_prefix("path:") {
         return Some(unquote_yaml_value(rest));
     }
     None
@@ -513,4 +537,67 @@ pub fn sync_libraries_to_agents(
         pc_sync_staging_updated,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unquotes_yaml_values_with_inline_comments() {
+        assert_eq!(
+            unquote_yaml_value("'/mnt/Meu Disco/pc-games' # memcard-managed"),
+            "/mnt/Meu Disco/pc-games"
+        );
+        assert_eq!(
+            unquote_yaml_value("\"/mnt/it's/pc-games\" # memcard-managed"),
+            "/mnt/it's/pc-games"
+        );
+        assert_eq!(
+            unquote_yaml_value("/mnt/disk/pc-games # memcard-managed"),
+            "/mnt/disk/pc-games"
+        );
+        assert_eq!(
+            is_root_path_in_yaml_line("  - path: /home/user/manual-games"),
+            Some("/home/user/manual-games".to_string())
+        );
+        assert_eq!(
+            is_root_path_in_yaml_line("    path: '/mnt/My Disk/pc-games' # memcard-managed"),
+            Some("/mnt/My Disk/pc-games".to_string())
+        );
+    }
+
+    #[test]
+    fn does_not_duplicate_manual_dash_path_and_counts_only_new_roots() {
+        let initial = "\
+---
+roots:
+  - path: /mnt/lib1/pc-games
+    store: other
+";
+        let desired_first = vec![("other".to_string(), "/mnt/lib1/pc-games".to_string())];
+        let (out1, added1) = update_ludusavi_yaml(initial, &desired_first);
+        assert_eq!(added1, 0);
+        assert_eq!(out1, initial);
+
+        let desired_second = vec![
+            ("other".to_string(), "/mnt/lib1/pc-games".to_string()),
+            ("other".to_string(), "/mnt/lib2/pc-games".to_string()),
+        ];
+        let (out2, added2) = update_ludusavi_yaml(&out1, &desired_second);
+        assert_eq!(added2, 1);
+        assert!(out2.contains("/mnt/lib2/pc-games"));
+
+        // Terceira chamada com espaços no caminho e comentário inline deve ser idempotente.
+        let desired_third = vec![
+            ("other".to_string(), "/mnt/lib1/pc-games".to_string()),
+            ("other".to_string(), "/mnt/lib2/pc-games".to_string()),
+            ("other".to_string(), "/mnt/My Disk/pc-games".to_string()),
+        ];
+        let (out3, added3) = update_ludusavi_yaml(&out2, &desired_third);
+        assert_eq!(added3, 1);
+        let (out4, added4) = update_ludusavi_yaml(&out3, &desired_third);
+        assert_eq!(added4, 0);
+        assert_eq!(out3, out4);
+    }
 }

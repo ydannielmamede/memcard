@@ -1029,3 +1029,26 @@ pub struct StorageLibraryScanResultDto {
     pub duration_ms: u64,
     pub scanned_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoragePrefixProvisionResultDto {
+    pub library_id: String,
+    pub game_name: String,
+    pub slug: String,
+    pub prefix_path: String,
+    pub pfx_path: String,
+    pub created: bool,
+    pub ludusavi_updated: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SrmLibrarySuggestionDto {
+    pub library_id: String,
+    pub library_label: String,
+    pub config_title: String,
+    pub rom_directory: String,
+    pub parser_kind: String,
+}

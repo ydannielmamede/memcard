@@ -231,3 +231,73 @@ fn add_scan_and_remove_library_preserves_all_files_on_disk() {
     assert_eq!(fs::read(&sentinel).unwrap(), b"save-precioso");
     assert!(root.join(".memcard-library.json").is_file());
 }
+
+#[test]
+fn provision_prefix_registers_otherwine_in_ludusavi() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = build_test_state(&tmp.path().join("app"));
+    let parent = tmp.path().join("posix-disk");
+    fs::create_dir_all(&parent).unwrap();
+    let ludusavi_path = tmp.path().join("cfg/ludusavi/config.yaml");
+    fs::create_dir_all(ludusavi_path.parent().unwrap()).unwrap();
+    fs::write(&ludusavi_path, "---\nroots: []\n").unwrap();
+    let agent_paths = AgentConfigPaths {
+        ludusavi_config: ludusavi_path.clone(),
+        switch_sync_config: tmp.path().join("cfg/memcard/switch-sync.json"),
+        pc_sync_config: tmp.path().join("cfg/memcard-pc-sync/config.json"),
+    };
+
+    let lib = use_cases_storage::storage_add_library_with_paths(
+        &state,
+        StorageLibraryCreateInputDto {
+            parent_path: parent.to_string_lossy().into_owned(),
+            label: Some("SSD Principal".into()),
+            is_default: Some(true),
+            subdirs: StorageLibrarySubdirsDto::default(),
+            allow_incompatible_prefixes: Some(true),
+        },
+        &agent_paths,
+    )
+    .unwrap();
+
+    let fake_mounts = vec![
+        memcard_desktop_lib::infrastructure::local::storage_libraries::disks::MountEntry {
+            device: "/dev/nvme0n1p1".into(),
+            mount_point: parent.to_string_lossy().into_owned(),
+            filesystem: "ext4".into(),
+            options: "rw".into(),
+        },
+    ];
+    let fake_sys_block = tmp.path().join("sys_block");
+
+    let first = use_cases_storage::storage_provision_prefix_with_mounts(
+        &state,
+        Some(&lib.id),
+        "Baldur's Gate 3",
+        &agent_paths,
+        &fake_mounts,
+        &fake_sys_block,
+    )
+    .unwrap();
+    assert!(first.created);
+    assert_eq!(first.slug, "baldur-s-gate-3");
+    assert!(Path::new(&first.pfx_path).is_dir());
+    assert!(first.ludusavi_updated);
+
+    let yaml = fs::read_to_string(&ludusavi_path).unwrap();
+    assert!(yaml.contains("prefixes/baldur-s-gate-3/pfx"));
+    assert!(yaml.contains("store: otherWine"));
+
+    // Segunda chamada é idempotente.
+    let second = use_cases_storage::storage_provision_prefix_with_mounts(
+        &state,
+        Some(&lib.id),
+        "Baldur's Gate 3",
+        &agent_paths,
+        &fake_mounts,
+        &fake_sys_block,
+    )
+    .unwrap();
+    assert!(!second.created);
+    assert!(!second.ludusavi_updated);
+}

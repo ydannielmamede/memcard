@@ -139,4 +139,20 @@ describe("StoragePage", () => {
     expect(within(card).getByText(/Scan rápido \(\d+ ms\)/i)).toBeInTheDocument();
     expect(within(card).getByText(/2 jogo\(s\) PC/i)).toBeInTheDocument();
   });
+
+  it("provisiona prefixo isolado em biblioteca POSIX online", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
+    await user.click(within(card).getByRole("button", { name: "Criar prefixo" }));
+    await user.type(
+      within(card).getByLabelText("Nome do jogo para o prefixo isolado"),
+      "Hades II",
+    );
+    await user.click(within(card).getByRole("button", { name: "Provisionar prefixo" }));
+    expect(
+      within(card).getByText(/WINEPREFIX=\/home\/MemCardLibrary\/prefixes\/hades-ii\/pfx/i),
+    ).toBeInTheDocument();
+  });
 });

@@ -9,6 +9,7 @@ import type {
   StorageLibraryScanResultDto,
   StorageLibrarySubdirsDto,
   StorageLibraryUpdateInputDto,
+  StoragePrefixProvisionResultDto,
 } from "../../../services/types";
 import styles from "../StoragePage.module.css";
 
@@ -62,28 +63,40 @@ type DiskLibraryCardProps = {
   library: StorageLibraryDto;
   busy: boolean;
   scanResult: StorageLibraryScanResultDto | null;
+  prefixResult?: StoragePrefixProvisionResultDto | null;
   onSetDefault: (id: string) => void;
   onScan: (id: string) => void;
   onOpenDir: (id: string) => void;
   onUpdate: (input: StorageLibraryUpdateInputDto) => void;
   onRemove: (id: string) => void;
+  onProvisionPrefix?: (id: string, gameName: string) => Promise<void> | void;
 };
 
 export function DiskLibraryCard({
   library,
   busy,
   scanResult,
+  prefixResult,
   onSetDefault,
   onScan,
   onOpenDir,
   onUpdate,
   onRemove,
+  onProvisionPrefix,
 }: DiskLibraryCardProps) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(library.label);
   const [draftSubdirs, setDraftSubdirs] = useState<StorageLibrarySubdirsDto>(library.subdirs);
   const [allowIncompat, setAllowIncompat] = useState(false);
+  const [showPrefixForm, setShowPrefixForm] = useState(false);
+  const [prefixGameName, setPrefixGameName] = useState("");
+
+  const canProvisionPrefix =
+    Boolean(onProvisionPrefix) &&
+    library.status === "online" &&
+    library.supportsLinuxPrefixes &&
+    library.subdirs.prefixes;
 
   const st = statusMeta(library.status);
   const usedPct = library.usedPct ?? 0;
@@ -144,6 +157,18 @@ export function DiskLibraryCard({
           >
             Abrir pasta
           </Button>
+          {canProvisionPrefix ? (
+            <Button
+              disabled={busy}
+              className={styles.compactAction}
+              onClick={() => {
+                setShowPrefixForm((prev) => !prev);
+                setPrefixGameName("");
+              }}
+            >
+              {showPrefixForm ? "Fechar prefixo" : "Criar prefixo"}
+            </Button>
+          ) : null}
           <Button
             disabled={busy}
             className={styles.compactAction}
@@ -237,6 +262,49 @@ export function DiskLibraryCard({
           {scanResult.recompsFound.length} recomp(s) · {scanResult.prefixesFound.length}{" "}
           prefixo(s) · {scanResult.romFoldersFound.length} pasta(s) ROM.
         </Callout>
+      ) : null}
+
+      {prefixResult ? (
+        <Callout tone="success">
+          Prefixo isolado {prefixResult.created ? "criado" : "existente"}:{" "}
+          <code>WINEPREFIX={prefixResult.pfxPath}</code>
+        </Callout>
+      ) : null}
+
+      {showPrefixForm && onProvisionPrefix ? (
+        <form
+          className={styles.inlineBox}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const clean = prefixGameName.trim();
+            if (!clean) return;
+            void Promise.resolve(onProvisionPrefix(library.id, clean)).then(() => {
+              setShowPrefixForm(false);
+              setPrefixGameName("");
+            });
+          }}
+        >
+          <label className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>Nome do jogo para o prefixo isolado</span>
+            <input
+              type="text"
+              className={styles.textInput}
+              placeholder="Ex.: Hades II"
+              value={prefixGameName}
+              onChange={(e) => setPrefixGameName(e.target.value)}
+            />
+          </label>
+          <div className={styles.inlineActions}>
+            <Button
+              type="submit"
+              tone="accent"
+              className={styles.compactAction}
+              disabled={busy || !prefixGameName.trim()}
+            >
+              Provisionar prefixo
+            </Button>
+          </div>
+        </form>
       ) : null}
 
       {editing ? (

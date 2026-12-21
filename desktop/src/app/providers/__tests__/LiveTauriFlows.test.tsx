@@ -370,6 +370,23 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             watchServiceActive: true,
             message: "Ativo.",
           };
+        case "storage_srm_suggestions":
+          return [
+            {
+              libraryId: "lib-ssd",
+              libraryLabel: "SSD Jogos",
+              configTitle: "MemCard — SSD Jogos (PC Games)",
+              romDirectory: "/mnt/ssd/MemCardLibrary/pc-games",
+              parserKind: "windows",
+            },
+            {
+              libraryId: "lib-ssd",
+              libraryLabel: "SSD Jogos",
+              configTitle: "MemCard — SSD Jogos (Recomps)",
+              romDirectory: "/mnt/ssd/MemCardLibrary/recomps",
+              parserKind: "switch_recomp",
+            },
+          ];
         case "srm_detect":
           return {
             steamRoots: ["/home/deck/.local/share/Steam"],
@@ -746,6 +763,23 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText(/12078934098386288640/)).toBeInTheDocument();
     expect(screen.queryByText(/Hollow Knight/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Celeste/)).not.toBeInTheDocument();
+  });
+
+  it("SteamSrmPage imports MemCardLibrary suggestions into drafts without auto-applying", async () => {
+    const user = userEvent.setup();
+    renderLive("/steam-srm");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }),
+      ).toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }));
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("/mnt/ssd/MemCardLibrary/pc-games")).toBeInTheDocument(),
+    );
+    expect(screen.getByDisplayValue("/mnt/ssd/MemCardLibrary/recomps")).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("srm_apply_parser", expect.anything());
   });
 
   it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {

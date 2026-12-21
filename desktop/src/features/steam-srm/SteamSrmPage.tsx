@@ -14,6 +14,7 @@ import type {
   ParserApplyResultDto,
   ParserDiffDto,
   SrmDetectionDto,
+  SrmLibrarySuggestionDto,
   SrmParserEntryDto,
   SrmParserSpecDto,
 } from "../../services/types";
@@ -129,6 +130,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const [selectedSrmDir, setSelectedSrmDir] = useState<string | null>(null);
   const [activeConfigPath, setActiveConfigPath] = useState<string | null>(null);
   const [savedParsers, setSavedParsers] = useState<SrmParserEntryDto[]>([]);
+  const [librarySuggestions, setLibrarySuggestions] = useState<SrmLibrarySuggestionDto[]>([]);
   const [externalParsersCount, setExternalParsersCount] = useState(0);
   const [parserDrafts, setParserDrafts] = useState<SrmParserDraft[]>(() => draftsFromEntries([]));
   const [parserDiff, setParserDiff] = useState<ParserDiffDto | null>(null);
@@ -177,6 +179,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           await loadParsersForDir(targetDir);
         } catch (err) {
           setErrorMsg(normalizeCommandError(err).message);
+        }
+
+        try {
+          const suggestions = await tauriClient.listStorageSrmSuggestions();
+          setLibrarySuggestions(Array.isArray(suggestions) ? suggestions : []);
+        } catch {
+          setLibrarySuggestions([]);
         }
 
         if (det.shortcutsFiles.length > 0) {
@@ -280,6 +289,52 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         disabled: false,
       },
     ]);
+  };
+
+  const missingLibrarySuggestions = useMemo(() => {
+    const existingKeys = new Set(
+      parserDrafts.map(
+        (d) => `${d.parserKind ?? "windows"}::${normalizeDirKey(d.romDirectory)}`,
+      ),
+    );
+    return librarySuggestions.filter(
+      (s) => !existingKeys.has(`${s.parserKind}::${normalizeDirKey(s.romDirectory)}`),
+    );
+  }, [librarySuggestions, parserDrafts]);
+
+  const handleImportLibrarySuggestions = () => {
+    if (missingLibrarySuggestions.length === 0) return;
+    updateDrafts((prev) => {
+      const takenTitles = prev.map((d) => d.configTitle);
+      const added: SrmParserDraft[] = missingLibrarySuggestions.map((s) => {
+        const title = takenTitles.some(
+          (t) => t.trim().toLowerCase() === s.configTitle.trim().toLowerCase(),
+        )
+          ? suggestParserTitle(
+              s.romDirectory,
+              takenTitles,
+              s.parserKind === "switch_recomp" ? "switch_recomp" : "windows",
+            )
+          : s.configTitle;
+        takenTitles.push(title);
+        return {
+          key: allocateDraftKey(),
+          parserId: null,
+          configTitle: title,
+          romDirectory: s.romDirectory,
+          parserKind: s.parserKind === "switch_recomp" ? "switch_recomp" : "windows",
+          disabled: false,
+        };
+      });
+      const base =
+        prev.length === 1 && !prev[0].saved && prev[0].romDirectory.trim() === ""
+          ? []
+          : prev;
+      return [...base, ...added];
+    });
+    setFeedback(
+      `${missingLibrarySuggestions.length} sugestão(ões) importada(s) para o rascunho. Revise o diff antes de aplicar.`,
+    );
   };
 
   const handleAddRecompDraft = () => {
@@ -569,6 +624,31 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                   </p>
                 ) : null}
               </div>
+            ) : null}
+
+            {missingLibrarySuggestions.length > 0 ? (
+              <Callout tone="info">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span>
+                    {missingLibrarySuggestions.length} pasta(s) sugerida(s) das bibliotecas
+                    locais (<code>MemCardLibrary/</code>) ainda não estão no rascunho.
+                  </span>
+                  <Button
+                    disabled={busy}
+                    onClick={handleImportLibrarySuggestions}
+                  >
+                    Importar sugestões das bibliotecas
+                  </Button>
+                </div>
+              </Callout>
             ) : null}
 
             <SrmParsersEditor

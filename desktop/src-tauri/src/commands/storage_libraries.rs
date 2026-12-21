@@ -6,8 +6,9 @@ use crate::application::state::AppState;
 use crate::application::use_cases_storage;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
-    StorageLibraryCreateInputDto, StorageLibraryDto, StorageLibraryScanResultDto,
-    StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto, SystemDiskDto,
+    SrmLibrarySuggestionDto, StorageLibraryCreateInputDto, StorageLibraryDto,
+    StorageLibraryScanResultDto, StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto,
+    StoragePrefixProvisionResultDto, SystemDiskDto,
 };
 
 #[tauri::command]
@@ -75,4 +76,21 @@ pub fn storage_open_library_dir(
     id: String,
 ) -> Result<(), CommandErrorDto> {
     use_cases_storage::storage_open_library_dir(&state, &id).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn storage_provision_prefix(
+    state: State<'_, Arc<AppState>>,
+    id: Option<String>,
+    game_name: String,
+) -> Result<StoragePrefixProvisionResultDto, CommandErrorDto> {
+    use_cases_storage::storage_provision_prefix(&state, id.as_deref(), &game_name)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn storage_srm_suggestions(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SrmLibrarySuggestionDto>, CommandErrorDto> {
+    use_cases_storage::storage_srm_suggestions(&state).map_err(Into::into)
 }

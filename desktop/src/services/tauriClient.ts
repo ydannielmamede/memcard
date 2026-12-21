@@ -36,6 +36,7 @@ import type {
   ServerWhoAmIDto,
   SharedServerSettingsDto,
   SrmDetectionDto,
+  SrmLibrarySuggestionDto,
   SrmParserSpecDto,
   SrmParsersListDto,
   StorageLibraryCreateInputDto,
@@ -43,6 +44,7 @@ import type {
   StorageLibraryScanResultDto,
   StorageLibrarySyncResultDto,
   StorageLibraryUpdateInputDto,
+  StoragePrefixProvisionResultDto,
   StoragePruneResultDto,
   StorageSnapshotDto,
   SwitchAgentConfigInputDto,
@@ -330,6 +332,10 @@ export const tauriClient = {
   scanStorageLibrary: (id: string) =>
     call<StorageLibraryScanResultDto>("storage_scan_library", { id }),
   openStorageLibraryDir: (id: string) => call<void>("storage_open_library_dir", { id }),
+  provisionStoragePrefix: (id: string | undefined, gameName: string) =>
+    call<StoragePrefixProvisionResultDto>("storage_provision_prefix", { id, gameName }),
+  listStorageSrmSuggestions: () =>
+    call<SrmLibrarySuggestionDto[]>("storage_srm_suggestions"),
 
   // Eventos em segundo plano
   subscribeOperationProgress: async (

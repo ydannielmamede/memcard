@@ -7,8 +7,9 @@ use uuid::Uuid;
 use crate::application::state::AppState;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    OperationRecordDto, OperationStatus, StorageLibraryCreateInputDto, StorageLibraryDto,
-    StorageLibraryScanResultDto, StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto,
+    LibraryStatus, OperationRecordDto, OperationStatus, SrmLibrarySuggestionDto,
+    StorageLibraryCreateInputDto, StorageLibraryDto, StorageLibraryScanResultDto,
+    StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto, StoragePrefixProvisionResultDto,
     SystemDiskDto,
 };
 use crate::infrastructure::local::pc_agent::sanitize_std_command;
@@ -16,6 +17,9 @@ use crate::infrastructure::local::storage_libraries::agent_sync::{
     sync_libraries_to_agents, AgentConfigPaths,
 };
 use crate::infrastructure::local::storage_libraries::disks::{list_system_disks, read_system_mounts};
+use crate::infrastructure::local::storage_libraries::workflows::{
+    build_srm_library_suggestions, provision_isolated_prefix,
+};
 use crate::infrastructure::local::storage_libraries::{
     create_or_adopt_library_with, inspect_library_status, scan_library_shallow,
     update_library_manifest_with,
@@ -148,11 +152,133 @@ pub fn storage_remove_library(state: &AppState, id: &str) -> AppResult<()> {
     storage_remove_library_with_paths(state, id, &paths)
 }
 
-pub fn storage_set_default_library(state: &AppState, id: &str) -> AppResult<StorageLibraryDto> {
+pub fn storage_set_default_library_with_paths(
+    state: &AppState,
+    id: &str,
+    agent_paths: &AgentConfigPaths,
+) -> AppResult<StorageLibraryDto> {
     let record = state.repo.set_default_storage_library(id)?;
     let mounts = read_system_mounts();
     let sys_block = Path::new(SYS_BLOCK_PATH);
+    if let Ok(libs) = storage_list_libraries(state) {
+        if let Err(err) = sync_libraries_to_agents(&libs, agent_paths) {
+            state.logger.error(
+                None,
+                &format!("Falha ao resincronizar agentes após definir biblioteca padrão: {err}"),
+            );
+        }
+    }
     Ok(inspect_library_status(&record, &mounts, sys_block))
+}
+
+pub fn storage_set_default_library(state: &AppState, id: &str) -> AppResult<StorageLibraryDto> {
+    let paths = AgentConfigPaths::from_env();
+    storage_set_default_library_with_paths(state, id, &paths)
+}
+
+pub fn storage_provision_prefix_with_mounts(
+    state: &AppState,
+    id: Option<&str>,
+    game_name: &str,
+    agent_paths: &AgentConfigPaths,
+    mounts: &[crate::infrastructure::local::storage_libraries::disks::MountEntry],
+    sys_block: &Path,
+) -> AppResult<StoragePrefixProvisionResultDto> {
+    let record = match id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(target_id) => state
+            .repo
+            .get_storage_library(target_id)?
+            .ok_or_else(|| DomainError::NotFound(format!("Biblioteca não encontrada: {target_id}")))?,
+        None => {
+            let records = state.repo.list_storage_libraries()?;
+            records
+                .into_iter()
+                .filter(|r| {
+                    let st = inspect_library_status(r, mounts, sys_block);
+                    st.status == LibraryStatus::Online
+                        && st.supports_linux_prefixes
+                        && r.subdirs.prefixes
+                })
+                .max_by_key(|r| u8::from(r.is_default))
+                .ok_or_else(|| {
+                    DomainError::NotFound(
+                        "Nenhuma biblioteca POSIX online com prefixes/ habilitado foi encontrada."
+                            .to_string(),
+                    )
+                })?
+        }
+    };
+
+    let (slug, prefix_path, pfx_path, created) =
+        provision_isolated_prefix(&record, game_name, mounts, sys_block)?;
+
+    let mut ludusavi_updated = false;
+    let mut warnings = Vec::new();
+    let libs: Vec<StorageLibraryDto> = state
+        .repo
+        .list_storage_libraries()
+        .map(|recs| {
+            recs.iter()
+                .map(|r| inspect_library_status(r, mounts, sys_block))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !libs.is_empty() {
+        match sync_libraries_to_agents(&libs, agent_paths) {
+            Ok(sync) => {
+                ludusavi_updated = sync.ludusavi_updated;
+                warnings = sync.warnings;
+            }
+            Err(err) => {
+                warnings.push(format!("Falha ao atualizar Ludusavi: {err}"));
+            }
+        }
+    }
+
+    state.logger.info(
+        None,
+        &format!(
+            "Prefixo isolado '{slug}' {} em {}.",
+            if created { "criado" } else { "reutilizado" },
+            pfx_path.display()
+        ),
+    );
+
+    Ok(StoragePrefixProvisionResultDto {
+        library_id: record.id,
+        game_name: game_name.trim().to_string(),
+        slug,
+        prefix_path: prefix_path.to_string_lossy().into_owned(),
+        pfx_path: pfx_path.to_string_lossy().into_owned(),
+        created,
+        ludusavi_updated,
+        warnings,
+    })
+}
+
+pub fn storage_provision_prefix_with_paths(
+    state: &AppState,
+    id: Option<&str>,
+    game_name: &str,
+    agent_paths: &AgentConfigPaths,
+) -> AppResult<StoragePrefixProvisionResultDto> {
+    let mounts = read_system_mounts();
+    let sys_block = Path::new(SYS_BLOCK_PATH);
+    storage_provision_prefix_with_mounts(state, id, game_name, agent_paths, &mounts, sys_block)
+}
+
+pub fn storage_provision_prefix(
+    state: &AppState,
+    id: Option<&str>,
+    game_name: &str,
+) -> AppResult<StoragePrefixProvisionResultDto> {
+    let paths = AgentConfigPaths::from_env();
+    storage_provision_prefix_with_paths(state, id, game_name, &paths)
+}
+
+pub fn storage_srm_suggestions(state: &AppState) -> AppResult<Vec<SrmLibrarySuggestionDto>> {
+    let libs = storage_list_libraries(state)?;
+    Ok(build_srm_library_suggestions(&libs))
 }
 
 pub fn storage_sync_agent_roots_with_paths(

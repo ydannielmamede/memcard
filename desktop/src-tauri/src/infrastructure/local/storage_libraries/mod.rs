@@ -1,5 +1,6 @@
 pub mod agent_sync;
 pub mod disks;
+pub mod workflows;
 
 use std::collections::BTreeMap;
 use std::fs;
