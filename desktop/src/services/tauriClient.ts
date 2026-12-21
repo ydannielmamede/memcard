@@ -38,10 +38,16 @@ import type {
   SrmDetectionDto,
   SrmParserSpecDto,
   SrmParsersListDto,
+  StorageLibraryCreateInputDto,
+  StorageLibraryDto,
+  StorageLibraryScanResultDto,
+  StorageLibrarySyncResultDto,
+  StorageLibraryUpdateInputDto,
   StoragePruneResultDto,
   StorageSnapshotDto,
   SwitchAgentConfigInputDto,
   SwitchAgentStatusDto,
+  SystemDiskDto,
   VersionDownloadResultDto,
   VersionRestoreResultDto,
   WebDavProfileDto,
@@ -308,6 +314,22 @@ export const tauriClient = {
       allowInsecureLocalHttp,
     }),
   disconnectWebDav: () => call<void>("webdav_disconnect"),
+
+  // Bibliotecas locais de armazenamento (MemCardLibrary)
+  listSystemDisks: () => call<SystemDiskDto[]>("storage_list_system_disks"),
+  listStorageLibraries: () => call<StorageLibraryDto[]>("storage_list_libraries"),
+  addStorageLibrary: (input: StorageLibraryCreateInputDto) =>
+    call<StorageLibraryDto>("storage_add_library", { input }),
+  updateStorageLibrary: (input: StorageLibraryUpdateInputDto) =>
+    call<StorageLibraryDto>("storage_update_library", { input }),
+  removeStorageLibrary: (id: string) => call<void>("storage_remove_library", { id }),
+  setDefaultStorageLibrary: (id: string) =>
+    call<StorageLibraryDto>("storage_set_default_library", { id }),
+  syncStorageAgentRoots: () =>
+    call<StorageLibrarySyncResultDto>("storage_sync_agent_roots"),
+  scanStorageLibrary: (id: string) =>
+    call<StorageLibraryScanResultDto>("storage_scan_library", { id }),
+  openStorageLibraryDir: (id: string) => call<void>("storage_open_library_dir", { id }),
 
   // Eventos em segundo plano
   subscribeOperationProgress: async (

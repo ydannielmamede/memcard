@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -61,5 +61,82 @@ describe("StoragePage", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("renderiza bibliotecas online, offline e degradada com badges e alerta de pouco espaço", () => {
+    renderPage();
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Bibliotecas Locais (Discos)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Biblioteca SSD Sistema" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Biblioteca HD 500GB" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Biblioteca HD Externo" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("article", { name: "Biblioteca Disco Secundário" }),
+    ).toBeInTheDocument();
+
+    expect(screen.getAllByText("Online").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Offline")).toBeInTheDocument();
+    expect(screen.getByText("Degradada")).toBeInTheDocument();
+    expect(screen.getByText("SSD")).toBeInTheDocument();
+    expect(screen.getAllByText("HDD").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Pouco espaço livre neste disco/i)).toBeInTheDocument();
+  });
+
+  it("abre diálogo Adicionar disco, detecta biblioteca existente e bloqueia prefixos em NTFS sem confirmação", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "+ Adicionar disco" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Adicionar disco ou pasta como biblioteca",
+    });
+    expect(dialog).toBeInTheDocument();
+
+    // Seleciona disco HDD com biblioteca existente (adoção).
+    await user.click(within(dialog).getByRole("radio", { name: /\/mnt\/hd500/i }));
+    expect(within(dialog).getByRole("button", { name: "Adotar biblioteca" })).toBeInTheDocument();
+
+    // Seleciona disco removível NTFS: prefixos é desmarcado e exige confirmação explícita se marcado.
+    await user.click(within(dialog).getByRole("radio", { name: /USB_NTFS/i }));
+    const prefixesCheckbox = within(dialog).getByRole("checkbox", { name: /prefixes\//i });
+    expect(prefixesCheckbox).not.toBeChecked();
+
+    await user.click(prefixesCheckbox);
+    const submitBtn = within(dialog).getByRole("button", { name: "Criar biblioteca" });
+    expect(submitBtn).toBeDisabled();
+
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: /Confirmo que desejo habilitar prefixos mesmo em ntfs3/i,
+      }),
+    );
+    expect(submitBtn).not.toBeDisabled();
+
+    await user.click(submitBtn);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("confirma desvinculação avisando que nenhum arquivo é apagado do disco", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const card = screen.getByRole("article", { name: "Biblioteca HD 500GB" });
+    await user.click(within(card).getByRole("button", { name: "Desvincular" }));
+    expect(within(card).getByText(/Nenhum arquivo será apagado do disco/i)).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Confirmar desvinculação" }));
+    expect(screen.queryByRole("article", { name: "Biblioteca HD 500GB" })).not.toBeInTheDocument();
+  });
+
+  it("executa scan rápido nível-1 sob demanda na biblioteca", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
+    await user.click(within(card).getByRole("button", { name: "Escanear biblioteca" }));
+    expect(within(card).getByText(/Scan rápido \(\d+ ms\)/i)).toBeInTheDocument();
+    expect(within(card).getByText(/2 jogo\(s\) PC/i)).toBeInTheDocument();
   });
 });

@@ -665,3 +665,85 @@ export type SwitchAgentConfigInputDto = {
   games: SwitchManualGameInputDto[];
   provisionRcloneRemote: boolean;
 };
+
+export type DiskKind = "ssd" | "hdd" | "removable" | "unknown";
+
+export type LibraryStatus = "online" | "offline" | "degraded";
+
+export type StorageLibrarySubdirsDto = {
+  pcGames: boolean;
+  recomps: boolean;
+  prefixes: boolean;
+  roms: boolean;
+  staging: boolean;
+};
+
+export type SystemDiskDto = {
+  device: string;
+  mountPoint: string;
+  label: string;
+  filesystem: string;
+  diskKind: DiskKind;
+  totalBytes: number;
+  freeBytes: number;
+  usedPct: number;
+  writable: boolean;
+  supportsLinuxPrefixes: boolean;
+  lowSpaceWarning: boolean;
+  existingLibraryPath: string | null;
+  steamLibraryPaths: string[];
+};
+
+export type StorageLibraryDto = {
+  id: string;
+  label: string;
+  rootPath: string;
+  mountPoint: string | null;
+  filesystem: string | null;
+  diskKind: DiskKind;
+  status: LibraryStatus;
+  isDefault: boolean;
+  subdirs: StorageLibrarySubdirsDto;
+  totalBytes: number | null;
+  freeBytes: number | null;
+  usedPct: number | null;
+  supportsLinuxPrefixes: boolean;
+  lowSpaceWarning: boolean;
+  issues: string[];
+  createdAt: string;
+  updatedAt: string;
+  lastScannedAt: string | null;
+};
+
+export type StorageLibraryCreateInputDto = {
+  parentPath: string;
+  label?: string;
+  isDefault?: boolean;
+  subdirs: StorageLibrarySubdirsDto;
+  allowIncompatiblePrefixes?: boolean;
+};
+
+export type StorageLibraryUpdateInputDto = {
+  id: string;
+  label: string;
+  subdirs: StorageLibrarySubdirsDto;
+  allowIncompatiblePrefixes?: boolean;
+};
+
+export type StorageLibrarySyncResultDto = {
+  ludusaviUpdated: boolean;
+  ludusaviRootsAdded: number;
+  switchSyncUpdated: boolean;
+  pcSyncStagingUpdated: boolean;
+  warnings: string[];
+};
+
+export type StorageLibraryScanResultDto = {
+  libraryId: string;
+  pcGamesFound: string[];
+  recompsFound: string[];
+  prefixesFound: string[];
+  romFoldersFound: string[];
+  durationMs: number;
+  scannedAt: string;
+};

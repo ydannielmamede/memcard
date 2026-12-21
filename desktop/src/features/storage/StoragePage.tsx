@@ -10,6 +10,7 @@ import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { StoragePruneResultDto, StorageSnapshotDto } from "../../services/types";
+import { LocalLibrariesPanel } from "./components/LocalLibrariesPanel";
 import { RetentionPanel } from "./components/RetentionPanel";
 import { SpaceTypesPanel } from "./components/SpaceTypesPanel";
 import { TaskQueuePanel } from "./components/TaskQueuePanel";
@@ -65,6 +66,7 @@ export function StoragePage(_props: { variant?: string }) {
           subtitle="Acompanhe tarefas e libere espaço removendo versões antigas com segurança."
         />
         <div className={styles.content}>
+          <LocalLibrariesPanel isTauri={false} />
           <TaskQueuePanel />
           <RetentionPanel onOpenDialog={openDialog} />
           <SpaceTypesPanel />
@@ -105,6 +107,7 @@ export function StoragePage(_props: { variant?: string }) {
         subtitle="Veja quanto espaço seus saves ocupam, acompanhe tarefas e limpe versões antigas."
       />
       <div className={styles.content}>
+        <LocalLibrariesPanel isTauri />
         <DataStateBanner
           loading={loading}
           error={errorMsg}
