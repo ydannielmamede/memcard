@@ -506,3 +506,228 @@ class ApiV1WritesTests(TestCase):
         newer_dt = datetime.strptime("20-12-2026_23-59-59", "%d-%m-%Y_%H-%M-%S")
         self.assertGreater(restored_dt, newer_dt)
         self.assertEqual((self.saves_root / restored_path).read_bytes(), old_bytes)
+
+    def test_delete_version_auth_confirmation_and_allow_restore(self):
+        # readonly forbidden
+        resp = self.client.post(
+            f"/api/v1/versions/{self.ver_a.pk}/delete/",
+            data=json.dumps({"confirm_text": "CONFIRMAR"}),
+            content_type="application/json",
+            **self._auth(self.ro_token),
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["error"], "insufficient_scope")
+
+        # missing CONFIRMAR -> 400
+        resp = self.client.post(
+            f"/api/v1/versions/{self.ver_a.pk}/delete/",
+            data=json.dumps({"confirm_text": "nao"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["error"], "confirmation_required")
+
+        # game delete also requires CONFIRMAR
+        resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/delete/",
+            data=json.dumps({}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 400)
+
+        # ALLOW_RESTORE=False -> 403
+        with override_settings(ALLOW_RESTORE=False):
+            resp = self.client.post(
+                f"/api/v1/versions/{self.ver_a.pk}/delete/",
+                data=json.dumps({"confirm_text": "CONFIRMAR"}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(resp.status_code, 403)
+            self.assertEqual(resp.json()["error"], "restore_disabled")
+
+    def test_delete_old_version_preserves_active_and_shared_snapshot(self):
+        from saves.models import AuditEvent
+
+        # Shared snapshot blob referenced by another version of another game
+        shared_sha = self.ver_b.sha256
+        shared_rel = self.ver_b.archived_path
+        other_game = Game.objects.create(
+            name="Other Game",
+            canonical_key="other game",
+            platform="snes",
+        )
+        SaveVersion.objects.create(
+            game=other_game,
+            device=self.device,
+            relative_path="retroarch/saves/Other Game.srm",
+            sha256=shared_sha,
+            size=len(self.save_bytes_b),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.SRM,
+            archived_path=shared_rel,
+        )
+
+        resp = self.client.post(
+            f"/api/v1/versions/{self.ver_b.pk}/delete/",
+            data=json.dumps({"confirm_text": "CONFIRMAR"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["game_deleted"])
+        self.assertEqual(data["deleted_active_files"], [])
+        self.assertEqual(data["deleted_snapshots"], 0)
+        # Active file for ver_a untouched, shared snapshot untouched
+        self.assertTrue(self.save_path.is_file())
+        self.assertTrue((self.archive_dir / shared_rel).is_file())
+        # Conflict had only 2 versions; removing 1 drops orphan conflict
+        self.assertFalse(Conflict.objects.filter(pk=self.conflict.pk).exists())
+        self.assertTrue(
+            AuditEvent.objects.filter(action=AuditEvent.Action.SAVE_DELETE).exists()
+        )
+
+    def test_delete_active_version_cleans_file_sidecar_manifest_and_tracked(self):
+        from saves.models import TrackedFile
+
+        # Prepare RetroArch manifest + state + png sidecar
+        manifest_path = self.saves_root / "retroarch" / "manifest.server"
+        manifest_path.write_text(
+            json.dumps(
+                [
+                    {"path": "saves/Chrono Trigger.srm", "hash": "aaa"},
+                    {"path": "states/Chrono Trigger.state1", "hash": "bbb"},
+                    {"path": "saves/Keep Me.srm", "hash": "ccc"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        state_path = self.saves_root / "retroarch" / "states" / "Chrono Trigger.state1"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_bytes = b"STATE_PAYLOAD_" * 10
+        state_path.write_bytes(state_bytes)
+        png_sidecar = Path(f"{state_path}.png")
+        png_sidecar.write_bytes(b"\x89PNGsidecar")
+        state_sha = hashlib.sha256(state_bytes).hexdigest()
+        snap_state = self.archive_dir / state_sha[:2] / state_sha
+        snap_state.parent.mkdir(parents=True, exist_ok=True)
+        snap_state.write_bytes(state_bytes)
+
+        state_ver = SaveVersion.objects.create(
+            game=self.game,
+            device=self.device,
+            relative_path="retroarch/states/Chrono Trigger.state1",
+            sha256=state_sha,
+            size=len(state_bytes),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.STATE,
+            archived_path=f"{state_sha[:2]}/{state_sha}",
+        )
+        TrackedFile.objects.create(
+            relative_path="retroarch/states/Chrono Trigger.state1",
+            size=len(state_bytes),
+            mtime_ns=123,
+            last_sha256=state_sha,
+        )
+
+        resp = self.client.post(
+            f"/api/v1/versions/{state_ver.pk}/delete/",
+            data=json.dumps({"confirm_text": "CONFIRMAR"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["manifest_updated"])
+        self.assertEqual(data["deleted_snapshots"], 1)
+        self.assertFalse(state_path.exists())
+        self.assertFalse(png_sidecar.exists())
+        self.assertFalse(snap_state.exists())
+        self.assertFalse(
+            TrackedFile.objects.filter(
+                relative_path="retroarch/states/Chrono Trigger.state1"
+            ).exists()
+        )
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        paths = [entry["path"] for entry in manifest]
+        self.assertNotIn("states/Chrono Trigger.state1", paths)
+        self.assertIn("saves/Keep Me.srm", paths)
+
+    def test_delete_last_pc_version_and_delete_game_write_tombstone_and_prevent_rescan(self):
+        from saves.services.scanner import scan_saves
+
+        pc_dir = self.saves_root / "pc" / "Hades"
+        pc_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = pc_dir / "Hades_20-12-2026_12-00-00.zip"
+        zip_bytes = b"PK\x03\x04HADES_SAVE_DATA"
+        zip_path.write_bytes(zip_bytes)
+        zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+        snap_path = self.archive_dir / zip_sha[:2] / zip_sha
+        snap_path.parent.mkdir(parents=True, exist_ok=True)
+        snap_path.write_bytes(zip_bytes)
+
+        cdir = self.saves_root / "pc" / ".memcard-conflicts"
+        cdir.mkdir(parents=True, exist_ok=True)
+        (cdir / "hades.json").write_text('{"game":"Hades"}', encoding="utf-8")
+
+        game_pc = Game.objects.create(name="Hades", canonical_key="hades", platform="PC")
+        ver_pc = SaveVersion.objects.create(
+            game=game_pc,
+            device=self.device,
+            relative_path="pc/Hades/Hades_20-12-2026_12-00-00.zip",
+            sha256=zip_sha,
+            size=len(zip_bytes),
+            modified_at=timezone.now(),
+            kind=SaveVersion.Kind.PC,
+            archived_path=f"{zip_sha[:2]}/{zip_sha}",
+        )
+
+        # Deleting the only version removes game + writes tombstone + clears conflict descriptor
+        resp = self.client.post(
+            f"/api/v1/versions/{ver_pc.pk}/delete/",
+            data=json.dumps({"confirm_text": "CONFIRMAR"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["game_deleted"])
+        self.assertTrue(data["tombstone_written"])
+        self.assertFalse(Game.objects.filter(pk=game_pc.pk).exists())
+        self.assertFalse(zip_path.exists())
+        self.assertFalse(snap_path.exists())
+        self.assertFalse((cdir / "hades.json").exists())
+        tombstone_file = self.saves_root / "pc" / ".memcard-deleted" / "hades.json"
+        self.assertTrue(tombstone_file.is_file())
+        tb = json.loads(tombstone_file.read_text(encoding="utf-8"))
+        self.assertEqual(tb["scope"], "game")
+
+        # Full game delete on Chrono Trigger removes everything + rescan does not recreate
+        media_root = Path(self.tmpdir.name) / "media_del"
+        with override_settings(MEDIA_ROOT=media_root):
+            self.game.cover.save(
+                "ct_cov.png",
+                SimpleUploadedFile("ct_cov.png", b"\x89PNG\r\n\x1a\n", content_type="image/png"),
+            )
+            cover_path = Path(self.game.cover.path)
+            self.assertTrue(cover_path.is_file())
+            resp = self.client.post(
+                f"/api/v1/games/{self.game.pk}/delete/",
+                data=json.dumps({"confirm_text": "CONFIRMAR"}),
+                content_type="application/json",
+                **self._auth(self.wr_token),
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.json()["game_deleted"])
+            self.assertFalse(Game.objects.filter(pk=self.game.pk).exists())
+            self.assertFalse(self.save_path.exists())
+            self.assertFalse(cover_path.exists())
+
+        with override_settings(SAVES_ROOT=self.saves_root, SNAPSHOT_ARCHIVE_DIR=self.archive_dir):
+            scan_saves(wait_for_lock=True)
+        self.assertFalse(Game.objects.filter(name="Hades").exists())
+        self.assertFalse(Game.objects.filter(name="Chrono Trigger").exists())

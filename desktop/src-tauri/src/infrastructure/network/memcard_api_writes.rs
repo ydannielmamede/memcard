@@ -16,7 +16,9 @@ use crate::domain::models::{
     StoragePruneResultDto, VersionRestoreResultDto,
 };
 use crate::domain::redaction::redact_secrets;
-use crate::ports::server::{ConflictResolveOptions, DownloadedVersion, SharedSettingsUpdate};
+use crate::ports::server::{
+    ConflictResolveOptions, DownloadedVersion, ServerDeleteSaveResponse, SharedSettingsUpdate,
+};
 
 use super::memcard_api::HttpMemCardServerAdapter;
 use super::url_policy::{
@@ -1121,6 +1123,97 @@ impl HttpMemCardServerAdapter {
             updated: raw.updated,
             has_media: raw.has_media,
         })
+    }
+
+    pub(crate) async fn do_delete_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        if version_id <= 0 {
+            return Err(DomainError::Validation("ID de versão inválido.".into()));
+        }
+        let base = validate_base_url(base_url, allow_insecure_local_http)?;
+        let tok = ensure_token(token)?;
+        let path = format!("/api/v1/versions/{version_id}/delete/");
+        let payload = serde_json::json!({ "confirm_text": confirm_text });
+        let raw: RawDeleteSaveResponse = self
+            .post_json(&base, allow_insecure_local_http, &path, tok, &payload)
+            .await?;
+        Ok(raw.into())
+    }
+
+    pub(crate) async fn do_delete_game(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        if game_id <= 0 {
+            return Err(DomainError::Validation("ID de jogo inválido.".into()));
+        }
+        let base = validate_base_url(base_url, allow_insecure_local_http)?;
+        let tok = ensure_token(token)?;
+        let path = format!("/api/v1/games/{game_id}/delete/");
+        let payload = serde_json::json!({ "confirm_text": confirm_text });
+        let raw: RawDeleteSaveResponse = self
+            .post_json(&base, allow_insecure_local_http, &path, tok, &payload)
+            .await?;
+        Ok(raw.into())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawDeleteSaveResponse {
+    game_id: i64,
+    #[serde(default)]
+    game_name: String,
+    #[serde(default)]
+    platform: String,
+    #[serde(default)]
+    game_deleted: bool,
+    #[serde(default)]
+    deleted_version_ids: Vec<i64>,
+    #[serde(default)]
+    deleted_relative_paths: Vec<String>,
+    #[serde(default)]
+    deleted_active_files: Vec<String>,
+    #[serde(default)]
+    deleted_sha256s: Vec<String>,
+    #[serde(default)]
+    deleted_snapshots: i64,
+    #[serde(default)]
+    bytes_freed: i64,
+    #[serde(default)]
+    manifest_updated: bool,
+    #[serde(default)]
+    tombstone_written: bool,
+    #[serde(default)]
+    remaining_versions: i64,
+}
+
+impl From<RawDeleteSaveResponse> for ServerDeleteSaveResponse {
+    fn from(raw: RawDeleteSaveResponse) -> Self {
+        Self {
+            game_id: raw.game_id,
+            game_name: raw.game_name,
+            platform: raw.platform,
+            game_deleted: raw.game_deleted,
+            deleted_version_ids: raw.deleted_version_ids,
+            deleted_relative_paths: raw.deleted_relative_paths,
+            deleted_active_files: raw.deleted_active_files,
+            deleted_sha256s: raw.deleted_sha256s,
+            deleted_snapshots: raw.deleted_snapshots,
+            bytes_freed: raw.bytes_freed,
+            manifest_updated: raw.manifest_updated,
+            tombstone_written: raw.tombstone_written,
+            remaining_versions: raw.remaining_versions,
+        }
     }
 }
 

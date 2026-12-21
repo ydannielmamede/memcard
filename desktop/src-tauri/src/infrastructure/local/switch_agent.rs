@@ -1160,6 +1160,8 @@ pub fn validate_switch_agent_args(args: &[&str]) -> AppResult<()> {
         | ["--game", name, "--push", "--no-auto-update"]
         | ["--game", name, "--force-pull", "--no-auto-update"]
         | ["--game", name, "--force-push", "--no-auto-update"]
+        | ["--game", name, "--purge-local", "--no-auto-update"]
+        | ["--game", name, "--clear-sync-state", "--no-auto-update"]
         | ["--game", name, "--no-remote-config", "--no-auto-update"]
         | ["--game", name, "--force-pull", "--no-remote-config", "--no-auto-update"] => {
             validate_game_name_arg(name)
@@ -1219,6 +1221,73 @@ pub async fn run_switch_agent_command(
         "Sincronização do Nintendo Switch",
     )
     .await
+}
+
+/// Fallback seguro para limpar `games[slug]`, cache de meta e backups locais do agente Switch/JKSV.
+pub fn clear_switch_sync_state_fallback(
+    state_dir: &Path,
+    game_name: &str,
+    purge_backups: bool,
+) -> bool {
+    let slug = slugify_name(game_name);
+    let mut changed = false;
+
+    if purge_backups {
+        let meta_dir = state_dir.join("meta").join(&slug);
+        if let Ok(meta) = fs::symlink_metadata(&meta_dir) {
+            if !meta.file_type().is_symlink() && meta.is_dir() {
+                if fs::remove_dir_all(&meta_dir).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        let backups_dir = state_dir.join("backups");
+        if let Ok(entries) = fs::read_dir(&backups_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                if fname.starts_with(&slug) {
+                    let path = entry.path();
+                    if let Ok(meta) = fs::symlink_metadata(&path) {
+                        if meta.file_type().is_symlink() {
+                            continue;
+                        }
+                        let ok = if meta.is_dir() {
+                            fs::remove_dir_all(&path).is_ok()
+                        } else {
+                            fs::remove_file(&path).is_ok()
+                        };
+                        if ok {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let state_file = state_dir.join("state.json");
+    let Ok(meta) = fs::symlink_metadata(&state_file) else {
+        return changed;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_STATE_BYTES {
+        return changed;
+    }
+    let Ok(raw) = fs::read_to_string(&state_file) else {
+        return changed;
+    };
+    let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
+        return changed;
+    };
+    if let Some(games) = val.get_mut("games").and_then(Value::as_object_mut) {
+        let now = chrono::Utc::now().to_rfc3339();
+        games.insert(slug, json!({ "last_deleted_at": now }));
+        if let Ok(serialized) = serde_json::to_string_pretty(&val) {
+            if atomic_write_bytes(&state_file, format!("{serialized}\n").as_bytes(), false).is_ok() {
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 pub async fn run_switch_agent_resolved(
@@ -1747,5 +1816,40 @@ mod tests {
         );
         assert!(status.needs_install_or_update);
         assert_eq!(status.installed_version.as_deref(), Some("2.3.1"));
+    }
+
+    #[test]
+    fn allows_purge_and_clear_state_args_and_fallback_cleans_state() {
+        assert!(
+            validate_switch_agent_args(&["--game", "Zelda", "--purge-local", "--no-auto-update"])
+                .is_ok()
+        );
+        assert!(validate_switch_agent_args(&[
+            "--game",
+            "Zelda",
+            "--clear-sync-state",
+            "--no-auto-update"
+        ])
+        .is_ok());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state_dir = dir.path();
+        let meta = state_dir.join("meta/zelda");
+        fs::create_dir_all(&meta).unwrap();
+        fs::write(meta.join(".nx_save_meta.bin"), b"meta").unwrap();
+        fs::write(
+            state_dir.join("state.json"),
+            r#"{"games":{"zelda":{"last_synced_hash":"abc","last_remote_zip":"a.zip"}}}"#,
+        )
+        .unwrap();
+
+        assert!(clear_switch_sync_state_fallback(state_dir, "Zelda", true));
+        assert!(!meta.exists());
+        let val: Value =
+            serde_json::from_str(&fs::read_to_string(state_dir.join("state.json")).unwrap())
+                .unwrap();
+        assert!(val["games"]["zelda"].get("last_synced_hash").is_none());
+        assert!(val["games"]["zelda"].get("last_remote_zip").is_none());
+        assert!(val["games"]["zelda"].get("last_deleted_at").is_some());
     }
 }

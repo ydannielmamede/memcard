@@ -13,7 +13,9 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
+from django.utils.text import slugify
 
 from saves.models import Conflict, Game, SaveVersion, TrackedFile
 
@@ -524,6 +526,623 @@ def upload_save_to_active(
 
     update_retroarch_manifest(norm_rel, data)
     return target
+
+
+PROTECTED_SAVE_DIRS: frozenset[str] = frozenset(
+    {
+        "retroarch",
+        "retroarch/saves",
+        "retroarch/states",
+        "retroarch/file",
+        "retroarch/state",
+        "retroarch/deleted",
+        "pc",
+        "jksv",
+        "standalone",
+        "file",
+        "saves",
+        "state",
+        "states",
+        "drastic",
+        "drastic-legacy",
+        "drastic/backup",
+        "drastic/savestates",
+        "drastic-legacy/backup",
+        "drastic-legacy/savestates",
+        "memcards",
+        "pico8",
+        "game",
+    }
+)
+REMOTE_DELETED_DIR = ".memcard-deleted"
+REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
+
+
+def _webdav_internal_auth() -> tuple[str, str, str] | None:
+    user = (getattr(settings, "WEBDAV_USER", "") or "").strip()
+    password = getattr(settings, "WEBDAV_PASS", "") or ""
+    raw_url = (
+        os.environ.get("WEBDAV_INTERNAL_URL", "")
+        or getattr(settings, "WEBDAV_PUBLIC_URL", "")
+        or ""
+    ).strip().rstrip("/")
+    if not raw_url or not user or not password:
+        return None
+    if not (raw_url.startswith("http://") or raw_url.startswith("https://")):
+        return None
+    return raw_url, user, password
+
+
+def _webdav_delete_rel(rel_path: str) -> bool:
+    cfg = _webdav_internal_auth()
+    if cfg is None:
+        return False
+    base_url, user, password = cfg
+    norm = (rel_path or "").replace("\\", "/").lstrip("/")
+    if not norm:
+        return False
+    try:
+        from urllib.parse import quote
+
+        import requests
+
+        encoded = "/".join(quote(seg, safe="") for seg in norm.split("/"))
+        resp = requests.delete(f"{base_url}/{encoded}", auth=(user, password), timeout=5)
+        return resp.status_code in {200, 204, 404}
+    except Exception:
+        return False
+
+
+def _webdav_put_json_rel(rel_path: str, payload: str) -> bool:
+    cfg = _webdav_internal_auth()
+    if cfg is None:
+        return False
+    base_url, user, password = cfg
+    norm = (rel_path or "").replace("\\", "/").lstrip("/")
+    if not norm:
+        return False
+    try:
+        from urllib.parse import quote
+
+        import requests
+
+        parts = norm.split("/")
+        for idx in range(1, len(parts)):
+            dir_encoded = "/".join(quote(seg, safe="") for seg in parts[:idx])
+            requests.request(
+                "MKCOL",
+                f"{base_url}/{dir_encoded}/",
+                auth=(user, password),
+                timeout=4,
+            )
+        encoded = "/".join(quote(seg, safe="") for seg in parts)
+        resp = requests.put(
+            f"{base_url}/{encoded}",
+            data=payload.encode("utf-8"),
+            auth=(user, password),
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            timeout=5,
+        )
+        return resp.status_code in {200, 201, 204}
+    except Exception:
+        return False
+
+
+def remove_from_retroarch_manifest(
+    target_rels: list[str] | tuple[str, ...],
+    *,
+    saves_root: Path | None = None,
+) -> bool:
+    """Remove entradas de `retroarch/manifest.server` correspondentes aos arquivos excluídos."""
+    removed_inner: set[str] = set()
+    for raw in target_rels:
+        norm = (raw or "").replace("\\", "/").lstrip("/")
+        if not norm.startswith("retroarch/"):
+            continue
+        inner = norm[len("retroarch/") :]
+        if not inner or inner.lower() == "manifest.server":
+            continue
+        removed_inner.add(inner)
+    if not removed_inner:
+        return False
+
+    root = Path(saves_root or settings.SAVES_ROOT)
+    manifest_path = safe_resolve_under(root, "retroarch/manifest.server")
+    if manifest_path is None or not manifest_path.is_file():
+        return False
+
+    try:
+        raw_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+
+    changed = False
+    if isinstance(raw_data, list):
+        kept = []
+        for entry in raw_data:
+            if isinstance(entry, dict):
+                epath = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+                if epath in removed_inner:
+                    changed = True
+                    continue
+            kept.append(entry)
+        raw_data = kept
+    elif isinstance(raw_data, dict):
+        if isinstance(raw_data.get("files"), list):
+            kept = []
+            for entry in raw_data["files"]:
+                if isinstance(entry, dict):
+                    epath = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+                    if epath in removed_inner:
+                        changed = True
+                        continue
+                kept.append(entry)
+            raw_data["files"] = kept
+        else:
+            for inner in list(removed_inner):
+                if inner in raw_data:
+                    raw_data.pop(inner, None)
+                    changed = True
+    else:
+        return False
+
+    if not changed:
+        return False
+
+    serialized = json.dumps(raw_data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".manifest-", dir=manifest_path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(serialized)
+        os.replace(tmp_path, manifest_path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _prune_empty_parents(saves_root: Path, start_dir: Path) -> None:
+    root_resolved = saves_root.resolve()
+    current = start_dir
+    while True:
+        try:
+            current_resolved = current.resolve()
+            rel_posix = current_resolved.relative_to(root_resolved).as_posix()
+        except (OSError, ValueError):
+            break
+        if not rel_posix or rel_posix == "." or rel_posix.lower() in PROTECTED_SAVE_DIRS:
+            break
+        try:
+            if any(current_resolved.iterdir()):
+                break
+            current_resolved.rmdir()
+        except OSError:
+            break
+        current = current_resolved.parent
+
+
+def _delete_live_file(saves_root: Path, rel_path: str) -> tuple[bool, int]:
+    """Apaga um arquivo ativo em SAVES_ROOT (com rejeição de symlinks e fallback WebDAV)."""
+    norm = (rel_path or "").replace("\\", "/").lstrip("/")
+    if not norm:
+        return False, 0
+    candidate = safe_resolve_under(saves_root, norm)
+    if candidate is None:
+        return False, 0
+    if candidate.is_symlink():
+        return False, 0
+    raw_target = saves_root.resolve() / norm
+    if raw_target.is_symlink():
+        return False, 0
+    if not candidate.exists():
+        return False, 0
+    if not candidate.is_file():
+        return False, 0
+    try:
+        size = candidate.stat().st_size
+    except OSError:
+        size = 0
+    try:
+        candidate.unlink()
+        _prune_empty_parents(saves_root, candidate.parent)
+        return True, size
+    except OSError:
+        if _webdav_delete_rel(norm):
+            return True, size
+        raise
+
+
+def _cleanup_conflict_descriptors(saves_root: Path, area: str, game_slug: str) -> None:
+    if area not in {"pc", "jksv"} or not game_slug:
+        return
+    cdir_rel = f"{area}/{REMOTE_CONFLICTS_DIR}"
+    cdir = safe_resolve_under(saves_root, cdir_rel)
+    if cdir is not None and cdir.is_dir():
+        for entry in list(cdir.iterdir()):
+            name_low = entry.name.lower()
+            slug_low = game_slug.lower()
+            if name_low == f"{slug_low}.json" or name_low.startswith(f"{slug_low}."):
+                if entry.is_file() and not entry.is_symlink():
+                    try:
+                        entry.unlink(missing_ok=True)
+                    except OSError:
+                        _webdav_delete_rel(f"{cdir_rel}/{entry.name}")
+    else:
+        for suffix in (".json", ".resolved.json"):
+            _webdav_delete_rel(f"{cdir_rel}/{game_slug}{suffix}")
+
+
+def _write_deletion_tombstone(
+    *,
+    area: str,
+    game_name: str,
+    game_slug: str,
+    scope: str,
+    deleted_hashes: list[str],
+    deleted_files: list[str],
+) -> bool:
+    """Grava marcador `.memcard-deleted/<slug>.json` para propagar exclusão aos agentes."""
+    if area not in {"pc", "jksv"} or not game_slug:
+        return False
+    saves_root = Path(settings.SAVES_ROOT)
+    payload = {
+        "scope": "game" if scope == "game" else "version",
+        "game": game_name,
+        "slug": game_slug,
+        "deleted_at": timezone.now().isoformat(),
+        "deleted_hashes": sorted({h for h in deleted_hashes if h}),
+        "deleted_files": sorted({f for f in deleted_files if f}),
+    }
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    rel_file = f"{area}/{REMOTE_DELETED_DIR}/{game_slug}.json"
+    written = False
+
+    area_dir = safe_resolve_under(saves_root, area)
+    if area_dir is not None and area_dir.is_dir():
+        dest = safe_resolve_under(saves_root, rel_file)
+        if dest is not None:
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(prefix=".del-", dir=dest.parent)
+                tmp_path = Path(tmp_name)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        fh.write(serialized)
+                    os.replace(tmp_path, dest)
+                    written = True
+                except OSError:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
+            except OSError:
+                written = _webdav_put_json_rel(rel_file, serialized)
+    else:
+        written = _webdav_put_json_rel(rel_file, serialized)
+
+    if scope == "game":
+        _cleanup_conflict_descriptors(saves_root, area, game_slug)
+
+    return written
+
+
+def _cleanup_unreferenced_snapshot_blobs(blob_rels: set[str]) -> tuple[int, int]:
+    """Remove blobs de snapshot somente quando nenhuma SaveVersion os referencia mais."""
+    archive_root = Path(settings.SNAPSHOT_ARCHIVE_DIR).resolve()
+    blobs_deleted = 0
+    bytes_freed = 0
+    for rel in sorted({r.replace("\\", "/").lstrip("/") for r in blob_rels if r}):
+        still_used = (
+            SaveVersion.objects.filter(archived_path=rel).exists()
+            or SaveVersion.objects.filter(screenshot_path=rel).exists()
+        )
+        if still_used:
+            continue
+        blob_path = safe_resolve_under(archive_root, rel)
+        if blob_path is None or blob_path.is_symlink() or not blob_path.is_file():
+            continue
+        try:
+            size = blob_path.stat().st_size
+            blob_path.unlink(missing_ok=True)
+            blobs_deleted += 1
+            bytes_freed += size
+        except OSError:
+            continue
+        parent = blob_path.parent
+        while parent != archive_root:
+            try:
+                if any(parent.iterdir()):
+                    break
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+    return blobs_deleted, bytes_freed
+
+
+def _delete_game_media_files(game: Game) -> None:
+    for field_name in ("cover", "banner"):
+        media_field = getattr(game, field_name, None)
+        if not media_field:
+            continue
+        try:
+            media_field.delete(save=False)
+        except OSError:
+            pass
+
+
+def _extract_area_and_folder(rel_paths: list[str], fallback_game_name: str, kind: str = "") -> list[tuple[str, str]]:
+    found: dict[tuple[str, str], None] = {}
+    for raw in rel_paths:
+        norm = (raw or "").replace("\\", "/").lstrip("/")
+        parts = PurePosixPath(norm).parts
+        if len(parts) >= 3 and parts[0].lower() in {"pc", "jksv"} and not parts[1].startswith("."):
+            found[(parts[0].lower(), parts[1])] = None
+    if not found:
+        if kind == SaveVersion.Kind.PC:
+            found[("pc", fallback_game_name)] = None
+        elif kind == SaveVersion.Kind.JKSV:
+            found[("jksv", fallback_game_name)] = None
+    return list(found.keys())
+
+
+def _is_unique_version_path(version: SaveVersion) -> bool:
+    rel_norm = (version.relative_path or "").replace("\\", "/").lstrip("/")
+    rel_low = rel_norm.lower()
+    if version.is_deleted_copy or ".sync-conflict-" in rel_low:
+        return True
+    if rel_low.startswith(("pc/", "jksv/")) and rel_low.endswith(".zip"):
+        return True
+    return False
+
+
+def delete_save_version_everywhere(version: SaveVersion) -> dict:
+    """Apaga uma SaveVersion do banco, snapshots, disco ativo, manifestos e propaga tombstone."""
+    if not settings.ALLOW_RESTORE:
+        raise PermissionError(
+            "Exclusão de saves está desativada no servidor (ALLOW_RESTORE=False)."
+        )
+
+    from saves.services.scanner import acquire_scan_lock
+
+    with acquire_scan_lock(blocking=True):
+        version = SaveVersion.objects.select_related("game").get(pk=version.pk)
+        game = version.game
+        game_id = game.pk
+        game_name = game.name
+        platform = game.platform
+        version_id = version.pk
+        rel_path = (version.relative_path or "").replace("\\", "/").lstrip("/")
+        sha256 = version.sha256
+        kind = version.kind
+        filename = version.filename
+        blob_rels = {r for r in (version.archived_path, version.screenshot_path) if r}
+
+        saves_root = Path(settings.SAVES_ROOT)
+        other_same_path = SaveVersion.objects.filter(relative_path=rel_path).exclude(pk=version_id).exists()
+        should_delete_active = _is_unique_version_path(version) or not other_same_path
+        if not should_delete_active:
+            live = safe_resolve_under(saves_root, rel_path)
+            if live is not None and live.is_file() and not live.is_symlink():
+                try:
+                    should_delete_active = compute_sha256(live) == sha256
+                except OSError:
+                    should_delete_active = False
+
+        deleted_active_files: list[str] = []
+        active_bytes_freed = 0
+        manifest_updated = False
+        active_gone = True
+
+        if should_delete_active:
+            removed, fsize = _delete_live_file(saves_root, rel_path)
+            if removed:
+                deleted_active_files.append(rel_path)
+                active_bytes_freed += fsize
+            if kind == SaveVersion.Kind.STATE or ".state" in rel_path.lower():
+                sidecar_rel = f"{rel_path}.png"
+                s_removed, s_size = _delete_live_file(saves_root, sidecar_rel)
+                if s_removed:
+                    deleted_active_files.append(sidecar_rel)
+                    active_bytes_freed += s_size
+            if rel_path.startswith("retroarch/"):
+                manifest_updated = remove_from_retroarch_manifest([rel_path], saves_root=saves_root)
+            remaining_live = safe_resolve_under(saves_root, rel_path)
+            active_gone = remaining_live is None or not remaining_live.exists()
+        else:
+            remaining_live = safe_resolve_under(saves_root, rel_path)
+            active_gone = remaining_live is None or not remaining_live.exists()
+
+        deleted_game = False
+        with transaction.atomic():
+            if active_gone:
+                TrackedFile.objects.filter(relative_path=rel_path).delete()
+
+            for conflict in list(version.conflicts.all()):
+                conflict.versions.remove(version)
+                remaining_candidates = conflict.versions.count()
+                if remaining_candidates == 0 or remaining_candidates < 2:
+                    conflict.delete()
+                elif conflict.chosen_id == version_id:
+                    conflict.chosen = None
+                    conflict.resolved_at = None
+                    conflict.save(update_fields=["chosen", "resolved_at"])
+
+            version.delete()
+            remaining = SaveVersion.objects.filter(game_id=game_id).count()
+            if remaining == 0:
+                Conflict.objects.filter(game_id=game_id).delete()
+                _delete_game_media_files(game)
+                game.delete()
+                deleted_game = True
+
+        blobs_deleted, snap_bytes_freed = _cleanup_unreferenced_snapshot_blobs(blob_rels)
+
+        tombstone_written = False
+        for area, folder in _extract_area_and_folder([rel_path], game_name, kind=kind):
+            folder_slug = slugify(folder) or slugify(game_name) or "game"
+            wrote = _write_deletion_tombstone(
+                area=area,
+                game_name=folder,
+                game_slug=folder_slug,
+                scope="game" if deleted_game else "version",
+                deleted_hashes=[sha256],
+                deleted_files=[filename],
+            )
+            tombstone_written = tombstone_written or wrote
+
+        return {
+            "game_id": game_id,
+            "game_name": game_name,
+            "platform": platform,
+            "game_deleted": deleted_game,
+            "deleted_version_ids": [version_id],
+            "deleted_relative_paths": [rel_path],
+            "deleted_active_files": deleted_active_files,
+            "deleted_sha256s": [sha256],
+            "deleted_snapshots": blobs_deleted,
+            "bytes_freed": active_bytes_freed + snap_bytes_freed,
+            "manifest_updated": manifest_updated,
+            "tombstone_written": tombstone_written,
+            "remaining_versions": remaining,
+        }
+
+
+def delete_game_saves_everywhere(game: Game) -> dict:
+    """Apaga um jogo inteiro, todas as suas versões, snapshots, conflitos, mídia e propaga tombstones."""
+    if not settings.ALLOW_RESTORE:
+        raise PermissionError(
+            "Exclusão de saves está desativada no servidor (ALLOW_RESTORE=False)."
+        )
+
+    from saves.services.scanner import acquire_scan_lock
+
+    with acquire_scan_lock(blocking=True):
+        game = Game.objects.get(pk=game.pk)
+        game_id = game.pk
+        game_name = game.name
+        platform = game.platform
+        versions = list(game.versions.all())
+        conflicts = list(game.conflicts.all())
+
+        deleted_version_ids = [v.pk for v in versions]
+        deleted_sha256s = sorted({v.sha256 for v in versions if v.sha256})
+        deleted_filenames = sorted({v.filename for v in versions if v.filename})
+        blob_rels: set[str] = set()
+        all_rel_paths: set[str] = set()
+        state_rel_paths: set[str] = set()
+
+        for v in versions:
+            norm = (v.relative_path or "").replace("\\", "/").lstrip("/")
+            if norm:
+                all_rel_paths.add(norm)
+                if v.kind == SaveVersion.Kind.STATE or ".state" in norm.lower():
+                    state_rel_paths.add(norm)
+            if v.origin_path:
+                orig = v.origin_path.replace("\\", "/").lstrip("/")
+                if orig:
+                    all_rel_paths.add(orig)
+            if v.archived_path:
+                blob_rels.add(v.archived_path)
+            if v.screenshot_path:
+                blob_rels.add(v.screenshot_path)
+
+        for c in conflicts:
+            if c.relative_path:
+                norm_c = c.relative_path.replace("\\", "/").lstrip("/")
+                if norm_c:
+                    all_rel_paths.add(norm_c)
+
+        saves_root = Path(settings.SAVES_ROOT)
+        deleted_active_files: list[str] = []
+        active_bytes_freed = 0
+
+        for rel in sorted(all_rel_paths):
+            removed, fsize = _delete_live_file(saves_root, rel)
+            if removed:
+                deleted_active_files.append(rel)
+                active_bytes_freed += fsize
+            if rel in state_rel_paths:
+                sidecar_rel = f"{rel}.png"
+                s_removed, s_size = _delete_live_file(saves_root, sidecar_rel)
+                if s_removed:
+                    deleted_active_files.append(sidecar_rel)
+                    active_bytes_freed += s_size
+
+        # Limpa arquivos remanescentes dentro de pastas dedicadas pc/<Folder>/ ou jksv/<Folder>/
+        area_folders = _extract_area_and_folder(
+            sorted(all_rel_paths),
+            game_name,
+            kind=versions[0].kind if versions else "",
+        )
+        for area, folder in area_folders:
+            folder_rel = f"{area}/{folder}"
+            # Garante que nenhum outro jogo compartilha esta mesma pasta antes de limpar sobras
+            other_uses_folder = (
+                SaveVersion.objects.filter(relative_path__istartswith=f"{folder_rel}/")
+                .exclude(game_id=game_id)
+                .exists()
+            )
+            if other_uses_folder:
+                continue
+            folder_abs = safe_resolve_under(saves_root, folder_rel)
+            if folder_abs is not None and folder_abs.is_dir() and not folder_abs.is_symlink():
+                for dirpath, _dirnames, filenames in os.walk(folder_abs, topdown=False):
+                    for fname in filenames:
+                        full = Path(dirpath) / fname
+                        if full.is_symlink() or not full.is_file():
+                            continue
+                        try:
+                            item_rel = full.relative_to(saves_root.resolve()).as_posix()
+                        except ValueError:
+                            continue
+                        removed, fsize = _delete_live_file(saves_root, item_rel)
+                        if removed:
+                            deleted_active_files.append(item_rel)
+                            active_bytes_freed += fsize
+                _prune_empty_parents(saves_root, folder_abs)
+
+        manifest_updated = remove_from_retroarch_manifest(
+            sorted(all_rel_paths), saves_root=saves_root
+        )
+
+        with transaction.atomic():
+            if all_rel_paths:
+                TrackedFile.objects.filter(relative_path__in=all_rel_paths).delete()
+            Conflict.objects.filter(game_id=game_id).delete()
+            SaveVersion.objects.filter(game_id=game_id).delete()
+            _delete_game_media_files(game)
+            game.delete()
+
+        blobs_deleted, snap_bytes_freed = _cleanup_unreferenced_snapshot_blobs(blob_rels)
+
+        tombstone_written = False
+        for area, folder in area_folders:
+            folder_slug = slugify(folder) or slugify(game_name) or "game"
+            wrote = _write_deletion_tombstone(
+                area=area,
+                game_name=folder,
+                game_slug=folder_slug,
+                scope="game",
+                deleted_hashes=deleted_sha256s,
+                deleted_files=deleted_filenames,
+            )
+            tombstone_written = tombstone_written or wrote
+
+        return {
+            "game_id": game_id,
+            "game_name": game_name,
+            "platform": platform,
+            "game_deleted": True,
+            "deleted_version_ids": deleted_version_ids,
+            "deleted_relative_paths": sorted(all_rel_paths),
+            "deleted_active_files": sorted(set(deleted_active_files)),
+            "deleted_sha256s": deleted_sha256s,
+            "deleted_snapshots": blobs_deleted,
+            "bytes_freed": active_bytes_freed + snap_bytes_freed,
+            "manifest_updated": manifest_updated,
+            "tombstone_written": tombstone_written,
+            "remaining_versions": 0,
+        }
 
 
 def build_saves_zip_bundle(

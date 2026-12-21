@@ -19,6 +19,8 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from .models import ApiToken, AuditEvent, Conflict, Device, Game, SaveVersion
 from .services.archive import (
     cleanup_sync_conflict_files,
+    delete_game_saves_everywhere,
+    delete_save_version_everywhere,
     read_version_bytes,
     restore_version_to_active,
     upload_save_to_active,
@@ -1000,3 +1002,100 @@ def api_v1_game_fetch_cover(request, game_id: int):
 @require_POST
 def api_v1_game_fetch_banner(request, game_id: int):
     return _fetch_game_media_sgdb(request, game_id, "banner")
+
+
+@csrf_exempt
+@require_POST
+def api_v1_version_delete(request, version_id: int):
+    ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    body = _parse_json_body(request)
+    if body is None:
+        return _json_error("invalid_json", "Corpo JSON inválido.", 400)
+    confirm_text = str(body.get("confirm_text") or "").strip().upper()
+    if confirm_text != "CONFIRMAR":
+        return _json_error(
+            "confirmation_required",
+            "Confirmação explícita necessária: envie confirm_text='CONFIRMAR'.",
+            400,
+        )
+    if not settings.ALLOW_RESTORE:
+        return _json_error(
+            "restore_disabled",
+            "Exclusão de saves está desativada no servidor (ALLOW_RESTORE=False).",
+            403,
+        )
+    version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
+    try:
+        summary = delete_save_version_everywhere(version)
+    except PermissionError as exc:
+        return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
+    except ValueError as exc:
+        return _json_error("validation_error", redact_sensitive_text(exc), 400)
+    except Exception as exc:
+        return _json_error(
+            "delete_failed",
+            f"Não foi possível apagar a versão: {redact_sensitive_text(exc)}",
+            500,
+        )
+    record_audit(
+        request,
+        AuditEvent.Action.SAVE_DELETE,
+        target=summary["deleted_relative_paths"][0] if summary["deleted_relative_paths"] else f"version:{version_id}",
+        detail=(
+            f"API v1 ({ctx['user_name']}) · Jogo: {summary['game_name']} · "
+            f"versão #{version_id} · game_deleted={summary['game_deleted']} · "
+            f"snapshots={summary['deleted_snapshots']}"
+        ),
+    )
+    return _no_store(JsonResponse({"ok": True, **summary}))
+
+
+@csrf_exempt
+@require_POST
+def api_v1_game_delete(request, game_id: int):
+    ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    body = _parse_json_body(request)
+    if body is None:
+        return _json_error("invalid_json", "Corpo JSON inválido.", 400)
+    confirm_text = str(body.get("confirm_text") or "").strip().upper()
+    if confirm_text != "CONFIRMAR":
+        return _json_error(
+            "confirmation_required",
+            "Confirmação explícita necessária: envie confirm_text='CONFIRMAR'.",
+            400,
+        )
+    if not settings.ALLOW_RESTORE:
+        return _json_error(
+            "restore_disabled",
+            "Exclusão de saves está desativada no servidor (ALLOW_RESTORE=False).",
+            403,
+        )
+    game = get_object_or_404(Game, pk=game_id)
+    try:
+        summary = delete_game_saves_everywhere(game)
+    except PermissionError as exc:
+        return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
+    except ValueError as exc:
+        return _json_error("validation_error", redact_sensitive_text(exc), 400)
+    except Exception as exc:
+        return _json_error(
+            "delete_failed",
+            f"Não foi possível apagar os saves do jogo: {redact_sensitive_text(exc)}",
+            500,
+        )
+    record_audit(
+        request,
+        AuditEvent.Action.SAVE_DELETE,
+        target=f"game:{summary['game_id']}",
+        detail=(
+            f"API v1 ({ctx['user_name']}) · Jogo removido: {summary['game_name']} · "
+            f"versões={len(summary['deleted_version_ids'])} · "
+            f"ativos={len(summary['deleted_active_files'])} · "
+            f"snapshots={summary['deleted_snapshots']}"
+        ),
+    )
+    return _no_store(JsonResponse({"ok": True, **summary}))

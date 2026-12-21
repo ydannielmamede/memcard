@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
@@ -36,6 +36,7 @@ function formatBytes(bytes: number): string {
  */
 export function GameDetailPage({ readOnly = false }: { variant?: string; readOnly?: boolean }) {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const backend = useBackend();
   const { openDialog } = useDialog();
   const toast = useOptionalToast();
@@ -50,6 +51,11 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [noteDraft, setNoteDraft] = useState("");
   const [restoreVersionId, setRestoreVersionId] = useState<number | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [deleteVersionId, setDeleteVersionId] = useState<number | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [showGameDeleteConfirm, setShowGameDeleteConfirm] = useState(false);
+  const [gameDeleteConfirmText, setGameDeleteConfirmText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [applyToPcAfterRestore, setApplyToPcAfterRestore] = useState(true);
   const [confirmLocalPull, setConfirmLocalPull] = useState(false);
   const [pullBusy, setPullBusy] = useState(false);
@@ -455,6 +461,84 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
+  const refreshAfterDelete = async () => {
+    await Promise.allSettled([
+      backend.refreshOverview(true),
+      backend.refreshPcAgent(),
+      backend.refreshSwitchAgent(),
+    ]);
+  };
+
+  const handleDeleteVersionConfirm = async (versionId: number) => {
+    if (!detail) return;
+    setDeleteBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.deleteVersion(versionId, deleteConfirmText.trim());
+      setDeleteVersionId(null);
+      setDeleteConfirmText("");
+      await refreshAfterDelete();
+
+      if (res.gameDeleted) {
+        invalidateGameMedia(detail.id, "cover");
+        invalidateGameMedia(detail.id, "banner");
+        const deletedMessage = `Último save de "${res.gameName}" apagado de todo o sistema (${res.deletedSnapshots} snapshot(s) liberado(s)). Jogo removido do catálogo.`;
+        toast.success(`Saves de "${res.gameName}" apagados.`);
+        navigate("/games", { replace: true, state: { deletedMessage } });
+        return;
+      }
+
+      const parts = [
+        `Versão #${versionId} apagada`,
+        `${res.deletedActiveFiles.length} arquivo(s) ativo(s)`,
+        `${res.deletedSnapshots} snapshot(s)`,
+      ];
+      if (res.manifestUpdated) parts.push("manifesto atualizado");
+      if (res.tombstoneWritten) parts.push("tombstone gravado para sincronização");
+      if (res.localDetails.length > 0) parts.push(...res.localDetails);
+      const summary = `${parts.join(" · ")}.`;
+      setFeedback(
+        res.warnings.length > 0
+          ? `${summary}\nAvisos: ${res.warnings.join(" | ")}`
+          : summary,
+      );
+      toast.success(`Versão #${versionId} apagada de todo o sistema.`);
+      await loadDetail();
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleDeleteGameConfirm = async () => {
+    if (!detail) return;
+    setDeleteBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.deleteGame(detail.id, gameDeleteConfirmText.trim());
+      setShowGameDeleteConfirm(false);
+      setGameDeleteConfirmText("");
+      invalidateGameMedia(detail.id, "cover");
+      invalidateGameMedia(detail.id, "banner");
+      await refreshAfterDelete();
+      const warningSuffix =
+        res.warnings.length > 0 ? ` Avisos locais: ${res.warnings.join(" | ")}` : "";
+      const deletedMessage =
+        `"${res.gameName}" e ${res.deletedVersionIds.length} versão(ões) apagado(s) de todo o sistema ` +
+        `(${res.deletedActiveFiles.length} arquivo(s) ativo(s), ${res.deletedSnapshots} snapshot(s) liberado(s)).` +
+        warningSuffix;
+      toast.success(`"${res.gameName}" apagado de todo o sistema.`);
+      navigate("/games", { replace: true, state: { deletedMessage } });
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   if (!numericId) {
     return (
       <>
@@ -527,10 +611,29 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               </Button>
               {canForcePullLocal ? (
                 <Button
-                  disabled={pullBusy || restoreBusy}
+                  disabled={pullBusy || restoreBusy || deleteBusy}
                   onClick={() => setConfirmLocalPull((v) => !v)}
                 >
                   Carregar neste PC
+                </Button>
+              ) : null}
+              {detail ? (
+                <Button
+                  tone="danger"
+                  disabled={!canRestore || deleteBusy || restoreBusy}
+                  title={
+                    !canRestore
+                      ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                      : "Apagar todos os saves deste jogo em todo o sistema"
+                  }
+                  onClick={() => {
+                    setShowGameDeleteConfirm((v) => !v);
+                    setGameDeleteConfirmText("");
+                    setDeleteVersionId(null);
+                    setRestoreVersionId(null);
+                  }}
+                >
+                  Apagar todos os saves
                 </Button>
               ) : null}
               {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
@@ -628,6 +731,83 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
         </Panel>
       ) : null}
 
+      {showGameDeleteConfirm && detail ? (
+        <Panel>
+          <div
+            role="region"
+            aria-label={`Confirmar exclusão completa de ${detail.name}`}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              borderLeft: "3px solid var(--danger, #e5484d)",
+              paddingLeft: 12,
+            }}
+          >
+            <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>
+              Apagar todos os saves de &ldquo;{detail.name}&rdquo;
+            </h3>
+            <p className={styles.meta}>
+              Esta ação é permanente: remove {detail.versions.length} versão(ões) do banco de dados,
+              arquivos ativos no servidor, snapshots, conflitos, manifestos e cópias/estado de
+              sincronização locais neste PC. Um tombstone será gravado para evitar que outros
+              dispositivos reenviem o save.
+            </p>
+            {detail.versions.some((v) => v.pinned) ? (
+              <Callout tone="warning">
+                Atenção: este jogo possui{" "}
+                {detail.versions.filter((v) => v.pinned).length} versão(ões) fixada(s) que também
+                serão apagadas permanentemente.
+              </Callout>
+            ) : null}
+            <p className={styles.meta}>
+              Digite <code>CONFIRMAR</code> para apagar todos os saves deste jogo de todo o sistema.
+            </p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                type="text"
+                autoFocus
+                placeholder="CONFIRMAR"
+                value={gameDeleteConfirmText}
+                onChange={(e) => setGameDeleteConfirmText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    gameDeleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                    !deleteBusy
+                  ) {
+                    void handleDeleteGameConfirm();
+                  }
+                }}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  border: "1px solid var(--border-default)",
+                  background: "var(--surface-panel)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <Button
+                tone="danger"
+                disabled={deleteBusy || gameDeleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"}
+                onClick={() => void handleDeleteGameConfirm()}
+              >
+                {deleteBusy ? "Apagando..." : "Apagar tudo permanentemente"}
+              </Button>
+              <Button
+                disabled={deleteBusy}
+                onClick={() => {
+                  setShowGameDeleteConfirm(false);
+                  setGameDeleteConfirmText("");
+                }}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        </Panel>
+      ) : null}
+
       {errorMsg || detail?.fromCache ? (
         <DataStateBanner
           loading={loading}
@@ -712,7 +892,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                       </Button>
                       <Button
                         tone="accent"
-                        disabled={!canRestore}
+                        disabled={!canRestore || deleteBusy}
                         title={
                           !canRestore
                             ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
@@ -720,10 +900,28 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                         }
                         onClick={() => {
                           setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
+                          setDeleteVersionId(null);
                           setConfirmText("");
                         }}
                       >
                         Restaurar
+                      </Button>
+                      <Button
+                        tone="danger"
+                        disabled={!canRestore || deleteBusy}
+                        title={
+                          !canRestore
+                            ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                            : "Apagar esta versão permanentemente de todo o sistema"
+                        }
+                        onClick={() => {
+                          setDeleteVersionId(deleteVersionId === v.id ? null : v.id);
+                          setRestoreVersionId(null);
+                          setShowGameDeleteConfirm(false);
+                          setDeleteConfirmText("");
+                        }}
+                      >
+                        Apagar
                       </Button>
                     </div>
                   </div>
@@ -825,6 +1023,86 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                           onClick={() => {
                             setRestoreVersionId(null);
                             setConfirmText("");
+                          }}
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {deleteVersionId === v.id ? (
+                    <div
+                      role="region"
+                      aria-label={`Confirmar exclusão de ${v.filename}`}
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: "1px solid var(--danger, #e5484d)",
+                        background: "var(--surface-server)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <h4 style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
+                        Confirmar exclusão permanente de {v.filename} (#{v.id})
+                      </h4>
+                      <p className={styles.meta}>
+                        Este save será apagado permanentemente do servidor, snapshots, banco de dados
+                        e cópias/estado de sincronização locais para evitar erros de sincronização.
+                      </p>
+                      {v.pinned ? (
+                        <Callout tone="warning">
+                          Esta versão está fixada (protegida contra retenção automática).
+                        </Callout>
+                      ) : null}
+                      {detail.versions.length === 1 ? (
+                        <Callout tone="warning">
+                          Esta é a única versão deste jogo. Ao apagá-la, o jogo também será removido
+                          do catálogo e um tombstone impedirá ressincronização automática.
+                        </Callout>
+                      ) : null}
+                      <p className={styles.meta}>
+                        Digite <code>CONFIRMAR</code> para apagar esta versão permanentemente.
+                      </p>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="CONFIRMAR"
+                          value={deleteConfirmText}
+                          onChange={(e) => setDeleteConfirmText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              deleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                              !deleteBusy
+                            ) {
+                              void handleDeleteVersionConfirm(v.id);
+                            }
+                          }}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: 6,
+                            border: "1px solid var(--border-default)",
+                            background: "var(--surface-panel)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <Button
+                          tone="danger"
+                          disabled={
+                            deleteBusy || deleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"
+                          }
+                          onClick={() => void handleDeleteVersionConfirm(v.id)}
+                        >
+                          {deleteBusy ? "Apagando..." : "Apagar permanentemente"}
+                        </Button>
+                        <Button
+                          disabled={deleteBusy}
+                          onClick={() => {
+                            setDeleteVersionId(null);
+                            setDeleteConfirmText("");
                           }}
                         >
                           Cancelar

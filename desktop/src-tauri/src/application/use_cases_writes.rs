@@ -2,18 +2,33 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use std::time::Duration;
+
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, FavoriteResultDto,
-    GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
-    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, DeleteSaveResultDto,
+    FavoriteResultDto, GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto,
+    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
     StoragePruneResultDto, VersionDownloadResultDto, VersionRestoreResultDto,
 };
-use crate::infrastructure::local::retroarch::detect_retroarch_saves_dir;
-use crate::ports::server::{ConflictResolveOptions, SharedSettingsUpdate};
+use crate::infrastructure::local::pc_agent::{
+    clear_pc_sync_state_fallback, default_pc_agent_binary_path, default_pc_agent_state_dir,
+    run_pc_agent_resolved,
+};
+use crate::infrastructure::local::retroarch::{
+    delete_retroarch_local_saves, detect_retroarch_saves_dir,
+};
+use crate::infrastructure::local::switch_agent::{
+    clear_switch_sync_state_fallback, default_switch_agent_binary_path,
+    default_switch_agent_state_dir, run_switch_agent_resolved,
+};
+use crate::ports::server::{
+    ConflictResolveOptions, ServerDeleteSaveResponse, SharedSettingsUpdate,
+};
 
 use super::state::AppState;
 use super::use_cases::{blocking, ensure_allowed_path, load_active_server};
@@ -763,4 +778,397 @@ pub async fn server_fetch_game_media_sgdb(
     .await;
     invalidate_cache(state).await?;
     Ok(res)
+}
+
+fn extract_area_folder_from_paths(paths: &[String], area_prefix: &str) -> Option<String> {
+    let prefix = format!("{area_prefix}/");
+    for raw in paths {
+        let norm = raw.replace('\\', "/");
+        let trimmed = norm.trim_start_matches('/');
+        if trimmed.len() > prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            let rest = &trimmed[prefix.len()..];
+            if let Some((folder, _tail)) = rest.split_once('/') {
+                let clean = folder.trim();
+                if !clean.is_empty() && !clean.starts_with('.') {
+                    return Some(clean.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn cleanup_downloads_after_delete(
+    downloads_dir: &Path,
+    game_name: &str,
+    game_deleted: bool,
+    deleted_sha256s: &[String],
+) -> usize {
+    let game_dir = downloads_dir.join(slugify(game_name));
+    let Ok(meta) = fs::symlink_metadata(&game_dir) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return 0;
+    }
+    if game_deleted {
+        if fs::remove_dir_all(&game_dir).is_ok() {
+            return 1;
+        }
+        return 0;
+    }
+    let short_hashes: Vec<String> = deleted_sha256s
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() >= 12)
+        .map(|s| s[..12].to_string())
+        .collect();
+    if short_hashes.is_empty() {
+        return 0;
+    }
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(&game_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(emeta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if emeta.file_type().is_symlink() || !emeta.is_file() {
+                continue;
+            }
+            let low = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if short_hashes.iter().any(|h| low.contains(h)) && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+async fn cleanup_local_after_server_delete(
+    state: &AppState,
+    res: &ServerDeleteSaveResponse,
+    is_whole_game_or_last: bool,
+) -> (bool, Vec<String>, Vec<String>) {
+    let mut local_details = Vec::new();
+    let mut warnings = Vec::new();
+    let mut local_cleaned = false;
+
+    // 1. Cache SQLite + media-cache
+    let _ = invalidate_cache(state).await;
+    if res.game_deleted {
+        let cache_dir = state.data_dir.join("media-cache");
+        let gid = res.game_id;
+        let _ = blocking(move || {
+            clear_cached_media(&cache_dir, gid, "cover");
+            clear_cached_media(&cache_dir, gid, "banner");
+            Ok(())
+        })
+        .await;
+        local_cleaned = true;
+    }
+
+    // 2. Downloads isolados em ~/Downloads/MemCard/<slug>
+    let downloads_dir = state.downloads_dir.clone();
+    let gname_dl = res.game_name.clone();
+    let game_deleted = res.game_deleted;
+    let hashes_dl = res.deleted_sha256s.clone();
+    let dl_removed = blocking(move || {
+        Ok(cleanup_downloads_after_delete(
+            &downloads_dir,
+            &gname_dl,
+            game_deleted,
+            &hashes_dl,
+        ))
+    })
+    .await
+    .unwrap_or(0);
+    if dl_removed > 0 {
+        local_cleaned = true;
+        local_details.push(format!("{dl_removed} cópia(s) isolada(s) em Downloads removida(s)."));
+    }
+
+    let resource_dir = state.resource_dir();
+    let is_pc = res.platform.eq_ignore_ascii_case("pc")
+        || res
+            .deleted_relative_paths
+            .iter()
+            .any(|p| p.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase().starts_with("pc/"));
+    let is_switch = res.platform.to_ascii_lowercase().contains("switch")
+        || res
+            .deleted_relative_paths
+            .iter()
+            .any(|p| p.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase().starts_with("jksv/"));
+    let is_retroarch = res.deleted_active_files.iter().any(|p| {
+        let low = p.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+        low.starts_with("retroarch/")
+            || low.starts_with("file/")
+            || low.starts_with("saves/")
+            || low.starts_with("state/")
+            || low.starts_with("states/")
+    });
+
+    // 3. Limpeza local PC Sync (Ludusavi + state.json + safety backups)
+    if is_pc {
+        let target_name = extract_area_folder_from_paths(&res.deleted_relative_paths, "pc")
+            .unwrap_or_else(|| res.game_name.clone());
+        let flag = if is_whole_game_or_last {
+            "--purge-local"
+        } else {
+            "--clear-sync-state"
+        };
+        let bin = default_pc_agent_binary_path();
+        let state_dir = default_pc_agent_state_dir();
+        let agent_res = run_pc_agent_resolved(
+            &bin,
+            resource_dir.as_deref(),
+            &["--game", &target_name, flag],
+            Duration::from_secs(45),
+            CancellationToken::new(),
+        )
+        .await;
+        match agent_res {
+            Ok(out) => {
+                local_cleaned = true;
+                let summary = out.trim();
+                local_details.push(if summary.is_empty() {
+                    format!("Estado local do PC Sync limpo para '{target_name}'.")
+                } else {
+                    summary.to_string()
+                });
+            }
+            Err(err) => {
+                let fb_name = target_name.clone();
+                let fb_dir = state_dir.clone();
+                let fb_ok = blocking(move || {
+                    Ok(clear_pc_sync_state_fallback(
+                        &fb_dir,
+                        &fb_name,
+                        is_whole_game_or_last,
+                    ))
+                })
+                .await
+                .unwrap_or(false);
+                if fb_ok {
+                    local_cleaned = true;
+                    local_details.push(format!(
+                        "Estado de sync do PC limpo localmente (fallback) para '{target_name}'."
+                    ));
+                }
+                warnings.push(format!(
+                    "PC Sync não concluiu limpeza automática de '{target_name}': {err}"
+                ));
+            }
+        }
+    }
+
+    // 4. Limpeza local Switch/JKSV Sync (recomps + state.json + backups/meta)
+    if is_switch {
+        let target_name = extract_area_folder_from_paths(&res.deleted_relative_paths, "jksv")
+            .unwrap_or_else(|| res.game_name.clone());
+        let flag = if is_whole_game_or_last {
+            "--purge-local"
+        } else {
+            "--clear-sync-state"
+        };
+        let bin = default_switch_agent_binary_path();
+        let state_dir = default_switch_agent_state_dir();
+        let agent_res = run_switch_agent_resolved(
+            &bin,
+            resource_dir.as_deref(),
+            &["--game", &target_name, flag, "--no-auto-update"],
+            Duration::from_secs(45),
+            CancellationToken::new(),
+        )
+        .await;
+        match agent_res {
+            Ok(out) => {
+                local_cleaned = true;
+                let summary = out.trim();
+                local_details.push(if summary.is_empty() {
+                    format!("Estado local do Switch Sync limpo para '{target_name}'.")
+                } else {
+                    summary.to_string()
+                });
+            }
+            Err(err) => {
+                let fb_name = target_name.clone();
+                let fb_dir = state_dir.clone();
+                let fb_ok = blocking(move || {
+                    Ok(clear_switch_sync_state_fallback(
+                        &fb_dir,
+                        &fb_name,
+                        is_whole_game_or_last,
+                    ))
+                })
+                .await
+                .unwrap_or(false);
+                if fb_ok {
+                    local_cleaned = true;
+                    local_details.push(format!(
+                        "Estado de sync do Switch limpo localmente (fallback) para '{target_name}'."
+                    ));
+                }
+                warnings.push(format!(
+                    "Switch Sync não concluiu limpeza automática de '{target_name}': {err}"
+                ));
+            }
+        }
+    }
+
+    // 5. Limpeza local RetroArch (saves/states + sidecar .png + manifest.local)
+    if is_retroarch {
+        let active_paths = res.deleted_active_files.clone();
+        let shas = res.deleted_sha256s.clone();
+        let match_sha = !is_whole_game_or_last;
+        let (ra_removed, ra_details) = blocking(move || {
+            Ok(delete_retroarch_local_saves(None, &active_paths, &shas, match_sha))
+        })
+        .await
+        .unwrap_or_default();
+        if ra_removed > 0 || !ra_details.is_empty() {
+            local_cleaned = true;
+            local_details.extend(ra_details);
+        }
+    }
+
+    (local_cleaned, local_details, warnings)
+}
+
+fn build_delete_result_dto(
+    res: ServerDeleteSaveResponse,
+    local_cleaned: bool,
+    local_details: Vec<String>,
+    warnings: Vec<String>,
+) -> DeleteSaveResultDto {
+    DeleteSaveResultDto {
+        game_id: res.game_id,
+        game_name: res.game_name,
+        platform: res.platform,
+        game_deleted: res.game_deleted,
+        deleted_version_ids: res.deleted_version_ids,
+        deleted_active_files: res.deleted_active_files,
+        deleted_snapshots: res.deleted_snapshots,
+        bytes_freed: res.bytes_freed,
+        manifest_updated: res.manifest_updated,
+        tombstone_written: res.tombstone_written,
+        remaining_versions: res.remaining_versions,
+        local_cleaned,
+        local_details,
+        warnings,
+    }
+}
+
+pub async fn server_delete_version(
+    state: &AppState,
+    version_id: i64,
+    confirm_text: &str,
+) -> AppResult<DeleteSaveResultDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "save_delete",
+            Some(&format!("version-{version_id}")),
+            "Apagando versão de save em todo o sistema",
+        )
+    })
+    .await?;
+
+    let result = async {
+        let (profile, token) = load_active_server(state).await?;
+        let server_res = state
+            .server
+            .delete_version(
+                &profile.base_url,
+                &token,
+                profile.allow_insecure_local_http,
+                version_id,
+                confirm_text,
+            )
+            .await?;
+        let (local_cleaned, local_details, warnings) =
+            cleanup_local_after_server_delete(state, &server_res, server_res.game_deleted).await;
+        Ok(build_delete_result_dto(
+            server_res,
+            local_cleaned,
+            local_details,
+            warnings,
+        ))
+    }
+    .await;
+
+    match result {
+        Ok(dto) => {
+            guard.complete(
+                "Apagado",
+                Some(format!(
+                    "Versão #{version_id} removida de '{}' (jogo removido: {}).",
+                    dto.game_name,
+                    if dto.game_deleted { "sim" } else { "não" }
+                )),
+            );
+            Ok(dto)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
+pub async fn server_delete_game(
+    state: &AppState,
+    game_id: i64,
+    confirm_text: &str,
+) -> AppResult<DeleteSaveResultDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "save_delete",
+            Some(&format!("game-{game_id}")),
+            "Apagando todos os saves do jogo em todo o sistema",
+        )
+    })
+    .await?;
+
+    let result = async {
+        let (profile, token) = load_active_server(state).await?;
+        let server_res = state
+            .server
+            .delete_game(
+                &profile.base_url,
+                &token,
+                profile.allow_insecure_local_http,
+                game_id,
+                confirm_text,
+            )
+            .await?;
+        let (local_cleaned, local_details, warnings) =
+            cleanup_local_after_server_delete(state, &server_res, true).await;
+        Ok(build_delete_result_dto(
+            server_res,
+            local_cleaned,
+            local_details,
+            warnings,
+        ))
+    }
+    .await;
+
+    match result {
+        Ok(dto) => {
+            guard.complete(
+                "Apagado",
+                Some(format!(
+                    "Jogo '{}' e {} versão(ões) removidos de todo o sistema.",
+                    dto.game_name,
+                    dto.deleted_version_ids.len()
+                )),
+            );
+            Ok(dto)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
 }

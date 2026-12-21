@@ -154,6 +154,25 @@ pub struct VersionRestoreResultDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct DeleteSaveResultDto {
+    pub game_id: i64,
+    pub game_name: String,
+    pub platform: String,
+    pub game_deleted: bool,
+    pub deleted_version_ids: Vec<i64>,
+    pub deleted_active_files: Vec<String>,
+    pub deleted_snapshots: i64,
+    pub bytes_freed: i64,
+    pub manifest_updated: bool,
+    pub tombstone_written: bool,
+    pub remaining_versions: i64,
+    pub local_cleaned: bool,
+    pub local_details: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct VersionDownloadResultDto {
     pub version_id: i64,
     pub destination_path: String,

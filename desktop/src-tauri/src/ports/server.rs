@@ -61,6 +61,23 @@ pub struct DownloadedVersion {
     pub filename: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ServerDeleteSaveResponse {
+    pub game_id: i64,
+    pub game_name: String,
+    pub platform: String,
+    pub game_deleted: bool,
+    pub deleted_version_ids: Vec<i64>,
+    pub deleted_relative_paths: Vec<String>,
+    pub deleted_active_files: Vec<String>,
+    pub deleted_sha256s: Vec<String>,
+    pub deleted_snapshots: i64,
+    pub bytes_freed: i64,
+    pub manifest_updated: bool,
+    pub tombstone_written: bool,
+    pub remaining_versions: i64,
+}
+
 /// Contrato do servidor pessoal MemCard (REST API v1 + healthz + scan).
 #[async_trait]
 pub trait MemCardServerPort: Send + Sync {
@@ -195,6 +212,24 @@ pub trait MemCardServerPort: Send + Sync {
         version_id: i64,
         confirm_text: &str,
     ) -> AppResult<VersionRestoreResultDto>;
+
+    async fn delete_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse>;
+
+    async fn delete_game(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse>;
 
     async fn resolve_conflict(
         &self,

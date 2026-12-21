@@ -61,7 +61,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.5.0"
+AGENT_VERSION = "2.5.1"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -108,6 +108,7 @@ REMOTE_CONFIG_FILENAME = ".memcard-switch-sync.json"
 REMOTE_STATUS_FILENAME = ".memcard-pc-status.json"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
+REMOTE_DELETED_DIR = ".memcard-deleted"
 REMOTE_AGENT_VERSION_PATH = ".memcard-agent/version.json"
 REMOTE_AGENT_SCRIPT_PATH = ".memcard-agent/switch-pc-sync.py"
 DEFAULT_WATCH_INTERVAL = 5.0
@@ -1773,6 +1774,45 @@ def sync_game(
             remote_zip=zip_name,
         )
 
+    # Verifica tombstone de exclusão publicado pelo servidor/desktop antes de decidir
+    tombstone = _check_panel_switch_deletion(backend, game, gstate)
+    if tombstone is not None:
+        tb_scope = str(tombstone.get("scope") or "version").strip().lower()
+        tb_deleted_at = str(tombstone.get("deleted_at") or "").strip()
+        tb_files = [str(f) for f in (tombstone.get("deleted_files") or []) if f]
+        tb_ts = _parse_iso_timestamp(tb_deleted_at)
+        if tb_scope == "game" and not remote_hash:
+            newest_local = _newest_local_mtime(game)
+            is_stale_local = (
+                not local_hash
+                or local_hash == last_synced_hash
+                or (tb_ts is not None and newest_local > 0 and newest_local <= tb_ts + 2.0)
+            )
+            if is_stale_local and mode == "sync" and not force_push:
+                removed = purge_local_switch_game_saves(
+                    game,
+                    config=config,
+                    state=state,
+                    deleted_at=tb_deleted_at,
+                    purge_files=True,
+                    dry_run=dry_run,
+                )
+                return GameSyncResult(
+                    game=game.name,
+                    action="deleted",
+                    detail=(
+                        f"Save apagado remotamente pelo MemCard; cópia local limpa "
+                        f"({removed} arquivo(s)) para evitar ressincronização."
+                    ),
+                )
+        if tb_scope == "game" or not tb_files or last_remote_zip in tb_files:
+            last_synced_hash = ""
+            last_remote_zip = ""
+            last_remote_mtime = ""
+            local_changed = bool(local_hash)
+            remote_changed = bool(remote_hash)
+            games_state[game.slug] = {"last_deleted_at": tb_deleted_at}
+
     # Verifica resolução de conflito publicada pelo painel web antes de decidir
     if not force_pull and not force_push:
         panel_res = _check_panel_conflict_resolution(backend, game, gstate)
@@ -2004,6 +2044,119 @@ def _check_panel_conflict_resolution(
     if resolved_at == str(gstate.get("last_conflict_resolved_at") or ""):
         return None
     return chosen_side, resolved_at
+
+
+def _parse_iso_timestamp(raw: str) -> float | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _check_panel_switch_deletion(
+    backend: RcloneBackend,
+    game: GameMapping,
+    gstate: dict,
+) -> dict | None:
+    """Verifica se há tombstone publicado em `/jksv/.memcard-deleted/<slug>.json`."""
+    if not hasattr(backend, "download_root_file"):
+        return None
+    rel = f"{REMOTE_DELETED_DIR}/{game.slug}.json"
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-del-") as tmpdir:
+            tmp_file = Path(tmpdir) / "deleted.json"
+            if not backend.download_root_file(rel, tmp_file):
+                return None
+            data = json.loads(tmp_file.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    deleted_at = str(data.get("deleted_at") or "").strip()
+    if not deleted_at:
+        return None
+    last_deleted = str(gstate.get("last_deleted_at") or "").strip()
+    if deleted_at == last_deleted:
+        return None
+    del_ts = _parse_iso_timestamp(deleted_at)
+    last_ts = _parse_iso_timestamp(last_deleted)
+    if del_ts is not None and last_ts is not None and del_ts <= last_ts:
+        return None
+    return data
+
+
+def purge_local_switch_game_saves(
+    game: GameMapping,
+    *,
+    config: SyncConfig,
+    state: dict,
+    deleted_at: str = "",
+    purge_files: bool = True,
+    dry_run: bool = False,
+) -> int:
+    """Apaga saves locais mapeados de um jogo Switch/Recomp e limpa estado/cache/backups."""
+    removed = 0
+    if purge_files and game.local_dir.is_dir():
+        root_resolved = game.local_dir.resolve()
+        if root_resolved != Path("/") and root_resolved != Path.home().resolve():
+            payload = collect_local_payload(game)
+            for rel_posix in sorted(payload.keys()):
+                norm = rel_posix.replace("\\", "/").lstrip("/")
+                if not norm:
+                    continue
+                target = game.local_dir / norm
+                if target.is_symlink():
+                    continue
+                try:
+                    resolved = target.resolve()
+                    resolved.relative_to(root_resolved)
+                except (OSError, ValueError):
+                    continue
+                if resolved.is_file():
+                    if not dry_run:
+                        try:
+                            resolved.unlink(missing_ok=True)
+                            removed += 1
+                        except OSError:
+                            continue
+                    else:
+                        removed += 1
+                    parent = resolved.parent
+                    while parent != root_resolved:
+                        try:
+                            if any(parent.iterdir()):
+                                break
+                            parent.rmdir()
+                        except OSError:
+                            break
+                        parent = parent.parent
+
+        meta_dir = config.state_dir / "meta" / game.slug
+        if meta_dir.exists() and not meta_dir.is_symlink():
+            if not dry_run:
+                shutil.rmtree(meta_dir, ignore_errors=True)
+        backups_dir = config.state_dir / "backups"
+        if backups_dir.is_dir():
+            for entry in list(backups_dir.glob(f"{game.slug}*")):
+                if entry.is_symlink():
+                    continue
+                if not dry_run:
+                    if entry.is_dir():
+                        shutil.rmtree(entry, ignore_errors=True)
+                    elif entry.is_file():
+                        entry.unlink(missing_ok=True)
+
+    games_state = state.setdefault("games", {})
+    games_state[game.slug] = {
+        "last_deleted_at": deleted_at or datetime.now(timezone.utc).isoformat(),
+    }
+    return removed
 
 
 def _do_sanity_guard_for_push(game: GameMapping, local_payload: dict[str, bytes]) -> str | None:
@@ -5233,6 +5386,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Restaura os atalhos .desktop originais a partir dos arquivos .desktop.memcard.bak.",
     )
     parser.add_argument(
+        "--purge-local",
+        action="store_true",
+        help="Apaga saves locais mapeados do jogo e limpa o estado de sync (requer --game).",
+    )
+    parser.add_argument(
+        "--clear-sync-state",
+        action="store_true",
+        help="Limpa apenas o estado local de sync do jogo sem apagar arquivos (requer --game).",
+    )
+    parser.add_argument(
         "--launch-options",
         action="store_true",
         help="Imprime opções de inicialização prontas para Steam / Steam Deck (%%command%%), Lutris e Heroic.",
@@ -5887,6 +6050,43 @@ def main(argv: list[str] | None = None) -> int:
                     if not args.dry_run:
                         _save_state(state_file, state)
                     return 0
+
+            if args.purge_local or args.clear_sync_state:
+                if not args.game:
+                    parser.error("--purge-local/--clear-sync-state requer --game.")
+                wanted = args.game.strip().lower()
+                wanted_slug = slugify_name(args.game)
+                matched = [
+                    g
+                    for g in games
+                    if g.name.strip().lower() == wanted
+                    or g.jksv_folder.strip().lower() == wanted
+                    or slugify_name(g.jksv_folder) == wanted_slug
+                    or slugify_name(g.name) == wanted_slug
+                ]
+                removed_total = 0
+                if matched:
+                    for g in matched:
+                        removed_total += purge_local_switch_game_saves(
+                            g,
+                            config=config,
+                            state=state,
+                            purge_files=bool(args.purge_local),
+                            dry_run=args.dry_run,
+                        )
+                else:
+                    games_state = state.setdefault("games", {})
+                    games_state[wanted_slug] = {
+                        "last_deleted_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                if not args.dry_run:
+                    _save_state(state_file, state)
+                logger.info(
+                    "[%s] purged=%d arquivo(s), state_cleared=True",
+                    args.game,
+                    removed_total,
+                )
+                return 0
 
             if args.game:
                 wanted = args.game.strip().lower()

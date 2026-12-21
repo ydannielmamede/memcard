@@ -213,6 +213,201 @@ pub fn scan_retroarch_saves_readonly(
     })
 }
 
+fn map_server_rel_to_retroarch_local(
+    saves_dir: &Path,
+    states_dir: &Path,
+    rel_path: &str,
+) -> Option<(PathBuf, PathBuf, String, bool)> {
+    let norm = rel_path.replace('\\', "/");
+    let trimmed = norm.trim_start_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+
+    let (base, inner, is_state) = if let Some(rest) = lower.strip_prefix("retroarch/saves/") {
+        (saves_dir, &trimmed[trimmed.len() - rest.len()..], false)
+    } else if let Some(rest) = lower.strip_prefix("retroarch/file/") {
+        (saves_dir, &trimmed[trimmed.len() - rest.len()..], false)
+    } else if let Some(rest) = lower.strip_prefix("retroarch/states/") {
+        (states_dir, &trimmed[trimmed.len() - rest.len()..], true)
+    } else if let Some(rest) = lower.strip_prefix("retroarch/state/") {
+        (states_dir, &trimmed[trimmed.len() - rest.len()..], true)
+    } else if let Some(rest) = lower.strip_prefix("file/") {
+        (saves_dir, &trimmed[trimmed.len() - rest.len()..], false)
+    } else if let Some(rest) = lower.strip_prefix("saves/") {
+        (saves_dir, &trimmed[trimmed.len() - rest.len()..], false)
+    } else if let Some(rest) = lower.strip_prefix("state/") {
+        (states_dir, &trimmed[trimmed.len() - rest.len()..], true)
+    } else if let Some(rest) = lower.strip_prefix("states/") {
+        (states_dir, &trimmed[trimmed.len() - rest.len()..], true)
+    } else {
+        return None;
+    };
+
+    if inner.is_empty()
+        || inner.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return None;
+    }
+
+    let manifest_key = if is_state {
+        format!("states/{inner}")
+    } else {
+        format!("saves/{inner}")
+    };
+    Some((base.to_path_buf(), base.join(inner), manifest_key, is_state))
+}
+
+fn remove_entries_from_manifest_local(config_dir: &Path, keys: &HashSet<String>) -> bool {
+    if keys.is_empty() {
+        return false;
+    }
+    let manifest_path = config_dir.join("manifest.local");
+    let Ok(meta) = fs::symlink_metadata(&manifest_path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return false;
+    }
+    let Ok(raw) = fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+
+    let mut changed = false;
+    match &mut val {
+        serde_json::Value::Array(items) => {
+            let before = items.len();
+            items.retain(|entry| {
+                let Some(path) = entry.get("path").and_then(|v| v.as_str()) else {
+                    return true;
+                };
+                let norm = path.replace('\\', "/").trim_start_matches('/').to_string();
+                !keys.contains(&norm)
+            });
+            changed = items.len() != before;
+        }
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Array(items)) = map.get_mut("files") {
+                let before = items.len();
+                items.retain(|entry| {
+                    let Some(path) = entry.get("path").and_then(|v| v.as_str()) else {
+                        return true;
+                    };
+                    let norm = path.replace('\\', "/").trim_start_matches('/').to_string();
+                    !keys.contains(&norm)
+                });
+                changed = items.len() != before;
+            } else {
+                for key in keys {
+                    if map.remove(key).is_some() {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        _ => return false,
+    }
+
+    if !changed {
+        return false;
+    }
+    let Ok(serialized) = serde_json::to_string_pretty(&val) else {
+        return false;
+    };
+    let content = format!("{serialized}\n");
+    crate::infrastructure::filesystem::atomic::atomic_write_bytes(
+        &manifest_path,
+        content.as_bytes(),
+        false,
+    )
+    .is_ok()
+}
+
+/// Remove cópias locais do RetroArch correspondentes aos caminhos apagados no servidor.
+pub fn delete_retroarch_local_saves(
+    custom_saves_dir: Option<&str>,
+    active_rel_paths: &[String],
+    expected_sha256s: &[String],
+    match_sha256: bool,
+) -> (usize, Vec<String>) {
+    let mut details = Vec::new();
+    let Some(saves_dir) = detect_retroarch_saves_dir(custom_saves_dir) else {
+        return (0, details);
+    };
+    let Some(config_dir) = saves_dir.parent().map(Path::to_path_buf) else {
+        return (0, details);
+    };
+    let states_dir = config_dir.join("states");
+    let expected_set: HashSet<String> = expected_sha256s
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut removed = 0usize;
+    let mut manifest_keys = HashSet::new();
+
+    for rel in active_rel_paths {
+        let Some((root, target, manifest_key, is_state)) =
+            map_server_rel_to_retroarch_local(&saves_dir, &states_dir, rel)
+        else {
+            continue;
+        };
+        let Ok(root_canon) = fs::canonicalize(&root) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&target) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Ok(target_canon) = fs::canonicalize(&target) else {
+            continue;
+        };
+        if !target_canon.starts_with(&root_canon) {
+            continue;
+        }
+        if match_sha256 {
+            let Ok(actual_sha) = sha256_file_hex(&target_canon) else {
+                continue;
+            };
+            if !expected_set.contains(&actual_sha.to_ascii_lowercase()) {
+                continue;
+            }
+        }
+        if fs::remove_file(&target_canon).is_ok() {
+            removed += 1;
+            manifest_keys.insert(manifest_key);
+            if is_state {
+                let mut sidecar_name = target.as_os_str().to_os_string();
+                sidecar_name.push(".png");
+                let sidecar = PathBuf::from(sidecar_name);
+                if let Ok(sc_meta) = fs::symlink_metadata(&sidecar) {
+                    if !sc_meta.file_type().is_symlink() && sc_meta.is_file() {
+                        if let Ok(sc_canon) = fs::canonicalize(&sidecar) {
+                            if sc_canon.starts_with(&root_canon) && fs::remove_file(&sc_canon).is_ok()
+                            {
+                                removed += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let manifest_updated = remove_entries_from_manifest_local(&config_dir, &manifest_keys);
+    if removed > 0 {
+        details.push(format!("{removed} arquivo(s) local(is) do RetroArch removido(s)."));
+    }
+    if manifest_updated {
+        details.push("manifest.local do RetroArch atualizado.".to_string());
+    }
+    (removed, details)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +467,56 @@ mod tests {
         assert!(res.found);
         assert_eq!(res.file_count, 1);
         assert!(res.truncated);
+    }
+
+    #[test]
+    fn delete_retroarch_local_saves_respects_sha256_removes_sidecar_and_updates_manifest() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = dir.path().join("retroarch");
+        let saves = cfg.join("saves").join("Snes9x");
+        let states = cfg.join("states").join("Snes9x");
+        fs::create_dir_all(&saves).unwrap();
+        fs::create_dir_all(&states).unwrap();
+
+        let srm = saves.join("Chrono.srm");
+        fs::write(&srm, b"newer-local-save").unwrap();
+        let state_file = states.join("Chrono.state1");
+        let state_bytes = b"state-to-delete";
+        fs::write(&state_file, state_bytes).unwrap();
+        let png = states.join("Chrono.state1.png");
+        fs::write(&png, b"png").unwrap();
+
+        fs::write(
+            cfg.join("manifest.local"),
+            serde_json::to_string(&serde_json::json!([
+                {"path": "saves/Snes9x/Chrono.srm", "hash": "keep"},
+                {"path": "states/Snes9x/Chrono.state1", "hash": "drop"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let expected_state_sha = hex::encode(Sha256::digest(state_bytes));
+        let (removed, _details) = delete_retroarch_local_saves(
+            Some(&cfg.join("saves").to_string_lossy()),
+            &[
+                "retroarch/saves/Snes9x/Chrono.srm".to_string(),
+                "retroarch/states/Snes9x/Chrono.state1".to_string(),
+                "retroarch/saves/../secret.txt".to_string(),
+            ],
+            &[expected_state_sha],
+            true,
+        );
+        // srm had different SHA so kept; state + png removed
+        assert_eq!(removed, 2);
+        assert!(srm.exists());
+        assert!(!state_file.exists());
+        assert!(!png.exists());
+
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(cfg.join("manifest.local")).unwrap()).unwrap();
+        let items = manifest.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["path"], "saves/Snes9x/Chrono.srm");
     }
 }

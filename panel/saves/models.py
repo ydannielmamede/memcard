@@ -413,6 +413,7 @@ class AuditEvent(models.Model):
 
     class Action(models.TextChoices):
         SAVE_RESTORE = "save_restore", "Restauração de save"
+        SAVE_DELETE = "save_delete", "Exclusão de save"
         SAVE_UPLOAD = "save_upload", "Upload manual de save"
         CONFLICT_RESOLVE = "conflict_resolve", "Resolução de conflito"
         REVEAL_PASSWORD = "reveal_password", "Revelação de senha WebDAV"

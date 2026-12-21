@@ -51,12 +51,13 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.9"
+AGENT_VERSION = "1.2.10"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
 REMOTE_AGENT_DIR = ".memcard-agent"
 REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
+REMOTE_DELETED_DIR = ".memcard-deleted"
 WRAPPER_MARKER = "memcard-pc-sync"
 ALL_ZERO_OR_FF_MIN_BYTES = 64
 MAX_ZIP_ENTRIES = 100_000
@@ -2461,6 +2462,188 @@ def _check_panel_pc_resolution(backend, game: PcGameEntry, gstate: dict) -> tupl
     return side, resolved_at
 
 
+def _parse_iso_timestamp(raw: str) -> float | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _check_panel_pc_deletion(backend, game: PcGameEntry, gstate: dict) -> dict | None:
+    if not hasattr(backend, "download_root_file"):
+        return None
+    rel = f"{REMOTE_DELETED_DIR}/{game.slug}.json"
+    try:
+        with tempfile.TemporaryDirectory(prefix="memcard-pc-del-") as tmpdir:
+            tmp_f = Path(tmpdir) / "deleted.json"
+            if not backend.download_root_file(rel, tmp_f):
+                return None
+            data = json.loads(tmp_f.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    deleted_at = str(data.get("deleted_at") or "").strip()
+    if not deleted_at:
+        return None
+    last_deleted = str(gstate.get("last_deleted_at") or "").strip()
+    if deleted_at == last_deleted:
+        return None
+    del_ts = _parse_iso_timestamp(deleted_at)
+    last_ts = _parse_iso_timestamp(last_deleted)
+    if del_ts is not None and last_ts is not None and del_ts <= last_ts:
+        return None
+    return data
+
+
+def _newest_local_pc_mtime(local_game_dir: Path | None, game: PcGameEntry) -> float:
+    newest = 0.0
+    if local_game_dir is not None and local_game_dir.is_dir():
+        for logical, _staged in _iter_ludusavi_stage_files(local_game_dir):
+            if logical.startswith("/"):
+                p = Path(logical)
+                try:
+                    if p.is_file() and not p.is_symlink():
+                        newest = max(newest, p.stat().st_mtime)
+                except OSError:
+                    continue
+    for raw_dir in game.save_dirs:
+        d = Path(raw_dir)
+        if not d.is_dir():
+            continue
+        try:
+            for p in d.rglob("*"):
+                if p.is_file() and not p.is_symlink() and not p.name.lower().startswith(".memcard-"):
+                    newest = max(newest, p.stat().st_mtime)
+        except OSError:
+            continue
+    return newest
+
+
+def _is_safe_pc_purge_target(target: Path, allowed_roots: list[Path]) -> bool:
+    if target.is_symlink() or not target.is_file():
+        return False
+    try:
+        resolved = target.resolve()
+    except OSError:
+        return False
+    home = Path.home().resolve()
+    if resolved == Path("/") or resolved == home:
+        return False
+    for root in allowed_roots:
+        try:
+            root_resolved = root.resolve()
+        except OSError:
+            continue
+        if root_resolved == Path("/"):
+            continue
+        try:
+            resolved.relative_to(root_resolved)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _purge_pc_files_from_stage(
+    game: PcGameEntry,
+    config: PcSyncConfig,
+    local_game_dir: Path | None,
+    *,
+    dry_run: bool = False,
+) -> tuple[int, int]:
+    allowed_roots: list[Path] = [Path.home()]
+    for raw in game.save_dirs:
+        if raw:
+            allowed_roots.append(Path(raw))
+    compat_roots = _discover_steam_compatdata_user_roots(game)
+    allowed_roots.extend(compat_roots)
+
+    targets: dict[str, Path] = {}
+    if local_game_dir is not None and local_game_dir.is_dir():
+        for logical, _staged in _iter_ludusavi_stage_files(local_game_dir):
+            if not logical.startswith("/"):
+                continue
+            cand = Path(logical)
+            targets[str(cand)] = cand
+            split = _split_prefix_relative(logical)
+            if split and split[0] == "windows_user":
+                rel_tail = split[2]
+                for croot in compat_roots:
+                    alt = croot / rel_tail
+                    targets[str(alt)] = alt
+
+    files_removed = 0
+    for cand in targets.values():
+        if not _is_safe_pc_purge_target(cand, allowed_roots):
+            continue
+        if not dry_run:
+            try:
+                cand.unlink(missing_ok=True)
+                files_removed += 1
+            except OSError:
+                continue
+        else:
+            files_removed += 1
+
+    safety_removed = 0
+    safety_dir = config.state_dir / "safety"
+    if safety_dir.is_dir():
+        for zpath in sorted(safety_dir.glob(f"{game.slug}-*.zip")):
+            if zpath.is_symlink() or not zpath.is_file():
+                continue
+            if not dry_run:
+                try:
+                    zpath.unlink(missing_ok=True)
+                    safety_removed += 1
+                except OSError:
+                    continue
+            else:
+                safety_removed += 1
+    return files_removed, safety_removed
+
+
+def purge_local_pc_game_saves(
+    game: PcGameEntry,
+    *,
+    config: PcSyncConfig,
+    ludusavi: LudusaviRunner,
+    state: dict,
+    deleted_at: str = "",
+    purge_files: bool = True,
+    dry_run: bool = False,
+) -> tuple[int, int]:
+    """Limpa estado local de sincronização e opcionalmente apaga saves locais do jogo via Ludusavi."""
+    files_removed = 0
+    safety_removed = 0
+    with acquire_game_lock(config.state_dir, game.slug):
+        if purge_files:
+            with tempfile.TemporaryDirectory(prefix=f"memcard-pc-purge-{game.slug}-") as tmpdir:
+                stage_root = Path(tmpdir) / "local"
+                local_game_dir: Path | None = None
+                try:
+                    ludusavi.backup(game.name, stage_root)
+                    local_game_dir = _resolve_staged_game_dir(stage_root, game.name)
+                except Exception as exc:
+                    logger.debug("[%s] Falha ao listar saves locais via Ludusavi: %s", game.name, exc)
+                files_removed, safety_removed = _purge_pc_files_from_stage(
+                    game, config, local_game_dir, dry_run=dry_run
+                )
+        games_state = state.setdefault("games", {})
+        gstate = games_state.setdefault(game.slug, {})
+        gstate.pop("last_synced_hash", None)
+        gstate["last_deleted_at"] = deleted_at or datetime.now(timezone.utc).isoformat()
+        if not dry_run:
+            _save_state(config.state_dir, state)
+    return files_removed, safety_removed
+
+
 def _publish_converged_pc_resolution(
     backend,
     game: PcGameEntry,
@@ -3013,6 +3196,38 @@ def sync_pc_game(
                     )
 
             archive_label = archive_name or getattr(backend, "last_pulled_archive", None)
+
+            # 3b. Verifica tombstone de exclusão publicado pelo servidor/desktop
+            tombstone = _check_panel_pc_deletion(backend, game, gstate)
+            if tombstone is not None:
+                tb_scope = str(tombstone.get("scope") or "version").strip().lower()
+                tb_deleted_at = str(tombstone.get("deleted_at") or "").strip()
+                tb_ts = _parse_iso_timestamp(tb_deleted_at)
+                if tb_scope == "game" and not remote_hash:
+                    local_mtime = _newest_local_pc_mtime(local_game_dir, game)
+                    is_stale_local = (
+                        not local_hash
+                        or local_hash == last_hash
+                        or (tb_ts is not None and local_mtime > 0 and local_mtime <= tb_ts + 2.0)
+                    )
+                    if is_stale_local and mode == "sync" and not force_push:
+                        removed_cnt, safety_cnt = _purge_pc_files_from_stage(
+                            game, config, local_game_dir, dry_run=dry_run
+                        )
+                        gstate.pop("last_synced_hash", None)
+                        gstate["last_deleted_at"] = tb_deleted_at
+                        return PcSyncResult(
+                            game=game.name,
+                            action="deleted",
+                            detail=(
+                                f"Save apagado remotamente pelo MemCard; cópia local limpa "
+                                f"({removed_cnt} arquivo(s), {safety_cnt} backup(s) de segurança) "
+                                "para evitar ressincronização."
+                            ),
+                        )
+                gstate.pop("last_synced_hash", None)
+                gstate["last_deleted_at"] = tb_deleted_at
+                last_hash = ""
 
             # 4. Modo pull explícito ou force_pull
             if (mode == "pull" or force_pull) and remote_hash:
@@ -3675,6 +3890,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--force-pull", action="store_true", help="Força restauração do save remoto.")
     parser.add_argument("--force-push", action="store_true", help="Força envio do save local.")
+    parser.add_argument(
+        "--purge-local",
+        action="store_true",
+        help="Remove saves locais do jogo e limpa o estado de sync (requer --game).",
+    )
+    parser.add_argument(
+        "--clear-sync-state",
+        action="store_true",
+        help="Limpa apenas o estado local de sync do jogo sem apagar arquivos (requer --game).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
     parser.add_argument("--verbose", "-v", action="store_true", help="Logs detalhados.")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Comando do jogo após '--'.")
@@ -3766,6 +3991,27 @@ def main(argv: list[str] | None = None) -> int:
             ts = gs.get("last_synced_at") or "nunca"
             wrap_tag = "wrapped" if g.wrapped else "manual"
             print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · último sync: {ts}")
+        return 0
+
+    if args.purge_local or args.clear_sync_state:
+        if not args.game:
+            parser.error("--purge-local/--clear-sync-state requer --game.")
+        target = next(
+            (g for g in config.games if g.name.lower() == args.game.strip().lower()),
+            PcGameEntry(name=args.game.strip()),
+        )
+        removed_files, removed_safety = purge_local_pc_game_saves(
+            target,
+            config=config,
+            ludusavi=ludusavi,
+            state=state,
+            purge_files=bool(args.purge_local),
+            dry_run=args.dry_run,
+        )
+        print(
+            f"[{target.name}] purged={removed_files} arquivo(s), "
+            f"safety={removed_safety} backup(s), state_cleared=True"
+        )
         return 0
 
     if args.install_wrappers or args.unwrap:

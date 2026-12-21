@@ -141,6 +141,23 @@ export type VersionRestoreResultDto = {
   shortHash: string;
 };
 
+export type DeleteSaveResultDto = {
+  gameId: number;
+  gameName: string;
+  platform: string;
+  gameDeleted: boolean;
+  deletedVersionIds: number[];
+  deletedActiveFiles: string[];
+  deletedSnapshots: number;
+  bytesFreed: number;
+  manifestUpdated: boolean;
+  tombstoneWritten: boolean;
+  remainingVersions: number;
+  localCleaned: boolean;
+  localDetails: string[];
+  warnings: string[];
+};
+
 export type VersionDownloadResultDto = {
   versionId: number;
   destinationPath: string;

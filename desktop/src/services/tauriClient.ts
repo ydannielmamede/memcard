@@ -11,6 +11,7 @@ import type {
   ConflictsListDto,
   ConnectionTestResultDto,
   CredentialStoreStatusDto,
+  DeleteSaveResultDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
   DownloadCopyResultDto,
@@ -188,6 +189,10 @@ export const tauriClient = {
     call<PinUpdateResultDto>("server_update_version_pin", { versionId, pinned, note }),
   restoreVersion: (versionId: number, confirmText: string) =>
     call<VersionRestoreResultDto>("server_restore_version", { versionId, confirmText }),
+  deleteVersion: (versionId: number, confirmText: string) =>
+    call<DeleteSaveResultDto>("server_delete_version", { versionId, confirmText }),
+  deleteGame: (gameId: number, confirmText: string) =>
+    call<DeleteSaveResultDto>("server_delete_game", { gameId, confirmText }),
   resolveConflict: (params: {
     conflictId: number;
     chosenVersionId: number;

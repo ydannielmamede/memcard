@@ -297,3 +297,56 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             self.assertEqual((proton_dir / "progression.json").read_bytes(), b"restored-good-save")
             self.assertEqual((wine_dir / "progression.json").read_bytes(), b"restored-good-save")
             self.assertEqual(len(backend.pushed_dirs), 1)
+
+    def test_game_tombstone_purges_local_and_prevents_reupload(self):
+        import json
+
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_dir = root / "saves"
+            save_dir.mkdir(parents=True)
+            save_file = save_dir / "slot1.sav"
+            save_file.write_bytes(b"local-old-save")
+            state_dir = root / "state"
+            safety_dir = state_dir / "safety"
+            safety_dir.mkdir(parents=True)
+            safety_zip = safety_dir / "hades-20261220.zip"
+            safety_zip.write_bytes(b"zip")
+
+            tombstone = {
+                "scope": "game",
+                "game": "Hades",
+                "slug": "hades",
+                "deleted_at": "2099-01-01T00:00:00+00:00",
+                "deleted_hashes": [],
+                "deleted_files": ["Hades_20-12-2026.zip"],
+            }
+
+            class _TombstoneBackend(_FakeBackend):
+                def download_root_file(self, rel_name: str, dest: Path) -> bool:
+                    if rel_name == ".memcard-deleted/hades.json":
+                        dest.write_text(json.dumps(tombstone), encoding="utf-8")
+                        return True
+                    return False
+
+            backend = _TombstoneBackend(remote_files={})
+            ludusavi = _FakeLudusavi([save_file])
+            game = mod.PcGameEntry(name="Hades", launcher="steam", save_dirs=[str(save_dir)])
+            cfg = mod.PcSyncConfig(state_dir=state_dir)
+            state: dict = {"games": {"hades": {"last_synced_hash": "oldhash"}}}
+
+            res = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="sync",
+            )
+            self.assertEqual(res.action, "deleted")
+            self.assertFalse(save_file.exists())
+            self.assertFalse(safety_zip.exists())
+            self.assertEqual(backend.pushed_dirs, [])
+            self.assertNotIn("last_synced_hash", state["games"]["hades"])
+            self.assertEqual(state["games"]["hades"]["last_deleted_at"], tombstone["deleted_at"])

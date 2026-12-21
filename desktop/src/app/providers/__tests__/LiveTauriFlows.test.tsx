@@ -1238,4 +1238,89 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       "/pc-sync?tab=recomps",
     );
   });
+
+  it("deletes a single version with CONFIRMAR and reloads detail", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_delete_version") {
+        return {
+          gameId: 7,
+          gameName: "Hollow Knight",
+          platform: "PC",
+          gameDeleted: false,
+          deletedVersionIds: [101],
+          deletedActiveFiles: ["pc/Hollow Knight/save.zip"],
+          deletedSnapshots: 1,
+          bytesFreed: 2048,
+          manifestUpdated: false,
+          tombstoneWritten: true,
+          remainingVersions: 1,
+          localCleaned: true,
+          localDetails: ["Estado local limpo."],
+          warnings: [],
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/games/7");
+    const delBtn = await screen.findByRole("button", { name: "Apagar" });
+    await user.click(delBtn);
+
+    const confirmBtn = screen.getByRole("button", { name: "Apagar permanentemente" });
+    expect(confirmBtn).toBeDisabled();
+
+    await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_delete_version", {
+        versionId: expect.any(Number),
+        confirmText: "CONFIRMAR",
+      });
+    });
+    expect(await screen.findByText(/tombstone gravado para sincronização/)).toBeInTheDocument();
+  });
+
+  it("deletes an entire game with CONFIRMAR and redirects to /games with banner", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_delete_game") {
+        return {
+          gameId: 7,
+          gameName: "Hollow Knight",
+          platform: "PC",
+          gameDeleted: true,
+          deletedVersionIds: [101, 102],
+          deletedActiveFiles: ["pc/Hollow Knight/save.zip"],
+          deletedSnapshots: 2,
+          bytesFreed: 4096,
+          manifestUpdated: false,
+          tombstoneWritten: true,
+          remainingVersions: 0,
+          localCleaned: true,
+          localDetails: ["Estado local limpo."],
+          warnings: [],
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/games/7");
+    await user.click(await screen.findByRole("button", { name: "Apagar todos os saves" }));
+    await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
+    await user.click(screen.getByRole("button", { name: "Apagar tudo permanentemente" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_delete_game", {
+        gameId: 7,
+        confirmText: "CONFIRMAR",
+      });
+    });
+    expect(
+      await screen.findByText(/"Hollow Knight" e 2 versão\(ões\) apagado\(s\) de todo o sistema/),
+    ).toBeInTheDocument();
+  });
 });

@@ -6,9 +6,9 @@ use crate::application::state::AppState;
 use crate::application::use_cases_writes;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
-    AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, FavoriteResultDto,
-    GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto, SaveUploadResultDto,
-    ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
+    AuditEventDto, ConflictDetailDto, ConflictResolveResultDto, DeleteSaveResultDto,
+    FavoriteResultDto, GameMediaFetchResultDto, PinUpdateResultDto, RetentionUpdateResultDto,
+    SaveUploadResultDto, ServerDeviceDto, ServerTokenDto, ServerWhoAmIDto, SharedServerSettingsDto,
     StoragePruneResultDto, VersionDownloadResultDto, VersionRestoreResultDto,
 };
 use crate::ports::server::{ConflictResolveOptions, SharedSettingsUpdate};
@@ -251,6 +251,28 @@ pub async fn server_fetch_game_media_sgdb(
     force: Option<bool>,
 ) -> Result<GameMediaFetchResultDto, CommandErrorDto> {
     use_cases_writes::server_fetch_game_media_sgdb(&state, game_id, &kind, force.unwrap_or(false))
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn server_delete_version(
+    state: State<'_, Arc<AppState>>,
+    version_id: i64,
+    confirm_text: String,
+) -> Result<DeleteSaveResultDto, CommandErrorDto> {
+    use_cases_writes::server_delete_version(&state, version_id, &confirm_text)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn server_delete_game(
+    state: State<'_, Arc<AppState>>,
+    game_id: i64,
+    confirm_text: String,
+) -> Result<DeleteSaveResultDto, CommandErrorDto> {
+    use_cases_writes::server_delete_game(&state, game_id, &confirm_text)
         .await
         .map_err(Into::into)
 }

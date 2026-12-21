@@ -68,6 +68,11 @@ urlpatterns = [
         name="api_v1_game_upload_save",
     ),
     path(
+        "api/v1/games/<int:game_id>/delete/",
+        api_v1_writes.api_v1_game_delete,
+        name="api_v1_game_delete",
+    ),
+    path(
         "api/v1/versions/<int:version_id>/download/",
         api_v1_writes.api_v1_version_download,
         name="api_v1_version_download",
@@ -81,6 +86,11 @@ urlpatterns = [
         "api/v1/versions/<int:version_id>/restore/",
         api_v1_writes.api_v1_version_restore,
         name="api_v1_version_restore",
+    ),
+    path(
+        "api/v1/versions/<int:version_id>/delete/",
+        api_v1_writes.api_v1_version_delete,
+        name="api_v1_version_delete",
     ),
     path("api/v1/conflicts/", api_v1.api_v1_conflicts, name="api_v1_conflicts"),
     path(

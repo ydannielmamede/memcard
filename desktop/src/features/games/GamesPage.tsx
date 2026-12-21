@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { Button } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -28,8 +29,13 @@ import styles from "./GamesPage.module.css";
  */
 export function GamesPage({ variant }: { variant?: string }) {
   const activeVariant = normalizeGamesVariant(variant);
+  const location = useLocation();
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const [deletedBanner, setDeletedBanner] = useState<string | null>(() => {
+    const state = location.state as { deletedMessage?: string } | null;
+    return state?.deletedMessage ?? null;
+  });
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState(activeVariant === "platform-pc" ? "PC" : "");
   const [favoritesOnly, setFavoritesOnly] = useState(activeVariant === "favorites");
@@ -161,6 +167,11 @@ export function GamesPage({ variant }: { variant?: string }) {
         subtitle="Catálogo em tempo real com capas, versões e status de conflito do servidor MemCard."
       />
       <div className={styles.content}>
+        {deletedBanner ? (
+          <Callout tone="success" onDismiss={() => setDeletedBanner(null)}>
+            {deletedBanner}
+          </Callout>
+        ) : null}
         <DataStateBanner
           loading={loading}
           error={errorMsg}

@@ -18,7 +18,7 @@ use crate::domain::models::{
 use crate::domain::redaction::redact_secrets;
 use crate::ports::server::{
     ConflictResolveOptions, DownloadedVersion, GamesQuery, MemCardServerPort, ScanTriggerOptions,
-    ScanTriggerResult, SharedSettingsUpdate,
+    ScanTriggerResult, ServerDeleteSaveResponse, SharedSettingsUpdate,
 };
 
 use super::url_policy::{
@@ -831,6 +831,42 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             token,
             allow_insecure_local_http,
             version_id,
+            confirm_text,
+        )
+        .await
+    }
+
+    async fn delete_version(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        self.do_delete_version(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            version_id,
+            confirm_text,
+        )
+        .await
+    }
+
+    async fn delete_game(
+        &self,
+        base_url: &str,
+        token: &str,
+        allow_insecure_local_http: bool,
+        game_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        self.do_delete_game(
+            base_url,
+            token,
+            allow_insecure_local_http,
+            game_id,
             confirm_text,
         )
         .await

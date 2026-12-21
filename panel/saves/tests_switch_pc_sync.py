@@ -908,3 +908,70 @@ class SwitchPcSyncUniversalRecompTests(SimpleTestCase):
             self.assertEqual(len(found_2), 1)
             self.assertEqual(found_2[0].local_dir, ody_save)
             self.assertEqual(backend.download_calls, [])
+
+    def test_game_tombstone_purges_local_and_prevents_reupload(self):
+        import json
+
+        mod = _load_switch_pc_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local_dir = root / "recomp-save"
+            local_dir.mkdir(parents=True)
+            save_file = local_dir / "File1.bin"
+            save_file.write_bytes(b"switch-local-save")
+            state_dir = root / "state"
+            meta_dir = state_dir / "meta" / "celeste"
+            meta_dir.mkdir(parents=True)
+            (meta_dir / ".nx_save_meta.bin").write_bytes(b"meta")
+
+            tombstone = {
+                "scope": "game",
+                "game": "Celeste",
+                "slug": "celeste",
+                "deleted_at": "2099-01-01T00:00:00+00:00",
+                "deleted_hashes": [],
+                "deleted_files": ["Celeste.zip"],
+            }
+
+            class _TombstoneBackend:
+                def __init__(self):
+                    self.uploaded = []
+
+                def list_folders(self):
+                    return []
+
+                def list_zips(self, _folder):
+                    return []
+
+                def upload_file(self, *args):
+                    self.uploaded.append(args)
+
+                def download_root_file(self, rel_name: str, dest: Path) -> bool:
+                    if rel_name == ".memcard-deleted/celeste.json":
+                        dest.write_text(json.dumps(tombstone), encoding="utf-8")
+                        return True
+                    return False
+
+            backend = _TombstoneBackend()
+            config = mod.SyncConfig(
+                remote="memcard-jksv:",
+                state_dir=state_dir,
+                pc_prefix="PC - ",
+                games=(),
+            )
+            game = mod.GameMapping("Celeste", "Celeste", local_dir)
+            state: dict = {"games": {"celeste": {"last_synced_hash": "old", "last_remote_zip": "Celeste.zip"}}}
+
+            res = mod.sync_game(
+                game,
+                config=config,
+                backend=backend,
+                state=state,
+                mode="sync",
+                ignore_running=True,
+            )
+            self.assertEqual(res.action, "deleted")
+            self.assertFalse(save_file.exists())
+            self.assertFalse(meta_dir.exists())
+            self.assertEqual(backend.uploaded, [])
+            self.assertEqual(state["games"]["celeste"], {"last_deleted_at": tombstone["deleted_at"]})

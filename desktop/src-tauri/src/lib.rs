@@ -69,6 +69,8 @@ pub fn run() {
             commands::server_writes::server_list_audit_events,
             commands::server_writes::server_get_game_media,
             commands::server_writes::server_fetch_game_media_sgdb,
+            commands::server_writes::server_delete_version,
+            commands::server_writes::server_delete_game,
             // local
             commands::local::credentials_status,
             commands::local::pc_agent_status,

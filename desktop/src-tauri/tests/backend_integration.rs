@@ -21,7 +21,7 @@ use memcard_desktop_lib::infrastructure::local::pc_agent::{
 };
 use memcard_desktop_lib::ports::server::{
     ConflictResolveOptions, DownloadedVersion, GamesQuery, MemCardServerPort, ScanTriggerOptions,
-    ScanTriggerResult, SharedSettingsUpdate,
+    ScanTriggerResult, ServerDeleteSaveResponse, SharedSettingsUpdate,
 };
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -375,6 +375,64 @@ impl MemCardServerPort for FakeServer {
             game_id: 1,
             restored_path: "retroarch/saves/test.srm".into(),
             short_hash: "abc123".into(),
+        })
+    }
+
+    async fn delete_version(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        version_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        self.check_error()?;
+        if confirm_text != "CONFIRMAR" {
+            return Err(DomainError::Validation("Confirmação obrigatória.".into()));
+        }
+        Ok(ServerDeleteSaveResponse {
+            game_id: 7,
+            game_name: "Hollow Knight".into(),
+            platform: "SNES".into(),
+            game_deleted: false,
+            deleted_version_ids: vec![version_id],
+            deleted_relative_paths: vec!["retroarch/saves/Snes9x/Hollow Knight.srm".into()],
+            deleted_active_files: vec!["retroarch/saves/Snes9x/Hollow Knight.srm".into()],
+            deleted_sha256s: vec!["deadbeef1234567890".into()],
+            deleted_snapshots: 1,
+            bytes_freed: 1024,
+            manifest_updated: true,
+            tombstone_written: false,
+            remaining_versions: 1,
+        })
+    }
+
+    async fn delete_game(
+        &self,
+        _base_url: &str,
+        _token: &str,
+        _allow_insecure_local_http: bool,
+        game_id: i64,
+        confirm_text: &str,
+    ) -> AppResult<ServerDeleteSaveResponse> {
+        self.check_error()?;
+        if confirm_text != "CONFIRMAR" {
+            return Err(DomainError::Validation("Confirmação obrigatória.".into()));
+        }
+        Ok(ServerDeleteSaveResponse {
+            game_id,
+            game_name: "Hollow Knight".into(),
+            platform: "SNES".into(),
+            game_deleted: true,
+            deleted_version_ids: vec![1, 2],
+            deleted_relative_paths: vec!["retroarch/saves/Snes9x/Hollow Knight.srm".into()],
+            deleted_active_files: vec!["retroarch/saves/Snes9x/Hollow Knight.srm".into()],
+            deleted_sha256s: vec!["deadbeef1234567890".into()],
+            deleted_snapshots: 2,
+            bytes_freed: 2048,
+            manifest_updated: true,
+            tombstone_written: false,
+            remaining_versions: 0,
         })
     }
 
@@ -1010,4 +1068,51 @@ async fn sgdb_fetch_clears_stale_media_cache() {
     assert!(res.updated);
     assert!(res.has_media);
     assert!(!cache_dir.join("cover-7.png").exists());
+}
+
+#[tokio::test]
+async fn delete_game_and_version_clean_cache_media_and_downloads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = Arc::new(FakeServer::online());
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::clone(&server),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_del", false)
+        .await
+        .unwrap();
+
+    // Populate media cache and isolated downloads
+    let _ = use_cases_writes::server_get_game_media(&state, 7, "cover")
+        .await
+        .unwrap();
+    let dl_game_dir = state.downloads_dir.join("hollow-knight");
+    std::fs::create_dir_all(&dl_game_dir).unwrap();
+    let dl_file = dl_game_dir.join("save_deadbeef1234.srm");
+    std::fs::write(&dl_file, b"copy").unwrap();
+    let other_dl = dl_game_dir.join("save_999999999999.srm");
+    std::fs::write(&other_dl, b"keep").unwrap();
+
+    // Delete without CONFIRMAR fails
+    assert!(use_cases_writes::server_delete_version(&state, 10, "NOPE")
+        .await
+        .is_err());
+
+    // Delete single version removes matching download copy, keeps other & media
+    let v_res = use_cases_writes::server_delete_version(&state, 10, "CONFIRMAR")
+        .await
+        .unwrap();
+    assert!(!v_res.game_deleted);
+    assert!(!dl_file.exists());
+    assert!(other_dl.exists());
+    assert!(tmp.path().join("media-cache/cover-7.png").exists());
+
+    // Delete whole game removes media-cache and downloads folder
+    let g_res = use_cases_writes::server_delete_game(&state, 7, "CONFIRMAR")
+        .await
+        .unwrap();
+    assert!(g_res.game_deleted);
+    assert!(!dl_game_dir.exists());
+    assert!(!tmp.path().join("media-cache/cover-7.png").exists());
 }

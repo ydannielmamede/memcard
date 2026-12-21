@@ -900,7 +900,9 @@ fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
         ["--game", name, "--mode", "sync"]
         | ["--game", name, "--mode", "sync", "--no-auto-wrap"]
         | ["--game", name, "--force-pull"]
-        | ["--game", name, "--force-pull", "--no-auto-wrap"] => validate_game_name_arg(name),
+        | ["--game", name, "--force-pull", "--no-auto-wrap"]
+        | ["--game", name, "--purge-local"]
+        | ["--game", name, "--clear-sync-state"] => validate_game_name_arg(name),
         ["--game", name, "--force-pull", "--archive", archive]
         | ["--game", name, "--force-pull", "--archive", archive, "--no-auto-wrap"] => {
             validate_game_name_arg(name)?;
@@ -1169,6 +1171,77 @@ pub async fn run_pc_agent_command(
 
     let os_args: Vec<std::ffi::OsString> = args.iter().map(|a| (*a).into()).collect();
     spawn_and_capture(binary_path, &os_args, timeout, cancel, "Sincronização de PC").await
+}
+
+pub(crate) fn slugify_agent_game(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in name.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "game".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Fallback seguro para limpar `games[slug]` em `state.json` e backups de segurança do agente PC.
+pub fn clear_pc_sync_state_fallback(state_dir: &Path, game_name: &str, purge_safety: bool) -> bool {
+    let slug = slugify_agent_game(game_name);
+    let mut changed = false;
+
+    if purge_safety {
+        let safety_dir = state_dir.join("safety");
+        if let Ok(entries) = fs::read_dir(&safety_dir) {
+            let prefix = format!("{slug}-");
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                if fname.starts_with(&prefix) && fname.ends_with(".zip") {
+                    let path = entry.path();
+                    if let Ok(meta) = fs::symlink_metadata(&path) {
+                        if !meta.file_type().is_symlink() && meta.is_file() {
+                            if fs::remove_file(&path).is_ok() {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let state_file = state_dir.join("state.json");
+    let Ok(meta) = fs::symlink_metadata(&state_file) else {
+        return changed;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+        return changed;
+    }
+    let Ok(raw) = fs::read_to_string(&state_file) else {
+        return changed;
+    };
+    let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
+        return changed;
+    };
+    if let Some(games) = val.get_mut("games").and_then(Value::as_object_mut) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let entry = serde_json::json!({ "last_deleted_at": now });
+        games.insert(slug, entry);
+        if let Ok(serialized) = serde_json::to_string_pretty(&val) {
+            if atomic_write_bytes(&state_file, format!("{serialized}\n").as_bytes(), false).is_ok() {
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -1453,5 +1526,31 @@ mod tests {
         .expect("auto-upgrade should succeed");
         assert!(out.contains("upgraded-ok"));
         assert_eq!(read_script_agent_version(&target).as_deref(), Some("1.2.8"));
+    }
+
+    #[test]
+    fn allows_purge_and_clear_state_args_and_fallback_cleans_state() {
+        assert!(validate_pc_agent_args(&["--game", "Hades", "--purge-local"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "Hades", "--clear-sync-state"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "-bad", "--purge-local"]).is_err());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state_dir = dir.path();
+        fs::create_dir_all(state_dir.join("safety")).unwrap();
+        let safety_zip = state_dir.join("safety/hades-20261220.zip");
+        fs::write(&safety_zip, b"zip").unwrap();
+        fs::write(
+            state_dir.join("state.json"),
+            r#"{"games":{"hades":{"last_synced_hash":"abc"}}}"#,
+        )
+        .unwrap();
+
+        assert!(clear_pc_sync_state_fallback(state_dir, "Hades", true));
+        assert!(!safety_zip.exists());
+        let val: Value =
+            serde_json::from_str(&fs::read_to_string(state_dir.join("state.json")).unwrap())
+                .unwrap();
+        assert!(val["games"]["hades"].get("last_synced_hash").is_none());
+        assert!(val["games"]["hades"].get("last_deleted_at").is_some());
     }
 }
