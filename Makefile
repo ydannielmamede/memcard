@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test lint check build integration ci agents benchmark docs governance coverage
+.PHONY: test lint check build integration ci agents benchmark docs governance coverage appimage
 
 test:
 	cd panel && uv run --locked python manage.py test saves --verbosity=2
@@ -41,5 +41,8 @@ coverage:
 	cd panel && uv run --locked coverage html -d htmlcov
 	cd panel && uv run --locked coverage xml -o coverage.xml
 	python3 scripts/check-coverage.py
+
+appimage:
+	bash appimage/build.sh
 
 ci: lint check test build integration

@@ -1,0 +1,5 @@
+# Ignora tudo (AppImages gerados, checksums) exceto o que é versionado
+*
+!.gitignore
+!build.sh
+!README.md
