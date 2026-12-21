@@ -867,3 +867,165 @@ pub struct AppStatusDto {
     pub retroarch_detected: bool,
     pub webdav_configured: bool,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskKind {
+    Ssd,
+    Hdd,
+    Removable,
+    Unknown,
+}
+
+impl DiskKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssd => "ssd",
+            Self::Hdd => "hdd",
+            Self::Removable => "removable",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ssd" => Self::Ssd,
+            "hdd" => Self::Hdd,
+            "removable" => Self::Removable,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryStatus {
+    Online,
+    Offline,
+    Degraded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibrarySubdirsDto {
+    pub pc_games: bool,
+    pub recomps: bool,
+    pub prefixes: bool,
+    pub roms: bool,
+    pub staging: bool,
+}
+
+impl Default for StorageLibrarySubdirsDto {
+    fn default() -> Self {
+        Self {
+            pc_games: true,
+            recomps: true,
+            prefixes: true,
+            roms: false,
+            staging: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibraryRecord {
+    pub id: String,
+    pub label: String,
+    pub root_path: String,
+    pub mount_point: Option<String>,
+    pub filesystem: Option<String>,
+    pub disk_kind: DiskKind,
+    pub is_default: bool,
+    pub subdirs: StorageLibrarySubdirsDto,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_scanned_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemDiskDto {
+    pub device: String,
+    pub mount_point: String,
+    pub label: String,
+    pub filesystem: String,
+    pub disk_kind: DiskKind,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub used_pct: f64,
+    pub writable: bool,
+    pub supports_linux_prefixes: bool,
+    pub low_space_warning: bool,
+    pub existing_library_path: Option<String>,
+    pub steam_library_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibraryDto {
+    pub id: String,
+    pub label: String,
+    pub root_path: String,
+    pub mount_point: Option<String>,
+    pub filesystem: Option<String>,
+    pub disk_kind: DiskKind,
+    pub status: LibraryStatus,
+    pub is_default: bool,
+    pub subdirs: StorageLibrarySubdirsDto,
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    pub used_pct: Option<f64>,
+    pub supports_linux_prefixes: bool,
+    pub low_space_warning: bool,
+    pub issues: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_scanned_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibraryCreateInputDto {
+    pub parent_path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub is_default: Option<bool>,
+    #[serde(default)]
+    pub subdirs: StorageLibrarySubdirsDto,
+    #[serde(default)]
+    pub allow_incompatible_prefixes: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibraryUpdateInputDto {
+    pub id: String,
+    pub label: String,
+    pub subdirs: StorageLibrarySubdirsDto,
+    #[serde(default)]
+    pub allow_incompatible_prefixes: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibrarySyncResultDto {
+    pub ludusavi_updated: bool,
+    pub ludusavi_roots_added: usize,
+    pub switch_sync_updated: bool,
+    pub pc_sync_staging_updated: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageLibraryScanResultDto {
+    pub library_id: String,
+    pub pc_games_found: Vec<String>,
+    pub recomps_found: Vec<String>,
+    pub prefixes_found: Vec<String>,
+    pub rom_folders_found: Vec<String>,
+    pub duration_ms: u64,
+    pub scanned_at: String,
+}

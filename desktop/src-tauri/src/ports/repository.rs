@@ -1,6 +1,7 @@
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
-    AppSettingsDto, LocalAutomationDto, OperationRecordDto, ServerProfileDto, WebDavProfileDto,
+    AppSettingsDto, LocalAutomationDto, OperationRecordDto, ServerProfileDto, StorageLibraryRecord,
+    WebDavProfileDto,
 };
 
 /// Repositório de persistência local (SQLite).
@@ -28,4 +29,11 @@ pub trait AppRepository: Send + Sync {
 
     fn add_authorized_root(&self, path: &str, label: &str) -> AppResult<()>;
     fn list_authorized_roots(&self) -> AppResult<Vec<String>>;
+
+    fn list_storage_libraries(&self) -> AppResult<Vec<StorageLibraryRecord>>;
+    fn get_storage_library(&self, id: &str) -> AppResult<Option<StorageLibraryRecord>>;
+    fn upsert_storage_library(&self, record: &StorageLibraryRecord) -> AppResult<()>;
+    fn delete_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord>;
+    fn set_default_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord>;
+    fn mark_storage_library_scanned(&self, id: &str, scanned_at: &str) -> AppResult<()>;
 }

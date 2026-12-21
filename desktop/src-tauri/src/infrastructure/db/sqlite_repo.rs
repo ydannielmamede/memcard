@@ -7,9 +7,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    AppSettingsDto, ConnectionStatus, LocalAutomationDto, OperationRecordDto, OperationStatus,
-    ServerProfileDto, WebDavProfileDto, AUTOMATION_AGENT_AUTO_UPDATE,
-    AUTOMATION_PERIODIC_DISCOVERY, AUTOMATION_SAVE_MONITORING,
+    AppSettingsDto, ConnectionStatus, DiskKind, LocalAutomationDto, OperationRecordDto,
+    OperationStatus, ServerProfileDto, StorageLibraryRecord, StorageLibrarySubdirsDto,
+    WebDavProfileDto, AUTOMATION_AGENT_AUTO_UPDATE, AUTOMATION_PERIODIC_DISCOVERY,
+    AUTOMATION_SAVE_MONITORING,
 };
 use crate::ports::repository::AppRepository;
 
@@ -467,6 +468,263 @@ impl AppRepository for SqliteRepository {
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| DomainError::Database(format!("Falha ao ler raiz autorizada: {e}")))
     }
+
+    fn list_storage_libraries(&self) -> AppResult<Vec<StorageLibraryRecord>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, root_path, mount_point, filesystem, disk_kind, is_default,
+                        enable_pc_games, enable_recomps, enable_prefixes, enable_roms,
+                        enable_staging, created_at, updated_at, last_scanned_at
+                 FROM storage_libraries
+                 ORDER BY is_default DESC, label ASC",
+            )
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao listar bibliotecas de armazenamento: {e}"))
+            })?;
+        let rows = stmt
+            .query_map([], row_to_storage_library)
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao iterar bibliotecas de armazenamento: {e}"))
+            })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| {
+            DomainError::Database(format!("Falha ao ler biblioteca de armazenamento: {e}"))
+        })
+    }
+
+    fn get_storage_library(&self, id: &str) -> AppResult<Option<StorageLibraryRecord>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, label, root_path, mount_point, filesystem, disk_kind, is_default,
+                    enable_pc_games, enable_recomps, enable_prefixes, enable_roms,
+                    enable_staging, created_at, updated_at, last_scanned_at
+             FROM storage_libraries
+             WHERE id = ?1",
+            params![id],
+            row_to_storage_library,
+        )
+        .optional()
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao consultar biblioteca de armazenamento: {e}"))
+        })
+    }
+
+    fn upsert_storage_library(&self, record: &StorageLibraryRecord) -> AppResult<()> {
+        let conn = self.lock()?;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao iniciar transação de biblioteca de armazenamento: {e}"
+            ))
+        })?;
+        if record.is_default {
+            tx.execute(
+                "UPDATE storage_libraries SET is_default = 0 WHERE is_default = 1 AND id != ?1",
+                params![record.id],
+            )
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao atualizar biblioteca padrão: {e}"))
+            })?;
+        }
+        tx.execute(
+            "INSERT INTO storage_libraries
+             (id, label, root_path, mount_point, filesystem, disk_kind, is_default,
+              enable_pc_games, enable_recomps, enable_prefixes, enable_roms, enable_staging,
+              created_at, updated_at, last_scanned_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(id) DO UPDATE SET
+               label = excluded.label,
+               root_path = excluded.root_path,
+               mount_point = excluded.mount_point,
+               filesystem = excluded.filesystem,
+               disk_kind = excluded.disk_kind,
+               is_default = excluded.is_default,
+               enable_pc_games = excluded.enable_pc_games,
+               enable_recomps = excluded.enable_recomps,
+               enable_prefixes = excluded.enable_prefixes,
+               enable_roms = excluded.enable_roms,
+               enable_staging = excluded.enable_staging,
+               updated_at = excluded.updated_at,
+               last_scanned_at = COALESCE(excluded.last_scanned_at, storage_libraries.last_scanned_at)",
+            params![
+                record.id,
+                record.label,
+                record.root_path,
+                record.mount_point,
+                record.filesystem,
+                record.disk_kind.as_str(),
+                i64::from(record.is_default),
+                i64::from(record.subdirs.pc_games),
+                i64::from(record.subdirs.recomps),
+                i64::from(record.subdirs.prefixes),
+                i64::from(record.subdirs.roms),
+                i64::from(record.subdirs.staging),
+                record.created_at,
+                record.updated_at,
+                record.last_scanned_at
+            ],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao salvar biblioteca de armazenamento: {e}"))
+        })?;
+        let auth_label = format!("MemCardLibrary: {}", record.label);
+        tx.execute(
+            "INSERT INTO authorized_roots (path, label, created_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET label = excluded.label",
+            params![record.root_path, auth_label, record.updated_at],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao registrar raiz autorizada da biblioteca: {e}"
+            ))
+        })?;
+        tx.commit().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao confirmar transação de biblioteca de armazenamento: {e}"
+            ))
+        })?;
+        Ok(())
+    }
+
+    fn delete_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord> {
+        let conn = self.lock()?;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao iniciar transação de remoção de biblioteca: {e}"
+            ))
+        })?;
+        let record: StorageLibraryRecord = tx
+            .query_row(
+                "SELECT id, label, root_path, mount_point, filesystem, disk_kind, is_default,
+                        enable_pc_games, enable_recomps, enable_prefixes, enable_roms,
+                        enable_staging, created_at, updated_at, last_scanned_at
+                 FROM storage_libraries
+                 WHERE id = ?1",
+                params![id],
+                row_to_storage_library,
+            )
+            .optional()
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao consultar biblioteca para remoção: {e}"))
+            })?
+            .ok_or_else(|| {
+                DomainError::NotFound(format!("Biblioteca de armazenamento não encontrada: {id}"))
+            })?;
+        tx.execute("DELETE FROM storage_libraries WHERE id = ?1", params![id])
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao desvincular biblioteca: {e}"))
+            })?;
+        tx.execute(
+            "DELETE FROM authorized_roots WHERE path = ?1 AND label LIKE 'MemCardLibrary:%'",
+            params![record.root_path],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao remover raiz autorizada da biblioteca: {e}"
+            ))
+        })?;
+        tx.commit().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao confirmar remoção de biblioteca: {e}"
+            ))
+        })?;
+        Ok(record)
+    }
+
+    fn set_default_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock()?;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao iniciar transação de biblioteca padrão: {e}"
+            ))
+        })?;
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM storage_libraries WHERE id = ?1)",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao verificar biblioteca padrão: {e}"))
+            })?;
+        if !exists {
+            return Err(DomainError::NotFound(format!(
+                "Biblioteca de armazenamento não encontrada: {id}"
+            )));
+        }
+        tx.execute(
+            "UPDATE storage_libraries SET is_default = 0 WHERE is_default = 1 AND id != ?1",
+            params![id],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao limpar biblioteca padrão: {e}")))?;
+        tx.execute(
+            "UPDATE storage_libraries SET is_default = 1, updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao definir biblioteca padrão: {e}")))?;
+        let record = tx
+            .query_row(
+                "SELECT id, label, root_path, mount_point, filesystem, disk_kind, is_default,
+                        enable_pc_games, enable_recomps, enable_prefixes, enable_roms,
+                        enable_staging, created_at, updated_at, last_scanned_at
+                 FROM storage_libraries
+                 WHERE id = ?1",
+                params![id],
+                row_to_storage_library,
+            )
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao ler biblioteca padrão atualizada: {e}"))
+            })?;
+        tx.commit().map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao confirmar biblioteca padrão: {e}"
+            ))
+        })?;
+        Ok(record)
+    }
+
+    fn mark_storage_library_scanned(&self, id: &str, scanned_at: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        let affected = conn
+            .execute(
+                "UPDATE storage_libraries SET last_scanned_at = ?2, updated_at = ?2 WHERE id = ?1",
+                params![id, scanned_at],
+            )
+            .map_err(|e| {
+                DomainError::Database(format!(
+                    "Falha ao registrar timestamp de scan da biblioteca: {e}"
+                ))
+            })?;
+        if affected == 0 {
+            return Err(DomainError::NotFound(format!(
+                "Biblioteca de armazenamento não encontrada: {id}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn row_to_storage_library(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageLibraryRecord> {
+    let disk_kind_raw: String = r.get(5)?;
+    Ok(StorageLibraryRecord {
+        id: r.get(0)?,
+        label: r.get(1)?,
+        root_path: r.get(2)?,
+        mount_point: r.get(3)?,
+        filesystem: r.get(4)?,
+        disk_kind: DiskKind::from_str_lossy(&disk_kind_raw),
+        is_default: r.get::<_, i64>(6)? != 0,
+        subdirs: StorageLibrarySubdirsDto {
+            pc_games: r.get::<_, i64>(7)? != 0,
+            recomps: r.get::<_, i64>(8)? != 0,
+            prefixes: r.get::<_, i64>(9)? != 0,
+            roms: r.get::<_, i64>(10)? != 0,
+            staging: r.get::<_, i64>(11)? != 0,
+        },
+        created_at: r.get(12)?,
+        updated_at: r.get(13)?,
+        last_scanned_at: r.get(14)?,
+    })
 }
 
 #[cfg(test)]
@@ -542,5 +800,73 @@ mod tests {
         };
         repo.upsert_operation(&op).unwrap();
         assert_eq!(repo.list_operations(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn storage_libraries_single_default_and_authorized_roots_sync() {
+        let repo = SqliteRepository::open_in_memory().unwrap();
+        let make_lib = |id: &str, label: &str, root: &str, is_default: bool| StorageLibraryRecord {
+            id: id.into(),
+            label: label.into(),
+            root_path: root.into(),
+            mount_point: Some("/mnt".into()),
+            filesystem: Some("ext4".into()),
+            disk_kind: DiskKind::Ssd,
+            is_default,
+            subdirs: StorageLibrarySubdirsDto::default(),
+            created_at: "2026-12-21T18:00:00Z".into(),
+            updated_at: "2026-12-21T18:00:00Z".into(),
+            last_scanned_at: None,
+        };
+
+        repo.add_authorized_root("/manual/keep", "Raiz Manual")
+            .unwrap();
+
+        let lib_a = make_lib("lib-a", "SSD Principal", "/mnt/ssd/MemCardLibrary", true);
+        let lib_b = make_lib("lib-b", "HD 500GB", "/mnt/hd500/MemCardLibrary", true);
+
+        repo.upsert_storage_library(&lib_a).unwrap();
+        repo.upsert_storage_library(&lib_b).unwrap();
+
+        let listed = repo.list_storage_libraries().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.iter().filter(|l| l.is_default).count(), 1);
+        assert_eq!(listed[0].id, "lib-b");
+        assert!(listed[0].is_default);
+
+        // Restrição parcial SQLite deve rejeitar dois is_default = 1 mesmo fora do repo.
+        let dup_err = repo.lock().unwrap().execute(
+            "UPDATE storage_libraries SET is_default = 1 WHERE id = 'lib-a'",
+            [],
+        );
+        assert!(dup_err.is_err());
+
+        let switched = repo.set_default_storage_library("lib-a").unwrap();
+        assert!(switched.is_default);
+        assert!(!repo.get_storage_library("lib-b").unwrap().unwrap().is_default);
+
+        repo.mark_storage_library_scanned("lib-a", "2026-12-21T19:00:00Z")
+            .unwrap();
+        assert_eq!(
+            repo.get_storage_library("lib-a")
+                .unwrap()
+                .unwrap()
+                .last_scanned_at
+                .as_deref(),
+            Some("2026-12-21T19:00:00Z")
+        );
+
+        let roots = repo.list_authorized_roots().unwrap();
+        assert!(roots.contains(&"/manual/keep".to_string()));
+        assert!(roots.contains(&"/mnt/ssd/MemCardLibrary".to_string()));
+        assert!(roots.contains(&"/mnt/hd500/MemCardLibrary".to_string()));
+
+        let deleted = repo.delete_storage_library("lib-b").unwrap();
+        assert_eq!(deleted.id, "lib-b");
+        let roots_after = repo.list_authorized_roots().unwrap();
+        assert!(roots_after.contains(&"/manual/keep".to_string()));
+        assert!(roots_after.contains(&"/mnt/ssd/MemCardLibrary".to_string()));
+        assert!(!roots_after.contains(&"/mnt/hd500/MemCardLibrary".to_string()));
+        assert!(repo.delete_storage_library("nao-existe").is_err());
     }
 }
