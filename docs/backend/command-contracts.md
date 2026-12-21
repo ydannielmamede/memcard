@@ -51,7 +51,7 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `pc_agent_install_persistent()` → `PcAgentStatusDto` (instala/atualiza `pc-save-sync.py` embutido em `~/.local/bin/memcard-pc-sync` com `0755`)
 - `pc_agent_install_wrappers()` → `OperationRecordDto` (exige Steam fechada; instala/atualiza agente fixo e executa `--install-wrappers`)
 - `pc_agent_remove_wrappers()` → `OperationRecordDto` (exige Steam fechada; executa `--unwrap`)
-- `pc_agent_set_watch_service({ enabled })` → `PcAgentStatusDto` (gerencia unit opcional `systemd --user` `memcard-pc-watch.service`, desligado por padrão)
+- `pc_agent_set_watch_service({ enabled })` → `PcAgentStatusDto` (gerencia unit opcional `systemd --user` `memcard-pc-sync-watch.service`, desligado por padrão, com `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=25%`)
 - `pc_agent_force_pull({ gameName, archiveName? })` → `OperationRecordDto` (executa `--game <nome> --force-pull [--archive <arquivo.zip>] --no-auto-wrap` para carregar o save ativo — ou um `.zip` recém-restaurado, contornando o cache VFS — com propagação automática cross-prefix entre Wine/Windows/Steam Proton)
 - `automations_list()` → `LocalAutomationDto[]`
 - `automation_set({ key, enabled })` → `LocalAutomationDto`
@@ -85,6 +85,20 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `webdav_get_profile()` → `WebDavProfileDto | null`
 - `webdav_save_and_test({ baseUrl, username, password, allowInsecureLocalHttp })` → `WebDavTestResultDto`
 - `webdav_disconnect()` → `void`
+
+## Bibliotecas locais de armazenamento (`commands/storage_libraries.rs`)
+- `storage_list_system_disks()` → `SystemDiskDto[]` (lê `/proc/mounts`, `/sys/block` e `statvfs` filtrando pseudo-filesystems e montagens internas; inclui `SteamLibrary` somente-leitura)
+- `storage_list_libraries()` → `StorageLibraryDto[]` (bibliotecas no SQLite com status em tempo real: `online`/`offline`/`degraded`)
+- `storage_add_library({ input: StorageLibraryCreateInputDto })` → `StorageLibraryDto` (cria `MemCardLibrary/` ou adota manifesto `.memcard-library.json` existente, registra em `authorized_roots` e sincroniza agentes)
+- `storage_update_library({ input: StorageLibraryUpdateInputDto })` → `StorageLibraryDto` (atualiza rótulo e flags de subpastas)
+- `storage_remove_library({ id })` → `void` (desvincula do SQLite e `authorized_roots`; nunca apaga arquivos do disco)
+- `storage_set_default_library({ id })` → `StorageLibraryDto` (define biblioteca padrão em transação única)
+- `storage_sync_agent_roots()` → `StorageLibrarySyncResultDto` (propaga raízes das bibliotecas online para `ludusavi/config.yaml`, `switch-sync.json` e `staging_dir` opcional em `memcard-pc-sync/config.json`)
+- `storage_scan_library({ id })` → `StorageLibraryScanResultDto` (scan rápido nível-1 sob demanda, não-recursivo)
+- `storage_open_library_dir({ id })` → `void` (valida `root_path` cadastrado e abre via `xdg-open`)
+- `storage_provision_prefix({ id, gameName })` → `StoragePrefixProvisionResultDto` (cria `prefixes/<slug>/pfx` em biblioteca POSIX)
+- `storage_srm_suggestions()` → `SrmLibrarySuggestionDto[]` (sugestões `windows`/`switch_recomp` derivadas das bibliotecas online)
+- `storage_detect_legacy_dirs()` → `LegacyGameDirDto[]` (detecção somente-leitura de pastas antigas fora de `MemCardLibrary/`)
 
 ## Eventos emitidos (Rust → React)
 - `memcard://operation-progress` — payload `OperationProgressEventDto` (`operationId`, `kind`, `status`, `progressPct`, `stage`, `message`, `errorCode`).

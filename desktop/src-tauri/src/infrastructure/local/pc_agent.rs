@@ -13,7 +13,7 @@ use crate::domain::models::{PcAgentStatusDto, PcConfiguredGameDto};
 use crate::domain::redaction::redact_secrets;
 use crate::infrastructure::filesystem::atomic::atomic_write_bytes;
 
-const WATCH_UNIT_NAME: &str = "memcard-pc-watch.service";
+const WATCH_UNIT_NAME: &str = "memcard-pc-sync-watch.service";
 
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
@@ -412,6 +412,9 @@ pub fn render_watch_unit(binary_path: &Path) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
+         Nice=19\n\
+         IOSchedulingClass=idle\n\
+         CPUQuota=25%\n\
          ExecStart=\"{bin}\" --watch\n\
          Restart=on-failure\n\
          RestartSec=10\n\
@@ -444,7 +447,7 @@ pub(crate) fn run_systemctl(args: &[&str]) -> AppResult<()> {
     Ok(())
 }
 
-/// Ativa ou desativa o serviço opcional `systemd --user` (`memcard-pc-watch.service`).
+/// Ativa ou desativa o serviço opcional `systemd --user` (`memcard-pc-sync-watch.service`).
 pub fn set_watch_service_enabled(binary_path: &Path, enabled: bool) -> AppResult<String> {
     if !is_systemd_user_available() {
         return Err(DomainError::Validation(
@@ -482,7 +485,7 @@ pub fn set_watch_service_enabled(binary_path: &Path, enabled: bool) -> AppResult
         }
         run_systemctl(&["--user", "daemon-reload"])?;
         run_systemctl(&["--user", "enable", "--now", WATCH_UNIT_NAME])?;
-        Ok("Serviço opcional memcard-pc-watch.service ativado.".to_string())
+        Ok("Serviço opcional memcard-pc-sync-watch.service ativado.".to_string())
     } else {
         let _ = run_systemctl(&["--user", "disable", "--now", WATCH_UNIT_NAME]);
         if let Ok(meta) = fs::symlink_metadata(&unit_path) {
@@ -491,7 +494,7 @@ pub fn set_watch_service_enabled(binary_path: &Path, enabled: bool) -> AppResult
             }
         }
         let _ = run_systemctl(&["--user", "daemon-reload"]);
-        Ok("Serviço opcional memcard-pc-watch.service parado e removido.".to_string())
+        Ok("Serviço opcional memcard-pc-sync-watch.service parado e removido.".to_string())
     }
 }
 
@@ -1438,8 +1441,13 @@ mod tests {
     #[test]
     fn render_watch_unit_contains_execstart_watch() {
         let unit = render_watch_unit(Path::new("/home/deck/.local/bin/memcard-pc-sync"));
-        assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch"));
+        assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch\nRestart=on-failure\n"));
+        assert!(!unit.contains("\\\n"));
+        assert!(unit.contains("Nice=19"));
+        assert!(unit.contains("IOSchedulingClass=idle"));
+        assert!(unit.contains("CPUQuota=25%"));
         assert!(unit.contains("WantedBy=default.target"));
+        assert_eq!(WATCH_UNIT_NAME, "memcard-pc-sync-watch.service");
     }
 
     #[test]

@@ -1864,6 +1864,7 @@ dependencies = [
  "dirs",
  "hex",
  "keyring",
+ "libc",
  "quick-xml",
  "reqwest 0.12.28",
  "rusqlite",
