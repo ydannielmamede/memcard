@@ -35,7 +35,8 @@
       "resources/srm-memcard-recomp-preset.json",
       "resources/pc-save-sync.py",
       "resources/switch-pc-sync.py",
-      "resources/agent-manifest.json"
+      "resources/agent-manifest.json",
+      "resources/tools/*"
     ]
   }
 }

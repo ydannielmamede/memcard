@@ -23,7 +23,9 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Ok(res_dir) = app.path().resource_dir() {
-                app_state.set_resource_dir(res_dir);
+                app_state.set_resource_dir(res_dir.clone());
+                // Internal path only; used to resolve AppImage-bundled helper tools.
+                std::env::set_var("MEMCARD_RESOURCE_DIR", res_dir);
             }
             app_state.operations.set_emitter(Arc::new(move |event| {
                 let _ = handle.emit(OPERATION_EVENT_NAME, &event);

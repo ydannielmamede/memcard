@@ -196,6 +196,14 @@ pub fn find_host_python3() -> Option<PathBuf> {
 }
 
 pub(crate) fn find_host_binary(bin_name: &str) -> Option<PathBuf> {
+    // Prefer the checksum-verified tools shipped inside the AppImage. They stay
+    // private to MemCard and never shadow host commands outside the app.
+    if let Some(resource_dir) = std::env::var_os("MEMCARD_RESOURCE_DIR") {
+        let bundled = PathBuf::from(resource_dir).join("tools").join(bin_name);
+        if is_executable(&bundled) {
+            return Some(bundled);
+        }
+    }
     let appdir = std::env::var("APPDIR").ok();
     let venv_bin = std::env::var("VIRTUAL_ENV")
         .ok()
@@ -675,8 +683,8 @@ pub fn inspect_pc_agent_with_resources(
 ) -> PcAgentStatusDto {
     let user_installed = is_executable(binary_path);
     let python3_available = find_host_python3().is_some();
-    let ludusavi_available = find_in_path("ludusavi").is_some();
-    let rclone_available = find_in_path("rclone").is_some();
+    let ludusavi_available = find_host_binary("ludusavi").is_some();
+    let rclone_available = find_host_binary("rclone").is_some();
     let bundled_script = find_bundled_pc_agent_script(resource_dir);
     let bundled_version = read_bundled_agent_version(resource_dir);
     let installed_version = if user_installed {

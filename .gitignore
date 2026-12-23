@@ -52,3 +52,5 @@ desktop/node_modules/
 desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+desktop/src-tauri/resources/tools/*
+!desktop/src-tauri/resources/tools/.gitkeep
