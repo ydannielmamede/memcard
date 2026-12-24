@@ -35,6 +35,8 @@ export function PcSyncPage({
 
   const [busy, setBusy] = useState(false);
   const [confirmPullGame, setConfirmPullGame] = useState<string | null>(null);
+  const [expandedGamePath, setExpandedGamePath] = useState<string | null>(null);
+  const [confirmEnableWatcher, setConfirmEnableWatcher] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -136,6 +138,9 @@ export function PcSyncPage({
     }
   };
 
+  const handleGameWrapper = (gameName: string, enabled: boolean) =>
+    runAction(() => tauriClient.setPcGameWrapper(gameName, enabled));
+
   const runStatusAction = async (
     fn: () => Promise<unknown>,
     successMsg: string,
@@ -179,9 +184,17 @@ export function PcSyncPage({
                     {pc?.message ?? "Verificando jogos neste PC…"}
                   </p>
                 </div>
-                <Tag tone={pc?.installed && !missingEssential ? "success" : "warning"}>
-                  {pc?.installed && !missingEssential ? "Pronto" : "Atenção"}
-                </Tag>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
+                  <Tag tone={pc?.installed && !missingEssential ? "success" : "warning"}>
+                    {pc?.installed && !missingEssential ? "Agente local pronto" : "Agente local incompleto"}
+                  </Tag>
+                  <Tag tone={backend.connectionState === "connected" ? "success" : "warning"}>
+                    {backend.connectionState === "connected" ? "Painel conectado" : backend.connectionState === "offline" ? "Painel offline · cache" : "Painel desconectado"}
+                  </Tag>
+                  <Tag tone={backend.webdav?.status === "connected" ? "success" : "neutral"}>
+                    {backend.webdav?.status === "connected" ? "WebDAV configurado" : "WebDAV não configurado"}
+                  </Tag>
+                </div>
               </div>
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -214,6 +227,11 @@ export function PcSyncPage({
                 </Callout>
               ) : null}
 
+              {backend.connectionState === "offline" ? (
+                <Callout tone="info" title="Painel offline">
+                  Os dados exibidos vêm do cache. A sincronização direta ainda pode funcionar se WebDAV estiver conectado; confira o estado WebDAV antes de iniciar.
+                </Callout>
+              ) : null}
               {errorMsg ? (
                 <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
                   {errorMsg}
@@ -255,10 +273,9 @@ export function PcSyncPage({
             <Panel className={styles.agentPanel}>
               <div className={styles.agentHeader}>
                 <div className={styles.agentIdentity}>
-                  <h2 className={styles.sectionTitle}>Sincronizar ao abrir e fechar jogos</h2>
+                  <h2 className={styles.sectionTitle}>Automação opcional por jogo</h2>
                   <p className={styles.sectionDescription}>
-                    Quando ativado, seus saves são baixados antes de abrir o jogo e enviados ao
-                    fechar — sem deixar nenhum programa rodando em segundo plano.
+                    Use “Ativar ao abrir/fechar” na linha do jogo. O wrapper sincroniza antes de abrir e depois de fechar; não mantém watcher contínuo, mas pode aumentar esses tempos.
                   </p>
                 </div>
                 <Tag tone={(pc?.wrappedCount ?? 0) > 0 ? "success" : "neutral"}>
@@ -268,27 +285,13 @@ export function PcSyncPage({
 
               {pc?.steamRunning ? (
                 <Callout tone="warning">
-                  Feche a Steam antes de ativar ou desativar a sincronização automática.
+                  Feche a Steam antes de alterar wrappers. Para evitar impacto, ative apenas nos jogos em que você quer sync automático.
                 </Callout>
-              ) : null}
-
-              <div className={styles.agentActions}>
-                <Button
-                  tone="accent"
-                  disabled={busy || Boolean(pc?.steamRunning) || (pc?.games.length ?? 0) === 0}
-                  onClick={() => void runAction(() => tauriClient.installPcAgentWrappers())}
-                >
-                  <ActionIcon name="zap" />
-                  Ativar sincronização automática
-                </Button>
-                <Button
-                  disabled={busy || Boolean(pc?.steamRunning) || (pc?.wrappedCount ?? 0) === 0}
-                  onClick={() => void runAction(() => tauriClient.removePcAgentWrappers())}
-                >
-                  <ActionIcon name="unlink" />
-                  Desativar sincronização automática
-                </Button>
-              </div>
+              ) : (
+                <Callout tone="info">
+                  Esta opção não fica monitorando saves enquanto você joga. Ela executa sync ao iniciar e encerrar o jogo; se isso causar atraso perceptível, desative na própria linha.
+                </Callout>
+              )}
             </Panel>
 
             <Panel className={styles.listPanel}>
@@ -312,22 +315,35 @@ export function PcSyncPage({
                         <span className={styles.cellPrimary} role="cell">
                           {row.name}
                         </span>
-                        <span className={styles.cellMono} role="cell">
-                          {row.path ?? "—"}
+                        <span className={styles.pathCell} role="cell">
+                          {row.path ? (
+                            <>
+                              <button
+                                type="button"
+                                className={styles.pathToggle}
+                                aria-expanded={expandedGamePath === row.name}
+                                onClick={() => setExpandedGamePath(expandedGamePath === row.name ? null : row.name)}
+                              >
+                                {row.accessible ? "Pasta configurada · ver caminho" : "Pasta ausente · ver caminho"}
+                              </button>
+                              {expandedGamePath === row.name ? <code className={styles.pathValue}>{row.path}</code> : null}
+                            </>
+                          ) : "Sem pasta configurada"}
                         </span>
-                        <span
-                          role="cell"
-                          style={{
-                            display: "flex",
-                            gap: 8,
-                            alignItems: "center",
-                            flexWrap: "wrap",
-                          }}
-                        >
+                        <span role="cell" className={styles.gameTableActions}>
                           <Tag tone={row.wrapped ? "success" : "neutral"}>
                             {row.wrapped ? "Automático" : "Manual"}
                           </Tag>
                           {!row.accessible ? <Tag tone="warning">Pasta ausente</Tag> : null}
+                          <Button
+                            tone={row.wrapped ? "success" : "default"}
+                            disabled={busy || !pc.installed || !row.accessible || Boolean(pc.steamRunning)}
+                            aria-label={row.wrapped ? `Desativar automação de ${row.name}` : `Ativar automação de ${row.name} ao abrir e fechar`}
+                            onClick={() => void handleGameWrapper(row.name, !row.wrapped)}
+                          >
+                            <ActionIcon name={row.wrapped ? "unlink" : "zap"} />
+                            {row.wrapped ? "Automático · desativar" : "Ativar ao abrir/fechar"}
+                          </Button>
                           <Button
                             disabled={busy || !pc.installed}
                             onClick={() =>
@@ -335,7 +351,7 @@ export function PcSyncPage({
                             }
                           >
                             <ActionIcon name="sync" />
-                            Sincronizar
+                            Sincronizar agora
                           </Button>
                           <Button
                             disabled={busy || !pc.installed}
@@ -417,6 +433,11 @@ export function PcSyncPage({
                 Lutris e <code>.desktop</code>).
               </p>
               <div className={styles.agentActions}>
+                {pc?.watchServiceActive ? (
+                  <Callout tone="warning" title="Watcher contínuo ativo">
+                    Este modo monitora mudanças enquanto o sistema está ligado e pode usar CPU/I/O. Se notar stutter, desative-o; a automação por jogo acima é diferente e não mantém watcher contínuo.
+                  </Callout>
+                ) : null}
                 {pc?.needsInstallOrUpdate ? (
                   <Button
                     disabled={busy}
@@ -437,25 +458,42 @@ export function PcSyncPage({
                     onClick={() =>
                       void runStatusAction(
                         () => tauriClient.setPcAgentWatchService(false),
-                        "Monitoramento em segundo plano desativado.",
+                        "Monitoramento contínuo desativado.",
                       )
                     }
                   >
-                    Desativar monitoramento em segundo plano
+                    Desativar watcher contínuo
                   </Button>
                 ) : (
                   <Button
                     disabled={busy || !pc?.systemdAvailable}
-                    onClick={() =>
-                      void runStatusAction(
-                        () => tauriClient.setPcAgentWatchService(true),
-                        "Monitoramento em segundo plano ativado.",
-                      )
-                    }
+                    onClick={() => setConfirmEnableWatcher(true)}
                   >
-                    Ativar monitoramento em segundo plano
+                    Ativar watcher contínuo…
                   </Button>
                 )}
+                {confirmEnableWatcher ? (
+                  <div className={styles.watcherConfirm} role="alertdialog" aria-labelledby="watcher-confirm-title">
+                    <strong id="watcher-confirm-title">Watcher contínuo pode afetar a gameplay</strong>
+                    <p>Este modo fica ativo em segundo plano e pode usar CPU/I/O. É diferente da automação por jogo. Ative apenas se quiser testar; dá para desligar aqui depois.</p>
+                    <div className={styles.actionGroup}>
+                      <Button
+                        tone="warning"
+                        disabled={busy || !pc?.systemdAvailable}
+                        onClick={() => {
+                          setConfirmEnableWatcher(false);
+                          void runStatusAction(
+                            () => tauriClient.setPcAgentWatchService(true),
+                            "Watcher contínuo ativado. Monitore o impacto e desligue se notar stutter.",
+                          );
+                        }}
+                      >
+                        Confirmar ativação
+                      </Button>
+                      <Button disabled={busy} onClick={() => setConfirmEnableWatcher(false)}>Cancelar</Button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </AdvancedDetails>
           </>

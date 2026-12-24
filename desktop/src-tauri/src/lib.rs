@@ -76,6 +76,8 @@ pub fn run() {
             commands::local::pc_agent_run_scan,
             commands::local::pc_agent_run_sync,
             commands::local::pc_agent_install_persistent,
+            commands::local::pc_agent_set_game_wrapper,
+            commands::local::pc_agent_set_game_wrapper,
             commands::local::pc_agent_install_wrappers,
             commands::local::pc_agent_remove_wrappers,
             commands::local::pc_agent_set_watch_service,

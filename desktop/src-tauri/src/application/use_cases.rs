@@ -646,6 +646,71 @@ pub fn pc_agent_install_persistent(state: &AppState) -> AppResult<PcAgentStatusD
     Ok(pc_agent_status(state))
 }
 
+pub async fn pc_agent_set_game_wrapper(
+    state: &AppState,
+    game_name: &str,
+    enabled: bool,
+) -> AppResult<OperationRecordDto> {
+    let clean_name = game_name.trim().to_string();
+    crate::infrastructure::local::pc_agent::validate_game_name_arg(&clean_name)?;
+    if is_steam_running() {
+        return Err(DomainError::Validation(
+            "A Steam está aberta. Feche a Steam antes de alterar wrappers em localconfig.vdf."
+                .to_string(),
+        ));
+    }
+    let ops = state.operations.clone();
+    let operation_name = clean_name.clone();
+    let verb = if enabled { "Ativando" } else { "Desativando" };
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_wrappers",
+            Some("pc-agent"),
+            &format!("{verb} sincronização automática de {operation_name}"),
+        )
+    })
+    .await?;
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let status = inspect_pc_agent_with_resources(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    if status.needs_install_or_update {
+        let bin_clone = binary.clone();
+        let res_clone = res_dir.clone();
+        if let Err(err) = blocking(move || {
+            install_persistent_pc_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
+        })
+        .await
+        {
+            guard.fail(&err);
+            return Err(err);
+        }
+    }
+    let args: Vec<&str> = if enabled {
+        vec!["--game", &clean_name, "--install-wrappers"]
+    } else {
+        vec!["--game", &clean_name, "--unwrap"]
+    };
+    match run_pc_agent_command(
+        &binary,
+        &args,
+        Duration::from_secs(60),
+        guard.cancel.clone(),
+    )
+    .await
+    {
+        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
 pub async fn pc_agent_install_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
     if is_steam_running() {
         return Err(DomainError::Validation(

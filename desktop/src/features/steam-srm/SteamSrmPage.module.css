@@ -1,3 +1,220 @@
+.taskTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+}
+
+.taskTab,
+.taskTabActive {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 9px 13px;
+  color: var(--text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.taskTab:hover {
+  color: var(--text-primary);
+  background: var(--surface-selection);
+}
+
+.taskTabActive {
+  color: var(--text-accent);
+  border-color: var(--text-accent);
+  background: var(--surface-selection);
+}
+
+.summaryPanel,
+.taskPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.summaryHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.summaryHeader h2,
+.taskHeading {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.summaryHeader p,
+.taskDescription {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.summaryActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.userSteps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  counter-reset: tasks;
+}
+
+.userSteps li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+  counter-increment: tasks;
+}
+
+.userSteps li::before {
+  content: counter(tasks);
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  color: var(--text-accent);
+  background: var(--surface-selection);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.userSteps li strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.userSteps li > span:not(.optionalLabel) {
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.optionalLabel {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--surface-selection);
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.destinationCards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.destinationCards > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+}
+
+.destinationCards strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.destinationCards span {
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.launcherList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.launcherListRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.launcherListRow:last-child {
+  border-bottom: 0;
+}
+
+.launcherListRow > span {
+  color: var(--text-secondary);
+}
+
+.advancedHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.advancedHeader h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.advancedHeader p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 850px) {
+  .userSteps,
+  .destinationCards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .flowPanel {
   gap: 4px;
   width: 100%;

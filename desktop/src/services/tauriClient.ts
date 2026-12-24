@@ -232,6 +232,8 @@ export const tauriClient = {
     call<OperationRecordDto>("pc_agent_run_sync", { gameName }),
   installPcAgentPersistent: () =>
     call<PcAgentStatusDto>("pc_agent_install_persistent"),
+  setPcGameWrapper: (gameName: string, enabled: boolean) =>
+    call<OperationRecordDto>("pc_agent_set_game_wrapper", { gameName, enabled }),
   installPcAgentWrappers: () =>
     call<OperationRecordDto>("pc_agent_install_wrappers"),
   removePcAgentWrappers: () =>

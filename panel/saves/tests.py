@@ -7308,6 +7308,38 @@ class Section6PcSteamCloudTests(TestCase):
         self.assertIn("--wrap", help_text)
         self.assertIn("%command%", help_text)
 
+    def test_pc_save_sync_wrapper_toggle_can_target_only_one_game(self):
+        mod = self._load_pc_agent()
+        sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")
+        desktop_dir = self.tmp_data / "applications"
+        desktop_dir.mkdir(parents=True, exist_ok=True)
+        first = desktop_dir / "hollow-knight.desktop"
+        second = desktop_dir / "celeste.desktop"
+        first.write_text(
+            "[Desktop Entry]\nName=Hollow Knight\nExec=/opt/hollow/start\nType=Application\n",
+            encoding="utf-8",
+        )
+        second.write_text(
+            "[Desktop Entry]\nName=Celeste\nExec=/opt/celeste/start\nType=Application\n",
+            encoding="utf-8",
+        )
+        games = [mod.PcGameEntry(name="Hollow Knight"), mod.PcGameEntry(name="Celeste")]
+        changed, _pending = mod.apply_wrappers_to_games(
+            games[:1], sync_bin=sync_bin, desktop_dirs=(desktop_dir,), check_steam_running=False
+        )
+        self.assertEqual(changed, 1)
+        self.assertIn(' --game "Hollow Knight" --wrap -- ', first.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", second.read_text(encoding="utf-8"))
+
+        removed = mod.remove_wrappers_from_games(
+            [games[0]],
+            desktop_dirs=(desktop_dir,),
+            desktop_game_names={games[0].name},
+        )
+        self.assertEqual(removed, 1)
+        self.assertNotIn("memcard-pc-sync", first.read_text(encoding="utf-8"))
+        self.assertNotIn("memcard-pc-sync", second.read_text(encoding="utf-8"))
+
     def test_pc_save_sync_auto_wrap_all_launchers_and_desktop(self):
         mod = self._load_pc_agent()
         sync_bin = Path("/home/user/.local/bin/memcard-pc-sync")

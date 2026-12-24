@@ -96,6 +96,19 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             { key: "periodic_discovery", label: "Descoberta", enabled: false, updatedAt: "" },
             { key: "agent_auto_update", label: "Auto-update", enabled: false, updatedAt: "" },
           ];
+        case "pc_agent_set_game_wrapper":
+          return {
+            operationId: "op-pc-wrapper",
+            kind: "pc_agent_wrappers",
+            status: "completed",
+            progressPct: 100,
+            stage: "Concluído",
+            message: "Wrapper atualizado para Hollow Knight.",
+            errorCode: null,
+            createdAt: "2026-12-20T11:00:00Z",
+            startedAt: "2026-12-20T11:00:00Z",
+            finishedAt: "2026-12-20T11:00:01Z",
+          };
         case "pc_agent_status":
           return {
             installed: true,
@@ -753,26 +766,38 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText(/Segue automaticamente o sistema/)).toBeInTheDocument();
   });
 
-  it("SteamSrmPage renders 4-step live wizard with zero mock games and 64-bit launchId", async () => {
+  it("SteamSrmPage starts with a simple Steam task flow and keeps saves separate", async () => {
     renderLive("/steam-srm");
-    await waitFor(() => expect(screen.getByText("Chrono Trigger (SNES)")).toBeInTheDocument());
-    expect(screen.getByText(/1 · Verificar instalações/)).toBeInTheDocument();
-    expect(screen.getByText(/2 · Pastas dos seus jogos/)).toBeInTheDocument();
-    expect(screen.getByText(/3 · Atualizar jogos na Steam/)).toBeInTheDocument();
-    expect(screen.getByText(/4 · Atalhos no menu do sistema/)).toBeInTheDocument();
-    expect(screen.getByText(/12078934098386288640/)).toBeInTheDocument();
-    expect(screen.queryByText(/Hollow Knight/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Celeste/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Adicionar jogos de fora da Steam")).toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Jogos na Steam" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(/Esta etapa acontece no Steam ROM Manager/)).toBeInTheDocument();
+    expect(screen.queryByText(/12078934098386288640/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Configuração avançada do Steam ROM Manager")).not.toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Sincronização de saves" }));
+    expect(screen.getByText("Pastas de saves e sincronização")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Gerenciar bibliotecas" })).toHaveAttribute("href", "/storage");
+    expect(screen.getByRole("link", { name: "Abrir sincronização PC" })).toHaveAttribute("href", "/pc-sync");
+  });
+
+  it("SteamSrmPage exposes the existing parser editor under Avançado", async () => {
+    const user = userEvent.setup();
+    renderLive("/steam-srm");
+    await user.click(screen.getByRole("tab", { name: "Avançado" }));
+    expect(await screen.findByText("Configuração avançada do Steam ROM Manager")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Importar sugestões das bibliotecas" })).toBeInTheDocument();
   });
 
   it("SteamSrmPage imports MemCardLibrary suggestions into drafts without auto-applying", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
+    await user.click(screen.getByRole("tab", { name: "Avançado" }));
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }),
       ).toBeInTheDocument(),
     );
+
 
     await user.click(screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }));
     await waitFor(() =>
@@ -785,6 +810,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
+    await user.click(screen.getByRole("tab", { name: "Avançado" }));
     await waitFor(() =>
       expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument(),
     );
@@ -928,26 +954,30 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("PcSyncPage manages wrappers with Steam-closed guard and optional watch service off by default", async () => {
+  it("PcSyncPage toggles wrapper per game and keeps continuous watcher opt-in", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
+    const wrapperButton = await screen.findByRole("button", {
+      name: "Ativar automação de Hollow Knight ao abrir e fechar",
+    });
+    await user.click(wrapperButton);
     await waitFor(() =>
-      expect(screen.getByText(/Sincronizar ao abrir e fechar jogos/)).toBeInTheDocument(),
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_game_wrapper", {
+        gameName: "Hollow Knight",
+        enabled: true,
+      }),
     );
 
-    const installBtn = screen.getByRole("button", { name: "Ativar sincronização automática" });
-    expect(installBtn).toBeEnabled();
-    await user.click(installBtn);
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("pc_agent_install_wrappers", undefined));
-
-    const watchBtn = screen.getByRole("button", { name: /Ativar monitoramento em segundo plano/ });
-    await user.click(watchBtn);
+    await user.click(screen.getByText("Detalhes técnicos e opções avançadas"));
+    await user.click(screen.getByRole("button", { name: "Ativar watcher contínuo…" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirmar ativação" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true }),
     );
   });
 
-  it("PcSyncPage disables wrapper activation when Steam is running", async () => {
+  it("PcSyncPage disables per-game wrapper activation while Steam is running", async () => {
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "pc_agent_status") {
@@ -957,11 +987,59 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/pc-sync");
-    await waitFor(() =>
-      expect(screen.getByText(/Feche a Steam antes de ativar ou desativar/)).toBeInTheDocument(),
-    );
-    expect(screen.getByRole("button", { name: "Ativar sincronização automática" })).toBeDisabled();
+    const wrapperButton = await screen.findByRole("button", {
+      name: "Ativar automação de Hollow Knight ao abrir e fechar",
+    });
+    expect(wrapperButton).toBeDisabled();
   });
+
+  it("PcSyncPage hides long save paths until expanded", async () => {
+    const user = userEvent.setup();
+    renderLive("/pc-sync");
+    const toggle = await screen.findByRole("button", { name: "Pasta configurada · ver caminho" });
+    expect(screen.queryByText("/saves/hollow")).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(await screen.findByText("/saves/hollow")).toBeInTheDocument();
+  });
+
+  it("PcSyncPage explains offline cache and WebDAV status separately", async () => {
+    const previous = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "webdav_get_profile") {
+        return {
+          baseUrl: "https://sync.example.test/webdav",
+          username: "memcard",
+          credentialRef: "webdav-password",
+          allowInsecureLocalHttp: false,
+          status: "connected",
+          lastCheckedAt: null,
+          lastMessage: null,
+        };
+      }
+      if (cmd === "server_get_overview") {
+        const snapshot = await previous?.(cmd, args);
+        return { ...(snapshot as Record<string, unknown>), fromCache: true };
+      }
+      return previous?.(cmd, args);
+    });
+    renderLive("/pc-sync");
+    expect(await screen.findByText("Painel offline · cache")).toBeInTheDocument();
+    expect(screen.getByText("WebDAV configurado")).toBeInTheDocument();
+    expect(screen.getByText(/sincronização direta ainda pode funcionar/i)).toBeInTheDocument();
+  });
+
+  it("PcSyncPage warns before enabling the continuous watcher", async () => {
+    const user = userEvent.setup();
+    renderLive("/pc-sync");
+    await user.click(screen.getByText("Detalhes técnicos e opções avançadas"));
+    await user.click(screen.getByRole("button", { name: "Ativar watcher contínuo…" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByText(/pode usar CPU\/I\/O/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(invokeMock).not.toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true });
+  });
+
+
 
   it("GameDetailPage opens inline restore confirmation and calls server_restore_version", async () => {
     const user = userEvent.setup();

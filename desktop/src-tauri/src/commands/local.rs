@@ -43,6 +43,17 @@ pub fn pc_agent_install_persistent(
 }
 
 #[tauri::command]
+pub async fn pc_agent_set_game_wrapper(
+    state: State<'_, Arc<AppState>>,
+    game_name: String,
+    enabled: bool,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::pc_agent_set_game_wrapper(&state, &game_name, enabled)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn pc_agent_install_wrappers(
     state: State<'_, Arc<AppState>>,
 ) -> Result<OperationRecordDto, CommandErrorDto> {

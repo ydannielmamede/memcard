@@ -909,6 +909,9 @@ fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
         | ["--mode", "sync", "--no-auto-wrap"]
         | ["--install-wrappers"]
         | ["--unwrap"] => Ok(()),
+        ["--game", name, "--install-wrappers"] | ["--game", name, "--unwrap"] => {
+            validate_game_name_arg(name)
+        },
         ["--game", name, "--mode", "sync"]
         | ["--game", name, "--mode", "sync", "--no-auto-wrap"]
         | ["--game", name, "--force-pull"]
@@ -1324,6 +1327,10 @@ mod tests {
         assert!(validate_pc_agent_args(&["--mode", "sync"]).is_ok());
         assert!(validate_pc_agent_args(&["--mode", "sync", "--no-auto-wrap"]).is_ok());
         assert!(validate_pc_agent_args(&["--install-wrappers"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "Hollow Knight", "--install-wrappers"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "Hollow Knight", "--unwrap"]).is_ok());
+        assert!(validate_pc_agent_args(&["--game", "", "--install-wrappers"]).is_err());
+        assert!(validate_pc_agent_args(&["--game", "-bad", "--unwrap"]).is_err());
         assert!(validate_pc_agent_args(&["--unwrap"]).is_ok());
         assert!(validate_pc_agent_args(&["--game", "Hades II", "--mode", "sync"]).is_ok());
         assert!(validate_pc_agent_args(&[

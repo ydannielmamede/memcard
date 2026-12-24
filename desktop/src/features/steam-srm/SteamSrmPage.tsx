@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useBackend } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
-import { Button } from "../../components/ui/Button";
+import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -126,6 +126,8 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const toast = useOptionalToast();
   const nextDraftKeyRef = useRef(1);
   const selectedSrmDirRef = useRef<string | null>(null);
+  const [launchersExpanded, setLaunchersExpanded] = useState(false);
+  const [activeSection, setActiveSection] = useState<"steam" | "saves" | "advanced">("steam");
   const [detection, setDetection] = useState<SrmDetectionDto | null>(null);
   const [selectedSrmDir, setSelectedSrmDir] = useState<string | null>(null);
   const [activeConfigPath, setActiveConfigPath] = useState<string | null>(null);
@@ -518,11 +520,23 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="SINCRONIZAÇÃO"
-        title="Biblioteca Steam"
-        subtitle="Adicione jogos de fora da Steam à sua biblioteca e crie atalhos no menu do sistema."
+        eyebrow="JOGOS E SAVES"
+        title="Sua biblioteca"
+        subtitle="Escolha o que você quer fazer. O MemCard mostra só os passos necessários para cada tarefa."
       />
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className={styles.taskTabs} role="tablist" aria-label="Tarefas da biblioteca">
+          <button type="button" role="tab" aria-selected={activeSection === "steam"} className={activeSection === "steam" ? styles.taskTabActive : styles.taskTab} onClick={() => setActiveSection("steam")}>
+            Jogos na Steam
+          </button>
+          <button type="button" role="tab" aria-selected={activeSection === "saves"} className={activeSection === "saves" ? styles.taskTabActive : styles.taskTab} onClick={() => setActiveSection("saves")}>
+            Sincronização de saves
+          </button>
+          <button type="button" role="tab" aria-selected={activeSection === "advanced"} className={activeSection === "advanced" ? styles.taskTabActive : styles.taskTab} onClick={() => setActiveSection("advanced")}>
+            Avançado
+          </button>
+        </div>
+
         {errorMsg ? (
           <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
             {errorMsg}
@@ -534,7 +548,86 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           </Callout>
         ) : null}
 
-        <Panel className={styles.flowPanel}>
+        {activeSection === "steam" ? (
+          <>
+            <Panel className={styles.summaryPanel}>
+              <div className={styles.summaryHeader}>
+                <div>
+                  <h2>Adicionar jogos de fora da Steam</h2>
+                  <p>
+                    O MemCard prepara as pastas. O Steam ROM Manager faz a leitura final e salva os jogos na Steam.
+                  </p>
+                </div>
+                <Tag tone={hasSteam && hasSrmDir ? "success" : "warning"}>
+                  {busy ? "Verificando…" : !hasSteam ? "Steam não encontrada" : !hasSrmDir ? "SRM não encontrado" : "Tudo pronto para configurar"}
+                </Tag>
+              </div>
+              <div className={styles.summaryActions}>
+                <Button disabled={busy} onClick={() => void loadEnvironment()}>
+                  Verificar instalações
+                </Button>
+                <Button disabled={busy || !hasSrmDir} onClick={() => setActiveSection("advanced")}>
+                  {savedParsers.length > 0 ? "Revisar pastas configuradas" : "Escolher pastas dos jogos"}
+                </Button>
+              </div>
+            </Panel>
+
+            <Panel className={styles.taskPanel}>
+              <h2 className={styles.taskHeading}>Próximos passos</h2>
+              <ol className={styles.userSteps}>
+                <li>
+                  <strong>Confira as pastas dos jogos</strong>
+                  <span>{savedParsers.length > 0 ? `${savedParsers.length} grupo(s) já configurado(s).` : "Escolha uma pasta com jogos na etapa de configuração."}</span>
+                  {savedParsers.length > 0 ? <Button onClick={() => setActiveSection("advanced")}>Editar pastas</Button> : null}
+                </li>
+                <li>
+                  <strong>Atualize a biblioteca Steam</strong>
+                  <span>Abra o Steam ROM Manager, clique em <b>Parse</b>, revise os resultados e clique em <b>Save to Steam</b>. Esta etapa acontece no Steam ROM Manager.</span>
+                  <Button disabled={busy || !hasSrmDir || srmRunning} onClick={() => void loadEnvironment()}>
+                    {srmRunning ? "Feche o Steam ROM Manager para continuar" : "Verificar novamente depois de salvar"}
+                  </Button>
+                </li>
+                <li>
+                  <strong>Atalhos no menu do sistema <span className={styles.optionalLabel}>Opcional</span></strong>
+                  <span>Cria atalhos para abrir jogos pela Steam. Não altera seus atalhos externos.</span>
+                  <div className={styles.summaryActions}>
+                    <Button tone="accent" disabled={busy || shortcutsCount === 0} onClick={() => void handlePublishLaunchers()}>
+                      Criar {shortcutsCount > 0 ? `${shortcutsCount} atalho(s)` : "atalhos"}
+                    </Button>
+                    {shortcutsCount > 0 ? <Button onClick={() => setLaunchersExpanded((value) => !value)}>{launchersExpanded ? "Ocultar detalhes" : `Ver ${shortcutsCount} detectado(s)`}</Button> : null}
+                  </div>
+                </li>
+              </ol>
+              {launchersResult ? <Callout tone="success">Atalhos prontos: {launchersResult.created} criado(s), {launchersResult.updated} atualizado(s). Atalhos externos preservados: {launchersResult.preservedExternal}.</Callout> : null}
+              {launchersExpanded && launchersPreview ? (
+                <div className={styles.launcherList} aria-label="Atalhos detectados">
+                  {launchersPreview.items.map((item) => <div className={styles.launcherListRow} key={item.appId}><strong>{item.name}</strong><span>{item.iconStatus === "local" ? "Ícone local" : "Ícone ausente"}</span><Tag tone={launcherActionLabel(item.action).tone}>{launcherActionLabel(item.action).label}</Tag></div>)}
+                </div>
+              ) : null}
+            </Panel>
+          </>
+        ) : null}
+
+        {activeSection === "saves" ? (
+          <Panel className={styles.taskPanel}>
+            <h2 className={styles.taskHeading}>Pastas de saves e sincronização</h2>
+            <p className={styles.taskDescription}>
+              Estas pastas guardam saves; não são a lista de jogos que aparece na Steam. Configure bibliotecas e sincronização separadamente para evitar misturar os dois objetivos.
+            </p>
+            <div className={styles.destinationCards}>
+              <div><strong>Bibliotecas locais</strong><span>Gerencie discos, pastas PC e bibliotecas MemCard.</span><LinkButton to="/storage">Gerenciar bibliotecas</LinkButton></div>
+              <div><strong>Sincronização no PC</strong><span>Configure jogos PC, Ludusavi e monitoramento opcional.</span><LinkButton to="/pc-sync">Abrir sincronização PC</LinkButton></div>
+              <div><strong>Switch Recomps</strong><span>Configure pastas locais JKSV e sincronização de saves.</span><LinkButton to="/pc-sync?tab=recomps">Abrir Switch Recomps</LinkButton></div>
+            </div>
+            <Callout tone="info">Monitoramento em segundo plano continua opcional. Se perceber lentidão no jogo, desligue o watcher e use sincronização manual.</Callout>
+          </Panel>
+        ) : null}
+
+        {activeSection === "advanced" ? <Panel className={styles.flowPanel}>
+          <div className={styles.advancedHeader}>
+            <div><h2>Configuração avançada do Steam ROM Manager</h2><p>Edite parsers e confira diffs. Um backup é feito antes de aplicar alterações.</p></div>
+            <Button onClick={() => setActiveSection("steam")}>Voltar ao fluxo simples</Button>
+          </div>
           {/* Etapa 01 */}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -851,7 +944,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
               </div>
             )}
           </div>
-        </Panel>
+        </Panel> : null}
       </div>
     </>
   );
