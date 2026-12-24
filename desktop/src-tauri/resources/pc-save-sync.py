@@ -1847,8 +1847,17 @@ def wrap_pc_desktop_entry(
     return _apply_wrap_to_desktop_file(desk, text, game_name, sync_bin)
 
 
-def unwrap_pc_desktop_entries(desktop_dirs: tuple[Path, ...] | None = None) -> int:
-    """Reverte atalhos `.desktop` locais envolvidos pelo `memcard-pc-sync`."""
+def _desktop_wrapper_matches_game(text: str, game_name: str) -> bool:
+    safe_name = game_name.replace('"', '\\"')
+    return f'--game "{safe_name}"' in text
+
+
+def unwrap_pc_desktop_entries(
+    desktop_dirs: tuple[Path, ...] | None = None,
+    *,
+    game_names: set[str] | None = None,
+) -> int:
+    """Reverte atalhos `.desktop` MemCard, opcionalmente limitados a jogos escolhidos."""
     if os.name == "nt":
         return 0
     dirs = desktop_dirs or (Path.home() / ".local" / "share" / "applications",)
@@ -1863,7 +1872,10 @@ def unwrap_pc_desktop_entries(desktop_dirs: tuple[Path, ...] | None = None) -> i
                 continue
             if WRAPPER_MARKER not in text:
                 continue
+            if game_names and not any(_desktop_wrapper_matches_game(text, name) for name in game_names):
+                continue
             bak = desk.with_name(f"{desk.name}.memcard.bak")
+
             if bak.is_file():
                 shutil.copy2(bak, desk)
                 count += 1
@@ -1964,6 +1976,7 @@ def remove_wrappers_from_games(
     *,
     steam_roots: list[Path] | None = None,
     desktop_dirs: tuple[Path, ...] | None = None,
+    desktop_game_names: set[str] | None = None,
 ) -> int:
     """Remove wrappers MemCard de Steam, Heroic (Epic/GOG), Lutris e atalhos `.desktop`."""
     changed = 0
@@ -1989,7 +2002,10 @@ def remove_wrappers_from_games(
             if unwrap_lutris_game_config(Path(g.config_path)):
                 g.wrapped = False
                 changed += 1
-    changed += unwrap_pc_desktop_entries(desktop_dirs=desktop_dirs)
+    changed += unwrap_pc_desktop_entries(
+        desktop_dirs=desktop_dirs,
+        game_names=desktop_game_names,
+    )
     return changed
 
 
@@ -4011,6 +4027,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.install_wrappers or args.unwrap:
+        if args.game:
+            targets = [g for g in config.games if g.name.casefold() == args.game.strip().casefold()]
+            if not targets:
+                print(f"Jogo não encontrado na configuração: {args.game}", file=sys.stderr)
+                return 1
+        else:
+            targets = list(config.games)
         if args.install_wrappers:
             persistent_bin = resolve_persistent_sync_bin(sync_bin)
             if persistent_bin is None:
@@ -4021,16 +4044,20 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             changed, steam_pending = apply_wrappers_to_games(
-                config.games, sync_bin=persistent_bin, dry_run=args.dry_run
+                targets, sync_bin=persistent_bin, dry_run=args.dry_run
             )
             if steam_pending:
                 print("[info] Feche a Steam para aplicar os wrappers pendentes em localconfig.vdf.")
         else:
-            changed = remove_wrappers_from_games(config.games)
+            changed = remove_wrappers_from_games(
+                targets,
+                desktop_game_names={g.name for g in targets} if args.game else None,
+            )
         if changed and not args.dry_run:
             config.save(cfg_path)
         verb = "aplicado(s)" if args.install_wrappers else "removido(s)"
-        print(f"{changed} wrapper(s) {verb}.")
+        scope = f" para {len(targets)} jogo(s) escolhido(s)" if args.game else " em todos os jogos"
+        print(f"{changed} wrapper(s) {verb}{scope}.")
         return 0
 
     if args.wrap:
