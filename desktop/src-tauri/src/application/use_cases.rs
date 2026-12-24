@@ -6,12 +6,11 @@ use chrono::Utc;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AppSettingsDto, AppStatusDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
-    DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, GameDetailDto,
-    GamesPageDto, LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto,
-    ParserApplyResultDto, ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto,
-    ServerProfileDto, SrmDetectionDto, SrmParserSpecDto, SrmParsersListDto, StorageSnapshotDto,
-    WebDavProfileDto, WebDavTestResultDto, CREDENTIAL_REF_MEMCARD_TOKEN,
-    CREDENTIAL_REF_WEBDAV_PASSWORD,
+    DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, GameDetailDto, GamesPageDto,
+    LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto, ParserApplyResultDto,
+    ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto, ServerProfileDto, SrmDetectionDto,
+    SrmParserSpecDto, SrmParsersListDto, StorageSnapshotDto, WebDavProfileDto, WebDavTestResultDto,
+    CREDENTIAL_REF_MEMCARD_TOKEN, CREDENTIAL_REF_WEBDAV_PASSWORD,
 };
 use crate::infrastructure::filesystem::ensure_within_root;
 use crate::infrastructure::local::pc_agent::{
@@ -798,7 +797,14 @@ pub async fn pc_agent_force_pull(
     let binary = default_pc_agent_binary_path();
     let res_dir = state.resource_dir();
     let args: Vec<&str> = match archive_clean {
-        Some(arch) => vec!["--game", trimmed, "--force-pull", "--archive", arch, "--no-auto-wrap"],
+        Some(arch) => vec![
+            "--game",
+            trimmed,
+            "--force-pull",
+            "--archive",
+            arch,
+            "--no-auto-wrap",
+        ],
         None => vec!["--game", trimmed, "--force-pull", "--no-auto-wrap"],
     };
     match run_pc_agent_resolved(
@@ -930,7 +936,8 @@ pub fn srm_apply_parser(
             });
             if needs_switch_bin {
                 let res_dir = state.resource_dir();
-                let bin = crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
+                let bin =
+                    crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
                 let _ = crate::infrastructure::local::switch_agent::install_persistent_switch_agent(
                     &bin,
                     res_dir.as_deref(),

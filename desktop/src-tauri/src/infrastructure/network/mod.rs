@@ -1,3 +1,4 @@
+pub mod device_pairing;
 pub mod memcard_api;
 pub mod memcard_api_writes;
 pub mod url_policy;

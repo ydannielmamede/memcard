@@ -53,6 +53,7 @@ import type {
   VersionRestoreResultDto,
   WebDavProfileDto,
   WebDavTestResultDto,
+  DevicePairingStartDto,
 } from "./types";
 
 export const OPERATION_EVENT_NAME = "memcard://operation-progress";
@@ -305,6 +306,10 @@ export const tauriClient = {
       allowInsecureLocalHttp,
     }),
   disconnectWebDav: () => call<void>("webdav_disconnect"),
+  startWebDavPairing: (deviceName: string) =>
+    call<DevicePairingStartDto>("webdav_pairing_start", { deviceName }),
+  pollWebDavPairing: (pollingSecret: string) =>
+    call<boolean>("webdav_pairing_poll", { pollingSecret }),
 
   // Bibliotecas locais de armazenamento (MemCardLibrary)
   listSystemDisks: () => call<SystemDiskDto[]>("storage_list_system_disks"),

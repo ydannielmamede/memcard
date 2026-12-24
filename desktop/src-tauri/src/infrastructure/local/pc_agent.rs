@@ -973,8 +973,9 @@ pub async fn run_pc_agent_resolved(
     cancel: CancellationToken,
 ) -> AppResult<String> {
     if is_executable(binary_path) {
-        let bundled_version = read_bundled_agent_version(resource_dir)
-            .or_else(|| find_bundled_pc_agent_script(resource_dir).and_then(|p| read_script_agent_version(&p)));
+        let bundled_version = read_bundled_agent_version(resource_dir).or_else(|| {
+            find_bundled_pc_agent_script(resource_dir).and_then(|p| read_script_agent_version(&p))
+        });
         let installed_version = read_script_agent_version(binary_path);
         let should_upgrade = matches!(
             (bundled_version.as_deref(), installed_version.as_deref()),
@@ -1182,7 +1183,14 @@ pub async fn run_pc_agent_command(
     }
 
     let os_args: Vec<std::ffi::OsString> = args.iter().map(|a| (*a).into()).collect();
-    spawn_and_capture(binary_path, &os_args, timeout, cancel, "Sincronização de PC").await
+    spawn_and_capture(
+        binary_path,
+        &os_args,
+        timeout,
+        cancel,
+        "Sincronização de PC",
+    )
+    .await
 }
 
 pub(crate) fn slugify_agent_game(name: &str) -> String {
@@ -1248,7 +1256,8 @@ pub fn clear_pc_sync_state_fallback(state_dir: &Path, game_name: &str, purge_saf
         let entry = serde_json::json!({ "last_deleted_at": now });
         games.insert(slug, entry);
         if let Ok(serialized) = serde_json::to_string_pretty(&val) {
-            if atomic_write_bytes(&state_file, format!("{serialized}\n").as_bytes(), false).is_ok() {
+            if atomic_write_bytes(&state_file, format!("{serialized}\n").as_bytes(), false).is_ok()
+            {
                 changed = true;
             }
         }
@@ -1450,7 +1459,9 @@ mod tests {
     #[test]
     fn render_watch_unit_contains_execstart_watch() {
         let unit = render_watch_unit(Path::new("/home/deck/.local/bin/memcard-pc-sync"));
-        assert!(unit.contains("ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch\nRestart=on-failure\n"));
+        assert!(unit.contains(
+            "ExecStart=\"/home/deck/.local/bin/memcard-pc-sync\" --watch\nRestart=on-failure\n"
+        ));
         assert!(!unit.contains("\\\n"));
         assert!(unit.contains("Nice=19"));
         assert!(unit.contains("IOSchedulingClass=idle"));

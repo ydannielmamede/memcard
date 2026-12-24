@@ -327,6 +327,21 @@ class AppSetting(models.Model):
         return self.key
 
 
+class DevicePairing(models.Model):
+    """Short-lived desktop pairing; bearer secret stored only as SHA-256 digest."""
+
+    code_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    polling_secret_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    device_name = models.CharField(max_length=80)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["expires_at", "approved_at"])]
+
+
 class ApiToken(models.Model):
     """Token de API com escopos (scan, agent, readonly, write, admin) armazenado apenas como hash SHA-256."""
 

@@ -108,6 +108,8 @@ pub fn run() {
             commands::webdav::webdav_get_profile,
             commands::webdav::webdav_save_and_test,
             commands::webdav::webdav_disconnect,
+            commands::webdav::webdav_pairing_start,
+            commands::webdav::webdav_pairing_poll,
             // storage libraries
             commands::storage_libraries::storage_list_system_disks,
             commands::storage_libraries::storage_list_libraries,

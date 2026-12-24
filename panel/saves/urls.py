@@ -5,6 +5,7 @@ from .views import catalog as dashboard_views
 from .views import conflicts as conflict_views
 from .views import connect as connect_views
 from .views import devices as device_views
+from .views import device_pairing as pairing_views
 from .views import operations as operations_views
 from .views import panel_settings as settings_views
 from .views import security as security_views
@@ -26,6 +27,10 @@ urlpatterns = [
     path("api/quick-search/", dashboard_views.api_quick_search, name="api_quick_search"),
     path("api/v1/", api_v1.api_v1_index, name="api_v1_index"),
     path("api/v1/me/", api_v1_writes.api_v1_me, name="api_v1_me"),
+    path("api/v1/device-pairings/", pairing_views.device_pairing_start, name="device_pairing_start"),
+    path("api/v1/device-pairings/approve/", pairing_views.device_pairing_approve, name="device_pairing_approve"),
+    path("api/v1/device-pairings/poll/", pairing_views.device_pairing_poll, name="device_pairing_poll"),
+    path("device-pairing/", pairing_views.device_pairing_page, name="device_pairing_page"),
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
     path(
         "api/v1/games/<int:game_id>/",

@@ -24,6 +24,9 @@ export function IntegrationsPage(_props: { variant?: string }) {
   const [davUrl, setDavUrl] = useState(backend.webdav?.baseUrl ?? "");
   const [davUser, setDavUser] = useState(backend.webdav?.username ?? "");
   const [davPass, setDavPass] = useState("");
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingApprovalUrl, setPairingApprovalUrl] = useState<string | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
   const [davAllowHttp, setDavAllowHttp] = useState(
     backend.webdav?.allowInsecureLocalHttp ?? backend.settings.allowInsecureLocalHttp,
   );
@@ -108,6 +111,36 @@ export function IntegrationsPage(_props: { variant?: string }) {
       await backend.refresh();
     } catch (err) {
       setErrMsg(normalizeCommandError(err).message);
+    }
+  };
+
+  const handlePairWebDav = async () => {
+    setErrMsg(null);
+    setMsg(null);
+    setPairingBusy(true);
+    try {
+      const pairing = await tauriClient.startWebDavPairing("MemCard Desktop");
+      setPairingCode(pairing.code);
+      setPairingApprovalUrl(pairing.approvalUrl);
+      window.open(pairing.approvalUrl, "_blank", "noopener,noreferrer");
+      setMsg("Aprove o pareamento no painel. Esta tela verifica a aprovação automaticamente.");
+      const secret = pairing.pollingSecret;
+      for (let attempt = 0; attempt < 150; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        const result = await tauriClient.pollWebDavPairing(secret);
+        if (result) {
+          setPairingCode(null);
+          setPairingApprovalUrl(null);
+          setMsg("Painel conectado. Credencial WebDAV salva no chaveiro do sistema.");
+          await backend.refresh();
+          return;
+        }
+      }
+      setErrMsg("Pareamento expirou. Inicie novamente para gerar outro código.");
+    } catch (err) {
+      setErrMsg(normalizeCommandError(err).message);
+    } finally {
+      setPairingBusy(false);
     }
   };
 
@@ -227,6 +260,23 @@ export function IntegrationsPage(_props: { variant?: string }) {
               : "Ainda não configurado — também pode ser feito direto na tela Conectar."}
           </p>
           <div style={{ display: "grid", gap: 10, maxWidth: 520, marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button tone="accent" disabled={pairingBusy} onClick={() => void handlePairWebDav()}>
+                {pairingBusy ? "Aguardando aprovação…" : "Conectar com painel"}
+              </Button>
+              {pairingApprovalUrl && !pairingBusy ? (
+                <Button onClick={() => void handlePairWebDav()}>Gerar novo código</Button>
+              ) : null}
+            </div>
+            {pairingCode ? (
+              <div role="status" style={{ padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>
+                <strong>Código de pareamento: {pairingCode}</strong>
+                {pairingApprovalUrl ? (
+                  <p><a href={pairingApprovalUrl} target="_blank" rel="noreferrer">Abrir aprovação no painel</a></p>
+                ) : null}
+                <p className={styles.panelSubtitle}>Confirme no painel para conectar sem digitar comandos. Código expira em até 5 minutos.</p>
+              </div>
+            ) : null}
             <input
               type="url"
               placeholder="https://memcard.home.arpa/dav/"

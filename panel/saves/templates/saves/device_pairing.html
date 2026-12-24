@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel-card" style="max-width:38rem;margin:2rem auto;padding:1.5rem">
+  <h1>Parear MemCard Desktop</h1>
+  <p>Confirme que este código aparece no aplicativo desktop. Ele expira em 5 minutos.</p>
+  <label for="pair-code">Código de pareamento</label>
+  <input id="pair-code" value="{{ code }}" maxlength="8" autocomplete="one-time-code" placeholder="ABCDEFGH">
+  <button id="pair-approve" type="button">Autorizar este desktop</button>
+  <p id="pair-status" role="status"></p>
+</section>
+<script>
+(() => {
+  const button = document.getElementById('pair-approve');
+  const status = document.getElementById('pair-status');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const response = await fetch('{% url "saves:device_pairing_approve" %}', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+        body: JSON.stringify({code: document.getElementById('pair-code').value.trim()})
+      });
+      const payload = await response.json();
+      status.textContent = response.ok ? 'Desktop autorizado. Pode fechar esta página.' : (payload.error || 'Falha ao autorizar.');
+    } catch (_) { status.textContent = 'Falha de conexão. Tente novamente.'; }
+    button.disabled = false;
+  });
+})();
+</script>
+{% endblock %}

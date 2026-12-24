@@ -528,6 +528,13 @@ export type DesktopLauncherApplyResultDto = {
   items: DesktopLauncherItemDto[];
 };
 
+export type DevicePairingStartDto = {
+  code: string;
+  pollingSecret: string;
+  expiresAt: string;
+  approvalUrl: string;
+};
+
 export type WebDavProfileDto = {
   baseUrl: string;
   username: string;
