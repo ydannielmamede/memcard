@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.11"
+AGENT_VERSION = "1.2.12"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
