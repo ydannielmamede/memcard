@@ -141,6 +141,13 @@ impl OperationManager {
 }
 
 impl OperationGuard {
+    pub fn update_progress(&mut self, progress_pct: Option<u8>, stage: &str) {
+        self.record.progress_pct = progress_pct;
+        self.record.stage = stage.to_string();
+        let _ = self.manager.repo.upsert_operation(&self.record);
+        self.manager.emit(&self.record);
+    }
+
     pub fn complete(mut self, stage: &str, message: Option<String>) -> OperationRecordDto {
         self.record.status = OperationStatus::Completed;
         self.record.progress_pct = Some(100);

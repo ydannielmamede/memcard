@@ -27,10 +27,12 @@ from .services.archive import (
 )
 from .services.audit import (
     authenticate_api_token_any,
+    is_api_token_revoked,
     is_user_readonly,
     record_audit,
 )
 from .services.covers import fetch_banner_for_game, fetch_cover_for_game
+from .services.htpasswd import delete_htpasswd_user
 from .services.integrity import check_save_bytes_integrity
 from .services.providers import (
     DEFAULT_WEBDAV_USER,
@@ -146,6 +148,12 @@ def _authorize_v1(
                     "token_prefix": "",
                     "token_obj": None,
                 }, None
+        if is_api_token_revoked(raw_token):
+            return None, _json_error(
+                "token_revoked",
+                "Este dispositivo foi revogado no painel.",
+                401,
+            )
         return None, _json_error(
             "unauthorized",
             "Token inválido, expirado ou revogado.",
@@ -764,17 +772,25 @@ def api_v1_devices(request):
         _ctx, err = _authorize_v1(request, READ_SCOPES)
         if err is not None:
             return err
-        items = [
-            {
-                "id": d.pk,
-                "name": d.name,
-                "slug": d.slug,
-                "notes": d.notes,
-                "webdav_username": d.webdav_username,
-                "created_at": d.created_at.isoformat(),
-            }
-            for d in Device.objects.all()
-        ]
+        items = []
+        for d in Device.objects.prefetch_related("api_tokens"):
+            active_tokens = [t for t in d.api_tokens.all() if t.revoked_at is None]
+            last_used = max(
+                (t.last_used_at for t in active_tokens if t.last_used_at is not None),
+                default=None,
+            )
+            items.append(
+                {
+                    "id": d.pk,
+                    "name": d.name,
+                    "slug": d.slug,
+                    "notes": d.notes,
+                    "webdav_username": d.webdav_username,
+                    "active_tokens_count": len(active_tokens),
+                    "last_token_used_at": last_used.isoformat() if last_used else None,
+                    "created_at": d.created_at.isoformat(),
+                }
+            )
         return _no_store(JsonResponse({"ok": True, "devices": items}))
 
     ctx, err = _authorize_v1(request, ADMIN_SCOPES, require_admin=True)
@@ -810,6 +826,44 @@ def api_v1_devices(request):
                 },
             },
             status=201,
+        )
+    )
+
+
+@csrf_exempt
+@require_POST
+def api_v1_device_revoke(request, device_id: int):
+    ctx, err = _authorize_v1(request, ADMIN_SCOPES, require_admin=True)
+    if err is not None:
+        return err
+    device = get_object_or_404(Device, pk=device_id)
+    now = timezone.now()
+    tokens_revoked = ApiToken.objects.filter(
+        device=device, revoked_at__isnull=True
+    ).update(revoked_at=now)
+    webdav_username = (device.webdav_username or "").strip()
+    webdav_removed = False
+    if webdav_username:
+        webdav_removed = bool(delete_htpasswd_user(webdav_username))
+        device.webdav_username = ""
+        device.save(update_fields=["webdav_username"])
+    record_audit(
+        request,
+        AuditEvent.Action.DEVICE_PAIRING,
+        target=f"device:{device.pk}",
+        detail=(
+            f"API v1 ({ctx['user_name']}) revogou dispositivo '{device.name}' "
+            f"(tokens={tokens_revoked}, webdav_removed={webdav_removed})"
+        ),
+    )
+    return _no_store(
+        JsonResponse(
+            {
+                "ok": True,
+                "device_id": device.pk,
+                "tokens_revoked": tokens_revoked,
+                "webdav_removed": webdav_removed,
+            }
         )
     )
 

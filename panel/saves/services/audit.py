@@ -62,6 +62,7 @@ def create_api_token(
     name: str,
     scopes: list[str] | tuple[str, ...],
     created_by=None,
+    device=None,
 ) -> tuple[ApiToken, str]:
     clean_name = (name or "").strip()[:80]
     if not clean_name:
@@ -83,8 +84,23 @@ def create_api_token(
         token_hash=hash_api_token(raw_token),
         scopes=",".join(dedup_scopes),
         created_by=created_by,
+        device=device,
     )
     return token_obj, raw_token
+
+
+def is_api_token_revoked(raw_token: str) -> bool:
+    cleaned = (raw_token or "").strip()
+    if not cleaned:
+        return False
+    digest = hash_api_token(cleaned)
+    try:
+        return ApiToken.objects.filter(
+            token_hash=digest,
+            revoked_at__isnull=False,
+        ).exists()
+    except (OperationalError, ProgrammingError):
+        return False
 
 
 def authenticate_api_token(raw_token: str, required_scope: str) -> ApiToken | None:

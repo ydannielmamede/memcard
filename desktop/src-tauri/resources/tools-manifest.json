@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "arch": "x86_64",
+  "tools": [
+    {
+      "name": "rclone",
+      "version": "1.70.3",
+      "license": "MIT",
+      "homepage": "https://rclone.org/",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.70.3/rclone-v1.70.3-linux-amd64.zip",
+      "archive_type": "zip",
+      "archive_member": "rclone-v1.70.3-linux-amd64/rclone",
+      "archive_sha256": "7d69057e69385f6514a9684c7eaa424d972096b130284bb34dd967c4ed4f9dad",
+      "binary_sha256": "503eb518b2796a67f1d57f796dade0361eb0a6fe9d7d18346f6ede3b64567193"
+    },
+    {
+      "name": "ludusavi",
+      "version": "0.31.0",
+      "license": "MIT",
+      "homepage": "https://github.com/mtkennerly/ludusavi",
+      "url": "https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz",
+      "archive_type": "tar.gz",
+      "archive_member": "ludusavi",
+      "archive_sha256": "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d",
+      "binary_sha256": "38098e1aec77d0976fc0644ce00a265392ab58ac00b949ddff437aa9b7606d43"
+    }
+  ]
+}

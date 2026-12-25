@@ -36,6 +36,7 @@
       "resources/pc-save-sync.py",
       "resources/switch-pc-sync.py",
       "resources/agent-manifest.json",
+      "resources/tools-manifest.json",
       "resources/tools/*"
     ]
   }

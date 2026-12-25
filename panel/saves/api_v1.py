@@ -26,10 +26,7 @@ def _extract_api_token(request) -> str:
     auth = request.META.get("HTTP_AUTHORIZATION", "").strip()
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
-    return (
-        request.META.get("HTTP_X_MEMCARD_TOKEN", "").strip()
-        or request.GET.get("token", "").strip()
-    )
+    return request.META.get("HTTP_X_MEMCARD_TOKEN", "").strip()
 
 
 def _is_api_v1_authorized(request) -> bool:

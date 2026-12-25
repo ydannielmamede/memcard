@@ -70,6 +70,22 @@ impl HttpMemCardServerAdapter {
                     let status = resp.status();
 
                     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                        if status == StatusCode::UNAUTHORIZED {
+                            if let Ok(body_bytes) = resp.bytes().await {
+                                if let Ok(json_val) =
+                                    serde_json::from_slice::<serde_json::Value>(&body_bytes)
+                                {
+                                    if json_val.get("error").and_then(|v| v.as_str())
+                                        == Some("token_revoked")
+                                    {
+                                        return Err(DomainError::AuthRevoked(
+                                            "Este dispositivo foi revogado no painel. Remova a credencial local e pareie novamente."
+                                                .to_string(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                         return Err(DomainError::AuthInvalidToken(format!(
                             "Token inválido, expirado ou sem permissão em {context} (HTTP {}).",
                             status.as_u16()

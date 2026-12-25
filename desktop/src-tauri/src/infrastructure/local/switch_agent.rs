@@ -186,6 +186,7 @@ pub fn install_persistent_switch_agent(
             DomainError::Unexpected(format!("Falha ao definir permissão executável: {err}"))
         })?;
     }
+    let _ = crate::infrastructure::local::tools_manager::sync_bundled_tools_to_managed(resource_dir);
     let version = read_script_agent_version(binary_path)
         .or_else(|| read_bundled_agent_version_for(resource_dir, "switch"))
         .unwrap_or_else(|| "desconhecida".to_string());
@@ -457,7 +458,11 @@ pub fn inspect_switch_agent_with_resources(
 ) -> SwitchAgentStatusDto {
     let user_installed = is_executable(binary_path);
     let python3_available = find_host_python3().is_some();
-    let rclone_available = find_host_binary("rclone").is_some();
+    let rclone_available =
+        crate::infrastructure::local::tools_manager::resolve_tool("rclone", resource_dir)
+            .path
+            .is_some();
+    let tools = crate::infrastructure::local::tools_manager::inspect_tools_diagnostics(resource_dir);
     let bundled_script = find_bundled_switch_agent_script(resource_dir);
     let bundled_version = find_bundled_switch_agent_script(resource_dir)
         .and_then(|p| read_script_agent_version(&p))
@@ -766,6 +771,7 @@ pub fn inspect_switch_agent_with_resources(
         rclone_available,
         systemd_available,
         watch_service_active,
+        tools,
         message,
     }
 }
@@ -1277,6 +1283,10 @@ pub fn render_switch_watch_unit(binary_path: &Path) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
+         Nice=19\n\
+         IOSchedulingClass=idle\n\
+         CPUQuota=25%\n\
+         Environment=\"PATH=%h/.local/share/memcard-desktop/tools:/usr/local/bin:/usr/bin:/bin\"\n\
          ExecStart=\"{bin}\" --watch\n\
          Restart=on-failure\n\
          RestartSec=10\n\

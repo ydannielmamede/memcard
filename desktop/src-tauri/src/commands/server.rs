@@ -7,7 +7,10 @@ use crate::application::use_cases;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
     ConflictsListDto, ConnectionTestResultDto, GameDetailDto, GamesPageDto, OperationRecordDto,
-    OverviewSnapshotDto, ServerProfileDto, StorageSnapshotDto,
+    OverviewSnapshotDto, ServerPairingPollResultDto, ServerProfileDto, StorageSnapshotDto,
+};
+use crate::infrastructure::network::device_pairing::{
+    cancel_pairing, poll_pairing, start_pairing, DevicePairingPoll, DevicePairingStart,
 };
 use crate::ports::server::{GamesQuery, ScanTriggerOptions};
 
@@ -48,6 +51,88 @@ pub async fn server_connect(
 #[tauri::command]
 pub fn server_disconnect(state: State<'_, Arc<AppState>>) -> Result<(), CommandErrorDto> {
     use_cases::server_disconnect(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn server_pairing_start(
+    state: State<'_, Arc<AppState>>,
+    base_url: String,
+    device_name: String,
+    allow_insecure_local_http: Option<bool>,
+) -> Result<DevicePairingStart, CommandErrorDto> {
+    let allow_http = allow_insecure_local_http.unwrap_or(false);
+    if allow_http {
+        let mut settings = state.repo.get_settings().map_err(CommandErrorDto::from)?;
+        if !settings.allow_insecure_local_http {
+            settings.allow_insecure_local_http = true;
+            state.repo.save_settings(&settings).map_err(CommandErrorDto::from)?;
+        }
+    }
+    let pairing = start_pairing(&base_url, &device_name, "desktop", allow_http)
+        .await
+        .map_err(CommandErrorDto::from)?;
+    let _ = std::process::Command::new("xdg-open")
+        .arg(&pairing.approval_url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    Ok(pairing)
+}
+
+#[tauri::command]
+pub async fn server_pairing_poll(
+    state: State<'_, Arc<AppState>>,
+    base_url: String,
+    polling_secret: String,
+    allow_insecure_local_http: Option<bool>,
+) -> Result<ServerPairingPollResultDto, CommandErrorDto> {
+    let allow_http = allow_insecure_local_http.unwrap_or(false);
+    match poll_pairing(&base_url, &polling_secret, allow_http)
+        .await
+        .map_err(CommandErrorDto::from)?
+    {
+        DevicePairingPoll::Pending => Ok(ServerPairingPollResultDto {
+            paired: false,
+            profile: None,
+            webdav_available: false,
+        }),
+        DevicePairingPoll::PairedDesktop {
+            api_token,
+            webdav_available,
+            ..
+        } => {
+            let profile =
+                use_cases::server_connect(&state, &base_url, &api_token.token, allow_http)
+                    .await
+                    .map_err(CommandErrorDto::from)?;
+            Ok(ServerPairingPollResultDto {
+                paired: true,
+                profile: Some(profile),
+                webdav_available,
+            })
+        }
+        DevicePairingPoll::PairedWebDav { .. } => Err(CommandErrorDto::from(
+            crate::domain::errors::DomainError::ServerIncompatible(
+                "Resposta inesperada: pareamento retornou apenas WebDAV.".to_string(),
+            ),
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn server_pairing_cancel(
+    base_url: String,
+    polling_secret: String,
+    allow_insecure_local_http: Option<bool>,
+) -> Result<(), CommandErrorDto> {
+    cancel_pairing(
+        &base_url,
+        &polling_secret,
+        allow_insecure_local_http.unwrap_or(false),
+    )
+    .await
+    .map_err(Into::into)
 }
 
 #[tauri::command]

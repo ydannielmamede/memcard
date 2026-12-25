@@ -46,6 +46,14 @@ pub enum ConnectionStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ServerPairingPollResultDto {
+    pub paired: bool,
+    pub profile: Option<ServerProfileDto>,
+    pub webdav_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProfileDto {
     pub base_url: String,
     pub credential_ref: String,
@@ -492,6 +500,19 @@ pub struct PcConfiguredGameDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ToolDiagnosticDto {
+    pub name: String,
+    pub available: bool,
+    pub origin: String, // "bundled" | "managed" | "host_path" | "missing"
+    pub version: Option<String>,
+    pub expected_version: Option<String>,
+    pub license: Option<String>,
+    pub path: Option<String>,
+    pub installable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PcAgentStatusDto {
     pub installed: bool,
     #[serde(default)]
@@ -529,6 +550,8 @@ pub struct PcAgentStatusDto {
     pub systemd_available: bool,
     #[serde(default)]
     pub watch_service_active: bool,
+    #[serde(default)]
+    pub tools: Vec<ToolDiagnosticDto>,
     pub message: String,
 }
 
@@ -623,6 +646,8 @@ pub struct SwitchAgentStatusDto {
     pub systemd_available: bool,
     #[serde(default)]
     pub watch_service_active: bool,
+    #[serde(default)]
+    pub tools: Vec<ToolDiagnosticDto>,
     pub message: String,
 }
 
@@ -856,6 +881,8 @@ pub struct AppStatusDto {
     pub srm_detected: bool,
     pub retroarch_detected: bool,
     pub webdav_configured: bool,
+    #[serde(default)]
+    pub tools: Vec<ToolDiagnosticDto>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

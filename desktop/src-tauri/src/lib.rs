@@ -43,6 +43,9 @@ pub fn run() {
             commands::server::server_test_connection,
             commands::server::server_connect,
             commands::server::server_disconnect,
+            commands::server::server_pairing_start,
+            commands::server::server_pairing_poll,
+            commands::server::server_pairing_cancel,
             commands::server::server_get_overview,
             commands::server::server_list_games,
             commands::server::server_get_game_detail,
@@ -77,7 +80,6 @@ pub fn run() {
             commands::local::pc_agent_run_sync,
             commands::local::pc_agent_install_persistent,
             commands::local::pc_agent_set_game_wrapper,
-            commands::local::pc_agent_set_game_wrapper,
             commands::local::pc_agent_install_wrappers,
             commands::local::pc_agent_remove_wrappers,
             commands::local::pc_agent_set_watch_service,
@@ -85,6 +87,7 @@ pub fn run() {
             commands::local::automations_list,
             commands::local::automation_set,
             commands::local::retroarch_scan_local,
+            commands::local::tools_install_or_repair,
             // switch-jksv
             commands::switch_sync::switch_agent_status,
             commands::switch_sync::switch_agent_install_persistent,
@@ -112,6 +115,7 @@ pub fn run() {
             commands::webdav::webdav_disconnect,
             commands::webdav::webdav_pairing_start,
             commands::webdav::webdav_pairing_poll,
+            commands::webdav::webdav_pair_from_panel,
             // storage libraries
             commands::storage_libraries::storage_list_system_disks,
             commands::storage_libraries::storage_list_libraries,

@@ -30,6 +30,7 @@ import type {
   RetroArchScanResultDto,
   SaveUploadResultDto,
   ServerDeviceDto,
+  ServerPairingPollResultDto,
   ServerProfileDto,
   ServerTokenDto,
   ServerWhoAmIDto,
@@ -140,6 +141,36 @@ export const tauriClient = {
       allowInsecureLocalHttp,
     }),
   disconnectServer: () => call<void>("server_disconnect"),
+  startServerPairing: (
+    baseUrl: string,
+    deviceName: string,
+    allowInsecureLocalHttp = false,
+  ) =>
+    call<DevicePairingStartDto>("server_pairing_start", {
+      baseUrl,
+      deviceName,
+      allowInsecureLocalHttp,
+    }),
+  pollServerPairing: (
+    baseUrl: string,
+    pollingSecret: string,
+    allowInsecureLocalHttp = false,
+  ) =>
+    call<ServerPairingPollResultDto>("server_pairing_poll", {
+      baseUrl,
+      pollingSecret,
+      allowInsecureLocalHttp,
+    }),
+  cancelServerPairing: (
+    baseUrl: string,
+    pollingSecret: string,
+    allowInsecureLocalHttp = false,
+  ) =>
+    call<void>("server_pairing_cancel", {
+      baseUrl,
+      pollingSecret,
+      allowInsecureLocalHttp,
+    }),
   getOverview: (forceRefresh = false) =>
     call<OverviewSnapshotDto>("server_get_overview", { forceRefresh }),
   listGames: (params?: {
@@ -276,6 +307,8 @@ export const tauriClient = {
     call<LocalAutomationDto>("automation_set", { key, enabled }),
   scanRetroArchLocal: (customPath?: string) =>
     call<RetroArchScanResultDto>("retroarch_scan_local", { customPath }),
+  installOrRepairTool: (toolName: "rclone" | "ludusavi") =>
+    call<OperationRecordDto>("tools_install_or_repair", { toolName }),
 
   // Steam & SRM
   detectSrm: (extraSteamRoots?: string[], extraSrmDir?: string) =>
@@ -312,6 +345,8 @@ export const tauriClient = {
     call<DevicePairingStartDto>("webdav_pairing_start", { deviceName }),
   pollWebDavPairing: (pollingSecret: string) =>
     call<boolean>("webdav_pairing_poll", { pollingSecret }),
+  pairWebDavFromPanel: () =>
+    call<WebDavTestResultDto>("webdav_pair_from_panel"),
 
   // Bibliotecas locais de armazenamento (MemCardLibrary)
   listSystemDisks: () => call<SystemDiskDto[]>("storage_list_system_disks"),

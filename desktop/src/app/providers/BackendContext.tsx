@@ -31,7 +31,8 @@ export type LiveConnectionState =
   | "connecting"
   | "connected"
   | "offline"
-  | "expired";
+  | "expired"
+  | "revoked";
 
 export type BackendContextValue = {
   isTauri: boolean;
@@ -98,7 +99,8 @@ function deriveConnectionState(
   overview: OverviewSnapshotDto | null,
 ): LiveConnectionState {
   if (!profile) return "disconnected";
-  if (profile.status === "expired" || profile.status === "revoked") return "expired";
+  if (profile.status === "revoked") return "revoked";
+  if (profile.status === "expired") return "expired";
   if (whoAmI) return "connected";
   if (overview) return overview.fromCache ? "offline" : "connected";
   return profile.status === "connected" ? "offline" : "disconnected";
@@ -149,7 +151,10 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setLastError(normalized);
-      if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
+      if (normalized.code === "AUTH_REVOKED") {
+        setWhoAmI(null);
+        setConnectionState("revoked");
+      } else if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
         setWhoAmI(null);
         setConnectionState("expired");
       } else {

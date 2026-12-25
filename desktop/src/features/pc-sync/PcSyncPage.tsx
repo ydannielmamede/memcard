@@ -9,6 +9,7 @@ import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { AgentCard } from "./components/AgentCard";
 import { AutomationCard } from "./components/AutomationCard";
@@ -200,7 +201,7 @@ export function PcSyncPage({
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {missingEssential ? (
                   <Tag tone="warning">
-                    Faltam programas auxiliares (veja Detalhes técnicos abaixo)
+                    Faltam programas auxiliares (instale abaixo sem comandos)
                   </Tag>
                 ) : null}
                 {pc?.lastSyncAt ? (
@@ -210,6 +211,14 @@ export function PcSyncPage({
                   <Tag tone="warning">{pc?.pendingCount} pendente(s)</Tag>
                 ) : null}
               </div>
+
+              {missingEssential && (pc?.tools?.length ?? 0) > 0 ? (
+                <ToolsDiagnosticsList
+                  tools={pc?.tools}
+                  onlyMissing
+                  onChanged={() => backend.refreshPcAgent()}
+                />
+              ) : null}
 
               {pc?.lastError ? (
                 <Callout tone="warning" title="Último aviso">
@@ -427,6 +436,12 @@ export function PcSyncPage({
                   {`Versão: ${pc?.agentVersion ? `v${pc.agentVersion}` : "—"} (${pc?.source ?? "—"})`}
                 </Tag>
               </div>
+              {(pc?.tools?.length ?? 0) > 0 ? (
+                <ToolsDiagnosticsList
+                  tools={pc?.tools}
+                  onChanged={() => backend.refreshPcAgent()}
+                />
+              ) : null}
               <p className={styles.sectionDescription}>
                 Configuração: <code>{pc?.configPath ?? "—"}</code> · Wrappers gravam backup{" "}
                 <code>.memcard.bak</code> nos launchers (Steam <code>localconfig.vdf</code>, Heroic,

@@ -196,38 +196,106 @@ pub fn find_host_python3() -> Option<PathBuf> {
 }
 
 pub(crate) fn find_host_binary(bin_name: &str) -> Option<PathBuf> {
-    // Prefer the checksum-verified tools shipped inside the AppImage. They stay
-    // private to MemCard and never shadow host commands outside the app.
-    if let Some(resource_dir) = std::env::var_os("MEMCARD_RESOURCE_DIR") {
-        let bundled = PathBuf::from(resource_dir).join("tools").join(bin_name);
-        if is_executable(&bundled) {
-            return Some(bundled);
-        }
-    }
-    let appdir = std::env::var("APPDIR").ok();
-    let venv_bin = std::env::var("VIRTUAL_ENV")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(|v| Path::new(&v).join("bin"));
-    if let Ok(path_val) = std::env::var("PATH") {
-        if let Some(clean_path) =
-            filter_colon_env(&path_val, appdir.as_deref(), venv_bin.as_deref())
-        {
-            for dir in std::env::split_paths(&clean_path) {
-                let candidate = dir.join(bin_name);
-                if is_executable(&candidate) {
-                    return Some(candidate);
+    crate::infrastructure::local::tools_manager::resolve_tool(bin_name, None).path
+}
+
+pub(crate) fn inject_resolved_tools_env(cmd: &mut Command, resource_dir: Option<&Path>) {
+    let mut prepend_dirs: Vec<PathBuf> = Vec::new();
+    for (tool_name, env_var) in [
+        ("rclone", "MEMCARD_RCLONE_BIN"),
+        ("ludusavi", "MEMCARD_LUDUSAVI_BIN"),
+    ] {
+        let resolved =
+            crate::infrastructure::local::tools_manager::resolve_tool(tool_name, resource_dir);
+        if let Some(path) = resolved.path {
+            cmd.env(env_var, &path);
+            if let Some(parent) = path.parent() {
+                if !prepend_dirs.iter().any(|d| d == parent) {
+                    prepend_dirs.push(parent.to_path_buf());
                 }
             }
         }
     }
-    for fixed_dir in ["/usr/bin", "/usr/sbin"] {
-        let candidate = Path::new(fixed_dir).join(bin_name);
-        if is_executable(&candidate) {
-            return Some(candidate);
+    if !prepend_dirs.is_empty() {
+        let mut combined: Vec<PathBuf> = prepend_dirs;
+        if let Some(existing) = std::env::var_os("PATH") {
+            let appdir = std::env::var("APPDIR").ok();
+            let clean_appdir = appdir
+                .as_deref()
+                .map(|s| s.trim_end_matches('/'))
+                .filter(|s| !s.is_empty());
+            for dir in std::env::split_paths(&existing) {
+                let s = dir.to_string_lossy();
+                if s.contains("/.mount_") {
+                    continue;
+                }
+                if let Some(ad) = clean_appdir {
+                    let norm = s.trim_end_matches('/');
+                    if norm == ad || norm.starts_with(&format!("{ad}/")) {
+                        continue;
+                    }
+                }
+                combined.push(dir);
+            }
+        }
+        if let Ok(joined) = std::env::join_paths(combined) {
+            cmd.env("PATH", joined);
         }
     }
-    find_in_path(bin_name)
+}
+
+pub fn provision_rclone_pc_remote(
+    webdav_base_url: &str,
+    username: &str,
+    password: &str,
+    resource_dir: Option<&Path>,
+) -> AppResult<()> {
+    let base = webdav_base_url.trim().trim_end_matches('/');
+    if !(base.starts_with("https://") || base.starts_with("http://")) {
+        return Err(DomainError::Validation(
+            "URL WebDAV deve começar com http:// ou https://.".to_string(),
+        ));
+    }
+    if username.trim().is_empty() || password.is_empty() {
+        return Err(DomainError::Validation(
+            "Credenciais WebDAV ausentes.".to_string(),
+        ));
+    }
+    let Some(rclone) =
+        crate::infrastructure::local::tools_manager::resolve_tool("rclone", resource_dir).path
+    else {
+        return Err(DomainError::Validation(
+            "Ferramenta 'rclone' não encontrada.".to_string(),
+        ));
+    };
+    let pc_url = format!("{base}/pc/");
+    let mut cmd = std::process::Command::new(rclone);
+    cmd.args([
+        "config",
+        "create",
+        "memcard-pc",
+        "webdav",
+        &format!("url={pc_url}"),
+        "vendor=other",
+        &format!("user={}", username.trim()),
+        &format!("pass={password}"),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    sanitize_std_command(&mut cmd);
+    let output = cmd
+        .output()
+        .map_err(|err| DomainError::Unexpected(format!("Falha ao executar rclone: {err}")))?;
+    if !output.status.success() {
+        let raw_err = String::from_utf8_lossy(&output.stderr);
+        let scrubbed = redact_secrets(&raw_err.replace(password, "[REDACTED]"));
+        return Err(DomainError::Unexpected(format!(
+            "Falha ao criar remote rclone 'memcard-pc:': {}",
+            scrubbed.trim()
+        )));
+    }
+    Ok(())
 }
 
 pub fn find_in_path(bin_name: &str) -> Option<PathBuf> {
@@ -338,6 +406,7 @@ pub fn install_persistent_pc_agent(
             DomainError::Unexpected(format!("Falha ao definir permissão executável: {err}"))
         })?;
     }
+    let _ = crate::infrastructure::local::tools_manager::sync_bundled_tools_to_managed(resource_dir);
     let version = read_script_agent_version(binary_path)
         .or_else(|| read_bundled_agent_version(resource_dir))
         .unwrap_or_else(|| "desconhecida".to_string());
@@ -423,6 +492,7 @@ pub fn render_watch_unit(binary_path: &Path) -> String {
          Nice=19\n\
          IOSchedulingClass=idle\n\
          CPUQuota=25%\n\
+         Environment=\"PATH=%h/.local/share/memcard-desktop/tools:/usr/local/bin:/usr/bin:/bin\"\n\
          ExecStart=\"{bin}\" --watch\n\
          Restart=on-failure\n\
          RestartSec=10\n\
@@ -683,8 +753,15 @@ pub fn inspect_pc_agent_with_resources(
 ) -> PcAgentStatusDto {
     let user_installed = is_executable(binary_path);
     let python3_available = find_host_python3().is_some();
-    let ludusavi_available = find_host_binary("ludusavi").is_some();
-    let rclone_available = find_host_binary("rclone").is_some();
+    let ludusavi_available =
+        crate::infrastructure::local::tools_manager::resolve_tool("ludusavi", resource_dir)
+            .path
+            .is_some();
+    let rclone_available =
+        crate::infrastructure::local::tools_manager::resolve_tool("rclone", resource_dir)
+            .path
+            .is_some();
+    let tools = crate::infrastructure::local::tools_manager::inspect_tools_diagnostics(resource_dir);
     let bundled_script = find_bundled_pc_agent_script(resource_dir);
     let bundled_version = read_bundled_agent_version(resource_dir);
     let installed_version = if user_installed {
@@ -810,6 +887,7 @@ pub fn inspect_pc_agent_with_resources(
         wrapped_count,
         systemd_available,
         watch_service_active,
+        tools,
         message,
     }
 }
@@ -1054,6 +1132,7 @@ pub(crate) async fn spawn_and_capture(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     sanitize_child_env(&mut cmd);
+    inject_resolved_tools_env(&mut cmd, None);
     let mut child = cmd.spawn().map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
             DomainError::AgentNotInstalled(format!(

@@ -34,6 +34,7 @@
         <tr>
           <th>Nome</th>
           <th>Observações</th>
+          <th>Acesso Desktop (API)</th>
           <th>Credencial WebDAV</th>
           <th>Versões</th>
           <th>Último save</th>
@@ -50,6 +51,26 @@
           </td>
           <td data-label="Observações" class="mobile-cell-stack">
               <input type="text" name="notes" value="{{ dev.notes }}" maxlength="200" class="input" style="padding:0.3rem 0.5rem;width:100%;" placeholder="Sem observações">
+          </td>
+          <td data-label="Acesso Desktop" class="mobile-cell-stack">
+            {% if dev.active_api_tokens %}
+              <div style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.78rem;">
+                {% for tok in dev.active_api_tokens %}
+                  <div style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap;">
+                    <span class="badge badge-ok mono">{{ tok.prefix }}…</span>
+                    <span class="muted">{{ tok.scopes }}</span>
+                    {% if tok.last_used_at %}
+                      <span class="muted">({{ tok.last_used_at|date:"d/m H:i" }})</span>
+                    {% endif %}
+                  </div>
+                {% endfor %}
+                {% if not user_is_readonly %}
+                  <button type="submit" form="dev-rev-{{ dev.pk }}" class="btn btn-danger btn-sm" style="align-self:flex-start;">Revogar acesso</button>
+                {% endif %}
+              </div>
+            {% else %}
+              <span class="muted" style="font-size:0.8rem;">Sem token ativo</span>
+            {% endif %}
           </td>
           <td data-label="WebDAV" class="mobile-cell-stack">
             <div style="display:flex;flex-direction:column;gap:0.3rem;">
@@ -107,6 +128,7 @@
 {% for dev in devices %}
 <form method="post" action="{% url 'saves:device_webdav_upsert' dev.pk %}" id="wd-form-{{ dev.pk }}" hidden>{% csrf_token %}</form>
 <form method="post" action="{% url 'saves:device_webdav_revoke' dev.pk %}" id="wd-rev-{{ dev.pk }}" hidden onsubmit="return confirm('Revogar a credencial WebDAV de {{ dev.name|escapejs }}?');">{% csrf_token %}</form>
+<form method="post" action="{% url 'saves:device_revoke_access' dev.pk %}" id="dev-rev-{{ dev.pk }}" hidden onsubmit="return confirm('Revogar todos os tokens API e credencial WebDAV de {{ dev.name|escapejs }}?');">{% csrf_token %}</form>
 {% endfor %}
 
 <details class="advanced-box" id="sec-htpasswd">

@@ -4,8 +4,8 @@ from . import api_v1, api_v1_writes
 from .views import catalog as dashboard_views
 from .views import conflicts as conflict_views
 from .views import connect as connect_views
-from .views import devices as device_views
 from .views import device_pairing as pairing_views
+from .views import devices as device_views
 from .views import operations as operations_views
 from .views import panel_settings as settings_views
 from .views import security as security_views
@@ -29,7 +29,9 @@ urlpatterns = [
     path("api/v1/me/", api_v1_writes.api_v1_me, name="api_v1_me"),
     path("api/v1/device-pairings/", pairing_views.device_pairing_start, name="device_pairing_start"),
     path("api/v1/device-pairings/approve/", pairing_views.device_pairing_approve, name="device_pairing_approve"),
+    path("api/v1/device-pairings/cancel/", pairing_views.device_pairing_cancel, name="device_pairing_cancel"),
     path("api/v1/device-pairings/poll/", pairing_views.device_pairing_poll, name="device_pairing_poll"),
+    path("api/v1/device-pairings/webdav/", pairing_views.device_pairing_webdav, name="device_pairing_webdav"),
     path("device-pairing/", pairing_views.device_pairing_page, name="device_pairing_page"),
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
     path(
@@ -117,6 +119,11 @@ urlpatterns = [
     path("api/v1/agents/", api_v1.api_v1_agents, name="api_v1_agents"),
     path("api/v1/jobs/", api_v1.api_v1_jobs, name="api_v1_jobs"),
     path("api/v1/devices/", api_v1_writes.api_v1_devices, name="api_v1_devices"),
+    path(
+        "api/v1/devices/<int:device_id>/revoke/",
+        api_v1_writes.api_v1_device_revoke,
+        name="api_v1_device_revoke",
+    ),
     path("api/v1/tokens/", api_v1_writes.api_v1_tokens, name="api_v1_tokens"),
     path(
         "api/v1/tokens/<int:token_id>/revoke/",
@@ -299,6 +306,11 @@ urlpatterns = [
     path("devices/create/", device_views.device_create, name="device_create"),
     path("devices/<int:device_id>/update/", device_views.device_update, name="device_update"),
     path("devices/<int:device_id>/delete/", device_views.device_delete, name="device_delete"),
+    path(
+        "devices/<int:device_id>/revoke/",
+        device_views.device_revoke_access,
+        name="device_revoke_access",
+    ),
     path(
         "devices/<int:device_id>/webdav/",
         device_views.device_webdav_upsert,

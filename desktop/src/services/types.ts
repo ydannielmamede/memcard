@@ -15,6 +15,7 @@ export type BackendErrorCode =
   | "TLS_REQUIRED"
   | "AUTH_INVALID_TOKEN"
   | "AUTH_EXPIRED"
+  | "AUTH_REVOKED"
   | "INSUFFICIENT_SCOPE"
   | "RESTORE_DISABLED"
   | "RATE_LIMITED"
@@ -411,6 +412,17 @@ export type PcConfiguredGameDto = {
   accessible: boolean;
 };
 
+export type ToolDiagnosticDto = {
+  name: string;
+  available: boolean;
+  origin: "bundled" | "managed" | "host_path" | "missing" | string;
+  version: string | null;
+  expectedVersion: string | null;
+  license: string | null;
+  path: string | null;
+  installable: boolean;
+};
+
 export type PcAgentStatusDto = {
   installed: boolean;
   source?: "installed" | "bundled" | "missing" | string;
@@ -433,6 +445,7 @@ export type PcAgentStatusDto = {
   wrappedCount?: number;
   systemdAvailable?: boolean;
   watchServiceActive?: boolean;
+  tools?: ToolDiagnosticDto[];
   message: string;
 };
 
@@ -528,7 +541,15 @@ export type DesktopLauncherApplyResultDto = {
   items: DesktopLauncherItemDto[];
 };
 
+export type ServerPairingPollResultDto = {
+  paired: boolean;
+  profile: ServerProfileDto | null;
+  webdavAvailable: boolean;
+};
+
 export type DevicePairingStartDto = {
+  kind?: string;
+  deviceName?: string;
   code: string;
   pollingSecret: string;
   expiresAt: string;
@@ -581,6 +602,7 @@ export type AppStatusDto = {
   srmDetected: boolean;
   retroarchDetected: boolean;
   webdavConfigured: boolean;
+  tools?: ToolDiagnosticDto[];
 };
 
 export type SwitchEmulatorRootDto = {
@@ -638,6 +660,7 @@ export type SwitchAgentStatusDto = {
   rcloneAvailable: boolean;
   systemdAvailable: boolean;
   watchServiceActive: boolean;
+  tools?: ToolDiagnosticDto[];
   message: string;
 };
 

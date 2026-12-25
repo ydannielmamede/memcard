@@ -51,7 +51,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.12"
+AGENT_VERSION = "1.2.13"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -69,6 +69,23 @@ logger = logging.getLogger("memcard-pc-sync")
 def slugify_name(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
     return slug or "game"
+
+
+def resolve_memcard_tool(bin_name: str, configured: str = "", env_var: str = "") -> str:
+    """Resolve bundled/managed helper tools before bare PATH without overriding custom paths."""
+    clean_cfg = (configured or "").strip()
+    if clean_cfg and clean_cfg != bin_name:
+        return clean_cfg
+    if env_var:
+        env_path = (os.environ.get(env_var) or "").strip()
+        if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
+            return env_path
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    data_base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
+    managed = data_base / "memcard-desktop" / "tools" / bin_name
+    if managed.is_file() and os.access(managed, os.X_OK):
+        return str(managed)
+    return clean_cfg or bin_name
 
 
 def _expand_path(raw: str) -> Path:
@@ -365,8 +382,16 @@ class PcSyncConfig:
             remote=str(raw.get("remote") or DEFAULT_REMOTE).strip(),
             state_dir=state_dir,
             staging_dir=staging,
-            ludusavi_bin=str(raw.get("ludusavi_bin") or "ludusavi").strip(),
-            rclone_bin=str(raw.get("rclone_bin") or "rclone").strip(),
+            ludusavi_bin=resolve_memcard_tool(
+                "ludusavi",
+                str(raw.get("ludusavi_bin") or "ludusavi").strip(),
+                "MEMCARD_LUDUSAVI_BIN",
+            ),
+            rclone_bin=resolve_memcard_tool(
+                "rclone",
+                str(raw.get("rclone_bin") or "rclone").strip(),
+                "MEMCARD_RCLONE_BIN",
+            ),
             device_id=str(raw.get("device_id") or "").strip(),
             agent_url=str(raw.get("agent_url") or "").strip(),
             auto_update=bool(raw.get("auto_update", True)),
@@ -3938,8 +3963,13 @@ def main(argv: list[str] | None = None) -> int:
     cfg_path = _expand_path(args.config)
     config = PcSyncConfig.from_file(cfg_path)
     state = _load_state(config.state_dir)
-    backend = RclonePcBackend(config.remote, rclone_bin=config.rclone_bin)
-    ludusavi = LudusaviRunner(config.ludusavi_bin)
+    backend = RclonePcBackend(
+        config.remote,
+        rclone_bin=resolve_memcard_tool("rclone", config.rclone_bin, "MEMCARD_RCLONE_BIN"),
+    )
+    ludusavi = LudusaviRunner(
+        resolve_memcard_tool("ludusavi", config.ludusavi_bin, "MEMCARD_LUDUSAVI_BIN")
+    )
 
     if args.self_update:
         ok, msg = check_and_apply_self_update(backend=backend, agent_url=config.agent_url)

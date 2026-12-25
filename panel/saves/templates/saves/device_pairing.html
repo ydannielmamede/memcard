@@ -2,29 +2,80 @@
 {% block content %}
 <section class="panel-card" style="max-width:38rem;margin:2rem auto;padding:1.5rem">
   <h1>Parear MemCard Desktop</h1>
-  <p>Confirme que este código aparece no aplicativo desktop. Ele expira em 5 minutos.</p>
-  <label for="pair-code">Código de pareamento</label>
-  <input id="pair-code" value="{{ code }}" maxlength="8" autocomplete="one-time-code" placeholder="ABCDEFGH">
-  <button id="pair-approve" type="button">Autorizar este desktop</button>
-  <p id="pair-status" role="status"></p>
+  <p>Confirme o código e o nome do dispositivo exibido no aplicativo desktop. O código expira em 5 minutos.</p>
+
+  {% if user_is_readonly %}
+    <p role="alert" style="color:#f87171">Seu usuário é somente leitura e não pode autorizar novos dispositivos.</p>
+  {% elif pairing_found %}
+    <div style="border:1px solid rgba(148,163,184,0.35);border-radius:8px;padding:1rem;margin:1rem 0;">
+      <div><strong>Dispositivo solicitante:</strong> <span id="pair-expected-name">{{ pairing_device_name }}</span></div>
+      <div><strong>Tipo:</strong> {% if pairing_kind == "webdav" %}Acesso WebDAV{% else %}MemCard Desktop (API){% endif %}</div>
+      <div><strong>Expira em:</strong> {{ pairing_expires_at|date:"d/m/Y H:i:s" }}</div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:0.75rem;">
+      <label for="pair-code">Código de pareamento</label>
+      <input id="pair-code" value="{{ code }}" maxlength="8" autocomplete="one-time-code" placeholder="ABCDEFGH" readonly>
+
+      <label for="pair-confirm-name">Digite o nome do dispositivo para confirmar (<strong>{{ pairing_device_name }}</strong>)</label>
+      <input id="pair-confirm-name" autocomplete="off" placeholder="{{ pairing_device_name }}">
+
+      <label style="display:flex;gap:0.5rem;align-items:center;">
+        <input id="pair-confirm-check" type="checkbox">
+        Confirmo que iniciei este pareamento neste dispositivo.
+      </label>
+
+      <button id="pair-approve" type="button" disabled>Autorizar {{ pairing_device_name }}</button>
+    </div>
+    <p id="pair-status" role="status"></p>
+  {% else %}
+    <form method="get" action="{% url 'saves:device_pairing_page' %}" style="display:flex;flex-direction:column;gap:0.75rem;margin-top:1rem;">
+      <label for="pair-code-lookup">Código de pareamento</label>
+      <input id="pair-code-lookup" name="code" value="{{ code }}" maxlength="8" autocomplete="one-time-code" placeholder="ABCDEFGH" required>
+      <button type="submit">Verificar código</button>
+    </form>
+    {% if code %}
+      <p role="alert" style="color:#fbbf24;margin-top:0.75rem;">Código inválido, cancelado, expirado ou já utilizado.</p>
+    {% endif %}
+  {% endif %}
 </section>
+{% if pairing_found and not user_is_readonly %}
 <script>
 (() => {
   const button = document.getElementById('pair-approve');
   const status = document.getElementById('pair-status');
+  const confirmName = document.getElementById('pair-confirm-name');
+  const confirmCheck = document.getElementById('pair-confirm-check');
+  const expectedName = document.getElementById('pair-expected-name').textContent.trim();
+
+  const syncDisabled = () => {
+    const matches = confirmName.value.trim().toLowerCase() === expectedName.toLowerCase();
+    button.disabled = !(confirmCheck.checked && matches);
+  };
+  confirmName.addEventListener('input', syncDisabled);
+  confirmCheck.addEventListener('change', syncDisabled);
+
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
       const response = await fetch('{% url "saves:device_pairing_approve" %}', {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
-        body: JSON.stringify({code: document.getElementById('pair-code').value.trim()})
+        body: JSON.stringify({
+          code: document.getElementById('pair-code').value.trim(),
+          confirm_device_name: confirmName.value.trim()
+        })
       });
       const payload = await response.json();
-      status.textContent = response.ok ? 'Desktop autorizado. Pode fechar esta página.' : (payload.error || 'Falha ao autorizar.');
-    } catch (_) { status.textContent = 'Falha de conexão. Tente novamente.'; }
-    button.disabled = false;
+      status.textContent = response.ok
+        ? 'Dispositivo autorizado. Você já pode voltar ao aplicativo desktop.'
+        : (payload.error || 'Falha ao autorizar.');
+    } catch (_) {
+      status.textContent = 'Falha de conexão. Tente novamente.';
+      syncDisabled();
+    }
   });
 })();
 </script>
+{% endif %}
 {% endblock %}

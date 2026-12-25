@@ -119,10 +119,15 @@ export function IntegrationsPage(_props: { variant?: string }) {
     setMsg(null);
     setPairingBusy(true);
     try {
+      if (backend.connectionState === "connected") {
+        const res = await tauriClient.pairWebDavFromPanel();
+        setMsg(res.ok ? "Credencial WebDAV pareada e salva no chaveiro do sistema." : res.message);
+        await backend.refresh();
+        return;
+      }
       const pairing = await tauriClient.startWebDavPairing("MemCard Desktop");
       setPairingCode(pairing.code);
       setPairingApprovalUrl(pairing.approvalUrl);
-      window.open(pairing.approvalUrl, "_blank", "noopener,noreferrer");
       setMsg("Aprove o pareamento no painel. Esta tela verifica a aprovação automaticamente.");
       const secret = pairing.pollingSecret;
       for (let attempt = 0; attempt < 150; attempt += 1) {

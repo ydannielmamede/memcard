@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "mode": "synthetic",
+  "generated_at": "2026-12-25T12:49:48.194854+00:00",
+  "environment": {
+    "git_commit": "10e24a0",
+    "platform": "Linux-7.3.10-arch1-1-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "python": "3.14.10",
+    "cpu_count": 12
+  },
+  "synthetic_config": {
+    "duration_s": 2.0,
+    "idle_seconds": 1.0,
+    "file_count": 40,
+    "total_kb": 2048
+  },
+  "baseline_off": {
+    "stats": {
+      "samples": 120,
+      "p50_ms": 16.666,
+      "p95_ms": 16.676,
+      "p99_ms": 16.701,
+      "max_ms": 16.744,
+      "stutter_count": 0
+    },
+    "wall_seconds": 2.0,
+    "cpu_seconds": 0.0046,
+    "cpu_pct_one_core": 0.23,
+    "io_read_bytes_delta": 0,
+    "io_write_bytes_delta": 0,
+    "rss_max_kb_before": 178416,
+    "rss_max_kb_after": 178416,
+    "watcher": {
+      "inotify_events": 0,
+      "in_modify_events": 0,
+      "active_game_save_reads": 0,
+      "active_game_bytes_read": 0,
+      "active_game_zip_runs": 0,
+      "watcher_mode": "disabled"
+    }
+  },
+  "watcher_on": {
+    "stats": {
+      "samples": 120,
+      "p50_ms": 16.667,
+      "p95_ms": 16.677,
+      "p99_ms": 16.705,
+      "max_ms": 16.737,
+      "stutter_count": 0
+    },
+    "wall_seconds": 2.083,
+    "cpu_seconds": 0.6448,
+    "cpu_pct_one_core": 30.957,
+    "io_read_bytes_delta": 159744,
+    "io_write_bytes_delta": 0,
+    "rss_max_kb_before": 178416,
+    "rss_max_kb_after": 178416,
+    "watcher": {
+      "inotify_events": 13,
+      "in_modify_events": 8,
+      "active_game_save_reads": 400,
+      "active_game_bytes_read": 20971200,
+      "active_game_zip_runs": 10,
+      "watcher_mode": "inotify_current"
+    }
+  },
+  "gate": {
+    "verdict": "INCONCLUSIVE_NO_GPU_FRAMETIME",
+    "passed": false,
+    "p95_delta_pct": 0.006,
+    "p99_delta_pct": 0.024,
+    "idle_cpu_pct": 0.019,
+    "active_game_save_reads": 400,
+    "limits": {
+      "p95_max_regression_pct": 2.0,
+      "p99_max_regression_pct": 3.0,
+      "idle_cpu_max_pct": 0.5,
+      "active_game_save_reads_max": 0
+    },
+    "reasons": [
+      "active_game_save_reads=400 (must be 0 during gameplay)",
+      "no real GPU frametime capture provided (synthetic pacing only)"
+    ]
+  },
+  "reproduced_stutter_causes": [
+    "pc_save_sync.LocalDirWatcher subscribes to IN_MODIFY, emitting repeated events during chunked autosave writes.",
+    "pc_save_sync --watch lacks active-game detection and runs scan+SHA256+ZIP inline while the game writes saves.",
+    "switch_pc_sync --watch resets debounce on skipped_running and re-enters sync_game + /proc scan every 2s.",
+    "switch-sync-watch.service omits Nice=19, IOSchedulingClass=idle, and CPUQuota=25%."
+  ]
+}

@@ -61,7 +61,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.5.1"
+AGENT_VERSION = "2.5.2"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -948,12 +948,28 @@ class RemoteZipEntry:
     size: int
 
 
+def resolve_memcard_rclone_bin(configured: str = "rclone") -> str:
+    """Resolve bundled/managed rclone before bare PATH without overriding custom paths."""
+    clean_cfg = (configured or "").strip()
+    if clean_cfg and clean_cfg != "rclone":
+        return clean_cfg
+    env_path = (os.environ.get("MEMCARD_RCLONE_BIN") or "").strip()
+    if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
+        return env_path
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    data_base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
+    managed = data_base / "memcard-desktop" / "tools" / "rclone"
+    if managed.is_file() and os.access(managed, os.X_OK):
+        return str(managed)
+    return clean_cfg or "rclone"
+
+
 class RcloneBackend:
     """Wrapper mínimo em cima do CLI `rclone` para listar, baixar e enviar `.zip` no WebDAV."""
 
     def __init__(self, remote: str, rclone_bin: str = "rclone"):
         self.remote = remote
-        self.rclone_bin = rclone_bin
+        self.rclone_bin = resolve_memcard_rclone_bin(rclone_bin)
         self._http_probe_loaded = False
         self._http_base_url: str | None = None
         self._http_auth_header: str | None = None

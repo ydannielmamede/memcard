@@ -8,6 +8,7 @@ import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   AuditEventDto,
@@ -216,6 +217,22 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
               />
               Permitir HTTP local (sem TLS)
             </label>
+          </div>
+        </Panel>
+
+        <Panel>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h2 className={styles.sectionTitle}>Diagnóstico de ferramentas</h2>
+            <Tag tone="neutral">Local (SHA-256)</Tag>
+          </div>
+          <p className={styles.sectionSubtitle}>
+            Ferramentas embutidas no AppImage têm prioridade sobre cópias do PATH do sistema.
+          </p>
+          <div style={{ marginTop: 10 }}>
+            <ToolsDiagnosticsList
+              tools={backend.appStatus?.tools ?? backend.pcAgent?.tools}
+              onChanged={() => backend.refresh()}
+            />
           </div>
         </Panel>
 

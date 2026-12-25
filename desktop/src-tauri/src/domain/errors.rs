@@ -17,6 +17,7 @@ pub enum ErrorCode {
     TlsRequired,
     AuthInvalidToken,
     AuthExpired,
+    AuthRevoked,
     InsufficientScope,
     RestoreDisabled,
     RateLimited,
@@ -44,6 +45,7 @@ impl ErrorCode {
             Self::TlsRequired => "TLS_REQUIRED",
             Self::AuthInvalidToken => "AUTH_INVALID_TOKEN",
             Self::AuthExpired => "AUTH_EXPIRED",
+            Self::AuthRevoked => "AUTH_REVOKED",
             Self::InsufficientScope => "INSUFFICIENT_SCOPE",
             Self::RestoreDisabled => "RESTORE_DISABLED",
             Self::RateLimited => "RATE_LIMITED",
@@ -83,6 +85,8 @@ pub enum DomainError {
     AuthInvalidToken(String),
     #[error("{0}")]
     AuthExpired(String),
+    #[error("{0}")]
+    AuthRevoked(String),
     #[error("{0}")]
     InsufficientScope(String),
     #[error("{0}")]
@@ -133,6 +137,7 @@ impl DomainError {
             Self::TlsRequired(_) => ErrorCode::TlsRequired,
             Self::AuthInvalidToken(_) => ErrorCode::AuthInvalidToken,
             Self::AuthExpired(_) => ErrorCode::AuthExpired,
+            Self::AuthRevoked(_) => ErrorCode::AuthRevoked,
             Self::InsufficientScope(_) => ErrorCode::InsufficientScope,
             Self::RestoreDisabled(_) => ErrorCode::RestoreDisabled,
             Self::RateLimited { .. } => ErrorCode::RateLimited,

@@ -2341,10 +2341,12 @@ def connect_create_folders(request):
 @require_GET
 def device_list(request):
     devices = list(
-        Device.objects.annotate(
+        Device.objects.prefetch_related("api_tokens")
+        .annotate(
             version_count=Count("versions", distinct=True),
             last_seen=Max("versions__modified_at"),
-        ).order_by("name")
+        )
+        .order_by("name")
     )
     ht_users = list_htpasswd_users()
     ht_map = {u["username"].lower(): u for u in ht_users}
@@ -2352,6 +2354,9 @@ def device_list(request):
         info = ht_map.get((dev.webdav_username or "").lower())
         dev.has_htpasswd = info is not None
         dev.htpasswd_scheme = info["scheme"] if info else ""
+        dev.active_api_tokens = [
+            tok for tok in dev.api_tokens.all() if tok.revoked_at is None
+        ]
     return render(
         request,
         "saves/devices.html",
@@ -2405,10 +2410,58 @@ def device_update(request, device_id: int):
 @login_required
 @write_access_required
 @require_POST
+def device_revoke_access(request, device_id: int):
+    device = get_object_or_404(Device, pk=device_id)
+    now = timezone.now()
+    tokens_revoked = ApiToken.objects.filter(
+        device=device, revoked_at__isnull=True
+    ).update(revoked_at=now)
+    username = (device.webdav_username or "").strip()
+    webdav_removed = False
+    if username:
+        webdav_removed = bool(delete_htpasswd_user(username))
+        device.webdav_username = ""
+        device.save(update_fields=["webdav_username"])
+    record_audit(
+        request,
+        AuditEvent.Action.DEVICE_PAIRING,
+        target=f"device:{device.pk}",
+        detail=(
+            f"Acesso revogado de '{device.name}' "
+            f"(tokens={tokens_revoked}, webdav_removed={webdav_removed})"
+        ),
+    )
+    messages.success(
+        request,
+        f"Acesso de '{device.name}' revogado ({tokens_revoked} token(s) API).",
+    )
+    return redirect("saves:device_list")
+
+
+@login_required
+@write_access_required
+@require_POST
 def device_delete(request, device_id: int):
     device = get_object_or_404(Device, pk=device_id)
     name = device.name
+    now = timezone.now()
+    tokens_revoked = ApiToken.objects.filter(
+        device=device, revoked_at__isnull=True
+    ).update(revoked_at=now)
+    username = (device.webdav_username or "").strip()
+    webdav_removed = False
+    if username:
+        webdav_removed = bool(delete_htpasswd_user(username))
     device.delete()
+    record_audit(
+        request,
+        AuditEvent.Action.DEVICE_PAIRING,
+        target=f"device:{device_id}",
+        detail=(
+            f"Dispositivo '{name}' removido "
+            f"(tokens={tokens_revoked}, webdav_removed={webdav_removed})"
+        ),
+    )
     messages.success(
         request,
         f"Dispositivo '{name}' removido (todos os saves associados foram preservados).",

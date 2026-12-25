@@ -328,12 +328,41 @@ class AppSetting(models.Model):
 
 
 class DevicePairing(models.Model):
-    """Short-lived desktop pairing; bearer secret stored only as SHA-256 digest."""
+    """Short-lived desktop/WebDAV pairing; bearer secret stored only as SHA-256 digest."""
 
+    class Kind(models.TextChoices):
+        DESKTOP = "desktop", "Desktop"
+        WEBDAV = "webdav", "WebDAV"
+
+    kind = models.CharField(
+        max_length=16, choices=Kind.choices, default=Kind.DESKTOP, db_index=True
+    )
     code_hash = models.CharField(max_length=64, unique=True, db_index=True)
     polling_secret_hash = models.CharField(max_length=64, unique=True, db_index=True)
     device_name = models.CharField(max_length=80)
+    approved_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_pairings",
+    )
+    device = models.ForeignKey(
+        Device,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pairings",
+    )
+    api_token = models.ForeignKey(
+        "ApiToken",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pairings",
+    )
     approved_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     consumed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     expires_at = models.DateTimeField(db_index=True)
@@ -351,6 +380,13 @@ class ApiToken(models.Model):
     prefix = models.CharField(max_length=16, db_index=True)
     token_hash = models.CharField(max_length=64, unique=True, db_index=True)
     scopes = models.CharField(max_length=120, default="scan")
+    device = models.ForeignKey(
+        Device,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="api_tokens",
+    )
     created_by = models.ForeignKey(
         django_settings.AUTH_USER_MODEL,
         null=True,
@@ -438,6 +474,7 @@ class AuditEvent(models.Model):
         GAME_MERGE = "game_merge", "Mesclagem de jogos"
         WEBDAV_USER = "webdav_user", "Credencial WebDAV"
         API_TOKEN = "api_token", "Token de API"
+        DEVICE_PAIRING = "device_pairing", "Pareamento de dispositivo"
         USER_ROLE = "user_role", "Usuário / Permissão"
         TOTP_CHANGE = "totp_change", "2FA (TOTP)"
         LOGIN_2FA = "login_2fa", "Verificação 2FA"

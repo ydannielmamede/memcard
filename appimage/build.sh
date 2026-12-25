@@ -6,10 +6,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/appimage"
 DESKTOP="$ROOT/desktop"
+MANIFEST="$DESKTOP/src-tauri/resources/tools-manifest.json"
+TOOLS="$DESKTOP/src-tauri/resources/tools"
 
 # Pré-requisitos
 missing=()
-for cmd in node npm cargo rustc pkg-config; do
+for cmd in node npm cargo rustc pkg-config python3 sha256sum; do
   command -v "$cmd" >/dev/null || missing+=("$cmd")
 done
 for lib in webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 sqlite3; do
@@ -21,33 +23,69 @@ if ((${#missing[@]})); then
   exit 1
 fi
 
-# Baixa ferramentas oficiais com versões e hashes fixos. Cada arquivo é extraído
-# em diretório temporário próprio; checksum vem de valores versionados aqui.
-TOOLS="$DESKTOP/src-tauri/resources/tools"
+if [[ ! -f "$MANIFEST" ]]; then
+  echo "Manifesto ausente: $MANIFEST" >&2
+  exit 1
+fi
+
 mkdir -p "$TOOLS"
 TMP_TOOLS="$(mktemp -d)"
 trap 'rm -rf "$TMP_TOOLS"' EXIT
+
 fetch_tool() {
-  local url="$1" expected="$2" archive="$3" member="$4" output="$5"
-  curl --fail --location --silent --show-error "$url" -o "$TMP_TOOLS/$archive"
-  printf '%s  %s\n' "$expected" "$TMP_TOOLS/$archive" | sha256sum --check --status || {
-    echo "Checksum inválido para $archive" >&2; exit 1;
-  }
-  mkdir "$TMP_TOOLS/extract-$archive"
-  case "$archive" in
-    *.zip) unzip -q "$TMP_TOOLS/$archive" "$member" -d "$TMP_TOOLS/extract-$archive" ;;
-    *.tar.gz) tar -xzf "$TMP_TOOLS/$archive" -C "$TMP_TOOLS/extract-$archive" "$member" ;;
-  esac
-  install -m 0755 "$TMP_TOOLS/extract-$archive/$member" "$TOOLS/$output"
+  local name="$1" url="$2" archive_type="$3" member="$4" archive_sha="$5" binary_sha="$6"
+  local dest="$TOOLS/$name"
+
+  if [[ -f "$dest" ]] && printf '%s  %s\n' "$binary_sha" "$dest" | sha256sum --check --status; then
+    echo "[tools] Reutilizando $name verificado por SHA-256."
+  else
+    local archive="$TMP_TOOLS/${name}.${archive_type}"
+    echo "[tools] Baixando $name de $url..."
+    curl --fail --location --retry 3 --silent --show-error "$url" -o "$archive"
+    printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum --check --status || {
+      echo "Checksum de arquivo inválido para $name" >&2
+      exit 1
+    }
+    local extract_dir="$TMP_TOOLS/extract-$name"
+    mkdir -p "$extract_dir"
+    case "$archive_type" in
+      zip) unzip -q "$archive" "$member" -d "$extract_dir" ;;
+      tar.gz) tar -xzf "$archive" --no-same-owner -C "$extract_dir" -- "$member" ;;
+      *) echo "Tipo de arquivo não suportado: $archive_type" >&2; exit 1 ;;
+    esac
+    printf '%s  %s\n' "$binary_sha" "$extract_dir/$member" | sha256sum --check --status || {
+      echo "Checksum do binário extraído inválido para $name" >&2
+      exit 1
+    }
+    install -m 0755 "$extract_dir/$member" "$dest"
+  fi
+
+  if command -v file >/dev/null; then
+    local info
+    info="$(file -b "$dest")"
+    if [[ "$info" != *"x86-64"* ]]; then
+      echo "Arquitetura inesperada para $name: $info" >&2
+      exit 1
+    fi
+  fi
+
+  if command -v ldd >/dev/null && [[ "$name" != "rclone" ]]; then
+    if ldd "$dest" 2>/dev/null | grep -q "not found"; then
+      echo "Dependências dinâmicas ausentes para $name:" >&2
+      ldd "$dest" >&2
+      exit 1
+    fi
+  fi
 }
-fetch_tool \
-  'https://github.com/rclone/rclone/releases/download/v1.70.3/rclone-v1.70.3-linux-amd64.zip' \
-  '7d69057e69385f6514a9684c7eaa424d972096b130284bb34dd967c4ed4f9dad' \
-  'rclone.zip' 'rclone-v1.70.3-linux-amd64/rclone' 'rclone'
-fetch_tool \
-  'https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz' \
-  '7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d' \
-  'ludusavi.tar.gz' 'ludusavi' 'ludusavi'
+
+while IFS=$'\t' read -r t_name t_url t_type t_member t_asha t_bsha; do
+  fetch_tool "$t_name" "$t_url" "$t_type" "$t_member" "$t_asha" "$t_bsha"
+done < <(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for t in data["tools"]:
+    print("\t".join([t["name"], t["url"], t["archive_type"], t["archive_member"], t["archive_sha256"], t["binary_sha256"]]))
+' "$MANIFEST")
 
 cd "$DESKTOP"
 [[ -d node_modules ]] || npm ci

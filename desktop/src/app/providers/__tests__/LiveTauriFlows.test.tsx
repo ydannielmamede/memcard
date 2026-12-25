@@ -707,6 +707,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/connect");
     await waitFor(() => expect(screen.getByText(/✓ Conectado/)).toBeInTheDocument());
 
+    await user.click(screen.getByText("Configuração manual (avançado)"));
     await user.type(screen.getByLabelText("Chave de acesso"), "mc_live_123456");
     await user.click(screen.getByRole("button", { name: "Testar conexão" }));
 
@@ -718,6 +719,133 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
     expect(screen.getByText("✓ Conexão segura")).toBeInTheDocument();
+  });
+
+  it("ConnectPage supports URL-only pairing start and cancel", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "server_pairing_start") {
+        return {
+          kind: "desktop",
+          deviceName: "Linux Lab",
+          code: "PAIR2345",
+          pollingSecret: "s".repeat(40),
+          expiresAt: "2026-12-25T13:00:00Z",
+          approvalUrl: "https://memcard.home.arpa/device-pairing/?code=PAIR2345",
+        };
+      }
+      if (cmd === "server_pairing_poll") {
+        return { paired: false, profile: null, webdavAvailable: false };
+      }
+      if (cmd === "server_pairing_cancel") {
+        return undefined;
+      }
+      return prevImpl ? prevImpl(cmd, args) : null;
+    });
+
+    renderLive("/connect");
+    await waitFor(() => expect(screen.getByLabelText("Endereço do painel")).toBeInTheDocument());
+    await user.clear(screen.getByLabelText("Nome deste dispositivo"));
+    await user.type(screen.getByLabelText("Nome deste dispositivo"), "Linux Lab");
+    await user.click(screen.getByRole("button", { name: "Iniciar pareamento" }));
+
+    await waitFor(() => expect(screen.getByText("PAIR2345")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_pairing_cancel", {
+        baseUrl: "https://memcard.home.arpa",
+        pollingSecret: "s".repeat(40),
+        allowInsecureLocalHttp: false,
+      });
+    });
+    if (prevImpl) invokeMock.mockImplementation(prevImpl);
+  });
+
+  it("ConnectPage handles revoked device state and removes local credentials", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "server_fetch_me") {
+        throw {
+          code: "AUTH_REVOKED",
+          message: "Este dispositivo foi revogado no painel.",
+          retryable: false,
+          details: null,
+        };
+      }
+      if (cmd === "server_disconnect") {
+        return undefined;
+      }
+      return prevImpl ? prevImpl(cmd, args) : null;
+    });
+
+    renderLive("/connect");
+    await waitFor(() => expect(screen.getByText("× Acesso revogado")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Remover credencial local" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_disconnect", undefined));
+    if (prevImpl) invokeMock.mockImplementation(prevImpl);
+  });
+
+  it("PcSyncPage shows tool diagnostics and triggers checksum-verified recovery", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "pc_agent_status") {
+        const base = (await (prevImpl ? prevImpl(cmd, args) : null)) as Record<string, unknown>;
+        return {
+          ...base,
+          rcloneAvailable: false,
+          tools: [
+            {
+              name: "rclone",
+              available: false,
+              origin: "missing",
+              version: null,
+              expectedVersion: "1.70.3",
+              license: "MIT",
+              path: null,
+              installable: true,
+            },
+            {
+              name: "ludusavi",
+              available: true,
+              origin: "bundled",
+              version: "ludusavi 0.31.0",
+              expectedVersion: "0.31.0",
+              license: "MIT",
+              path: "/app/resources/tools/ludusavi",
+              installable: true,
+            },
+          ],
+        };
+      }
+      if (cmd === "tools_install_or_repair") {
+        return {
+          operationId: "op-tool-1",
+          kind: "tools_install",
+          status: "completed",
+          progressPct: 100,
+          stage: "Concluído",
+          message: "rclone pronto (rclone v1.70.3)",
+          errorCode: null,
+          createdAt: "2026-12-25T12:00:00Z",
+          startedAt: "2026-12-25T12:00:00Z",
+          finishedAt: "2026-12-25T12:00:01Z",
+        };
+      }
+      return prevImpl ? prevImpl(cmd, args) : null;
+    });
+
+    renderLive("/pc-sync");
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Instalar / Recuperar" }).length).toBeGreaterThan(0),
+    );
+    await user.click(screen.getAllByRole("button", { name: "Instalar / Recuperar" })[0]);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("tools_install_or_repair", { toolName: "rclone" });
+    });
+    if (prevImpl) invokeMock.mockImplementation(prevImpl);
   });
 
   it("GamesPage renders live server catalog with cache indicator and numeric ID link", async () => {

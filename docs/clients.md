@@ -1,22 +1,21 @@
 # Compatibilidade de clientes
 
-| Cliente | Compatibilidade | Descoberta | Atualização |
+| Cliente / Modo | Status | Descoberta | Observações |
 |---|---|---|---|
-| RetroArch 1.22+ | Cloud Sync/formatos RetroArch | Arquivos em `retroarch/saves/` | Configuração WebDAV pelo painel |
-| JKSV Nintendo Switch | WebDAV/ZIPs JKSV | Manual ou payload configurado | Agente publicado em `.memcard-agent/` |
-| PC Ludusavi/rclone | ZIP por jogo | `--scan` manual | Auto-update com SHA-256 |
-| Steam ROM Manager (Linux) | Atalhos não-Steam e artes na biblioteca Steam | `Parse` manual | `Save to Steam` manual usando o preset MemCard |
-| Standalone/Linux | rclone e wrappers | Configuração manual | Wrapper criado pelo painel |
-| Android/iPhone | WebDAV compatível | Conforme cliente | Sem agente instalado |
+| MemCard Desktop (AppImage Linux x86_64) | Automático (pareamento por URL) | Integrado | Embute `rclone` e `ludusavi` com SHA-256 verificado; fora do AppImage oferece botão **Instalar / Recuperar** |
+| PC Ludusavi/rclone (`--mode sync` / `--wrap`) | Manual / wrapper por jogo | `--scan` manual | Puxa antes de abrir e envia ao fechar; recomendado até gate de frametime passar |
+| PC watcher contínuo (`--watch`) | Opt-in (desativado por padrão) | Apenas jogos já configurados | Não habilitar por padrão enquanto o gate de desempenho não passar |
+| JKSV Nintendo Switch + Recomps (`--wrap` / `--watch`) | Manual / Opt-in | Manual ou payload configurado | Requer exportação/importação via JKSV no console quando aplicável |
+| RetroArch 1.22+ | Manual (Cloud Sync nativo) | Arquivos em `retroarch/saves/` | Configure WebDAV direto no RetroArch; não rode agente paralelo na mesma pasta |
+| Android / iPhone / emuladores standalone | Manual (WebDAV compatível) | Conforme cliente | Sem agente MemCard instalado |
+| Steam Cloud / PSN / Nintendo Switch Online | **Não suportado (fora do escopo)** | — | Sem acesso a saves protegidos por plataforma |
 
-Use `--scan` manualmente ao descobrir novos jogos. `--watch` observa apenas jogos
-já configurados. `--wrap` sincroniza antes/depois de uma sessão e não deve ser usado
-para varrer o disco enquanto o jogo está aberto.
+## Instalação fora do AppImage
 
-Conflitos são preservados no histórico até resolução. Depois de resolver, feche o
-jogo no dispositivo desatualizado, sincronize ou copie a versão escolhida uma vez e
-confirme que o estado convergiu antes de retornar ao modo watcher.
+- O caminho padrão não exige comandos: caso `rclone` ou `ludusavi` esteja ausente, use o botão **Instalar / Recuperar** em **Jogos no PC** ou **Configurações → Diagnóstico de ferramentas** (download com SHA-256 fixado, progresso e cancelamento).
+- Caso prefira pacotes da distribuição, `rclone` e `ludusavi` do sistema são usados apenas como fallback quando não há cópia embutida nem gerenciada pelo MemCard.
 
-Arquivos de cache, logs, crash dumps, metadados de cliente e arquivos temporários
-devem permanecer fora do catálogo. Novos emuladores exigem revisão das regras de
-ignore e testes de regressão antes da publicação.
+Use `--scan` manualmente ao descobrir novos jogos. `--watch` permanece opt-in e
+desabilitado por padrão até validação dos gates de desempenho em hardware real.
+Consulte [`docs/cloud-experience-baseline.md`](cloud-experience-baseline.md) para
+o inventário completo e protocolo de benchmark.

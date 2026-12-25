@@ -111,6 +111,10 @@ pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
     let retroarch_detected = detect_retroarch_saves_dir(None).is_some();
     let webdav_configured = state.repo.get_webdav_profile()?.is_some();
 
+    let tools = crate::infrastructure::local::tools_manager::inspect_tools_diagnostics(
+        res_dir.as_deref(),
+    );
+
     Ok(AppStatusDto {
         app_version: APP_VERSION.to_string(),
         data_dir: state.data_dir.to_string_lossy().to_string(),
@@ -123,6 +127,7 @@ pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
         srm_detected: !srm.srm_user_data_dirs.is_empty(),
         retroarch_detected,
         webdav_configured,
+        tools,
     })
 }
 
@@ -1127,30 +1132,86 @@ pub async fn webdav_save_and_test(
         let base_url_clone = result.base_url.clone();
         let user_clone = username.to_string();
         let pass_clone = password.to_string();
+        let res_dir_for_dav = state.resource_dir();
         let sync_res = blocking(move || {
             let cfg_path =
                 crate::infrastructure::local::switch_agent::default_switch_agent_config_path();
             let remote_name =
                 crate::infrastructure::local::switch_agent::read_switch_remote_name(&cfg_path);
-            crate::infrastructure::local::switch_agent::provision_rclone_jksv_remote(
+            let switch_r = crate::infrastructure::local::switch_agent::provision_rclone_jksv_remote(
                 &remote_name,
                 &base_url_clone,
                 &user_clone,
                 &pass_clone,
-            )
+            );
+            let pc_r = crate::infrastructure::local::pc_agent::provision_rclone_pc_remote(
+                &base_url_clone,
+                &user_clone,
+                &pass_clone,
+                res_dir_for_dav.as_deref(),
+            );
+            switch_r.and(pc_r)
         })
         .await;
         if let Err(err) = sync_res {
             state.logger.warn(
                 None,
                 &format!(
-                    "Servidor de arquivos salvo, mas a atualização automática da conexão do Switch foi ignorada: {}",
+                    "Servidor de arquivos salvo, mas a atualização automática do rclone foi ignorada: {}",
                     crate::domain::redaction::redact_secrets(&err.to_string())
                 ),
             );
         }
     }
     Ok(result)
+}
+
+pub async fn tools_install_or_repair(
+    state: &AppState,
+    tool_name: &str,
+) -> AppResult<OperationRecordDto> {
+    let clean = tool_name.trim().to_ascii_lowercase();
+    if clean != "rclone" && clean != "ludusavi" {
+        return Err(DomainError::Validation(format!(
+            "Ferramenta desconhecida ou não gerenciável: '{tool_name}'."
+        )));
+    }
+    let mut guard = state.operations.begin(
+        "tools_install",
+        Some(&format!("tool:{clean}")),
+        &format!("Preparando {clean}…"),
+    )?;
+    let cancel = guard.cancel.clone();
+    let res_dir = state.resource_dir();
+    let result = crate::infrastructure::local::tools_manager::install_or_repair_tool(
+        &clean,
+        res_dir.as_deref(),
+        |pct, stage| {
+            guard.update_progress(Some(pct), stage);
+        },
+        cancel,
+    )
+    .await;
+    match result {
+        Ok(info) => {
+            let msg = format!(
+                "{} pronto ({})",
+                info.name,
+                info.version
+                    .unwrap_or_else(|| info.expected_version.unwrap_or_default())
+            );
+            state.logger.info(Some(&guard.record.operation_id), &msg);
+            Ok(guard.complete("Concluído", Some(msg)))
+        }
+        Err(err) => {
+            state.logger.warn(
+                Some(&guard.record.operation_id),
+                &format!("Falha ao instalar {clean}: {err}"),
+            );
+            guard.fail(&err);
+            Err(err)
+        }
+    }
 }
 
 pub fn webdav_disconnect(state: &AppState) -> AppResult<()> {

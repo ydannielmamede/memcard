@@ -52,6 +52,12 @@ fn map_status_error(status: StatusCode, body: &[u8], context: &str) -> DomainErr
         .filter(|s| !s.trim().is_empty());
 
     if status == StatusCode::UNAUTHORIZED {
+        if code == "token_revoked" {
+            return DomainError::AuthRevoked(detail.unwrap_or_else(|| {
+                "Este dispositivo foi revogado no painel. Remova a credencial local e pareie novamente."
+                    .to_string()
+            }));
+        }
         return DomainError::AuthInvalidToken(detail.unwrap_or_else(|| {
             format!("Token inválido, expirado ou revogado em {context} (HTTP 401).")
         }));

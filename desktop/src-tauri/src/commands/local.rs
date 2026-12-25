@@ -115,3 +115,13 @@ pub fn retroarch_scan_local(
 ) -> Result<RetroArchScanResultDto, CommandErrorDto> {
     use_cases::retroarch_scan_local(&state, custom_path.as_deref()).map_err(Into::into)
 }
+
+#[tauri::command]
+pub async fn tools_install_or_repair(
+    state: State<'_, Arc<AppState>>,
+    tool_name: String,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::tools_install_or_repair(&state, &tool_name)
+        .await
+        .map_err(Into::into)
+}

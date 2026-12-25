@@ -5,8 +5,12 @@ use tauri::State;
 use crate::application::state::AppState;
 use crate::application::use_cases;
 use crate::domain::errors::CommandErrorDto;
-use crate::domain::models::{WebDavProfileDto, WebDavTestResultDto};
-use crate::infrastructure::network::device_pairing::{DevicePairingPoll, DevicePairingStart};
+use crate::domain::models::{
+    CREDENTIAL_REF_MEMCARD_TOKEN, WebDavProfileDto, WebDavTestResultDto,
+};
+use crate::infrastructure::network::device_pairing::{
+    pair_webdav_with_token, start_pairing, poll_pairing, DevicePairingPoll, DevicePairingStart,
+};
 
 #[tauri::command]
 pub fn webdav_get_profile(
@@ -48,9 +52,10 @@ pub async fn webdav_pairing_start(
                 "Conecte primeiro ao painel MemCard.".to_string(),
             )
         })?;
-    let pairing = crate::infrastructure::network::device_pairing::start_pairing(
+    let pairing = start_pairing(
         &profile.base_url,
         &device_name,
+        "webdav",
         profile.allow_insecure_local_http,
     )
     .await
@@ -78,14 +83,14 @@ pub async fn webdav_pairing_poll(
                 "Conecte primeiro ao painel MemCard.".to_string(),
             )
         })?;
-    let result = crate::infrastructure::network::device_pairing::poll_pairing(
+    let result = poll_pairing(
         &profile.base_url,
         &polling_secret,
         profile.allow_insecure_local_http,
     )
     .await
     .map_err(CommandErrorDto::from)?;
-    if let DevicePairingPoll::Paired { webdav } = &result {
+    if let DevicePairingPoll::PairedWebDav { webdav } = &result {
         crate::application::use_cases::webdav_save_and_test(
             &state,
             &webdav.base_url,
@@ -98,6 +103,46 @@ pub async fn webdav_pairing_poll(
         return Ok(true);
     }
     Ok(false)
+}
+
+#[tauri::command]
+pub async fn webdav_pair_from_panel(
+    state: State<'_, Arc<AppState>>,
+) -> Result<WebDavTestResultDto, CommandErrorDto> {
+    let profile = state
+        .repo
+        .get_server_profile()
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| {
+            crate::domain::errors::DomainError::Validation(
+                "Conecte primeiro ao painel MemCard.".to_string(),
+            )
+        })?;
+    let token = state
+        .credentials
+        .get(CREDENTIAL_REF_MEMCARD_TOKEN)
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| {
+            crate::domain::errors::DomainError::AuthInvalidToken(
+                "Token local não encontrado no chaveiro.".to_string(),
+            )
+        })?;
+    let webdav = pair_webdav_with_token(
+        &profile.base_url,
+        &token,
+        profile.allow_insecure_local_http,
+    )
+    .await
+    .map_err(CommandErrorDto::from)?;
+    use_cases::webdav_save_and_test(
+        &state,
+        &webdav.base_url,
+        &webdav.username,
+        &webdav.password,
+        profile.allow_insecure_local_http,
+    )
+    .await
+    .map_err(Into::into)
 }
 
 #[tauri::command]
