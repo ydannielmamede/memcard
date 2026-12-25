@@ -1,8 +1,9 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import type { CatalogGame } from "../mocks/catalog";
 import styles from "./GameCard.module.css";
 
-export function GameCard({ game }: { game: CatalogGame }) {
+export const GameCard = memo(function GameCard({ game }: { game: CatalogGame }) {
   const isConflict = game.badge.tone === "warning";
   return (
     <Link
@@ -10,7 +11,7 @@ export function GameCard({ game }: { game: CatalogGame }) {
       className={[styles.card, isConflict ? styles.conflict : ""].filter(Boolean).join(" ")}
     >
       <div className={styles.coverFrame}>
-        <img className={styles.cover} src={game.cover} alt={`Capa de ${game.title}`} />
+        <img className={styles.cover} src={game.cover} alt={`Capa de ${game.title}`} loading="lazy" decoding="async" />
         <div className={styles.scrim}>
           <h2 className={styles.title}>{game.title}</h2>
         </div>
@@ -24,4 +25,4 @@ export function GameCard({ game }: { game: CatalogGame }) {
       </div>
     </Link>
   );
-}
+});

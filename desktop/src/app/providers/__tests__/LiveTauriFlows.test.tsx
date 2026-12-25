@@ -559,6 +559,18 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             fromCache: true,
             fetchedAt: "2026-12-19T22:00:00Z",
           };
+        case "games_local_sync_statuses":
+          return [];
+        case "game_local_sync_status":
+          return {
+            gameId: 7,
+            state: "synced",
+            recommendedAction: "none",
+            reason: "Hash SHA-256 idêntico entre este PC e o servidor.",
+            local: null,
+            server: null,
+            confidence: "exact_hash",
+          };
         case "server_get_game_detail":
           return {
             id: 7,
@@ -902,41 +914,42 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText("Desktop")).toBeInTheDocument();
   });
 
-  it("SteamSrmPage starts with a simple Steam task flow and keeps saves separate", async () => {
+  it("SteamSrmPage renders unified Biblioteca Steam flow with SegmentedControl", async () => {
     renderLive("/steam-srm");
-    await waitFor(() => expect(screen.getByText("Adicionar jogos de fora da Steam")).toBeInTheDocument());
-    expect(screen.getByRole("tab", { name: "Jogos na Steam" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText(/Esta etapa acontece no Steam ROM Manager/)).toBeInTheDocument();
-    expect(screen.queryByText(/12078934098386288640/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Configuração avançada do Steam ROM Manager")).not.toBeInTheDocument();
-
-    await userEvent.setup().click(screen.getByRole("tab", { name: "Sincronização de saves" }));
-    expect(screen.getByText("Pastas de saves e sincronização")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Gerenciar bibliotecas" })).toHaveAttribute("href", "/storage");
-    expect(screen.getByRole("link", { name: "Abrir Windows (Proton)" })).toHaveAttribute("href", "/pc-sync");
-    expect(screen.getByRole("link", { name: "Abrir Nativos / Recompilados" })).toHaveAttribute("href", "/pc-sync?tab=recomps");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Biblioteca Steam" })).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("tab", { name: "Jogos na Steam" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Avançado" })).not.toBeInTheDocument();
+    expect(screen.getByText("PASTAS CONFIGURADAS")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Escolher e adicionar pasta" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Windows (Proton)" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Nativos / Recompilados" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
-  it("SteamSrmPage exposes the existing parser editor under Avançado", async () => {
-    const user = userEvent.setup();
+  it("SteamSrmPage exposes MemCardLibrary suggestion import and parser editor inline", async () => {
     renderLive("/steam-srm");
-    await user.click(screen.getByRole("tab", { name: "Avançado" }));
-    expect(await screen.findByText("Configuração avançada do Steam ROM Manager")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Importar sugestões das bibliotecas" })).toBeInTheDocument();
+    expect(await screen.findByText("Pastas adicionadas")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Importar de MemCardLibrary" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revisar alterações" })).toBeInTheDocument();
   });
 
   it("SteamSrmPage imports MemCardLibrary suggestions into drafts without auto-applying", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
-    await user.click(screen.getByRole("tab", { name: "Avançado" }));
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }),
+        screen.getByRole("button", { name: "Importar de MemCardLibrary" }),
       ).toBeInTheDocument(),
     );
 
-
-    await user.click(screen.getByRole("button", { name: "Importar sugestões das bibliotecas" }));
+    await user.click(screen.getByRole("button", { name: "Importar de MemCardLibrary" }));
     await waitFor(() =>
       expect(screen.getByDisplayValue("/mnt/ssd/MemCardLibrary/pc-games")).toBeInTheDocument(),
     );
@@ -947,21 +960,22 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
-    await user.click(screen.getByRole("tab", { name: "Avançado" }));
     await waitFor(() =>
       expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument(),
     );
 
-    await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
+    await user.click(screen.getByRole("button", { name: "+ Escolher e adicionar pasta" }));
     await waitFor(() => expect(screen.getByDisplayValue("/mnt/hd2/Jogos")).toBeInTheDocument());
     expect(screen.getByDisplayValue("MemCard — Windows (Proton · Jogos)")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Revisar diff dos parsers" }));
+    await user.click(screen.getByRole("button", { name: "Revisar alterações" }));
     await waitFor(() =>
-      expect(screen.getByText(/\+ \[MemCard — Windows \(Proton · Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/)).toBeInTheDocument(),
+      expect(
+        screen.getByText(/\+ \[MemCard — Windows \(Proton · Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/),
+      ).toBeInTheDocument(),
     );
 
-    await user.click(screen.getByRole("button", { name: "Aplicar parsers com backup" }));
+    await user.click(screen.getByRole("button", { name: "Aplicar parsers" }));
     await waitFor(() =>
       expect(screen.getByText(/Parsers aplicados: 2 parsers MemCard/)).toBeInTheDocument(),
     );

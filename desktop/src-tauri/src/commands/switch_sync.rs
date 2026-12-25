@@ -4,16 +4,19 @@ use tauri::State;
 
 use crate::application::state::AppState;
 use crate::application::use_cases_switch;
-use crate::domain::errors::CommandErrorDto;
+use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
     OperationRecordDto, SwitchAgentConfigInputDto, SwitchAgentStatusDto,
 };
 
 #[tauri::command]
-pub fn switch_agent_status(
+pub async fn switch_agent_status(
     state: State<'_, Arc<AppState>>,
 ) -> Result<SwitchAgentStatusDto, CommandErrorDto> {
-    Ok(use_cases_switch::switch_agent_status(&state))
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || Ok(use_cases_switch::switch_agent_status(&state)))
+        .await
+        .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }
 
 #[tauri::command]

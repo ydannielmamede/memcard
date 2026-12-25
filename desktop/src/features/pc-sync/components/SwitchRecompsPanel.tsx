@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { useBackend } from "../../../app/providers/BackendContext";
+import { useBackend, useOperationProgress } from "../../../app/providers/BackendContext";
 import { useOptionalToast } from "../../../app/providers/Toast";
 import { ActionIcon } from "../../../components/ui/ActionIcon";
 import { AdvancedDetails } from "../../../components/ui/AdvancedDetails";
@@ -19,6 +19,7 @@ function normalizeBaseUrl(raw?: string | null): string {
 
 export function SwitchRecompsPanel() {
   const backend = useBackend();
+  const { activeProgress } = useOperationProgress();
   const toast = useOptionalToast();
   const [busy, setBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
@@ -172,13 +173,13 @@ export function SwitchRecompsPanel() {
           </Tag>
         </div>
 
-        {backend.activeProgress &&
-        (backend.activeProgress.kind === "switch_agent_scan" ||
-          backend.activeProgress.kind === "switch_agent_sync" ||
-          backend.activeProgress.kind === "switch_agent_wrappers") ? (
+        {activeProgress &&
+        (activeProgress.kind === "switch_agent_scan" ||
+          activeProgress.kind === "switch_agent_sync" ||
+          activeProgress.kind === "switch_agent_wrappers") ? (
           <Callout tone="info" title="Em andamento">
-            {backend.activeProgress.stage}
-            {backend.activeProgress.message ? ` — ${backend.activeProgress.message}` : ""}
+            {activeProgress.stage}
+            {activeProgress.message ? ` — ${activeProgress.message}` : ""}
           </Callout>
         ) : null}
 

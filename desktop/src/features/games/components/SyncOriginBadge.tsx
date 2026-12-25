@@ -1,0 +1,141 @@
+import { memo } from "react";
+import type { SaveSyncOriginState } from "../../../services/types";
+import styles from "./SyncOriginBadge.module.css";
+
+export function isPendingSyncState(state?: SaveSyncOriginState | null): boolean {
+  return (
+    state === "local_ahead" ||
+    state === "server_ahead" ||
+    state === "diverged" ||
+    state === "local_only"
+  );
+}
+
+function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
+  switch (state) {
+    case "synced":
+      return {
+        label: longLabel ? "Sincronizado" : "Em dia",
+        className: styles.synced,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 6.2 4.8 8.5 9.5 3.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ),
+      };
+    case "local_ahead":
+      return {
+        label: longLabel ? "Mais recente neste PC" : "Enviar",
+        className: styles.localAhead,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M6 9.5v-7M3 5.2 6 2.2l3 3"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ),
+      };
+    case "server_ahead":
+      return {
+        label: longLabel ? "Mais recente no servidor" : "Puxar",
+        className: styles.serverAhead,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M6 2.5v7M3 6.8 6 9.8l3-3"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ),
+      };
+    case "diverged":
+      return {
+        label: longLabel ? "Divergente (Conflito)" : "Conflito",
+        className: styles.diverged,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M6 2 10.6 10H1.4L6 2Z"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M6 5v2.2M6 8.5v.1"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+            />
+          </svg>
+        ),
+      };
+    case "local_only":
+      return {
+        label: longLabel ? "Só neste PC" : "Só local",
+        className: styles.localOnly,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M6 9.5v-7M3 5.2 6 2.2l3 3"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ),
+      };
+    case "server_only":
+      return {
+        label: longLabel ? "Só no servidor" : "Só servidor",
+        className: styles.serverOnly,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M3.2 8.8h5.7a1.9 1.9 0 0 0 .2-3.8A2.8 2.8 0 0 0 3.7 4.4 2.2 2.2 0 0 0 3.2 8.8Z"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ),
+      };
+    default:
+      return {
+        label: longLabel ? "Sem save" : "Sem save",
+        className: styles.untracked,
+        icon: null,
+      };
+  }
+}
+
+export const SyncOriginBadge = memo(function SyncOriginBadge({
+  state,
+  long = false,
+  className,
+}: {
+  state: SaveSyncOriginState;
+  long?: boolean;
+  className?: string;
+}) {
+  const meta = getBadgeMeta(state, long);
+  return (
+    <span className={[styles.badge, meta.className, className].filter(Boolean).join(" ")}>
+      {meta.icon}
+      <span>{meta.label}</span>
+    </span>
+  );
+});

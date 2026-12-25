@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useBackend } from "../../app/providers/BackendContext";
+import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
@@ -28,6 +28,7 @@ export function PcSyncPage({
   defaultTab?: PcSyncTab;
 }) {
   const backend = useBackend();
+  const { activeProgress } = useOperationProgress();
   const toast = useOptionalToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -227,13 +228,13 @@ export function PcSyncPage({
                 </Callout>
               ) : null}
 
-              {backend.activeProgress &&
-              (backend.activeProgress.kind === "pc_agent_scan" ||
-                backend.activeProgress.kind === "pc_agent_sync" ||
-                backend.activeProgress.kind === "pc_agent_wrappers") ? (
+              {activeProgress &&
+              (activeProgress.kind === "pc_agent_scan" ||
+                activeProgress.kind === "pc_agent_sync" ||
+                activeProgress.kind === "pc_agent_wrappers") ? (
                 <Callout tone="info" title="Em andamento">
-                  {backend.activeProgress.stage}
-                  {backend.activeProgress.message ? ` — ${backend.activeProgress.message}` : ""}
+                  {activeProgress.stage}
+                  {activeProgress.message ? ` — ${activeProgress.message}` : ""}
                 </Callout>
               ) : null}
 

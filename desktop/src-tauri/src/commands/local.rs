@@ -4,17 +4,21 @@ use tauri::State;
 
 use crate::application::state::AppState;
 use crate::application::use_cases;
-use crate::domain::errors::CommandErrorDto;
+use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
-    LocalAutomationDto, OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto,
-    SyncOverlapWarningDto, WatcherControlStatusDto,
+    GameDetailDto, GameSyncComparisonDto, GameSyncProbeInputDto, LocalAutomationDto,
+    OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto, SyncOverlapWarningDto,
+    WatcherControlStatusDto,
 };
 
 #[tauri::command]
-pub fn pc_agent_status(
+pub async fn pc_agent_status(
     state: State<'_, Arc<AppState>>,
 ) -> Result<PcAgentStatusDto, CommandErrorDto> {
-    Ok(use_cases::pc_agent_status(&state))
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || Ok(use_cases::pc_agent_status(&state)))
+        .await
+        .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }
 
 #[tauri::command]
@@ -110,11 +114,16 @@ pub fn automation_set(
 }
 
 #[tauri::command]
-pub fn retroarch_scan_local(
+pub async fn retroarch_scan_local(
     state: State<'_, Arc<AppState>>,
     custom_path: Option<String>,
 ) -> Result<RetroArchScanResultDto, CommandErrorDto> {
-    use_cases::retroarch_scan_local(&state, custom_path.as_deref()).map_err(Into::into)
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        use_cases::retroarch_scan_local(&state, custom_path.as_deref()).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }
 
 #[tauri::command]
@@ -158,11 +167,82 @@ pub fn pc_agent_set_conflict_policy(
 }
 
 #[tauri::command]
-pub fn sync_detect_overlaps(
+pub async fn sync_detect_overlaps(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<SyncOverlapWarningDto>, CommandErrorDto> {
-    let res_dir = state.resource_dir();
-    Ok(crate::infrastructure::local::overlap_detector::detect_local_sync_overlaps(
-        res_dir.as_deref(),
-    ))
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        let res_dir = state.resource_dir();
+        Ok(
+            crate::infrastructure::local::overlap_detector::detect_local_sync_overlaps(
+                res_dir.as_deref(),
+            ),
+        )
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn game_local_sync_status(
+    state: State<'_, Arc<AppState>>,
+    game_id: i64,
+    game: Option<GameSyncProbeInputDto>,
+) -> Result<GameSyncComparisonDto, CommandErrorDto> {
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        let probe = match game {
+            Some(p) => p,
+            None => {
+                let cache_key = format!("game_detail:{game_id}");
+                if let Ok(Some((raw, _))) = state.repo.get_cache(&cache_key) {
+                    if let Ok(detail) = serde_json::from_str::<GameDetailDto>(&raw) {
+                        let latest = detail.versions.first();
+                        GameSyncProbeInputDto {
+                            game_id: detail.id,
+                            name: detail.name,
+                            platform: detail.platform,
+                            open_conflicts: 0,
+                            latest_version_id: latest.map(|v| v.id),
+                            latest_filename: latest.map(|v| v.filename.clone()),
+                            latest_relative_path: latest.map(|v| v.relative_path.clone()),
+                            latest_modified_at: latest.and_then(|v| v.modified_at.clone()),
+                            latest_size: latest.map(|v| v.size),
+                            latest_sha256: latest.map(|v| v.sha256.clone()),
+                            latest_device: latest.and_then(|v| v.device.clone()),
+                        }
+                    } else {
+                        return Err(DomainError::NotFound(
+                            "Detalhes do jogo indisponíveis para comparação.".to_string(),
+                        )
+                        .to_dto());
+                    }
+                } else {
+                    return Err(DomainError::NotFound(
+                        "Detalhes do jogo indisponíveis para comparação.".to_string(),
+                    )
+                    .to_dto());
+                }
+            }
+        };
+        let results =
+            crate::infrastructure::local::save_comparison::compare_games_local_vs_server(&[probe]);
+        results
+            .into_iter()
+            .next()
+            .ok_or_else(|| DomainError::Unexpected("Comparação vazia.".to_string()).to_dto())
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn games_local_sync_statuses(
+    games: Vec<GameSyncProbeInputDto>,
+) -> Result<Vec<GameSyncComparisonDto>, CommandErrorDto> {
+    tokio::task::spawn_blocking(move || {
+        Ok(crate::infrastructure::local::save_comparison::compare_games_local_vs_server(&games))
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useBackend } from "../../app/providers/BackendContext";
+import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
@@ -131,7 +131,8 @@ export function OverviewPage({ variant }: { variant?: string }) {
     }
   };
 
-  const recentItems = backend.operations.slice(0, 6);
+  const { operations } = useOperationProgress();
+  const recentItems = operations.slice(0, 6);
 
   return (
     <>

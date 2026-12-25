@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import { useBackend } from "../app/providers/BackendContext";
 import { formatShortTimestamp } from "../components/ui/DataStateBanner";
@@ -22,7 +23,7 @@ function mapLiveStatus(state: string): { label: string; tone: TagTone; dot: bool
   }
 }
 
-export function Topbar({
+export const Topbar = memo(function Topbar({
   session,
   profileLabelOverride,
 }: {
@@ -93,4 +94,4 @@ export function Topbar({
       )}
     </header>
   );
-}
+});

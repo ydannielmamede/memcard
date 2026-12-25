@@ -1,10 +1,10 @@
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { Link } from "react-router-dom";
 import { Panel } from "../../../components/ui/Panel";
 import type { CatalogGame } from "../mocks/catalog";
 import styles from "./GamesTable.module.css";
 
-export function GamesTable({ games }: { games: readonly CatalogGame[] }) {
+export const GamesTable = memo(function GamesTable({ games }: { games: readonly CatalogGame[] }) {
   return (
     <Panel className={styles.panel}>
       <div className={styles.headerRow} aria-hidden="true">
@@ -32,4 +32,4 @@ export function GamesTable({ games }: { games: readonly CatalogGame[] }) {
       )}
     </Panel>
   );
-}
+});

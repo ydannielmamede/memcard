@@ -28,7 +28,7 @@ export function VersionTimeline({ entries, onPinClick }: VersionTimelineProps) {
                 <div className={styles.headlineRow}>
                   <p className={styles.headline}>{entry.headline}</p>
                   {entry.isLatest ? (
-                    <span className={`${styles.pill} ${styles.verified}`}>✓ Save atual</span>
+                    <span className={`${styles.pill} ${styles.verified}`}>Atual no servidor</span>
                   ) : null}
                 </div>
                 <p className={styles.hash}>{`${entry.size} · SHA-256 ${entry.sha256}`}</p>

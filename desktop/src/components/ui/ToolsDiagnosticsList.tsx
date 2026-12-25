@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useBackend } from "../../app/providers/BackendContext";
+import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { ToolDiagnosticDto } from "../../services/types";
@@ -30,6 +30,7 @@ export function ToolsDiagnosticsList({
   onlyMissing?: boolean;
 }) {
   const backend = useBackend();
+  const { activeProgress } = useOperationProgress();
   const toast = useOptionalToast();
   const [busyTool, setBusyTool] = useState<string | null>(null);
   const [activeOpId, setActiveOpId] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export function ToolsDiagnosticsList({
   const items = (tools ?? []).filter((tool) => (!onlyMissing ? true : !tool.available));
   if (items.length === 0) return null;
 
-  const isToolOpRunning = backend.activeProgress?.kind === "tools_install";
+  const isToolOpRunning = activeProgress?.kind === "tools_install";
 
   const handleInstall = async (toolName: string) => {
     if (toolName !== "rclone" && toolName !== "ludusavi") return;
@@ -68,7 +69,7 @@ export function ToolsDiagnosticsList({
   };
 
   const handleCancel = async () => {
-    const id = backend.activeProgress?.operationId ?? activeOpId;
+    const id = activeProgress?.operationId ?? activeOpId;
     if (!id) return;
     try {
       await tauriClient.cancelOperation(id);
@@ -90,13 +91,13 @@ export function ToolsDiagnosticsList({
           {noticeMsg}
         </Callout>
       ) : null}
-      {isToolOpRunning && backend.activeProgress ? (
+      {isToolOpRunning && activeProgress ? (
         <Callout tone="info" title="Instalando ferramenta verificada">
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <span>
-              {backend.activeProgress.stage}
-              {backend.activeProgress.progressPct != null
-                ? ` (${backend.activeProgress.progressPct}%)`
+              {activeProgress.stage}
+              {activeProgress.progressPct != null
+                ? ` (${activeProgress.progressPct}%)`
                 : ""}
             </span>
             <Button onClick={() => void handleCancel()}>Cancelar</Button>

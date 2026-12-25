@@ -1,4 +1,4 @@
-import { useBackend } from "../../app/providers/BackendContext";
+import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import styles from "./ActivityProgressBar.module.css";
 
 export type ActivityProgressBarProps = {
@@ -9,7 +9,7 @@ export type ActivityProgressBarProps = {
 
 /**
  * Barra superior animada de atividade para sincronizações, verificações e conexões.
- * Quando usada sem props, observa automaticamente `backend.activeProgress` e `connectionState`.
+ * Quando usada sem props, observa automaticamente `activeProgress` e `connectionState`.
  */
 export function ActivityProgressBar({
   active: activeProp,
@@ -17,10 +17,14 @@ export function ActivityProgressBar({
   label: labelProp,
 }: ActivityProgressBarProps) {
   const backend = useBackend();
-  const progress = backend.activeProgress;
+  const { activeProgress: progress } = useOperationProgress();
   const isBackendBusy =
-    Boolean(progress && progress.status !== "completed" && progress.status !== "failed") ||
-    backend.connectionState === "connecting";
+    Boolean(
+      progress &&
+        progress.status !== "completed" &&
+        progress.status !== "failed" &&
+        progress.status !== "cancelled",
+    ) || backend.connectionState === "connecting";
 
   const active = activeProp ?? isBackendBusy;
   if (!active) return null;

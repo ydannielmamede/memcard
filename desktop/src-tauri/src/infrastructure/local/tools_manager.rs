@@ -2,7 +2,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -268,6 +269,9 @@ pub fn sync_bundled_tools_to_managed(resource_dir: Option<&Path>) -> Vec<String>
             }
         }
     }
+    if !synced.is_empty() {
+        invalidate_tools_diagnostics_cache();
+    }
     synced
 }
 
@@ -289,7 +293,35 @@ fn read_tool_version(path: &Path) -> Option<String> {
         .map(|l| l.chars().take(80).collect())
 }
 
+const TOOLS_DIAGNOSTICS_TTL: Duration = Duration::from_secs(10);
+
+struct ToolsDiagnosticsCacheEntry {
+    resource_dir: Option<PathBuf>,
+    captured_at: Instant,
+    diagnostics: Vec<ToolDiagnosticDto>,
+}
+
+fn tools_diagnostics_cache() -> &'static Mutex<Option<ToolsDiagnosticsCacheEntry>> {
+    static CACHE: OnceLock<Mutex<Option<ToolsDiagnosticsCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn invalidate_tools_diagnostics_cache() {
+    if let Ok(mut guard) = tools_diagnostics_cache().lock() {
+        *guard = None;
+    }
+}
+
 pub fn inspect_tools_diagnostics(resource_dir: Option<&Path>) -> Vec<ToolDiagnosticDto> {
+    let key = resource_dir.map(Path::to_path_buf);
+    if let Ok(guard) = tools_diagnostics_cache().lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.resource_dir == key && entry.captured_at.elapsed() < TOOLS_DIAGNOSTICS_TTL {
+                return entry.diagnostics.clone();
+            }
+        }
+    }
+
     let manifest = load_tools_manifest(resource_dir);
     let mut out = Vec::new();
     for entry in manifest.tools {
@@ -318,6 +350,14 @@ pub fn inspect_tools_diagnostics(resource_dir: Option<&Path>) -> Vec<ToolDiagnos
         path: py.path.map(|p| p.to_string_lossy().into_owned()),
         installable: false,
     });
+
+    if let Ok(mut guard) = tools_diagnostics_cache().lock() {
+        *guard = Some(ToolsDiagnosticsCacheEntry {
+            resource_dir: key,
+            captured_at: Instant::now(),
+            diagnostics: out.clone(),
+        });
+    }
     out
 }
 
@@ -437,6 +477,7 @@ where
                 let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
             }
             on_progress(100, &format!("{} v{} pronto.", entry.name, entry.version));
+            invalidate_tools_diagnostics_cache();
             return Ok(ToolDiagnosticDto {
                 name: entry.name,
                 available: true,
@@ -569,6 +610,7 @@ where
         let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
     }
     on_progress(100, &format!("{} v{} instalado com sucesso.", entry.name, entry.version));
+    invalidate_tools_diagnostics_cache();
 
     Ok(ToolDiagnosticDto {
         name: entry.name,
@@ -639,5 +681,23 @@ mod tests {
 
         extract_zip_member_safe(&zip_path, "pkg/bin", &dest).expect("extract");
         assert_eq!(fs::read(&dest).expect("read"), b"hello-bin");
+    }
+
+    #[test]
+    fn diagnostics_cache_reuses_and_invalidates_entry() {
+        invalidate_tools_diagnostics_cache();
+        let first = inspect_tools_diagnostics(None);
+        assert!(!first.is_empty());
+        {
+            let guard = tools_diagnostics_cache().lock().expect("lock");
+            assert!(guard.is_some());
+        }
+        let cached = inspect_tools_diagnostics(None);
+        assert_eq!(cached, first);
+        invalidate_tools_diagnostics_cache();
+        {
+            let guard = tools_diagnostics_cache().lock().expect("lock");
+            assert!(guard.is_none());
+        }
     }
 }

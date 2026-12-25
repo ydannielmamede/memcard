@@ -54,6 +54,14 @@
   font-weight: 600;
 }
 
+.pillPending,
+.pillPending:hover {
+  background: var(--surface-warning);
+  border-color: var(--border-warning);
+  color: var(--text-warning);
+  font-weight: 600;
+}
+
 .viewSwitch {
   display: inline-flex;
   align-items: center;
@@ -91,6 +99,10 @@
   width: 100%;
 }
 
+.cards > * {
+  contain: layout style paint;
+}
+
 .emptyTitle {
   font-size: 15px;
   font-weight: 600;
@@ -114,6 +126,7 @@
   gap: 9px;
   min-width: 0;
   color: inherit;
+  contain: layout style paint;
 }
 
 .liveCoverFrame {
@@ -219,6 +232,8 @@
   border-bottom: 1px solid var(--border-subtle);
   font-size: 13.5px;
   color: var(--text-primary);
+  content-visibility: auto;
+  contain-intrinsic-size: 0 68px;
   transition: background-color 120ms ease-out;
 }
 

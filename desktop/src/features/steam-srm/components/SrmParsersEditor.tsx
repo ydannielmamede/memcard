@@ -1,4 +1,5 @@
 import { Button } from "../../../components/ui/Button";
+import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Tag } from "../../../components/ui/Tag";
 import type { SrmParserEntryDto, SrmParserKind } from "../../../services/types";
 import styles from "../SteamSrmPage.module.css";
@@ -15,6 +16,11 @@ export type SrmParserDraft = {
 
 export const DEFAULT_MEMCARD_PARSER_ID = "179768919582479927";
 export const MAX_MEMCARD_PARSERS = 20;
+
+const PARSER_KIND_OPTIONS = [
+  { value: "windows" as SrmParserKind, label: "Windows (Proton)" },
+  { value: "switch_recomp" as SrmParserKind, label: "Nativos / Recompilados" },
+];
 
 export function normalizeDirKey(raw: string): string {
   const trimmed = raw.trim();
@@ -176,7 +182,6 @@ export function SrmParsersEditor({
   onChange,
   onAddEmpty,
   onAddRecomp,
-  onPickAndAdd,
   onPickForRow,
   onRemove,
   onReset,
@@ -194,119 +199,138 @@ export function SrmParsersEditor({
             normalizeDirKey(draft.romDirectory) === normalizeDirKey(draft.saved.romDirectory);
           const hasDir = draft.romDirectory.trim().length > 0;
           const issues = rowErrors.get(draft.key) ?? [];
+          const kind: SrmParserKind = draft.parserKind ?? "windows";
+          const isReady = hasDir && issues.length === 0;
 
           return (
-            <div key={draft.key} className={styles.parserCard}>
-              <div className={styles.parserCardHeader}>
-                <div className={styles.parserBadges}>
-                  <span className={styles.parserIndex}>Parser {index + 1}</span>
-                  <Tag tone={origin.tone}>{origin.label}</Tag>
-                  {!hasDir ? (
-                    <Tag tone="neutral">Sem pasta</Tag>
-                  ) : isUnchangedSavedDir ? (
-                    <Tag tone={draft.saved?.directoryExists ? "success" : "warning"}>
-                      {draft.saved?.directoryExists ? "Pasta acessível" : "Pasta não encontrada"}
-                    </Tag>
-                  ) : null}
-                </div>
-                <Button
-                  disabled={disabled || drafts.length <= 1}
-                  aria-label={`Remover parser ${draft.configTitle || index + 1}`}
-                  onClick={() => onRemove(draft.key)}
-                >
-                  Remover
-                </Button>
-              </div>
-
-              <div className={styles.parserFields}>
-                <label className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Tipo de jogos</span>
-                  <select
-                    className={styles.textInput}
-                    aria-label={`Tipo de jogos do parser ${index + 1}`}
-                    value={draft.parserKind ?? "windows"}
-                    disabled={disabled}
-                    onChange={(e) =>
-                      onChange(draft.key, {
-                        parserKind: e.target.value as SrmParserKind,
-                      })
-                    }
-                  >
-                    <option value="windows">Windows (Proton) — executáveis .exe com Proton</option>
-                    <option value="switch_recomp">
-                      Nativos / Recompilados — Linux nativo (sem Proton)
-                    </option>
-                  </select>
-                </label>
-
-                <label className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Nome do grupo de jogos</span>
-                  <input
-                    type="text"
-                    className={styles.textInput}
-                    aria-label={`Nome do parser ${index + 1}`}
-                    value={draft.configTitle}
-                    disabled={disabled}
-                    placeholder={
-                      (draft.parserKind ?? "windows") === "switch_recomp"
-                        ? "MemCard — Nativos / Recompilados"
-                        : "MemCard — Windows (Proton)"
-                    }
-                    onChange={(e) => onChange(draft.key, { configTitle: e.target.value })}
-                  />
-                </label>
-
-                <label className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Pasta dos jogos</span>
-                  <div className={styles.dirInputRow}>
+            <article key={draft.key} className={styles.parserCard}>
+              <div className={styles.parserCardTop}>
+                <div className={styles.parserIdentity}>
+                  <span className={styles.folderIconBox} aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                      <path
+                        d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.6l1.7 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5v-9Z"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <div className={styles.parserTitleBlock}>
+                    <div className={styles.parserTitleRow}>
+                      <input
+                        type="text"
+                        className={styles.titleInlineInput}
+                        aria-label={`Nome do parser ${index + 1}`}
+                        value={draft.configTitle}
+                        disabled={disabled}
+                        placeholder={
+                          kind === "switch_recomp"
+                            ? "MemCard — Nativos / Recompilados"
+                            : "MemCard — Windows (Proton)"
+                        }
+                        onChange={(e) => onChange(draft.key, { configTitle: e.target.value })}
+                      />
+                      <Tag tone={origin.tone}>{origin.label}</Tag>
+                      {!hasDir ? (
+                        <Tag tone="neutral">Sem pasta</Tag>
+                      ) : isUnchangedSavedDir ? (
+                        <Tag tone={draft.saved?.directoryExists ? "success" : "warning"}>
+                          {draft.saved?.directoryExists ? "Pasta acessível" : "Pasta não encontrada"}
+                        </Tag>
+                      ) : null}
+                    </div>
                     <input
                       type="text"
-                      className={`${styles.textInput} ${styles.monoInput}`}
+                      className={`${styles.pathInlineInput} ${styles.monoInput}`}
                       aria-label={`Diretório de jogos do parser ${index + 1}`}
                       value={draft.romDirectory}
                       disabled={disabled}
                       placeholder={
-                        (draft.parserKind ?? "windows") === "switch_recomp"
+                        kind === "switch_recomp"
                           ? "/home/usuario/MemCardLibrary/recomps"
                           : "/home/usuario/MemCardLibrary/pc-games"
                       }
                       onChange={(e) => onChange(draft.key, { romDirectory: e.target.value })}
                     />
-                    <Button
-                      disabled={disabled}
-                      aria-label={`Escolher pasta para parser ${index + 1}`}
-                      onClick={() => onPickForRow(draft.key, draft.romDirectory)}
-                    >
-                      Escolher pasta…
-                    </Button>
                   </div>
-                </label>
+                </div>
+
+                <div className={styles.parserHeaderActions}>
+                  <Button
+                    className={styles.compactBtn}
+                    disabled={disabled}
+                    aria-label={`Alterar pasta para parser ${index + 1}`}
+                    onClick={() => onPickForRow(draft.key, draft.romDirectory)}
+                  >
+                    Alterar pasta
+                  </Button>
+                  <Button
+                    tone="danger"
+                    className={styles.compactBtn}
+                    disabled={disabled || drafts.length <= 1}
+                    aria-label={`Remover parser ${draft.configTitle || index + 1}`}
+                    onClick={() => onRemove(draft.key)}
+                  >
+                    Remover
+                  </Button>
+                </div>
+              </div>
+
+              <div className={styles.contentTypeRow}>
+                <div className={styles.contentTypeMeta}>
+                  <span className={styles.contentTypeLabel}>Tipo de conteúdo</span>
+                  <span className={styles.contentTypeHint}>
+                    Selecione o parser que corresponde a esta pasta.
+                  </span>
+                </div>
+                <SegmentedControl<SrmParserKind>
+                  mode="group"
+                  ariaLabel={`Tipo de conteúdo do parser ${index + 1}`}
+                  options={PARSER_KIND_OPTIONS}
+                  value={kind}
+                  onChange={(nextKind) => onChange(draft.key, { parserKind: nextKind })}
+                />
               </div>
 
               {issues.length > 0 ? (
                 <p role="alert" className={styles.inlineError}>
                   {issues.join(" ")}
                 </p>
+              ) : isReady ? (
+                <div className={styles.readyCallout}>
+                  <span className={styles.readyCalloutTitle}>✓ Parser pronto para exportar</span>
+                  <span className={styles.readyCalloutBody}>
+                    {kind === "switch_recomp"
+                      ? "O SRM usará esta pasta como diretório de jogos Linux nativos / recompilados (sem Proton)."
+                      : "O SRM usará esta pasta como diretório de jogos Windows (Proton). Você poderá gerar a lista e salvar os atalhos na Steam."}
+                  </span>
+                </div>
               ) : null}
-            </div>
+            </article>
           );
         })}
       </div>
 
       <div className={styles.parserToolbar}>
-        <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddEmpty}>
-          + Adicionar pasta Windows (Proton)
+        <Button
+          className={styles.compactBtn}
+          disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS}
+          onClick={onAddEmpty}
+        >
+          + Pasta Windows (Proton)
         </Button>
         {onAddRecomp ? (
-          <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddRecomp}>
-            + Adicionar pasta Nativos / Recompilados
+          <Button
+            className={styles.compactBtn}
+            disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS}
+            onClick={onAddRecomp}
+          >
+            + Pasta Nativos / Recompilados
           </Button>
         ) : null}
-        <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onPickAndAdd}>
-          Escolher e adicionar pasta…
-        </Button>
         {isDirty ? (
-          <Button disabled={disabled} onClick={onReset}>
+          <Button className={styles.compactBtn} disabled={disabled} onClick={onReset}>
             Restaurar salvos
           </Button>
         ) : null}

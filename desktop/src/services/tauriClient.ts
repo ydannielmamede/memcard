@@ -18,6 +18,8 @@ import type {
   GameDetailDto,
   GameMediaFetchResultDto,
   GamesPageDto,
+  GameSyncComparisonDto,
+  GameSyncProbeInputDto,
   LegacyGameDirDto,
   LocalAutomationDto,
   OperationProgressEventDto,
@@ -332,6 +334,10 @@ export const tauriClient = {
   setPcConflictPolicy: (gameName: string, policy: string) =>
     call<void>("pc_agent_set_conflict_policy", { gameName, policy }),
   detectSyncOverlaps: () => call<SyncOverlapWarningDto[]>("sync_detect_overlaps"),
+  getGameLocalSyncStatus: (gameId: number, game?: GameSyncProbeInputDto) =>
+    call<GameSyncComparisonDto>("game_local_sync_status", game ? { gameId, game } : { gameId }),
+  getGamesLocalSyncStatuses: (games: GameSyncProbeInputDto[]) =>
+    call<GameSyncComparisonDto[]>("games_local_sync_statuses", { games }),
   setSwitchWatcherControls: (params: {
     paused: boolean;
     pauseMinutes?: number | null;

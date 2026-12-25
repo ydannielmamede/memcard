@@ -198,15 +198,24 @@ fn enabled_subdir_names(subdirs: &StorageLibrarySubdirsDto) -> Vec<&'static str>
     names
 }
 
+fn map_fs_create_err(path: &Path, err: std::io::Error) -> DomainError {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        DomainError::PermissionDenied(format!(
+            "Não foi possível criar a biblioteca em {} (sem permissão de escrita). Escolha sua pasta pessoal ou outra pasta gravável.",
+            path.display()
+        ))
+    } else {
+        DomainError::Unexpected(format!(
+            "Falha ao criar pasta {}: {err}",
+            path.display()
+        ))
+    }
+}
+
 fn ensure_enabled_subdirs(root_path: &Path, subdirs: &StorageLibrarySubdirsDto) -> AppResult<()> {
     for name in enabled_subdir_names(subdirs) {
         let dir = ensure_within_root(root_path, &root_path.join(name))?;
-        fs::create_dir_all(&dir).map_err(|err| {
-            DomainError::Unexpected(format!(
-                "Falha ao criar subpasta '{}' da biblioteca: {err}",
-                dir.display()
-            ))
-        })?;
+        fs::create_dir_all(&dir).map_err(|err| map_fs_create_err(&dir, err))?;
     }
     Ok(())
 }
@@ -313,12 +322,7 @@ pub fn create_or_adopt_library_with(
     }
 
     check_prefix_fs_policy(&input.subdirs, filesystem.as_deref(), allow_incompat)?;
-    fs::create_dir_all(&root_path).map_err(|err| {
-        DomainError::Unexpected(format!(
-            "Falha ao criar pasta {}: {err}",
-            root_path.display()
-        ))
-    })?;
+    fs::create_dir_all(&root_path).map_err(|err| map_fs_create_err(&root_path, err))?;
     ensure_enabled_subdirs(&root_path, &input.subdirs)?;
 
     let label = input
@@ -778,5 +782,15 @@ mod tests {
         assert_eq!(scan.recomps_found, vec!["TotK"]);
         assert_eq!(scan.prefixes_found, vec!["hades-ii"]);
         assert_eq!(scan.rom_folders_found, vec!["snes"]);
+    }
+
+    #[test]
+    fn maps_permission_denied_to_domain_error() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let dom_err = map_fs_create_err(Path::new("/home/MemCardLibrary"), io_err);
+        let dto = dom_err.to_dto();
+        assert_eq!(dto.code, crate::domain::errors::ErrorCode::PermissionDenied);
+        assert!(dto.message.contains("/home/MemCardLibrary"));
+        assert!(dto.message.contains("sem permissão de escrita"));
     }
 }

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -51,8 +52,6 @@ export type BackendContextValue = {
   switchAgent: SwitchAgentStatusDto | null;
   srm: SrmDetectionDto | null;
   webdav: WebDavProfileDto | null;
-  operations: OperationRecordDto[];
-  activeProgress: OperationProgressEventDto | null;
   lastError: CommandErrorDto | null;
   refresh: () => Promise<void>;
   refreshOverview: (forceRefresh?: boolean) => Promise<OverviewSnapshotDto | null>;
@@ -74,7 +73,13 @@ export type BackendContextValue = {
   clearError: () => void;
 };
 
+export type OperationProgressContextValue = {
+  operations: OperationRecordDto[];
+  activeProgress: OperationProgressEventDto | null;
+};
+
 const BackendContext = createContext<BackendContextValue | null>(null);
+const OperationProgressContext = createContext<OperationProgressContextValue | null>(null);
 
 const DEFAULT_SETTINGS: AppSettingsDto = {
   theme: "system",
@@ -109,11 +114,13 @@ function deriveConnectionState(
 export function BackendProvider({ children }: { children: ReactNode }) {
   const isTauri = isTauriRuntime();
   const uiPrefs = useOptionalUiPrefs();
+  const uiPrefsRef = useRef(uiPrefs);
+  uiPrefsRef.current = uiPrefs;
   const applyPrefs = useCallback(
     (next: { theme?: "system" | "dark" | "light"; compact?: boolean }) => {
-      uiPrefs?.applyPrefs(next);
+      uiPrefsRef.current?.applyPrefs(next);
     },
-    [uiPrefs],
+    [],
   );
   const [ready, setReady] = useState(!isTauri);
   const [appStatus, setAppStatus] = useState<AppStatusDto | null>(null);
@@ -405,8 +412,6 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       switchAgent,
       srm,
       webdav,
-      operations,
-      activeProgress,
       lastError,
       refresh,
       refreshOverview,
@@ -436,8 +441,6 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       switchAgent,
       srm,
       webdav,
-      operations,
-      activeProgress,
       lastError,
       refresh,
       refreshOverview,
@@ -452,7 +455,27 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <BackendContext.Provider value={value}>{children}</BackendContext.Provider>;
+  const progressValue = useMemo<OperationProgressContextValue>(
+    () => ({ operations, activeProgress }),
+    [operations, activeProgress],
+  );
+
+  return (
+    <BackendContext.Provider value={value}>
+      <OperationProgressContext.Provider value={progressValue}>
+        {children}
+      </OperationProgressContext.Provider>
+    </BackendContext.Provider>
+  );
+}
+
+const DEFAULT_OPERATION_PROGRESS: OperationProgressContextValue = {
+  operations: [],
+  activeProgress: null,
+};
+
+export function useOperationProgress(): OperationProgressContextValue {
+  return useContext(OperationProgressContext) ?? DEFAULT_OPERATION_PROGRESS;
 }
 
 export function useBackend(): BackendContextValue {
@@ -475,8 +498,6 @@ export function useBackend(): BackendContextValue {
       switchAgent: null,
       srm: null,
       webdav: null,
-      operations: [],
-      activeProgress: null,
       lastError: null,
       refresh: async () => {},
       refreshOverview: async () => null,

@@ -403,10 +403,32 @@ fn steam_paths_for_mount(
         .collect()
 }
 
-pub fn list_system_disks_with(
+pub fn resolve_suggested_writable_path(
+    mount_point: &str,
+    mounts: &[MountEntry],
+    home_dir: Option<&Path>,
+) -> Option<String> {
+    let home = home_dir?;
+    if !home.is_dir() || !is_path_writable(home) {
+        return None;
+    }
+    let mp = Path::new(mount_point);
+    if home == mp {
+        return None;
+    }
+    let best = find_best_mount(home, mounts)?;
+    if best.mount_point == mount_point {
+        Some(home.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+pub fn list_system_disks_with_home(
     mounts: &[MountEntry],
     sys_block_root: &Path,
     steam_paths: &[String],
+    home_dir: Option<&Path>,
 ) -> Vec<SystemDiskDto> {
     let filtered: Vec<&MountEntry> = mounts.iter().filter(|m| should_include_mount(m)).collect();
     let mut seen_mounts = HashSet::new();
@@ -422,11 +444,27 @@ pub fn list_system_disks_with(
         }
         let (total_bytes, free_bytes) = stat_disk_space(mp_path).unwrap_or((0, 0));
         let (used_pct, low_space_warning) = compute_space_metrics(total_bytes, free_bytes);
+        let writable = is_path_writable(mp_path);
+        let suggested_path = if !writable {
+            resolve_suggested_writable_path(&entry.mount_point, mounts, home_dir)
+        } else {
+            None
+        };
+
         let candidate_lib = mp_path.join(LIBRARY_DIR_NAME);
         let existing_library_path = candidate_lib
             .join(MANIFEST_FILENAME)
             .is_file()
-            .then(|| candidate_lib.to_string_lossy().into_owned());
+            .then(|| candidate_lib.to_string_lossy().into_owned())
+            .or_else(|| {
+                suggested_path.as_deref().and_then(|sp| {
+                    let sp_lib = Path::new(sp).join(LIBRARY_DIR_NAME);
+                    sp_lib
+                        .join(MANIFEST_FILENAME)
+                        .is_file()
+                        .then(|| sp_lib.to_string_lossy().into_owned())
+                })
+            });
 
         let steam_library_paths =
             steam_paths_for_mount(&entry.mount_point, steam_paths, mounts);
@@ -440,7 +478,8 @@ pub fn list_system_disks_with(
             total_bytes,
             free_bytes,
             used_pct,
-            writable: is_path_writable(mp_path),
+            writable,
+            suggested_path,
             supports_linux_prefixes: supports_linux_prefixes(&entry.filesystem),
             low_space_warning,
             existing_library_path,
@@ -458,6 +497,15 @@ pub fn list_system_disks_with(
         }
     });
     disks
+}
+
+pub fn list_system_disks_with(
+    mounts: &[MountEntry],
+    sys_block_root: &Path,
+    steam_paths: &[String],
+) -> Vec<SystemDiskDto> {
+    let home = dirs::home_dir();
+    list_system_disks_with_home(mounts, sys_block_root, steam_paths, home.as_deref())
 }
 
 pub fn list_system_disks() -> Vec<SystemDiskDto> {
@@ -608,5 +656,52 @@ portal /run/user/1000/doc fuse.portal rw,nosuid,nodev 0 0
                 "proc" | "sysfs" | "tmpfs" | "squashfs" | "overlay"
             ));
         }
+    }
+
+    #[test]
+    fn resolves_suggested_writable_home_path_for_readonly_mounts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_home_mp = tmp.path().join("home");
+        let fake_user_home = fake_home_mp.join("user");
+        fs::create_dir_all(&fake_user_home).unwrap();
+
+        let root_mp = tmp.path().to_string_lossy().into_owned();
+        let home_mp = fake_home_mp.to_string_lossy().into_owned();
+
+        // /home separado: /home resolve para $HOME, / NÃO resolve.
+        let split_mounts = vec![
+            MountEntry {
+                device: "/dev/nvme0n1p2".into(),
+                mount_point: root_mp.clone(),
+                filesystem: "ext4".into(),
+                options: "rw".into(),
+            },
+            MountEntry {
+                device: "/dev/nvme0n1p3".into(),
+                mount_point: home_mp.clone(),
+                filesystem: "ext4".into(),
+                options: "rw".into(),
+            },
+        ];
+        assert_eq!(
+            resolve_suggested_writable_path(&home_mp, &split_mounts, Some(&fake_user_home)),
+            Some(fake_user_home.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            resolve_suggested_writable_path(&root_mp, &split_mounts, Some(&fake_user_home)),
+            None
+        );
+
+        // Sem /home separado: / resolve para $HOME.
+        let single_mount = vec![MountEntry {
+            device: "/dev/nvme0n1p2".into(),
+            mount_point: root_mp.clone(),
+            filesystem: "ext4".into(),
+            options: "rw".into(),
+        }];
+        assert_eq!(
+            resolve_suggested_writable_path(&root_mp, &single_mount, Some(&fake_user_home)),
+            Some(fake_user_home.to_string_lossy().into_owned())
+        );
     }
 }

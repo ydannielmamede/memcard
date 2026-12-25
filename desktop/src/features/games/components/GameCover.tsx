@@ -1,17 +1,56 @@
 import { useEffect, useState } from "react";
-import { tauriClient } from "../../../services/tauriClient";
+import { isTauriRuntime, tauriClient } from "../../../services/tauriClient";
 import styles from "./GameCover.module.css";
 
 const mediaCache = new Map<string, string | null>();
+const objectUrlKeys = new Set<string>();
 const inflight = new Map<string, Promise<string | null>>();
 
+function revokeCachedObjectUrl(key: string) {
+  if (!objectUrlKeys.has(key)) return;
+  const url = mediaCache.get(key);
+  if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+  objectUrlKeys.delete(key);
+}
+
+function maybeToBlobUrl(key: string, dataUrl: string | null): string | null {
+  if (!dataUrl || !isTauriRuntime()) return dataUrl;
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return dataUrl;
+  // Convert only large base64 images to Blob URLs to avoid giant DOM strings while keeping unit tests fast.
+  if (!dataUrl.startsWith("data:image/") || dataUrl.length < 2048) return dataUrl;
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return dataUrl;
+  const meta = dataUrl.slice(5, commaIdx);
+  const b64 = dataUrl.slice(commaIdx + 1);
+  if (!meta.includes(";base64")) return dataUrl;
+  try {
+    const mime = meta.split(";")[0] || "image/png";
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    objectUrlKeys.add(key);
+    return blobUrl;
+  } catch {
+    return dataUrl;
+  }
+}
+
 export function clearGameMediaCache() {
+  for (const key of Array.from(objectUrlKeys)) {
+    revokeCachedObjectUrl(key);
+  }
   mediaCache.clear();
   inflight.clear();
 }
 
 export function invalidateGameMedia(gameId: number, kind: "cover" | "banner") {
   const key = `${kind}:${gameId}`;
+  revokeCachedObjectUrl(key);
   mediaCache.delete(key);
   inflight.delete(key);
 }
@@ -37,9 +76,10 @@ function fetchMediaCached(gameId: number, kind: "cover" | "banner"): Promise<str
   const promise = tauriClient
     .getGameMedia(gameId, kind)
     .then((dataUrl) => {
-      mediaCache.set(key, dataUrl);
+      const resolved = maybeToBlobUrl(key, dataUrl);
+      mediaCache.set(key, resolved);
       inflight.delete(key);
-      return dataUrl;
+      return resolved;
     })
     .catch(() => {
       inflight.delete(key);
@@ -106,6 +146,7 @@ export function GameCover({
         alt={kind === "banner" ? "" : `Capa de ${name}`}
         className={`${styles.coverImg} ${fitClass} ${className ?? ""}`}
         loading="lazy"
+        decoding="async"
       />
     );
   }

@@ -10,8 +10,10 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
-import type { GameDetailDto } from "../../services/types";
+import type { GameDetailDto, GameSyncComparisonDto } from "../../services/types";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
+import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
+import { SyncOriginBadge } from "./components/SyncOriginBadge";
 import { formatPlatformLabel } from "../../services/platformLabels";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
@@ -66,6 +68,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [coverRev, setCoverRev] = useState(0);
   const [bannerRev, setBannerRev] = useState(0);
   const [mediaBusy, setMediaBusy] = useState<"cover" | "banner" | null>(null);
+  const [syncComparison, setSyncComparison] = useState<GameSyncComparisonDto | null>(null);
+  const [syncComparisonLoading, setSyncComparisonLoading] = useState(false);
+  const [syncActionBusy, setSyncActionBusy] = useState(false);
   const autoFetchedRef = useRef<Set<string>>(new Set());
 
   const loadDetail = useCallback(async () => {
@@ -93,6 +98,37 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       void loadDetail();
     }
   }, [backend.isTauri, numericId, loadDetail]);
+
+  const loadSyncComparison = useCallback(async (target: GameDetailDto) => {
+    if (!backend.isTauri) return;
+    setSyncComparisonLoading(true);
+    try {
+      const latest = target.versions[0];
+      const cmp = await tauriClient.getGameLocalSyncStatus(target.id, {
+        gameId: target.id,
+        name: target.name,
+        platform: target.platform,
+        openConflicts: 0,
+        latestVersionId: latest?.id ?? null,
+        latestFilename: latest?.filename ?? null,
+        latestRelativePath: latest?.relativePath ?? null,
+        latestModifiedAt: latest?.modifiedAt ?? null,
+        latestSize: latest?.size ?? null,
+        latestSha256: latest?.sha256 ?? null,
+        latestDevice: latest?.device ?? null,
+      });
+      setSyncComparison(cmp ?? null);
+    } catch {
+      setSyncComparison(null);
+    } finally {
+      setSyncComparisonLoading(false);
+    }
+  }, [backend.isTauri]);
+
+  useEffect(() => {
+    if (!backend.isTauri || !detail) return;
+    void loadSyncComparison(detail);
+  }, [backend.isTauri, detail, loadSyncComparison]);
 
   if (!backend.isTauri) {
     const game = findGameBySlug(slug);
@@ -197,6 +233,66 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
         );
       }) ?? null)
     : null;
+  const canPushFromComparison = Boolean(
+    matchedSwitchGame && backend.switchAgent?.installed,
+  ) || Boolean(matchedPcGame && backend.pcAgent?.installed) || isPcGame;
+  const canPullFromComparison = Boolean(
+    matchedSwitchGame && backend.switchAgent?.installed,
+  ) || canForcePullLocal;
+
+  const handleComparisonPush = async () => {
+    if (!detail) return;
+    setSyncActionBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      if (matchedSwitchGame && backend.switchAgent?.installed) {
+        const op = await tauriClient.forcePushSwitchGame(matchedSwitchGame.name);
+        const msg = op.message ?? `Save de "${detail.name}" enviado para o servidor.`;
+        setFeedback(msg);
+        toast.success(msg);
+      } else {
+        const op = await tauriClient.runPcAgentSync(localPcGameName || detail.name);
+        const msg = op.message ?? `Sincronização de "${detail.name}" concluída.`;
+        setFeedback(msg);
+        toast.success(msg);
+      }
+      await loadDetail();
+    } catch (err) {
+      const normalized = normalizeCommandError(err);
+      setErrorMsg(normalized.message);
+      toast.error(normalized.message);
+    } finally {
+      setSyncActionBusy(false);
+    }
+  };
+
+  const handleComparisonPull = async () => {
+    if (!detail) return;
+    setSyncActionBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      if (matchedSwitchGame && backend.switchAgent?.installed) {
+        const op = await tauriClient.forcePullSwitchGame(matchedSwitchGame.name);
+        const msg = op.message ?? `Save de "${detail.name}" baixado para este PC.`;
+        setFeedback(msg);
+        toast.success(msg);
+      } else {
+        const op = await tauriClient.forcePullPcGame(localPcGameName || detail.name);
+        const msg = op.message ?? `Save de "${detail.name}" puxado para este PC.`;
+        setFeedback(msg);
+        toast.success(msg);
+      }
+      await loadDetail();
+    } catch (err) {
+      const normalized = normalizeCommandError(err);
+      setErrorMsg(normalized.message);
+      toast.error(normalized.message);
+    } finally {
+      setSyncActionBusy(false);
+    }
+  };
   const jksvFolder = versionJksvFolder ?? matchedSwitchGame?.jksvFolder ?? null;
   const jksvVersionProfiles = detail ? extractJksvProfilesFromVersions(detail.versions) : [];
 
@@ -807,6 +903,19 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       ) : null}
 
       {detail ? (
+        <SaveOriginComparisonCard
+          comparison={syncComparison}
+          loading={syncComparisonLoading}
+          busy={syncActionBusy}
+          canPush={canPushFromComparison}
+          canPull={canPullFromComparison}
+          onPush={() => void handleComparisonPush()}
+          onPull={() => void handleComparisonPull()}
+          onResolveConflict={() => navigate("/conflicts")}
+        />
+      ) : null}
+
+      {detail ? (
         <div className={styles.detailGrid}>
           <section className={styles.timelineSection}>
             <div className={styles.timelineHeader}>
@@ -838,7 +947,13 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                             {v.pinned ? "📌 " : ""}
                             {v.filename}
                           </span>
-                          {isCurrent ? <Tag tone="success">✓ Save atual</Tag> : null}
+                          {isCurrent ? <Tag tone="success">Atual no servidor</Tag> : null}
+                          {isCurrent && syncComparison?.state === "synced" ? (
+                            <Tag tone="success">= Neste PC</Tag>
+                          ) : null}
+                          {isCurrent && syncComparison?.state === "local_ahead" ? (
+                            <SyncOriginBadge state="local_ahead" />
+                          ) : null}
                           {v.pinned ? <Tag tone="pinned">Fixado</Tag> : null}
                           <Tag tone={v.integrityStatus === "ok" ? "success" : "warning"}>
                             {v.integrityStatus}

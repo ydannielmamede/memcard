@@ -5,6 +5,10 @@ import "./styles/fonts";
 import "./styles/tokens.css";
 import "./styles/globals.css";
 
+if (import.meta.env.DEV) {
+  void import("./services/framePacing").then((m) => m.installDevFramePacingHelper());
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

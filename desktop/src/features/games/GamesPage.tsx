@@ -10,13 +10,14 @@ import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
-import type { GamesPageDto } from "../../services/types";
+import type { GameSyncComparisonDto, GamesPageDto } from "../../services/types";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
 import { GameCard } from "./components/GameCard";
 import { GameCover } from "./components/GameCover";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
+import { isPendingSyncState, SyncOriginBadge } from "./components/SyncOriginBadge";
 import {
   filterCatalogGames,
   getCatalogSummary,
@@ -40,11 +41,13 @@ export function GamesPage({ variant }: { variant?: string }) {
   const [platform, setPlatform] = useState(activeVariant === "platform-pc" ? "PC" : "");
   const [favoritesOnly, setFavoritesOnly] = useState(activeVariant === "favorites");
   const [conflictsOnly, setConflictsOnly] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"cards" | "table">(
     activeVariant === "table" ? "table" : "cards",
   );
   const [page, setPage] = useState(1);
   const [data, setData] = useState<GamesPageDto | null>(null);
+  const [syncStatusMap, setSyncStatusMap] = useState<Record<number, GameSyncComparisonDto>>({});
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -76,6 +79,39 @@ export function GamesPage({ variant }: { variant?: string }) {
     return () => window.clearTimeout(timer);
   }, [backend.isTauri, loadGames]);
 
+  useEffect(() => {
+    if (!backend.isTauri || !data || data.games.length === 0) {
+      return;
+    }
+    let active = true;
+    const probes = data.games.map((g) => ({
+      gameId: g.id,
+      name: g.name,
+      platform: g.platform,
+      openConflicts: g.openConflicts,
+      latestVersionId: g.versionCount > 0 ? g.id : null,
+      latestModifiedAt: g.lastModified,
+    }));
+    void tauriClient
+      .getGamesLocalSyncStatuses(probes)
+      .then((results) => {
+        if (!active || !Array.isArray(results)) return;
+        const next: Record<number, GameSyncComparisonDto> = {};
+        for (const item of results) {
+          if (item && typeof item.gameId === "number") {
+            next[item.gameId] = item;
+          }
+        }
+        setSyncStatusMap(next);
+      })
+      .catch(() => {
+        // Falha não-fatal: catálogo segue exibindo estado do servidor.
+      });
+    return () => {
+      active = false;
+    };
+  }, [backend.isTauri, data]);
+
   const filteredGames = useMemo(
     () => (backend.isTauri ? [] : filterCatalogGames(activeVariant, query)),
     [activeVariant, backend.isTauri, query],
@@ -93,10 +129,24 @@ export function GamesPage({ variant }: { variant?: string }) {
     ).sort();
   }, [data]);
 
-  const displayedLiveGames = useMemo(() => {
+  const pendingCount = useMemo(() => {
     const base = data?.games ?? [];
-    return conflictsOnly ? base.filter((g) => g.openConflicts > 0) : base;
-  }, [conflictsOnly, data]);
+    return base.filter((g) => {
+      if (g.openConflicts > 0) return true;
+      return isPendingSyncState(syncStatusMap[g.id]?.state);
+    }).length;
+  }, [data, syncStatusMap]);
+
+  const displayedLiveGames = useMemo(() => {
+    let base = data?.games ?? [];
+    if (conflictsOnly) base = base.filter((g) => g.openConflicts > 0);
+    if (pendingOnly) {
+      base = base.filter(
+        (g) => g.openConflicts > 0 || isPendingSyncState(syncStatusMap[g.id]?.state),
+      );
+    }
+    return base;
+  }, [conflictsOnly, data, pendingOnly, syncStatusMap]);
 
   const getSwitchProfileBadge = useCallback(
     (gameName: string, platformName: string): string | null => {
@@ -202,15 +252,23 @@ export function GamesPage({ variant }: { variant?: string }) {
           <div className={styles.pills}>
             <button
               type="button"
-              className={`${styles.pill} ${!favoritesOnly && !conflictsOnly && !platform ? styles.pillActive : ""}`}
+              className={`${styles.pill} ${!favoritesOnly && !conflictsOnly && !pendingOnly && !platform ? styles.pillActive : ""}`}
               onClick={() => {
                 setPage(1);
                 setFavoritesOnly(false);
                 setConflictsOnly(false);
+                setPendingOnly(false);
                 setPlatform("");
               }}
             >
               Todos
+            </button>
+            <button
+              type="button"
+              className={`${styles.pill} ${pendingOnly ? styles.pillActive : pendingCount > 0 ? styles.pillPending : ""}`}
+              onClick={() => setPendingOnly((v) => !v)}
+            >
+              {pendingCount > 0 ? `Pendentes · ${pendingCount}` : "Pendentes"}
             </button>
             <button
               type="button"
@@ -307,12 +365,20 @@ export function GamesPage({ variant }: { variant?: string }) {
                     {formatShortTimestamp(game.lastModified) || "—"}
                   </span>
                   <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    <span className={styles.statusDotRow}>
-                      <span className={game.openConflicts > 0 ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
-                      <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                        {game.openConflicts > 0 ? `Conflito (${game.openConflicts})` : "Sincronizado"}
-                      </span>
-                    </span>
+                    {(() => {
+                      const cmp = syncStatusMap[game.id];
+                      if (cmp) {
+                        return <SyncOriginBadge state={cmp.state} />;
+                      }
+                      return (
+                        <span className={styles.statusDotRow}>
+                          <span className={game.openConflicts > 0 ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
+                          <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                            {game.openConflicts > 0 ? `Conflito (${game.openConflicts})` : "Sincronizado"}
+                          </span>
+                        </span>
+                      );
+                    })()}
                     {(() => {
                       const prof = getSwitchProfileBadge(game.name, game.platform);
                       return prof ? <Tag tone="neutral">{prof}</Tag> : null;
@@ -351,10 +417,14 @@ export function GamesPage({ variant }: { variant?: string }) {
                     </div>
                   </div>
                   <div className={styles.liveStatusLine}>
-                    <span className={styles.statusDotRow}>
-                      <span className={hasConflict ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
-                      <span>{hasConflict ? "Conflito" : "Sincronizado"}</span>
-                    </span>
+                    {syncStatusMap[game.id] ? (
+                      <SyncOriginBadge state={syncStatusMap[game.id].state} />
+                    ) : (
+                      <span className={styles.statusDotRow}>
+                        <span className={hasConflict ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
+                        <span>{hasConflict ? "Conflito" : "Sincronizado"}</span>
+                      </span>
+                    )}
                     {prof ? <span style={{ fontSize: 11.5, color: "var(--text-muted-soft)" }}>{prof}</span> : null}
                   </div>
                 </Link>

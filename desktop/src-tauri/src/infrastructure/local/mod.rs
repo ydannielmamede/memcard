@@ -1,6 +1,7 @@
 pub mod overlap_detector;
 pub mod pc_agent;
 pub mod retroarch;
+pub mod save_comparison;
 pub mod srm;
 pub mod srm_parsers;
 pub mod storage_libraries;

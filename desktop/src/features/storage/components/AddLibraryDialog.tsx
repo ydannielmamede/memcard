@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { Tag } from "../../../components/ui/Tag";
+import { normalizeCommandError } from "../../../services/tauriClient";
 import type {
   StorageLibraryCreateInputDto,
   StorageLibrarySubdirsDto,
@@ -12,6 +13,14 @@ import styles from "../StoragePage.module.css";
 
 function formatGb(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function effectiveDiskPath(disk: SystemDiskDto): string | null {
+  if (disk.writable) return disk.mountPoint;
+  if (disk.suggestedPath && disk.suggestedPath.trim().length > 0) {
+    return disk.suggestedPath.trim();
+  }
+  return null;
 }
 
 type AddLibraryDialogProps = {
@@ -62,16 +71,20 @@ export function AddLibraryDialog({
     setFormError(null);
     setAllowIncompatiblePrefixes(false);
     if (disks.length > 0 && !selectedMount && !useCustom) {
-      const first = disks[0];
-      setSelectedMount(first.mountPoint);
-      setLabel(first.label);
-      setSubdirs({
-        pcGames: true,
-        recomps: true,
-        prefixes: first.supportsLinuxPrefixes,
-        roms: false,
-        staging: false,
-      });
+      const firstWritable = disks.find((d) => effectiveDiskPath(d) !== null);
+      if (firstWritable) {
+        setSelectedMount(firstWritable.mountPoint);
+        setLabel(firstWritable.label);
+        setSubdirs({
+          pcGames: true,
+          recomps: true,
+          prefixes: firstWritable.supportsLinuxPrefixes,
+          roms: false,
+          staging: false,
+        });
+      } else {
+        setUseCustom(true);
+      }
     }
   }, [open, disks, selectedMount, useCustom]);
 
@@ -82,9 +95,30 @@ export function AddLibraryDialog({
     : null;
   const nonPosixSelected = selectedDisk ? !selectedDisk.supportsLinuxPrefixes : false;
   const prefixBlocked = nonPosixSelected && subdirs.prefixes && !allowIncompatiblePrefixes;
-  const targetParent = useCustom ? customPath.trim() : selectedMount;
+  const targetParent = useCustom
+    ? customPath.trim()
+    : selectedDisk
+      ? (effectiveDiskPath(selectedDisk) ?? "")
+      : "";
 
   const handleSelectDisk = (disk: SystemDiskDto) => {
+    setFormError(null);
+    if (!disk.writable && !disk.suggestedPath) {
+      setUseCustom(true);
+      setSelectedMount("");
+      setLabel(disk.label);
+      setAllowIncompatiblePrefixes(false);
+      if (onPickFolder) {
+        void onPickFolder()
+          .then((picked) => {
+            if (picked) setCustomPath(picked);
+          })
+          .catch((err) => {
+            setFormError(normalizeCommandError(err).message);
+          });
+      }
+      return;
+    }
     setUseCustom(false);
     setSelectedMount(disk.mountPoint);
     setLabel(disk.label);
@@ -99,7 +133,7 @@ export function AddLibraryDialog({
     e.preventDefault();
     setFormError(null);
     if (!targetParent) {
-      setFormError("Selecione um disco ou informe uma pasta válida.");
+      setFormError("Selecione um disco gravável ou informe uma pasta personalizada válida.");
       return;
     }
     if (prefixBlocked) {
@@ -116,7 +150,7 @@ export function AddLibraryDialog({
       });
       onClose();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(normalizeCommandError(err).message);
     }
   };
 
@@ -149,6 +183,8 @@ export function AddLibraryDialog({
             <div className={styles.diskList} role="radiogroup" aria-label="Discos detectados">
               {disks.map((disk) => {
                 const active = !useCustom && selectedMount === disk.mountPoint;
+                const resolvedToHome = !disk.writable && Boolean(disk.suggestedPath);
+                const requiresSubfolder = !disk.writable && !disk.suggestedPath;
                 return (
                   <button
                     key={disk.mountPoint}
@@ -163,8 +199,14 @@ export function AddLibraryDialog({
                       <div className={styles.chipRow}>
                         <Tag tone="info">{diskKindLabel(disk.diskKind)}</Tag>
                         <Tag tone="neutral">{disk.filesystem}</Tag>
+                        {resolvedToHome ? (
+                          <Tag tone="success">Pasta pessoal resolvida</Tag>
+                        ) : null}
+                        {requiresSubfolder ? (
+                          <Tag tone="warning">Requer subpasta</Tag>
+                        ) : null}
                         {disk.existingLibraryPath ? (
-                          <Tag tone="success">Biblioteca encontrada (adotar)</Tag>
+                          <Tag tone="success">Biblioteca encontrada · adotar</Tag>
                         ) : null}
                         {disk.lowSpaceWarning ? <Tag tone="warning">Pouco espaço</Tag> : null}
                       </div>
@@ -172,8 +214,16 @@ export function AddLibraryDialog({
                     <span className={styles.sectionSubtitle}>
                       {formatGb(disk.freeBytes)} livres de {formatGb(disk.totalBytes)} (
                       {disk.usedPct.toFixed(1)}% usado)
+                      {requiresSubfolder
+                        ? " · Raiz somente leitura — selecioná-lo abre o seletor de pasta personalizada."
+                        : ""}
                       {!disk.supportsLinuxPrefixes ? " · Sem suporte POSIX para prefixos" : ""}
                     </span>
+                    {resolvedToHome && disk.suggestedPath ? (
+                      <span className={styles.resolvedPreview}>
+                        ✓ Será criada em: <code>{disk.suggestedPath}/MemCardLibrary</code>
+                      </span>
+                    ) : null}
                     {disk.steamLibraryPaths.length > 0 ? (
                       <span className={styles.sectionSubtitle}>
                         SteamLibrary (somente leitura): {disk.steamLibraryPaths.join(", ")}
@@ -208,9 +258,13 @@ export function AddLibraryDialog({
                   <Button
                     className={styles.compactAction}
                     onClick={() =>
-                      void onPickFolder().then((picked) => {
-                        if (picked) setCustomPath(picked);
-                      })
+                      void onPickFolder()
+                        .then((picked) => {
+                          if (picked) setCustomPath(picked);
+                        })
+                        .catch((err) => {
+                          setFormError(normalizeCommandError(err).message);
+                        })
                     }
                   >
                     Escolher pasta…

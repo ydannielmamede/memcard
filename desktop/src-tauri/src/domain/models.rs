@@ -1032,6 +1032,8 @@ pub struct SystemDiskDto {
     pub free_bytes: u64,
     pub used_pct: f64,
     pub writable: bool,
+    #[serde(default)]
+    pub suggested_path: Option<String>,
     pub supports_linux_prefixes: bool,
     pub low_space_warning: bool,
     pub existing_library_path: Option<String>,
@@ -1138,4 +1140,79 @@ pub struct LegacyGameDirDto {
     pub entry_count: usize,
     pub sample_entries: Vec<String>,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveSyncOriginState {
+    Synced,
+    LocalAhead,
+    ServerAhead,
+    Diverged,
+    ServerOnly,
+    LocalOnly,
+    Untracked,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSaveSnapshotDto {
+    pub exists: bool,
+    pub source: String, // "pc_agent" | "switch_agent" | "retroarch"
+    pub path: Option<String>,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub modified_at: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub last_synced_hash: Option<String>,
+    pub last_remote_zip: Option<String>,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerSaveSnapshotDto {
+    pub latest_version_id: Option<i64>,
+    pub filename: Option<String>,
+    pub modified_at: Option<String>,
+    pub size: Option<i64>,
+    pub sha256: Option<String>,
+    pub device: Option<String>,
+    pub open_conflicts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSyncComparisonDto {
+    pub game_id: i64,
+    pub state: SaveSyncOriginState,
+    pub recommended_action: String, // "none" | "push" | "pull" | "resolve_conflict"
+    pub reason: String,
+    pub local: Option<LocalSaveSnapshotDto>,
+    pub server: Option<ServerSaveSnapshotDto>,
+    pub confidence: String, // "exact_hash" | "state_and_mtime" | "server_only"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSyncProbeInputDto {
+    pub game_id: i64,
+    pub name: String,
+    pub platform: String,
+    #[serde(default)]
+    pub open_conflicts: i64,
+    #[serde(default)]
+    pub latest_version_id: Option<i64>,
+    #[serde(default)]
+    pub latest_filename: Option<String>,
+    #[serde(default)]
+    pub latest_relative_path: Option<String>,
+    #[serde(default)]
+    pub latest_modified_at: Option<String>,
+    #[serde(default)]
+    pub latest_size: Option<i64>,
+    #[serde(default)]
+    pub latest_sha256: Option<String>,
+    #[serde(default)]
+    pub latest_device: Option<String>,
 }

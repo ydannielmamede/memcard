@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { NavLink } from "react-router-dom";
 import { useBackend } from "../app/providers/BackendContext";
 import { useUiPrefs } from "../app/providers/UiPrefs";
@@ -5,7 +6,7 @@ import { navGroups, shellIcons, shellIconsLight } from "./navigation";
 import styles from "./Sidebar.module.css";
 
 /** Barra lateral Obsidian + Electric Lime (240px, 4 grupos, contador coral sem caixa). */
-export function Sidebar() {
+export const Sidebar = memo(function Sidebar() {
   const { theme } = useUiPrefs();
   const backend = useBackend();
   const brandIcon = theme === "light" ? shellIconsLight.brandMemory : shellIcons.brandMemory;
@@ -55,4 +56,4 @@ export function Sidebar() {
       </div>
     </nav>
   );
-}
+});

@@ -752,6 +752,7 @@ export type SystemDiskDto = {
   freeBytes: number;
   usedPct: number;
   writable: boolean;
+  suggestedPath?: string | null;
   supportsLinuxPrefixes: boolean;
   lowSpaceWarning: boolean;
   existingLibraryPath: string | null;
@@ -837,4 +838,60 @@ export type LegacyGameDirDto = {
   entryCount: number;
   sampleEntries: string[];
   reason: string;
+};
+
+export type SaveSyncOriginState =
+  | "synced"
+  | "local_ahead"
+  | "server_ahead"
+  | "diverged"
+  | "server_only"
+  | "local_only"
+  | "untracked";
+
+export type LocalSaveSnapshotDto = {
+  exists: boolean;
+  source: "pc_agent" | "switch_agent" | "retroarch" | string;
+  path: string | null;
+  fileCount: number;
+  totalBytes: number;
+  modifiedAt: string | null;
+  lastSyncedAt: string | null;
+  lastSyncedHash: string | null;
+  lastRemoteZip: string | null;
+  sha256: string | null;
+};
+
+export type ServerSaveSnapshotDto = {
+  latestVersionId: number | null;
+  filename: string | null;
+  modifiedAt: string | null;
+  size: number | null;
+  sha256: string | null;
+  device: string | null;
+  openConflicts: number;
+};
+
+export type GameSyncComparisonDto = {
+  gameId: number;
+  state: SaveSyncOriginState;
+  recommendedAction: "none" | "push" | "pull" | "resolve_conflict" | string;
+  reason: string;
+  local: LocalSaveSnapshotDto | null;
+  server: ServerSaveSnapshotDto | null;
+  confidence: "exact_hash" | "state_and_mtime" | "server_only" | string;
+};
+
+export type GameSyncProbeInputDto = {
+  gameId: number;
+  name: string;
+  platform: string;
+  openConflicts?: number;
+  latestVersionId?: number | null;
+  latestFilename?: string | null;
+  latestRelativePath?: string | null;
+  latestModifiedAt?: string | null;
+  latestSize?: number | null;
+  latestSha256?: string | null;
+  latestDevice?: string | null;
 };

@@ -481,3 +481,22 @@
   color: var(--text-primary);
   cursor: pointer;
 }
+
+.resolvedPreview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-success);
+  background: var(--surface-success);
+  color: var(--text-success);
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.resolvedPreview code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}

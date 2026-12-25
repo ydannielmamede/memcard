@@ -81,13 +81,10 @@ describe("SrmParsersEditor", () => {
     expect(screen.getByText("Novo")).toBeInTheDocument();
     expect(screen.getByText("2 parser(s) externo(s) serão preservados.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta Windows (Proton)" }));
+    await user.click(screen.getByRole("button", { name: "+ Pasta Windows (Proton)" }));
     expect(onAddEmpty).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
-    expect(onPickAndAdd).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole("button", { name: "Escolher pasta para parser 2" }));
+    await user.click(screen.getByRole("button", { name: "Alterar pasta para parser 2" }));
     expect(onPickForRow).toHaveBeenCalledWith("new-2", "/mnt/hd2/Jogos");
 
     await user.click(screen.getByRole("button", { name: "Remover parser MemCard — HD2" }));
@@ -95,6 +92,7 @@ describe("SrmParsersEditor", () => {
 
     await user.click(screen.getByRole("button", { name: "Restaurar salvos" }));
     expect(onReset).toHaveBeenCalledTimes(1);
+    expect(onPickAndAdd).not.toHaveBeenCalled();
   });
 
   it("shows inline validation errors for missing MemCard prefix and duplicate entries", () => {
@@ -261,13 +259,15 @@ describe("SrmParsersEditor", () => {
     );
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await user.selectOptions(
-      screen.getByLabelText("Tipo de jogos do parser 1"),
-      "switch_recomp",
+    const firstGroup = screen.getByRole("group", { name: "Tipo de conteúdo do parser 1" });
+    const recompBtn = Array.from(firstGroup.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Nativos / Recompilados",
     );
+    expect(recompBtn).toBeDefined();
+    await user.click(recompBtn!);
     expect(onChange).toHaveBeenCalledWith("win", { parserKind: "switch_recomp" });
 
-    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta Nativos / Recompilados" }));
+    await user.click(screen.getByRole("button", { name: "+ Pasta Nativos / Recompilados" }));
     expect(onAddRecomp).toHaveBeenCalledTimes(1);
     expect(suggestParserTitle("/mnt/hd500", [], "switch_recomp")).toBe(
       "MemCard — Nativos / Recompilados (hd500)",

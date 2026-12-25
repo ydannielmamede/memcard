@@ -221,7 +221,7 @@
     <a class="game-card-link" href="{% url 'saves:game_detail' game.pk %}">
       <div class="game-cover">
         {% if game.cover %}
-          <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy">
+          <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy" decoding="async" width="200" height="300">
         {% else %}
           <div class="cover-placeholder">
             <div class="cover-placeholder-platform">{{ game.platform|display_platform }}</div>

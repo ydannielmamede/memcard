@@ -4,14 +4,19 @@ use tauri::State;
 
 use crate::application::state::AppState;
 use crate::application::use_cases;
-use crate::domain::errors::CommandErrorDto;
+use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
     AppSettingsDto, AppStatusDto, DiagnosticsExportResultDto, OperationRecordDto,
 };
 
 #[tauri::command]
-pub fn app_get_status(state: State<'_, Arc<AppState>>) -> Result<AppStatusDto, CommandErrorDto> {
-    use_cases::get_app_status(&state).map_err(Into::into)
+pub async fn app_get_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<AppStatusDto, CommandErrorDto> {
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || use_cases::get_app_status(&state).map_err(Into::into))
+        .await
+        .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }
 
 #[tauri::command]

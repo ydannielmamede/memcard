@@ -30,6 +30,18 @@ pub fn run() {
             app_state.operations.set_emitter(Arc::new(move |event| {
                 let _ = handle.emit(OPERATION_EVENT_NAME, &event);
             }));
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.with_webview(|webview| {
+                    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+                    if let Some(settings) = webview.inner().settings() {
+                        settings.set_hardware_acceleration_policy(
+                            HardwareAccelerationPolicy::Always,
+                        );
+                        settings.set_enable_smooth_scrolling(true);
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -95,6 +107,8 @@ pub fn run() {
             commands::local::pc_agent_set_watcher_controls,
             commands::local::pc_agent_set_conflict_policy,
             commands::local::sync_detect_overlaps,
+            commands::local::game_local_sync_status,
+            commands::local::games_local_sync_statuses,
             // switch-jksv
             commands::switch_sync::switch_agent_status,
             commands::switch_sync::switch_agent_set_watcher_controls,
