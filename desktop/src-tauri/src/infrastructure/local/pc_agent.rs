@@ -9,7 +9,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::errors::{AppResult, DomainError};
-use crate::domain::models::{PcAgentStatusDto, PcConfiguredGameDto};
+use crate::domain::models::{PcAgentStatusDto, PcConfiguredGameDto, WatcherControlStatusDto};
 use crate::domain::redaction::redact_secrets;
 use crate::infrastructure::filesystem::atomic::atomic_write_bytes;
 
@@ -723,6 +723,13 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             .map(|p| expand_tilde(p).exists())
             .unwrap_or(false);
 
+        let conflict_policy = obj
+            .get("conflict_policy")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
         out.push(PcConfiguredGameDto {
             name: name.to_string(),
             enabled,
@@ -730,6 +737,7 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             launcher,
             path,
             accessible,
+            conflict_policy,
         });
     }
     Ok(out)
@@ -743,6 +751,141 @@ pub fn inspect_pc_agent(
     binary_path: &Path,
 ) -> PcAgentStatusDto {
     inspect_pc_agent_with_resources(config_path, state_dir, binary_path, None)
+}
+
+pub fn read_watcher_control_status(state_dir: &Path) -> Option<WatcherControlStatusDto> {
+    let ctrl_path = state_dir.join("watcher-control.json");
+    let status_path = state_dir.join("watcher-status.json");
+    let ctrl: Value = fs::read_to_string(&ctrl_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let status: Value = fs::read_to_string(&status_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    if ctrl.as_object().is_some_and(|m| m.is_empty())
+        && status.as_object().is_some_and(|m| m.is_empty())
+    {
+        return None;
+    }
+    Some(WatcherControlStatusDto {
+        state: status
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("stopped")
+            .to_string(),
+        paused: ctrl.get("paused").and_then(Value::as_bool).unwrap_or(false),
+        paused_until: ctrl
+            .get("paused_until")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        pause_during_gameplay: ctrl
+            .get("pause_during_gameplay")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        sync_on_game_close: ctrl
+            .get("sync_on_game_close")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        queue_len: status.get("queue_len").and_then(Value::as_u64).unwrap_or(0) as usize,
+        deferred_games: status
+            .get("deferred_games")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        sync_success_count: status
+            .get("sync_success_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        sync_error_count: status
+            .get("sync_error_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    })
+}
+
+pub fn set_watcher_controls(
+    state_dir: &Path,
+    paused: bool,
+    pause_minutes: Option<u64>,
+    pause_during_gameplay: bool,
+    sync_on_game_close: bool,
+) -> AppResult<WatcherControlStatusDto> {
+    let paused_until = pause_minutes
+        .filter(|m| *m > 0)
+        .map(|m| (chrono::Utc::now() + chrono::Duration::minutes(m as i64)).to_rfc3339());
+    let payload = serde_json::json!({
+        "paused": paused,
+        "paused_until": paused_until,
+        "pause_during_gameplay": pause_during_gameplay,
+        "sync_on_game_close": sync_on_game_close,
+    });
+    let bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|e| DomainError::Unexpected(format!("Falha ao serializar controles: {e}")))?;
+    atomic_write_bytes(&state_dir.join("watcher-control.json"), &bytes, false)?;
+    Ok(read_watcher_control_status(state_dir).unwrap_or(WatcherControlStatusDto {
+        state: if paused || paused_until.is_some() {
+            "paused".to_string()
+        } else {
+            "stopped".to_string()
+        },
+        paused,
+        paused_until,
+        pause_during_gameplay,
+        sync_on_game_close,
+        queue_len: 0,
+        deferred_games: Vec::new(),
+        sync_success_count: 0,
+        sync_error_count: 0,
+    }))
+}
+
+pub fn set_pc_game_conflict_policy(
+    config_path: &Path,
+    game_name: &str,
+    policy: &str,
+) -> AppResult<()> {
+    let clean_policy = policy.trim().to_ascii_lowercase();
+    if !matches!(clean_policy.as_str(), "" | "ask" | "remote" | "local") {
+        return Err(DomainError::Validation(
+            "Política inválida (use ask, remote ou local).".to_string(),
+        ));
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::NotFound(format!("Configuração PC Sync não encontrada: {e}"))
+    })?;
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| DomainError::Validation(format!("Configuração PC Sync inválida: {e}")))?;
+    let games = doc
+        .get_mut("games")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| DomainError::Validation("Lista de jogos ausente na config.".to_string()))?;
+    let mut found = false;
+    for g in games.iter_mut() {
+        if g.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+        {
+            if let Some(obj) = g.as_object_mut() {
+                obj.insert("conflict_policy".to_string(), Value::String(clean_policy.clone()));
+                found = true;
+            }
+        }
+    }
+    if !found {
+        return Err(DomainError::NotFound(format!(
+            "Jogo '{game_name}' não encontrado na configuração PC Sync."
+        )));
+    }
+    let bytes = serde_json::to_vec_pretty(&doc)
+        .map_err(|e| DomainError::Unexpected(format!("Falha ao serializar config: {e}")))?;
+    atomic_write_bytes(config_path, &bytes, false)
 }
 
 pub fn inspect_pc_agent_with_resources(
@@ -887,6 +1030,7 @@ pub fn inspect_pc_agent_with_resources(
         wrapped_count,
         systemd_available,
         watch_service_active,
+        watcher_status: read_watcher_control_status(state_dir),
         tools,
         message,
     }

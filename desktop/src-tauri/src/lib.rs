@@ -39,6 +39,7 @@ pub fn run() {
             commands::app::settings_update,
             commands::app::operations_list,
             commands::app::operation_cancel,
+            commands::app::app_export_diagnostics,
             // server
             commands::server::server_test_connection,
             commands::server::server_connect,
@@ -74,6 +75,9 @@ pub fn run() {
             commands::server_writes::server_fetch_game_media_sgdb,
             commands::server_writes::server_delete_version,
             commands::server_writes::server_delete_game,
+            commands::server_writes::server_confirm_conflict_convergence,
+            commands::server_writes::server_undo_conflict_resolution,
+            commands::server_writes::server_set_game_conflict_policy,
             // local
             commands::local::pc_agent_status,
             commands::local::pc_agent_run_scan,
@@ -88,8 +92,12 @@ pub fn run() {
             commands::local::automation_set,
             commands::local::retroarch_scan_local,
             commands::local::tools_install_or_repair,
+            commands::local::pc_agent_set_watcher_controls,
+            commands::local::pc_agent_set_conflict_policy,
+            commands::local::sync_detect_overlaps,
             // switch-jksv
             commands::switch_sync::switch_agent_status,
+            commands::switch_sync::switch_agent_set_watcher_controls,
             commands::switch_sync::switch_agent_install_persistent,
             commands::switch_sync::switch_agent_configure,
             commands::switch_sync::switch_agent_run_scan,
@@ -116,6 +124,7 @@ pub fn run() {
             commands::webdav::webdav_pairing_start,
             commands::webdav::webdav_pairing_poll,
             commands::webdav::webdav_pair_from_panel,
+            commands::webdav::webdav_test_subpath,
             // storage libraries
             commands::storage_libraries::storage_list_system_disks,
             commands::storage_libraries::storage_list_libraries,

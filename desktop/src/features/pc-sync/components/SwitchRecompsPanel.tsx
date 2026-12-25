@@ -399,7 +399,37 @@ export function SwitchRecompsPanel() {
           Configuração: <code>{sw?.configPath ?? "—"}</code> · Versão:{" "}
           {sw?.agentVersion ? `v${sw.agentVersion}` : "—"}
         </p>
+        <Callout tone="info" title="Limites manuais do JKSV no console">
+          O MemCard nunca acessa saves protegidos nem o Nintendo Switch Online. No console Switch,
+          a exportação e importação continuam manuais pelo app JKSV em caminhos suportados.
+        </Callout>
         <div className={styles.agentActions}>
+          {sw?.watcherStatus ? (
+            <>
+              <Tag tone={sw.watcherStatus.paused ? "warning" : "neutral"}>
+                Estado: {sw.watcherStatus.state} · fila: {sw.watcherStatus.queueLen}
+              </Tag>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runStatusOp(
+                    async () => {
+                      await tauriClient.setSwitchWatcherControls({
+                        paused: !sw.watcherStatus?.paused,
+                        pauseMinutes: sw.watcherStatus?.paused ? null : 15,
+                        pauseDuringGameplay: sw.watcherStatus?.pauseDuringGameplay ?? true,
+                        syncOnGameClose: sw.watcherStatus?.syncOnGameClose ?? true,
+                      });
+                      return (await backend.refreshSwitchAgent())!;
+                    },
+                    sw.watcherStatus?.paused ? "Watcher retomado." : "Watcher pausado por 15 min.",
+                  )
+                }
+              >
+                {sw.watcherStatus.paused ? "Retomar watcher" : "Pausar por 15 min"}
+              </Button>
+            </>
+          ) : null}
           {sw?.needsInstallOrUpdate ? (
             <Button
               disabled={busy}
@@ -431,12 +461,18 @@ export function SwitchRecompsPanel() {
           ) : (
             <Button
               disabled={busy || !sw?.systemdAvailable || !sw.configExists}
-              onClick={() =>
-                void runStatusOp(
-                  () => tauriClient.setSwitchAgentWatchService(true),
-                  "Monitoramento em segundo plano ativado.",
-                )
-              }
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "O watcher contínuo é opcional e pode usar CPU/I/O em segundo plano. Deseja ativá-lo agora?",
+                  )
+                ) {
+                  void runStatusOp(
+                    () => tauriClient.setSwitchAgentWatchService(true),
+                    "Monitoramento em segundo plano ativado.",
+                  );
+                }
+              }}
             >
               Ativar serviço em segundo plano (opcional)
             </Button>

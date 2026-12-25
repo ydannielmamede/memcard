@@ -32,6 +32,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -51,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.2.13"
+AGENT_VERSION = "1.3.0"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -270,6 +271,8 @@ class PcGameEntry:
     wrapped: bool = False
     config_path: str = ""
     app_ids: list[str] = field(default_factory=list)
+    process_names: list[str] = field(default_factory=list)
+    conflict_policy: str = ""  # "" (inherit) | ask | remote | local
 
     @property
     def slug(self) -> str:
@@ -285,10 +288,15 @@ class PcGameEntry:
             "wrapped": self.wrapped,
             "config_path": self.config_path,
             "app_ids": list(self.app_ids),
+            "process_names": list(self.process_names),
+            "conflict_policy": self.conflict_policy,
         }
 
     @classmethod
     def from_dict(cls, raw: dict) -> "PcGameEntry":
+        policy = str(raw.get("conflict_policy") or "").strip().lower()
+        if policy not in {"", "ask", "remote", "local"}:
+            policy = ""
         return cls(
             name=str(raw.get("name") or "").strip(),
             launcher=str(raw.get("launcher") or "ludusavi").strip().lower(),
@@ -304,6 +312,12 @@ class PcGameEntry:
                     if str(app_id).strip().isdigit()
                 )
             ),
+            process_names=[
+                str(p).strip()
+                for p in (raw.get("process_names") or [])
+                if str(p).strip()
+            ],
+            conflict_policy=policy,
         )
 
 
@@ -521,6 +535,9 @@ def extract_game_zip(zip_path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     root = dest_dir.resolve()
     with zipfile.ZipFile(zip_path) as zf:
+        bad_member = zf.testzip()
+        if bad_member is not None:
+            raise ValueError(f"ZIP de save corrompido (entrada inválida: {bad_member}).")
         entries = zf.infolist()
         if len(entries) > MAX_ZIP_ENTRIES:
             raise ValueError("ZIP excedeu o limite de entradas.")
@@ -2427,10 +2444,24 @@ def _load_state(state_dir: Path) -> dict:
     return {"games": {}}
 
 
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _save_state(state_dir: Path, state: dict) -> None:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    sf = state_dir / "state.json"
-    sf.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _atomic_write_json(state_dir / "state.json", state)
 
 
 def _publish_pc_conflict(
@@ -3458,10 +3489,18 @@ def sync_pc_game(
                 )
 
             # Divergência simultânea (conflito multi-máquina)
-            if config.conflict_policy == "remote":
+            effective_policy = game.conflict_policy or config.conflict_policy
+            if effective_policy == "remote":
                 propagated_files = 0
                 propagated_dirs = 0
                 if not dry_run:
+                    if local_hash:
+                        safety_zip = (
+                            config.state_dir
+                            / "safety"
+                            / f"{game.slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+                        )
+                        pack_dir_to_zip(local_game_dir, safety_zip)
                     _native, propagated_files, propagated_dirs = restore_remote_game_dir(
                         ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
                     )
@@ -3476,7 +3515,7 @@ def sync_pc_game(
                         propagated_dirs,
                     ),
                 )
-            if config.conflict_policy == "local":
+            if effective_policy == "local":
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err)
@@ -3756,64 +3795,270 @@ def check_and_apply_self_update(
     return True, f"Atualizado de v{AGENT_VERSION} para v{new_ver}."
 
 
-class LocalDirWatcher:
-    """Monitora pastas de saves de PC em tempo real (Linux inotify com fallback mtime)."""
+WATCHER_MAX_DEPTH = 4
+WATCHER_MAX_DIRS = 512
+WATCHER_MAX_QUEUE = 64
+WATCHER_SKIP_DIRS = {".git", ".hg", ".svn", "cache", "caches", "shadercache", "logs", "log", "tmp", "temp"}
+WATCHER_FALLBACK_BASE_INTERVAL_S = 10.0
+WATCHER_FALLBACK_MAX_INTERVAL_S = 60.0
+WATCHER_BACKOFF_BASE_S = 15.0
+WATCHER_BACKOFF_MAX_S = 300.0
+WATCHER_MAX_RETRIES = 5
 
-    IN_MODIFY = 0x00000002
+
+def is_pc_game_running(game: PcGameEntry, proc_root: Path = Path("/proc")) -> str:
+    """Return 'running', 'stopped', or 'unknown' without spawning subprocesses."""
+    if not sys.platform.startswith("linux"):
+        return "unknown"
+    if not proc_root.is_dir():
+        return "unknown"
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return "unknown"
+
+    app_ids = {aid for aid in ([game.app_id, *game.app_ids]) if str(aid).strip().isdigit()}
+    proc_targets = {p.strip().lower() for p in game.process_names if p.strip()}
+    name_token = re.sub(r"[^a-z0-9]+", "", game.name.lower())
+    my_pid = str(os.getpid())
+
+    for entry in entries:
+        pid = entry.name
+        if not pid.isdigit() or pid == my_pid:
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+        except OSError:
+            continue
+        try:
+            cmdline_raw = (entry / "cmdline").read_bytes()
+            cmdline = cmdline_raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
+        except OSError:
+            cmdline = ""
+
+        if proc_targets and any(t == comm or t in cmdline for t in proc_targets):
+            return "running"
+        if app_ids:
+            for aid in app_ids:
+                if f"appid={aid}" in cmdline or f"steamappid={aid}" in cmdline or f"app_id_{aid}" in cmdline:
+                    return "running"
+        if len(name_token) >= 5 and ("steamapps/common" in cmdline or "wine" in comm or "proton" in comm):
+            compact_cmd = re.sub(r"[^a-z0-9]+", "", cmdline)
+            if name_token in compact_cmd:
+                return "running"
+    return "stopped"
+
+
+def compute_save_dirs_fingerprint(dirs: list[Path]) -> tuple[int, int, int]:
+    """Lightweight (file_count, total_bytes, max_mtime_ns) fingerprint without hashing content."""
+    count = 0
+    total_bytes = 0
+    max_mtime_ns = 0
+    for root_dir in dirs:
+        if not root_dir.is_dir():
+            continue
+        for cur, dirnames, filenames in os.walk(root_dir):
+            dirnames[:] = [d for d in dirnames if d.lower() not in WATCHER_SKIP_DIRS]
+            for fname in filenames:
+                try:
+                    st = (Path(cur) / fname).stat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                count += 1
+                total_bytes += st.st_size
+                if st.st_mtime_ns > max_mtime_ns:
+                    max_mtime_ns = st.st_mtime_ns
+    return count, total_bytes, max_mtime_ns
+
+
+def wait_for_stable_save_dir(
+    dirs: list[Path],
+    *,
+    stability_seconds: float = 3.0,
+    max_checks: int = 3,
+    stop_event: threading.Event | None = None,
+) -> tuple[int, int, int] | None:
+    """Confirm save directory fingerprint stays unchanged before reading/zipping."""
+    wait_s = max(0.05, float(stability_seconds))
+    prev = compute_save_dirs_fingerprint(dirs)
+    for _ in range(max(1, max_checks)):
+        if stop_event is not None:
+            if stop_event.wait(wait_s):
+                return None
+        else:
+            time.sleep(wait_s)
+        cur = compute_save_dirs_fingerprint(dirs)
+        if cur == prev:
+            return cur
+        prev = cur
+    return None
+
+
+class BoundedWatcherQueue:
+    """Bounded coalescing queue mapping game slug -> latest event monotonic timestamp."""
+
+    def __init__(self, max_size: int = WATCHER_MAX_QUEUE):
+        self.max_size = max(1, int(max_size))
+        self._items: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._overflow_coalesced = 0
+
+    def enqueue(self, slug: str, now_ts: float | None = None) -> None:
+        ts = time.monotonic() if now_ts is None else float(now_ts)
+        with self._lock:
+            if slug in self._items:
+                self._items[slug] = ts
+                return
+            if len(self._items) >= self.max_size:
+                # Queue full: coalesce onto the oldest slot timestamp instead of unbounded growth.
+                oldest_slug = min(self._items, key=self._items.__getitem__)
+                self._items[oldest_slug] = ts
+                self._overflow_coalesced += 1
+                return
+            self._items[slug] = ts
+
+    def pop_ready(self, debounce_seconds: float, now_ts: float | None = None) -> list[str]:
+        now = time.monotonic() if now_ts is None else float(now_ts)
+        ready: list[str] = []
+        with self._lock:
+            for slug, ts in list(self._items.items()):
+                if (now - ts) >= max(0.0, debounce_seconds):
+                    ready.append(slug)
+                    del self._items[slug]
+        return ready
+
+    def snapshot_len(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+def load_watcher_control(state_dir: Path) -> dict:
+    defaults = {
+        "paused": False,
+        "paused_until": None,
+        "pause_during_gameplay": True,
+        "sync_on_game_close": True,
+    }
+    path = state_dir / "watcher-control.json"
+    if not path.is_file():
+        return defaults
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            defaults["paused"] = bool(raw.get("paused", False))
+            defaults["paused_until"] = raw.get("paused_until") or None
+            defaults["pause_during_gameplay"] = bool(raw.get("pause_during_gameplay", True))
+            defaults["sync_on_game_close"] = bool(raw.get("sync_on_game_close", True))
+    except (OSError, ValueError):
+        pass
+    return defaults
+
+
+def _is_watcher_paused(control: dict) -> tuple[bool, str | None]:
+    if control.get("paused"):
+        return True, control.get("paused_until")
+    paused_until = control.get("paused_until")
+    if paused_until:
+        try:
+            until_dt = datetime.fromisoformat(str(paused_until).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) < until_dt:
+                return True, str(paused_until)
+        except ValueError:
+            pass
+    return False, None
+
+
+def _write_watcher_status(state_dir: Path, payload: dict) -> None:
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        _atomic_write_json(state_dir / "watcher-status.json", payload)
+    except OSError:
+        pass
+
+
+class LocalDirWatcher:
+    """Monitora pastas de saves de PC sem IN_MODIFY (inotify recursivo limitado + fallback adaptativo)."""
+
     IN_CLOSE_WRITE = 0x00000008
+    IN_MOVED_FROM = 0x00000040
     IN_MOVED_TO = 0x00000080
     IN_CREATE = 0x00000100
     IN_DELETE = 0x00000200
-    WATCH_MASK = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE
+    WATCH_MASK = IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
 
     def __init__(self, watch_map: dict[str, list[Path]]):
         self.watch_map = watch_map
         self._fd: int | None = None
         self._libc = None
         self._wd_to_slug: dict[int, str] = {}
-        self._mtime_snap: dict[str, float] = {}
+        self._mtime_snap: dict[str, tuple[int, int, int]] = {}
+        self._fallback_interval = WATCHER_FALLBACK_BASE_INTERVAL_S
         self._init_inotify()
+
+    @property
+    def using_inotify(self) -> bool:
+        return self._fd is not None
+
+    def _iter_watch_dirs(self, base: Path) -> list[Path]:
+        found: list[Path] = []
+        if not base.is_dir():
+            return found
+        base_depth = len(base.parts)
+        for cur, dirnames, _files in os.walk(base):
+            cur_path = Path(cur)
+            depth = len(cur_path.parts) - base_depth
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if depth < WATCHER_MAX_DEPTH and d.lower() not in WATCHER_SKIP_DIRS
+            ]
+            found.append(cur_path)
+            if len(found) >= WATCHER_MAX_DIRS:
+                break
+        return found
 
     def _init_inotify(self) -> None:
         if not sys.platform.startswith("linux"):
-            self._snapshot_mtimes()
+            self._snapshot_fingerprints()
             return
         try:
             libc = ctypes.CDLL("libc.so.6", use_errno=True)
-            fd = libc.inotify_init1(0x800)  # IN_NONBLOCK
+            fd = libc.inotify_init1(0x800 | 0x80000)  # IN_NONBLOCK | IN_CLOEXEC
             if fd < 0:
-                self._snapshot_mtimes()
+                self._snapshot_fingerprints()
                 return
             self._libc = libc
             self._fd = fd
+            total_watches = 0
             for slug, dirs in self.watch_map.items():
                 for d in dirs:
-                    if d.is_dir():
-                        wd = libc.inotify_add_watch(fd, os.fsencode(str(d)), self.WATCH_MASK)
+                    for sub in self._iter_watch_dirs(d):
+                        if total_watches >= WATCHER_MAX_DIRS:
+                            break
+                        wd = libc.inotify_add_watch(fd, os.fsencode(str(sub)), self.WATCH_MASK)
                         if wd >= 0:
                             self._wd_to_slug[wd] = slug
+                            total_watches += 1
             if not self._wd_to_slug:
                 os.close(fd)
                 self._fd = None
-                self._snapshot_mtimes()
+                self._snapshot_fingerprints()
         except Exception:
             self._fd = None
-            self._snapshot_mtimes()
+            self._snapshot_fingerprints()
 
-    def _snapshot_mtimes(self) -> dict[str, float]:
-        snap: dict[str, float] = {}
+    def _snapshot_fingerprints(self) -> dict[str, tuple[int, int, int]]:
+        snap: dict[str, tuple[int, int, int]] = {}
         for slug, dirs in self.watch_map.items():
-            latest = 0.0
-            for d in dirs:
-                if not d.is_dir():
-                    continue
-                try:
-                    for p in d.rglob("*"):
-                        if p.is_file():
-                            latest = max(latest, p.stat().st_mtime)
-                except OSError:
-                    continue
-            snap[slug] = latest
+            snap[slug] = compute_save_dirs_fingerprint(dirs)
         self._mtime_snap = snap
         return snap
 
@@ -3825,7 +4070,7 @@ class LocalDirWatcher:
             dirty: set[str] = set()
             try:
                 buf = os.read(self._fd, 65536)
-            except BlockingIOError:
+            except (BlockingIOError, OSError):
                 return set()
             offset = 0
             header_fmt = "iIII"
@@ -3837,10 +4082,18 @@ class LocalDirWatcher:
                     dirty.add(self._wd_to_slug[wd])
             return dirty
 
-        time.sleep(max(0.2, timeout_s))
+        # Adaptive fallback polling (10s..60s) when inotify is unavailable.
+        time.sleep(max(1.0, self._fallback_interval))
         old = dict(self._mtime_snap)
-        new = self._snapshot_mtimes()
-        return {slug for slug, mt in new.items() if mt > old.get(slug, 0.0)}
+        new = self._snapshot_fingerprints()
+        dirty = {slug for slug, fp in new.items() if fp != old.get(slug)}
+        if dirty:
+            self._fallback_interval = WATCHER_FALLBACK_BASE_INTERVAL_S
+        else:
+            self._fallback_interval = min(
+                WATCHER_FALLBACK_MAX_INTERVAL_S, self._fallback_interval * 1.5
+            )
+        return dirty
 
     def close(self) -> None:
         if self._fd is not None:
@@ -4112,30 +4365,138 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.watch:
         watch_map = _build_watch_map(config.games)
+        games_by_slug = {g.slug: g for g in config.games}
         watcher = LocalDirWatcher(watch_map)
-        last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
-        last_steam_check = time.monotonic()
-        last_update_check = time.monotonic()
-        was_steam_running = _is_steam_running()
-        try:
-            print(f"MemCard PC Sync v{AGENT_VERSION} monitorando {len(watch_map)} jogo(s)...")
-            while True:
-                dirty = watcher.wait_dirty_slugs(timeout_s=2.0)
-                if dirty:
-                    time.sleep(config.save_debounce_seconds)
-                    results = []
-                    for g in config.games:
-                        if g.slug in dirty:
+        event_queue = BoundedWatcherQueue(max_size=WATCHER_MAX_QUEUE)
+        stop_event = threading.Event()
+        deferred_games: set[str] = set()
+        retry_state: dict[str, tuple[int, float]] = {}  # slug -> (failures, next_attempt_mono)
+        counters = {"success": 0, "error": 0, "last_event_at": None}
+        worker_lock = threading.Lock()
+
+        def _publish_status(state_label: str, paused_until: str | None = None, control: dict | None = None) -> None:
+            ctrl = control or load_watcher_control(config.state_dir)
+            _write_watcher_status(
+                config.state_dir,
+                {
+                    "state": state_label,
+                    "queue_len": event_queue.snapshot_len(),
+                    "deferred_games": sorted(deferred_games),
+                    "backoff_games": sorted(retry_state.keys()),
+                    "paused_until": paused_until,
+                    "pause_during_gameplay": bool(ctrl.get("pause_during_gameplay", True)),
+                    "sync_on_game_close": bool(ctrl.get("sync_on_game_close", True)),
+                    "sync_success_count": counters["success"],
+                    "sync_error_count": counters["error"],
+                    "last_event_at": counters["last_event_at"],
+                    "watcher_backend": "inotify" if watcher.using_inotify else "mtime_adaptive",
+                },
+            )
+
+        def _worker_loop() -> None:
+            last_steam_check = time.monotonic()
+            last_update_check = time.monotonic()
+            last_deferred_check = time.monotonic()
+            last_agent_marker = ""
+            was_steam_running = _is_steam_running()
+            try:
+                last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
+            except Exception:
+                last_agent_marker = ""
+
+            while not stop_event.is_set():
+                control = load_watcher_control(config.state_dir)
+                paused, paused_until = _is_watcher_paused(control)
+                if paused:
+                    _publish_status("paused", paused_until=paused_until, control=control)
+                    stop_event.wait(2.0)
+                    continue
+
+                now_m = time.monotonic()
+                pause_during_gameplay = bool(control.get("pause_during_gameplay", True))
+
+                # Recheck deferred active games every 10s without touching save files
+                if deferred_games and (now_m - last_deferred_check >= 10.0):
+                    last_deferred_check = now_m
+                    for slug in list(deferred_games):
+                        g = games_by_slug.get(slug)
+                        if g is None:
+                            deferred_games.discard(slug)
+                            continue
+                        if is_pc_game_running(g) != "running":
+                            deferred_games.discard(slug)
+                            event_queue.enqueue(slug, now_ts=now_m)
+
+                # Retry games currently in exponential backoff when due
+                for slug, (fails, next_ts) in list(retry_state.items()):
+                    if now_m >= next_ts and fails < WATCHER_MAX_RETRIES:
+                        event_queue.enqueue(slug, now_ts=now_m - config.save_debounce_seconds)
+                        retry_state.pop(slug, None)
+
+                ready_slugs = event_queue.pop_ready(config.save_debounce_seconds, now_ts=now_m)
+                if ready_slugs:
+                    results: list[PcSyncResult] = []
+                    for slug in ready_slugs:
+                        if stop_event.is_set():
+                            break
+                        g = games_by_slug.get(slug)
+                        if g is None:
+                            continue
+                        if pause_during_gameplay:
+                            proc_state = is_pc_game_running(g)
+                            if proc_state == "running":
+                                deferred_games.add(slug)
+                                _publish_status("paused_gameplay", control=control)
+                                continue
+                            stability_s = 10.0 if proc_state == "unknown" else 3.0
+                        else:
+                            stability_s = 3.0
+
+                        dirs = [Path(d) for d in g.save_dirs]
+                        stable_fp = wait_for_stable_save_dir(
+                            dirs,
+                            stability_seconds=stability_s,
+                            stop_event=stop_event,
+                        )
+                        if stable_fp is None:
+                            event_queue.enqueue(slug)
+                            continue
+
+                        gstate = state.setdefault("games", {}).setdefault(g.slug, {})
+                        if gstate.get("last_fingerprint") == list(stable_fp):
+                            continue
+
+                        with worker_lock:
                             r = sync_pc_game(
                                 g, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
                             )
-                            results.append(r)
-                            print(f"[{g.name}] {r.action}: {r.detail}")
-                    _save_state(config.state_dir, state)
-                    publish_pc_client_status(backend, config, results)
-                now_m = time.monotonic()
-                # Se a Steam acabou de fechar, aplica wrappers Steam pendentes imediatamente
-                if config.auto_wrap and (now_m - last_steam_check >= 15.0):
+                        results.append(r)
+                        print(f"[{g.name}] {r.action}: {r.detail}")
+                        if r.action in {"offline_local", "error"}:
+                            counters["error"] += 1
+                            prev_fails = retry_state.get(slug, (0, 0.0))[0]
+                            next_fails = prev_fails + 1
+                            delay = min(
+                                WATCHER_BACKOFF_MAX_S,
+                                WATCHER_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
+                            )
+                            retry_state[slug] = (next_fails, time.monotonic() + delay)
+                        else:
+                            counters["success"] += 1
+                            retry_state.pop(slug, None)
+                            gstate["last_fingerprint"] = list(stable_fp)
+                        _save_state(config.state_dir, state)
+
+                    if results:
+                        try:
+                            publish_pc_client_status(backend, config, results)
+                        except Exception:
+                            pass
+
+                state_label = "paused_gameplay" if deferred_games else "running"
+                _publish_status(state_label, control=control)
+
+                if config.auto_wrap and (now_m - last_steam_check >= 30.0):
                     last_steam_check = now_m
                     steam_now = _is_steam_running()
                     if was_steam_running and not steam_now:
@@ -4150,21 +4511,45 @@ def main(argv: list[str] | None = None) -> int:
                             publish_pc_client_status(backend, config, [])
                             print(f"[auto-wrap] Steam fechada — {w_cnt} jogo(s) ativado(s) como Steam Cloud.")
                     was_steam_running = steam_now
-                if config.auto_update and (now_m - last_update_check >= 60.0):
+
+                if config.auto_update and (now_m - last_update_check >= 180.0):
                     last_update_check = now_m
-                    marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
-                    if marker and marker != last_agent_marker:
-                        last_agent_marker = marker
-                        ok, msg = check_and_apply_self_update(
-                            backend=backend, agent_url=config.agent_url
-                        )
-                        if ok:
-                            print(f"[auto-update] {msg} Reiniciando...")
-                            os.execv(sys.executable, [sys.executable, *sys.argv])
+                    try:
+                        marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
+                        if marker and marker != last_agent_marker:
+                            last_agent_marker = marker
+                            ok, msg = check_and_apply_self_update(
+                                backend=backend, agent_url=config.agent_url
+                            )
+                            if ok:
+                                print(f"[auto-update] {msg} Reiniciando...")
+                                os.execv(sys.executable, [sys.executable, *sys.argv])
+                    except Exception:
+                        pass
+
+                stop_event.wait(1.0)
+
+        worker = threading.Thread(target=_worker_loop, name="memcard-pc-worker", daemon=True)
+        worker.start()
+        try:
+            print(
+                f"MemCard PC Sync v{AGENT_VERSION} monitorando {len(watch_map)} jogo(s) "
+                f"(backend={'inotify' if watcher.using_inotify else 'mtime_adaptive'})..."
+            )
+            while True:
+                dirty = watcher.wait_dirty_slugs(timeout_s=2.0)
+                if dirty:
+                    now_ts = time.monotonic()
+                    counters["last_event_at"] = datetime.now(timezone.utc).isoformat()
+                    for slug in dirty:
+                        event_queue.enqueue(slug, now_ts=now_ts)
         except KeyboardInterrupt:
             return 0
         finally:
+            stop_event.set()
             watcher.close()
+            worker.join(timeout=5.0)
+            _publish_status("stopped")
 
     # Sync padrão (um jogo ou todos configurados)
     if not args.game and (config.auto_discover or config.auto_wrap):

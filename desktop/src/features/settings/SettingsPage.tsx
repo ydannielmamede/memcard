@@ -217,6 +217,29 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
               />
               Permitir HTTP local (sem TLS)
             </label>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(backend.settings.telemetryOptIn)}
+                onChange={(e) => void handleLocalChange({ telemetryOptIn: e.target.checked })}
+              />
+              Enviar métricas anônimas de sucesso/erro (opt-in; nunca coleta conteúdo de saves)
+            </label>
+            <Button
+              onClick={async () => {
+                setMsg(null);
+                setErrMsg(null);
+                try {
+                  const res = await tauriClient.exportDiagnostics();
+                  setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
+                  toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
+                } catch (err) {
+                  setErrMsg(normalizeCommandError(err).message);
+                }
+              }}
+            >
+              Exportar diagnóstico (redigido)
+            </Button>
           </div>
         </Panel>
 

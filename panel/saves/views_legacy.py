@@ -245,11 +245,15 @@ def healthz(request):
     except OSError:
         pass
 
+    from saves.services.observability import SCANNER_VERSION, _webdav_check
+
     payload = {
         "status": "ok" if db_ok else "degraded",
         "db_ok": db_ok,
         "scanner_alive": is_scanner_worker_alive(),
+        "scanner_version": SCANNER_VERSION,
         "scanner_heartbeat_age_s": round(hb_age, 1) if hb_age is not None else None,
+        "webdav_health": _webdav_check().get("status", "unknown"),
         "games": games,
         "versions": versions,
         "open_conflicts": open_conflicts,
@@ -2881,7 +2885,19 @@ def conflicts_bulk_resolve(request):
         conflict.resolved_at = now
         conflict.resolution_note = note
         conflict.resolution_reason = "bulk"
-        conflict.save(update_fields=["chosen", "resolved_at", "resolution_note", "resolution_reason"])
+        conflict.convergence_status = "pending"
+        conflict.save(
+            update_fields=[
+                "chosen",
+                "resolved_at",
+                "resolution_note",
+                "resolution_reason",
+                "convergence_status",
+            ]
+        )
+        from saves.api_v1_writes import _publish_conflict_directive
+
+        _publish_conflict_directive(request, conflict, chosen)
         resolved_count += 1
 
     if strategy == "keep_newest_restore" and settings.ALLOW_RESTORE and resolved_count:

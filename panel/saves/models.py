@@ -39,6 +39,16 @@ class Game(models.Model):
     banner_checked_at = models.DateTimeField(null=True, blank=True)
     is_favorite = models.BooleanField(default=False, db_index=True)
     retention_keep_override = models.PositiveIntegerField(null=True, blank=True)
+    conflict_policy = models.CharField(
+        max_length=20,
+        choices=[
+            ("ask", "Perguntar sempre"),
+            ("prefer_pc", "Preferir PC"),
+            ("prefer_switch", "Preferir Switch"),
+            ("prefer_newest", "Mais recente (manual)"),
+        ],
+        default="ask",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -181,6 +191,19 @@ class Conflict(models.Model):
     )
     resolution_note = models.CharField(max_length=300, blank=True)
     resolution_reason = models.CharField(max_length=40, blank=True, db_index=True)
+    convergence_status = models.CharField(
+        max_length=20,
+        choices=[
+            ("open", "Aberto"),
+            ("pending", "Aguardando convergência"),
+            ("converged", "Convergido"),
+            ("reverted", "Desfeito"),
+        ],
+        default="open",
+        db_index=True,
+    )
+    pre_restore_snapshot = models.CharField(max_length=500, blank=True)
+    converged_at = models.DateTimeField(null=True, blank=True)
     notified_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

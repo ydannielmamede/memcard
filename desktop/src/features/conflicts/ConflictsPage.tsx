@@ -288,8 +288,10 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                             </Tag>
                           </div>
                           <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>
-                            Dispositivo: {cand.device ?? "desconhecido"} · {cand.size} bytes · SHA{" "}
-                            <code>{cand.sha256.slice(0, 12)}</code>
+                            Dispositivo: {cand.device ?? "desconhecido"}
+                            {cand.profile ? ` · Perfil: ${cand.profile}` : ""} ·{" "}
+                            {cand.modifiedAt ?? cand.detectedAt ?? "horário desconhecido"} ·{" "}
+                            {cand.size} bytes · SHA <code>{cand.sha256.slice(0, 12)}</code>
                           </p>
                           <div style={{ marginTop: 10 }}>
                             <Button onClick={() => void handleDownloadCandidate(cand.id, cand.sha256)}>
@@ -300,6 +302,36 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                       );
                     })}
                   </div>
+
+                  {canWrite ? (
+                    <Panel>
+                      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                        <label style={{ fontSize: 13 }}>
+                          Política deste jogo:{" "}
+                          <select
+                            value={detail.gameConflictPolicy || "ask"}
+                            onChange={async (e) => {
+                              try {
+                                await tauriClient.setGameConflictPolicy(
+                                  detail.conflict.gameId,
+                                  e.target.value,
+                                );
+                                setFeedback("Política de conflito do jogo atualizada.");
+                                await loadDetail(detail.conflict.id);
+                              } catch (err) {
+                                setErrorMsg(normalizeCommandError(err).message);
+                              }
+                            }}
+                          >
+                            <option value="ask">Perguntar sempre (recomendado)</option>
+                            <option value="prefer_pc">Preferir PC</option>
+                            <option value="prefer_switch">Preferir Switch</option>
+                            <option value="prefer_newest">Mais recente (manual)</option>
+                          </select>
+                        </label>
+                      </div>
+                    </Panel>
+                  ) : null}
 
                   {detail.conflict.isOpen ? (
                     <Panel className={styles.decisionPanel}>
@@ -372,9 +404,63 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                     </Panel>
                   ) : (
                     <Panel>
-                      <Tag tone="success">✓ Conflito resolvido</Tag>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <Tag tone="success">✓ Conflito resolvido</Tag>
+                        {detail.convergenceStatus ? (
+                          <Tag
+                            tone={
+                              detail.convergenceStatus === "converged" ? "success" : "warning"
+                            }
+                          >
+                            Convergência: {detail.convergenceStatus}
+                          </Tag>
+                        ) : null}
+                      </div>
                       {detail.resolutionNote ? (
                         <p style={{ marginTop: 8, fontSize: 13 }}>{detail.resolutionNote}</p>
+                      ) : null}
+                      {canWrite ? (
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                          {detail.convergenceStatus !== "converged" ? (
+                            <Button
+                              onClick={async () => {
+                                try {
+                                  await tauriClient.confirmConflictConvergence(detail.conflict.id);
+                                  setFeedback("Convergência confirmada.");
+                                  await loadDetail(detail.conflict.id);
+                                } catch (err) {
+                                  setErrorMsg(normalizeCommandError(err).message);
+                                }
+                              }}
+                            >
+                              Confirmar convergência
+                            </Button>
+                          ) : null}
+                          {detail.canUndo ? (
+                            <Button
+                              onClick={async () => {
+                                if (
+                                  window.confirm(
+                                    "Desfazer esta restauração e recuperar a cópia anterior?",
+                                  )
+                                ) {
+                                  try {
+                                    await tauriClient.undoConflictResolution(
+                                      detail.conflict.id,
+                                      "CONFIRMAR",
+                                    );
+                                    setFeedback("Restauração desfeita; cópia anterior recuperada.");
+                                    await loadConflicts();
+                                  } catch (err) {
+                                    setErrorMsg(normalizeCommandError(err).message);
+                                  }
+                                }
+                              }}
+                            >
+                              Desfazer restauração
+                            </Button>
+                          ) : null}
+                        </div>
                       ) : null}
                     </Panel>
                   )}

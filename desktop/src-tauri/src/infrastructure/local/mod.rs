@@ -1,3 +1,4 @@
+pub mod overlap_detector;
 pub mod pc_agent;
 pub mod retroarch;
 pub mod srm;

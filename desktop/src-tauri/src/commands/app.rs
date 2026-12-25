@@ -5,7 +5,9 @@ use tauri::State;
 use crate::application::state::AppState;
 use crate::application::use_cases;
 use crate::domain::errors::CommandErrorDto;
-use crate::domain::models::{AppSettingsDto, AppStatusDto, OperationRecordDto};
+use crate::domain::models::{
+    AppSettingsDto, AppStatusDto, DiagnosticsExportResultDto, OperationRecordDto,
+};
 
 #[tauri::command]
 pub fn app_get_status(state: State<'_, Arc<AppState>>) -> Result<AppStatusDto, CommandErrorDto> {
@@ -42,4 +44,11 @@ pub fn operation_cancel(
     operation_id: String,
 ) -> Result<bool, CommandErrorDto> {
     Ok(state.operations.cancel(&operation_id))
+}
+
+#[tauri::command]
+pub fn app_export_diagnostics(
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiagnosticsExportResultDto, CommandErrorDto> {
+    use_cases::app_export_diagnostics(&state).map_err(Into::into)
 }

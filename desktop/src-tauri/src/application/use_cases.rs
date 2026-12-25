@@ -232,7 +232,7 @@ pub fn server_disconnect(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
-pub(super) async fn load_active_server(state: &AppState) -> AppResult<(ServerProfileDto, String)> {
+pub(crate) async fn load_active_server(state: &AppState) -> AppResult<(ServerProfileDto, String)> {
     let repo = state.repo.clone();
     let creds = state.credentials.clone();
     blocking(move || {
@@ -1211,6 +1211,102 @@ pub async fn tools_install_or_repair(
             guard.fail(&err);
             Err(err)
         }
+    }
+}
+
+pub fn app_export_diagnostics(
+    state: &AppState,
+) -> AppResult<crate::domain::models::DiagnosticsExportResultDto> {
+    let generated_at = Utc::now().to_rfc3339();
+    let res_dir = state.resource_dir();
+    let pc = inspect_pc_agent_with_resources(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &default_pc_agent_binary_path(),
+        res_dir.as_deref(),
+    );
+    let sw = crate::infrastructure::local::switch_agent::inspect_switch_agent_with_resources(
+        &crate::infrastructure::local::switch_agent::default_switch_agent_config_path(),
+        &crate::infrastructure::local::switch_agent::default_switch_agent_state_dir(),
+        &crate::infrastructure::local::switch_agent::default_switch_agent_binary_path(),
+        res_dir.as_deref(),
+    );
+    let overlaps = crate::infrastructure::local::overlap_detector::detect_local_sync_overlaps(
+        res_dir.as_deref(),
+    );
+    let log_tail = std::fs::read_to_string(state.logger.path())
+        .ok()
+        .map(|s| {
+            let lines: Vec<&str> = s.lines().collect();
+            let start = lines.len().saturating_sub(100);
+            lines[start..].join("\n")
+        })
+        .unwrap_or_default();
+    let payload = serde_json::json!({
+        "schema": 1,
+        "generatedAt": generated_at,
+        "appVersion": APP_VERSION,
+        "serverConnected": state.repo.get_server_profile()?.is_some(),
+        "webdavConfigured": state.repo.get_webdav_profile()?.is_some(),
+        "telemetryOptIn": state.repo.get_settings()?.telemetry_opt_in,
+        "tools": crate::infrastructure::local::tools_manager::inspect_tools_diagnostics(res_dir.as_deref()),
+        "pcAgent": {
+            "installed": pc.installed,
+            "version": pc.agent_version,
+            "source": pc.source,
+            "watchServiceActive": pc.watch_service_active,
+            "watcherStatus": pc.watcher_status,
+            "pendingCount": pc.pending_count,
+            "lastError": pc.last_error,
+        },
+        "switchAgent": {
+            "installed": sw.installed,
+            "version": sw.agent_version,
+            "source": sw.source,
+            "watchServiceActive": sw.watch_service_active,
+            "watcherStatus": sw.watcher_status,
+        },
+        "overlaps": overlaps,
+        "logTail": log_tail,
+    });
+    let raw_json = serde_json::to_string_pretty(&payload)
+        .map_err(|e| DomainError::Unexpected(format!("Falha ao gerar diagnóstico: {e}")))?;
+    let redacted = crate::domain::redaction::redact_diagnostics_text(&raw_json);
+    let diag_dir = state.data_dir.join("diagnostics");
+    std::fs::create_dir_all(&diag_dir)
+        .map_err(|e| DomainError::Unexpected(format!("Falha ao criar pasta de diagnóstico: {e}")))?;
+    let fname = format!("memcard-diagnostics-{}.json", Utc::now().format("%Y%m%d-%H%M%S"));
+    let out_path = diag_dir.join(fname);
+    let bytes = redacted.as_bytes();
+    crate::infrastructure::filesystem::atomic::atomic_write_bytes(&out_path, bytes, false)?;
+    Ok(crate::domain::models::DiagnosticsExportResultDto {
+        path: out_path.to_string_lossy().into_owned(),
+        bytes: bytes.len() as u64,
+        redacted: true,
+        generated_at,
+    })
+}
+
+#[cfg(test)]
+mod phase6_tests {
+    use super::*;
+
+    #[test]
+    fn app_settings_dto_defaults_telemetry_opt_in_false_for_old_json() {
+        let legacy = r#"{"theme":"dark","compact":true,"allowInsecureLocalHttp":false}"#;
+        let parsed: AppSettingsDto = serde_json::from_str(legacy).expect("legacy parse");
+        assert!(!parsed.telemetry_opt_in);
+        assert!(parsed.compact);
+    }
+
+    #[test]
+    fn diagnostic_redaction_removes_secrets_and_private_paths() {
+        let raw = format!(
+            "{{\"log\":\"Authorization: Bearer mc_super_secret_token_99 /home/someone/saves/slot.srm\"}}"
+        );
+        let clean = crate::domain::redaction::redact_diagnostics_text(&raw);
+        assert!(!clean.contains("mc_super_secret_token_99"));
+        assert!(!clean.contains("/home/someone/"));
     }
 }
 

@@ -372,14 +372,66 @@ def _next_pc_restored_zip_path(parent_dir: Path, target_name: str) -> Path:
     return parent_dir / candidate
 
 
-def restore_version_to_active(version: SaveVersion) -> Path:
-    """Copia os bytes da versão escolhida de volta para o caminho ativo em SAVES_ROOT.
+def _pre_restore_root() -> Path:
+    return Path(settings.DATA_DIR) / "pre-restore"
 
-    Requer `ALLOW_RESTORE=True` e permissão de escrita em SAVES_ROOT.
-    Para saves de PC (`.zip` sob `pc/`), gera um novo `.zip` datado mais recente
-    para que o agente `pc_save_sync.py` sempre selecione a versão restaurada.
-    Atualiza automaticamente `retroarch/manifest.server` quando aplicável.
-    """
+
+def _backup_active_file_before_restore(target: Path, version: SaveVersion) -> str:
+    """Persist an atomic pre-restore copy outside SAVES_ROOT for safe undo."""
+    if not target.is_file():
+        return ""
+    pre_root = _pre_restore_root()
+    pre_root.mkdir(parents=True, exist_ok=True)
+    stamp = timezone.now().strftime("%Y%m%d-%H%M%S-%f")
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", target.name)[:80] or "save"
+    rel = f"{stamp}-v{version.pk}-{safe_name}"
+    backup_path = pre_root / rel
+    raw_prev = target.read_bytes()
+    fd, tmp_name = tempfile.mkstemp(prefix=".prerestore-", dir=pre_root)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_prev)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, backup_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return rel
+
+
+def restore_pre_restore_snapshot(snapshot_rel: str, target_rel: str) -> Path:
+    """Restore a previously saved pre-restore snapshot back to active SAVES_ROOT."""
+    if not settings.ALLOW_RESTORE:
+        raise PermissionError("Restauração direta está desativada (ALLOW_RESTORE=False).")
+    pre_root = _pre_restore_root()
+    src = safe_resolve_under(pre_root, snapshot_rel)
+    if src is None or not src.is_file():
+        raise FileNotFoundError("Cópia pré-restauração não encontrada para desfazer.")
+    saves_root = Path(settings.SAVES_ROOT)
+    target = safe_resolve_under(saves_root, target_rel)
+    if target is None:
+        raise ValueError(f"Caminho de destino inválido: {target_rel}")
+    raw_bytes = src.read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".undo-", dir=target.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out_fh:
+            out_fh.write(raw_bytes)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    update_retroarch_manifest(target_rel, raw_bytes)
+    return target
+
+
+def restore_version_to_active_safe(version: SaveVersion) -> tuple[Path, str]:
+    """Verify SHA-256 + integrity, save pre-restore backup, and atomically replace target."""
     if not settings.ALLOW_RESTORE:
         raise PermissionError(
             "Restauração direta está desativada (ALLOW_RESTORE=False)."
@@ -389,6 +441,20 @@ def restore_version_to_active(version: SaveVersion) -> Path:
     if raw_bytes is None:
         raise FileNotFoundError(
             f"Arquivo fonte da versão {version.short_hash} não encontrado."
+        )
+
+    actual_hash = hashlib.sha256(raw_bytes).hexdigest()
+    if version.sha256 and actual_hash != version.sha256.lower():
+        raise ValueError(
+            f"Verificação SHA-256 falhou antes da restauração ({actual_hash[:12]} != {version.short_hash})."
+        )
+
+    from .integrity import check_save_bytes_integrity
+
+    integ_report = check_save_bytes_integrity(raw_bytes, filename=version.filename)
+    if integ_report.status == SaveVersion.IntegrityStatus.CORRUPT:
+        raise ValueError(
+            f"Restauração bloqueada: arquivo corrompido ({integ_report.detail})."
         )
 
     saves_root = Path(settings.SAVES_ROOT)
@@ -410,12 +476,16 @@ def restore_version_to_active(version: SaveVersion) -> Path:
             target = validated
             target_rel = next_rel
 
+    backup_rel = _backup_active_file_before_restore(target, version)
+
     prev_mtime = target.stat().st_mtime if target.exists() else None
     fd, tmp_name = tempfile.mkstemp(prefix=".restore-", dir=target.parent)
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as out_fh:
             out_fh.write(raw_bytes)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
         os.replace(tmp_path, target)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -428,6 +498,18 @@ def restore_version_to_active(version: SaveVersion) -> Path:
             os.utime(target, (bumped, bumped))
 
     update_retroarch_manifest(target_rel, raw_bytes)
+    return target, backup_rel
+
+
+def restore_version_to_active(version: SaveVersion) -> Path:
+    """Copia os bytes da versão escolhida de volta para o caminho ativo em SAVES_ROOT.
+
+    Requer `ALLOW_RESTORE=True` e permissão de escrita em SAVES_ROOT.
+    Para saves de PC (`.zip` sob `pc/`), gera um novo `.zip` datado mais recente
+    para que o agente `pc_save_sync.py` sempre selecione a versão restaurada.
+    Atualiza automaticamente `retroarch/manifest.server` quando aplicável.
+    """
+    target, _backup = restore_version_to_active_safe(version)
     return target
 
 

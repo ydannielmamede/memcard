@@ -753,6 +753,7 @@ mod tests {
             theme: "light".into(),
             compact: true,
             allow_insecure_local_http: true,
+            telemetry_opt_in: false,
         };
         repo.save_settings(&settings).unwrap();
         assert_eq!(repo.get_settings().unwrap(), settings);

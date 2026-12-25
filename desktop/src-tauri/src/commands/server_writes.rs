@@ -256,6 +256,146 @@ pub async fn server_fetch_game_media_sgdb(
 }
 
 #[tauri::command]
+pub async fn server_confirm_conflict_convergence(
+    state: State<'_, Arc<AppState>>,
+    conflict_id: i64,
+) -> Result<serde_json::Value, CommandErrorDto> {
+    let (profile, token) = crate::application::use_cases::load_active_server(&state)
+        .await
+        .map_err(CommandErrorDto::from)?;
+    let url = crate::infrastructure::network::url_policy::join_endpoint(
+        &crate::infrastructure::network::url_policy::validate_base_url(
+            &profile.base_url,
+            profile.allow_insecure_local_http,
+        )
+        .map_err(CommandErrorDto::from)?,
+        &format!("/api/v1/conflicts/{conflict_id}/confirm-convergence/"),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let base = crate::infrastructure::network::url_policy::validate_base_url(
+        &profile.base_url,
+        profile.allow_insecure_local_http,
+    )
+    .map_err(CommandErrorDto::from)?;
+    let client = crate::infrastructure::network::url_policy::build_http_client(
+        &base,
+        profile.allow_insecure_local_http,
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(20),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let resp = client
+        .post(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Network(e.to_string())))?;
+    let status = resp.status();
+    let val: serde_json::Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(CommandErrorDto::from(crate::domain::errors::DomainError::Unexpected(
+            val.get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Falha ao confirmar convergência.")
+                .to_string(),
+        )));
+    }
+    Ok(val)
+}
+
+#[tauri::command]
+pub async fn server_undo_conflict_resolution(
+    state: State<'_, Arc<AppState>>,
+    conflict_id: i64,
+    confirm_text: String,
+) -> Result<serde_json::Value, CommandErrorDto> {
+    let (profile, token) = crate::application::use_cases::load_active_server(&state)
+        .await
+        .map_err(CommandErrorDto::from)?;
+    let base = crate::infrastructure::network::url_policy::validate_base_url(
+        &profile.base_url,
+        profile.allow_insecure_local_http,
+    )
+    .map_err(CommandErrorDto::from)?;
+    let url = crate::infrastructure::network::url_policy::join_endpoint(
+        &base,
+        &format!("/api/v1/conflicts/{conflict_id}/undo/"),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let client = crate::infrastructure::network::url_policy::build_http_client(
+        &base,
+        profile.allow_insecure_local_http,
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(30),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let resp = client
+        .post(url)
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "confirm_text": confirm_text }))
+        .send()
+        .await
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Network(e.to_string())))?;
+    let status = resp.status();
+    let val: serde_json::Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(CommandErrorDto::from(crate::domain::errors::DomainError::Unexpected(
+            val.get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Falha ao desfazer restauração.")
+                .to_string(),
+        )));
+    }
+    Ok(val)
+}
+
+#[tauri::command]
+pub async fn server_set_game_conflict_policy(
+    state: State<'_, Arc<AppState>>,
+    game_id: i64,
+    policy: String,
+) -> Result<serde_json::Value, CommandErrorDto> {
+    let (profile, token) = crate::application::use_cases::load_active_server(&state)
+        .await
+        .map_err(CommandErrorDto::from)?;
+    let base = crate::infrastructure::network::url_policy::validate_base_url(
+        &profile.base_url,
+        profile.allow_insecure_local_http,
+    )
+    .map_err(CommandErrorDto::from)?;
+    let url = crate::infrastructure::network::url_policy::join_endpoint(
+        &base,
+        &format!("/api/v1/games/{game_id}/conflict-policy/"),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let client = crate::infrastructure::network::url_policy::build_http_client(
+        &base,
+        profile.allow_insecure_local_http,
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(20),
+    )
+    .map_err(CommandErrorDto::from)?;
+    let resp = client
+        .post(url)
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "conflict_policy": policy }))
+        .send()
+        .await
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Network(e.to_string())))?;
+    let status = resp.status();
+    let val: serde_json::Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(CommandErrorDto::from(crate::domain::errors::DomainError::Unexpected(
+            val.get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Falha ao atualizar política de conflito do jogo.")
+                .to_string(),
+        )));
+    }
+    Ok(val)
+}
+
+#[tauri::command]
 pub async fn server_delete_version(
     state: State<'_, Arc<AppState>>,
     version_id: i64,

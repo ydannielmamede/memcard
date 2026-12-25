@@ -149,3 +149,38 @@ pub async fn webdav_pair_from_panel(
 pub fn webdav_disconnect(state: State<'_, Arc<AppState>>) -> Result<(), CommandErrorDto> {
     use_cases::webdav_disconnect(&state).map_err(Into::into)
 }
+
+#[tauri::command]
+pub async fn webdav_test_subpath(
+    state: State<'_, Arc<AppState>>,
+    subpath: String,
+) -> Result<WebDavTestResultDto, CommandErrorDto> {
+    let profile = state
+        .repo
+        .get_webdav_profile()
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| {
+            crate::domain::errors::DomainError::Validation(
+                "Configure o WebDAV primeiro para testar a pasta.".to_string(),
+            )
+        })?;
+    let password = state
+        .credentials
+        .get(crate::domain::models::CREDENTIAL_REF_WEBDAV_PASSWORD)
+        .map_err(CommandErrorDto::from)?
+        .unwrap_or_default();
+    let clean_sub = subpath.trim().trim_matches('/');
+    let url = if clean_sub.is_empty() {
+        profile.base_url.clone()
+    } else {
+        format!("{}/{clean_sub}/", profile.base_url.trim_end_matches('/'))
+    };
+    crate::infrastructure::network::webdav::test_and_list_webdav(
+        &url,
+        &profile.username,
+        &password,
+        profile.allow_insecure_local_http,
+    )
+    .await
+    .map_err(Into::into)
+}

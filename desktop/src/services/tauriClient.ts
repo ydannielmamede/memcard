@@ -13,6 +13,7 @@ import type {
   DeleteSaveResultDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
+  DiagnosticsExportResultDto,
   FavoriteResultDto,
   GameDetailDto,
   GameMediaFetchResultDto,
@@ -49,9 +50,11 @@ import type {
   StorageSnapshotDto,
   SwitchAgentConfigInputDto,
   SwitchAgentStatusDto,
+  SyncOverlapWarningDto,
   SystemDiskDto,
   VersionDownloadResultDto,
   VersionRestoreResultDto,
+  WatcherControlStatusDto,
   WebDavProfileDto,
   WebDavTestResultDto,
   DevicePairingStartDto,
@@ -126,6 +129,8 @@ export const tauriClient = {
     call<OperationRecordDto[]>("operations_list", { limit }),
   cancelOperation: (operationId: string) =>
     call<boolean>("operation_cancel", { operationId }),
+  exportDiagnostics: () =>
+    call<DiagnosticsExportResultDto>("app_export_diagnostics"),
 
   // Servidor MemCard (API v1)
   testServerConnection: (baseUrl: string, token: string, allowInsecureLocalHttp = false) =>
@@ -238,6 +243,15 @@ export const tauriClient = {
     cleanupSyncConflicts?: boolean;
     confirmText?: string;
   }) => call<ConflictResolveResultDto>("server_resolve_conflict", params),
+  confirmConflictConvergence: (conflictId: number) =>
+    call<Record<string, unknown>>("server_confirm_conflict_convergence", { conflictId }),
+  undoConflictResolution: (conflictId: number, confirmText: string) =>
+    call<Record<string, unknown>>("server_undo_conflict_resolution", {
+      conflictId,
+      confirmText,
+    }),
+  setGameConflictPolicy: (gameId: number, policy: string) =>
+    call<Record<string, unknown>>("server_set_game_conflict_policy", { gameId, policy }),
   pruneStorage: (dryRun = true, confirmText?: string) =>
     call<StoragePruneResultDto>("server_prune_storage", { dryRun, confirmText }),
   listServerDevices: () => call<ServerDeviceDto[]>("server_list_devices"),
@@ -309,6 +323,23 @@ export const tauriClient = {
     call<RetroArchScanResultDto>("retroarch_scan_local", { customPath }),
   installOrRepairTool: (toolName: "rclone" | "ludusavi") =>
     call<OperationRecordDto>("tools_install_or_repair", { toolName }),
+  setPcWatcherControls: (params: {
+    paused: boolean;
+    pauseMinutes?: number | null;
+    pauseDuringGameplay: boolean;
+    syncOnGameClose: boolean;
+  }) => call<WatcherControlStatusDto>("pc_agent_set_watcher_controls", params),
+  setPcConflictPolicy: (gameName: string, policy: string) =>
+    call<void>("pc_agent_set_conflict_policy", { gameName, policy }),
+  detectSyncOverlaps: () => call<SyncOverlapWarningDto[]>("sync_detect_overlaps"),
+  setSwitchWatcherControls: (params: {
+    paused: boolean;
+    pauseMinutes?: number | null;
+    pauseDuringGameplay: boolean;
+    syncOnGameClose: boolean;
+  }) => call<WatcherControlStatusDto>("switch_agent_set_watcher_controls", params),
+  testWebDavSubpath: (subpath: string) =>
+    call<WebDavTestResultDto>("webdav_test_subpath", { subpath }),
 
   // Steam & SRM
   detectSrm: (extraSteamRoots?: string[], extraSrmDir?: string) =>

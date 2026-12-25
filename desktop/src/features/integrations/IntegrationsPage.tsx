@@ -32,6 +32,34 @@ export function IntegrationsPage(_props: { variant?: string }) {
   );
   const [msg, setMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [overlaps, setOverlaps] = useState<Array<{ message: string; pathA: string; pathB: string }>>([]);
+  const [testingSubpath, setTestingSubpath] = useState<string | null>(null);
+
+  const handleCheckOverlaps = async () => {
+    try {
+      const list = await tauriClient.detectSyncOverlaps();
+      setOverlaps(list);
+      if (list.length === 0) {
+        setMsg("Nenhuma sobreposição de pastas detectada entre clientes.");
+      }
+    } catch (err) {
+      setErrMsg(normalizeCommandError(err).message);
+    }
+  };
+
+  const handleTestSubpath = async (subpath: string) => {
+    setTestingSubpath(subpath);
+    setErrMsg(null);
+    setMsg(null);
+    try {
+      const res = await tauriClient.testWebDavSubpath(subpath);
+      setMsg(res.ok ? `Conexão /${subpath}/ OK: ${res.message}` : res.message);
+    } catch (err) {
+      setErrMsg(normalizeCommandError(err).message);
+    } finally {
+      setTestingSubpath(null);
+    }
+  };
 
   if (!backend.isTauri) {
     return (
@@ -342,11 +370,43 @@ export function IntegrationsPage(_props: { variant?: string }) {
         </Panel>
 
         <Panel>
-          <h2 className={styles.panelTitle}>Integrações candidatas (não suportadas nesta versão)</h2>
+          <h2 className={styles.panelTitle}>RetroArch Cloud Sync (WebDAV)</h2>
           <p className={styles.panelSubtitle}>
-            SteamGridDB automático (requer chave própria), cloud saves nativos de Epic/GOG/Heroic/Lutris
-            e sincronização Android direta permanecem apenas documentados como candidatos.
+            Configure o WebDAV nativo do RetroArch apontando para <code>/retroarch/</code>. Não ative
+            agente paralelo na mesma pasta para evitar sincronização duplicada.
           </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <Button
+              disabled={testingSubpath !== null || !backend.webdav}
+              onClick={() => void handleTestSubpath("retroarch")}
+            >
+              {testingSubpath === "retroarch" ? "Testando…" : "Testar conexão WebDAV (/retroarch/)"}
+            </Button>
+            <Button onClick={() => void handleCheckOverlaps()}>Verificar pastas duplicadas</Button>
+          </div>
+          {overlaps.map((ov, idx) => (
+            <p key={idx} role="alert" style={{ color: "var(--warning, #fbbf24)", marginTop: 8 }}>
+              △ {ov.message}
+            </p>
+          ))}
+        </Panel>
+
+        <Panel>
+          <h2 className={styles.panelTitle}>Android, iPhone e emuladores standalone</h2>
+          <p className={styles.panelSubtitle}>
+            Não instalamos agente MemCard nesses dispositivos. Use um cliente WebDAV compatível
+            (ex.: RetroArch Cloud Sync, FolderSync ou cliente WebDAV nativo) apontando para{" "}
+            <code>/standalone/</code>, <code>/retroarch/</code> ou <code>/jksv/</code> (conforme o
+            perfil).
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <Button
+              disabled={testingSubpath !== null || !backend.webdav}
+              onClick={() => void handleTestSubpath("standalone")}
+            >
+              {testingSubpath === "standalone" ? "Testando…" : "Testar conectividade WebDAV"}
+            </Button>
+          </div>
         </Panel>
       </div>
     </>

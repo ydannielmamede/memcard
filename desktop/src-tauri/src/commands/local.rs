@@ -7,6 +7,7 @@ use crate::application::use_cases;
 use crate::domain::errors::CommandErrorDto;
 use crate::domain::models::{
     LocalAutomationDto, OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto,
+    SyncOverlapWarningDto, WatcherControlStatusDto,
 };
 
 #[tauri::command]
@@ -124,4 +125,44 @@ pub async fn tools_install_or_repair(
     use_cases::tools_install_or_repair(&state, &tool_name)
         .await
         .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn pc_agent_set_watcher_controls(
+    paused: bool,
+    pause_minutes: Option<u64>,
+    pause_during_gameplay: bool,
+    sync_on_game_close: bool,
+) -> Result<WatcherControlStatusDto, CommandErrorDto> {
+    use crate::infrastructure::local::pc_agent::{default_pc_agent_state_dir, set_watcher_controls};
+    set_watcher_controls(
+        &default_pc_agent_state_dir(),
+        paused,
+        pause_minutes,
+        pause_during_gameplay,
+        sync_on_game_close,
+    )
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn pc_agent_set_conflict_policy(
+    game_name: String,
+    policy: String,
+) -> Result<(), CommandErrorDto> {
+    use crate::infrastructure::local::pc_agent::{
+        default_pc_agent_config_path, set_pc_game_conflict_policy,
+    };
+    set_pc_game_conflict_policy(&default_pc_agent_config_path(), &game_name, &policy)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn sync_detect_overlaps(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SyncOverlapWarningDto>, CommandErrorDto> {
+    let res_dir = state.resource_dir();
+    Ok(crate::infrastructure::local::overlap_detector::detect_local_sync_overlaps(
+        res_dir.as_deref(),
+    ))
 }

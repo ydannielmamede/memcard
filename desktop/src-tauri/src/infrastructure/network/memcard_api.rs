@@ -428,6 +428,13 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             db_ok: health.db_ok,
             scanner_alive: health.scanner_alive || jobs_scanner_alive,
             scanner_heartbeat_age_s: health.scanner_heartbeat_age_s,
+            scanner_version: health.scanner_version,
+            webdav_health: health.webdav_health,
+            last_backup_status: storage
+                .backup_status
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             games_count: health.games,
             versions_count: health.versions,
             open_conflicts: health.open_conflicts,
@@ -1039,6 +1046,10 @@ struct RawHealthz {
     scanner_alive: bool,
     #[serde(default)]
     scanner_heartbeat_age_s: Option<f64>,
+    #[serde(default)]
+    scanner_version: Option<String>,
+    #[serde(default)]
+    webdav_health: Option<String>,
     #[serde(default)]
     games: i64,
     #[serde(default)]

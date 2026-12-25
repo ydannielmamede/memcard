@@ -235,6 +235,51 @@ export function StoragePage(_props: { variant?: string }) {
                 </div>
               </div>
             </Panel>
+
+            <Panel>
+              <h2 className={styles.sectionTitle}>Saúde de backup e integridade</h2>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: 12,
+                  marginTop: 12,
+                }}
+              >
+                <div>
+                  <div className={styles.sectionSubtitle}>Último backup externo</div>
+                  <Tag
+                    tone={
+                      String(data.backupStatus?.status ?? "") === "ok" ? "success" : "neutral"
+                    }
+                  >
+                    {String(data.backupStatus?.status ?? "não configurado")}
+                  </Tag>
+                  {data.backupStatus?.finished_at ? (
+                    <div className={styles.sectionSubtitle}>
+                      {String(data.backupStatus.finished_at)}
+                    </div>
+                  ) : null}
+                </div>
+                <div>
+                  <div className={styles.sectionSubtitle}>Verificação de snapshots</div>
+                  <Tag
+                    tone={
+                      String(data.snapshotVerifyStatus?.status ?? "") === "ok"
+                        ? "success"
+                        : "neutral"
+                    }
+                  >
+                    {String(data.snapshotVerifyStatus?.status ?? "pendente")}
+                  </Tag>
+                  {data.snapshotVerifyStatus?.finished_at ? (
+                    <div className={styles.sectionSubtitle}>
+                      {String(data.snapshotVerifyStatus.finished_at)}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </Panel>
           </>
         ) : null}
       </div>

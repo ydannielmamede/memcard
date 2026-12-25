@@ -22,7 +22,8 @@ from .services.archive import (
     delete_game_saves_everywhere,
     delete_save_version_everywhere,
     read_version_bytes,
-    restore_version_to_active,
+    restore_pre_restore_snapshot,
+    restore_version_to_active_safe,
     upload_save_to_active,
 )
 from .services.audit import (
@@ -252,6 +253,20 @@ def api_v1_me(request):
     )
 
 
+def _extract_version_profile(version: SaveVersion) -> str:
+    rel = (version.origin_path or version.relative_path or "").replace("\\", "/")
+    parts = [p for p in rel.split("/") if p]
+    if len(parts) >= 4 and parts[0].lower() == "jksv":
+        return parts[2]
+    stem = Path(rel).stem
+    for sep in (" - ", "__"):
+        if sep in stem:
+            tokens = [t.strip() for t in stem.split(sep) if t.strip()]
+            if len(tokens) >= 2 and tokens[0].lower() in {"pc", "android", "switch"}:
+                return tokens[1][:64]
+    return ""
+
+
 @require_GET
 def api_v1_conflict_detail(request, conflict_id: int):
     _ctx, err = _authorize_v1(request, READ_SCOPES)
@@ -260,10 +275,11 @@ def api_v1_conflict_detail(request, conflict_id: int):
     conflict = get_object_or_404(
         Conflict.objects.select_related("game", "chosen"), pk=conflict_id
     )
-    candidates = [
-        _version_to_dict(v)
-        for v in conflict.versions.select_related("device").order_by("-modified_at", "-id")
-    ]
+    candidates = []
+    for v in conflict.versions.select_related("device").order_by("-modified_at", "-id"):
+        item = _version_to_dict(v)
+        item["profile"] = _extract_version_profile(v)
+        candidates.append(item)
     return _no_store(
         JsonResponse(
             {
@@ -284,6 +300,10 @@ def api_v1_conflict_detail(request, conflict_id: int):
                     "resolution_reason": conflict.resolution_reason,
                 },
                 "allow_restore": bool(settings.ALLOW_RESTORE),
+                "convergence_status": conflict.convergence_status,
+                "can_undo": bool(conflict.pre_restore_snapshot),
+                "converged_at": conflict.converged_at.isoformat() if conflict.converged_at else None,
+                "game_conflict_policy": conflict.game.conflict_policy,
                 "candidates": candidates,
             }
         )
@@ -527,7 +547,7 @@ def api_v1_version_restore(request, version_id: int):
         )
     version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
     try:
-        restored_abs = restore_version_to_active(version)
+        restored_abs, _backup_rel = restore_version_to_active_safe(version)
         try:
             restored_rel = restored_abs.relative_to(Path(settings.SAVES_ROOT)).as_posix()
         except ValueError:
@@ -661,6 +681,7 @@ def api_v1_conflict_resolve(request, conflict_id: int):
         )
 
     chosen = get_object_or_404(conflict.versions, pk=chosen_id)
+    backup_rel = ""
     if action == "restore":
         if not settings.ALLOW_RESTORE:
             return _json_error(
@@ -669,7 +690,7 @@ def api_v1_conflict_resolve(request, conflict_id: int):
                 403,
             )
         try:
-            restore_version_to_active(chosen)
+            _restored, backup_rel = restore_version_to_active_safe(chosen)
         except Exception as exc:
             return _json_error(
                 "restore_failed",
@@ -681,7 +702,19 @@ def api_v1_conflict_resolve(request, conflict_id: int):
     conflict.resolved_at = timezone.now()
     conflict.resolution_note = note
     conflict.resolution_reason = reason
-    conflict.save(update_fields=["chosen", "resolved_at", "resolution_note", "resolution_reason"])
+    conflict.convergence_status = "pending"
+    if backup_rel:
+        conflict.pre_restore_snapshot = backup_rel
+    conflict.save(
+        update_fields=[
+            "chosen",
+            "resolved_at",
+            "resolution_note",
+            "resolution_reason",
+            "convergence_status",
+            "pre_restore_snapshot",
+        ]
+    )
     record_audit(
         request,
         AuditEvent.Action.CONFLICT_RESOLVE,
@@ -709,8 +742,136 @@ def api_v1_conflict_resolve(request, conflict_id: int):
                 "resolved_at": conflict.resolved_at.isoformat(),
                 "cleaned_count": cleaned_count,
                 "directive_published": directive_published,
+                "convergence_status": conflict.convergence_status,
+                "can_undo": bool(conflict.pre_restore_snapshot),
             }
         )
+    )
+
+
+@csrf_exempt
+@require_POST
+def api_v1_conflict_confirm_convergence(request, conflict_id: int):
+    ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    conflict = get_object_or_404(Conflict, pk=conflict_id)
+    now = timezone.now()
+    conflict.convergence_status = "converged"
+    conflict.converged_at = now
+    conflict.save(update_fields=["convergence_status", "converged_at"])
+    record_audit(
+        request,
+        AuditEvent.Action.CONFLICT_RESOLVE,
+        target=conflict.relative_path,
+        detail=f"API v1 ({ctx['user_name']}) confirmou convergência do conflito #{conflict.pk}",
+    )
+    return _no_store(
+        JsonResponse(
+            {
+                "ok": True,
+                "conflict_id": conflict.pk,
+                "convergence_status": conflict.convergence_status,
+                "converged_at": now.isoformat(),
+            }
+        )
+    )
+
+
+@csrf_exempt
+@require_POST
+def api_v1_conflict_undo(request, conflict_id: int):
+    ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    body = _parse_json_body(request)
+    if body is None:
+        return _json_error("invalid_json", "Corpo JSON inválido.", 400)
+    if str(body.get("confirm_text") or "").strip().upper() != "CONFIRMAR":
+        return _json_error(
+            "confirmation_required",
+            "Confirmação explícita necessária: envie confirm_text='CONFIRMAR'.",
+            400,
+        )
+    conflict = get_object_or_404(Conflict.objects.select_related("chosen"), pk=conflict_id)
+    if not conflict.pre_restore_snapshot:
+        return _json_error(
+            "not_found",
+            "Não há cópia pré-restauração disponível para desfazer este conflito.",
+            404,
+        )
+    target_rel = (
+        conflict.chosen.canonical_target_path
+        if conflict.chosen is not None
+        else conflict.relative_path
+    )
+    try:
+        restore_pre_restore_snapshot(conflict.pre_restore_snapshot, target_rel)
+    except PermissionError as exc:
+        return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
+    except FileNotFoundError as exc:
+        return _json_error("not_found", redact_sensitive_text(exc), 404)
+    except Exception as exc:
+        return _json_error("undo_failed", redact_sensitive_text(exc), 500)
+
+    conflict.resolved_at = None
+    conflict.convergence_status = "reverted"
+    conflict.converged_at = None
+    conflict.pre_restore_snapshot = ""
+    conflict.save(
+        update_fields=[
+            "resolved_at",
+            "convergence_status",
+            "converged_at",
+            "pre_restore_snapshot",
+        ]
+    )
+    record_audit(
+        request,
+        AuditEvent.Action.CONFLICT_RESOLVE,
+        target=conflict.relative_path,
+        detail=f"API v1 ({ctx['user_name']}) desfez restauração do conflito #{conflict.pk}",
+    )
+    scan_saves(wait_for_lock=True)
+    return _no_store(
+        JsonResponse(
+            {
+                "ok": True,
+                "conflict_id": conflict.pk,
+                "convergence_status": conflict.convergence_status,
+                "is_open": conflict.is_open,
+            }
+        )
+    )
+
+
+@csrf_exempt
+@require_POST
+def api_v1_game_conflict_policy(request, game_id: int):
+    ctx, err = _authorize_v1(request, WRITE_SCOPES, require_write=True)
+    if err is not None:
+        return err
+    body = _parse_json_body(request)
+    if body is None:
+        return _json_error("invalid_json", "Corpo JSON inválido.", 400)
+    policy = str(body.get("conflict_policy") or "").strip().lower()
+    if policy not in {"ask", "prefer_pc", "prefer_switch", "prefer_newest"}:
+        return _json_error(
+            "validation_error",
+            "Política inválida (use ask, prefer_pc, prefer_switch ou prefer_newest).",
+            400,
+        )
+    game = get_object_or_404(Game, pk=game_id)
+    game.conflict_policy = policy
+    game.save(update_fields=["conflict_policy"])
+    record_audit(
+        request,
+        AuditEvent.Action.SETTINGS_CHANGE,
+        target=f"game:{game.pk}",
+        detail=f"API v1 ({ctx['user_name']}) definiu conflict_policy={policy} para {game.name}",
+    )
+    return _no_store(
+        JsonResponse({"ok": True, "game_id": game.pk, "conflict_policy": game.conflict_policy})
     )
 
 

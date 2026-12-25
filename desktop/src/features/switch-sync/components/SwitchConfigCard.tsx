@@ -22,7 +22,7 @@ type SwitchConfigCardProps = {
 
 export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigCardProps) {
   const [jksvProfile, setJksvProfile] = useState("");
-  const [policy, setPolicy] = useState("newest");
+  const [policy, setPolicy] = useState("ask");
   const [autoDiscoverRecomps, setAutoDiscoverRecomps] = useState(true);
   const [manualGames, setManualGames] = useState<SwitchManualGameInputDto[]>([]);
   const [provisionRemote, setProvisionRemote] = useState(false);
@@ -30,7 +30,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
   useEffect(() => {
     if (!status) return;
     setJksvProfile(status.jksvProfile);
-    setPolicy(status.initialConflictPolicy || "newest");
+    setPolicy(status.initialConflictPolicy || "ask");
     setAutoDiscoverRecomps(status.configExists ? status.autoDiscoverRecomps : true);
     setManualGames(
       status.games
@@ -137,10 +137,10 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
             value={policy}
             onChange={(e) => setPolicy(e.target.value)}
           >
-            <option value="newest">Usar o mais recente</option>
+            <option value="ask">Perguntar antes (recomendado)</option>
             <option value="switch">Priorizar o Switch</option>
             <option value="pc">Priorizar este PC</option>
-            <option value="ask">Perguntar antes</option>
+            <option value="newest">Mais recente por relógio (cuidado com relógio incorreto)</option>
           </select>
         </label>
       </div>

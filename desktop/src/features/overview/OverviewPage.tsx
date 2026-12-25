@@ -163,6 +163,9 @@ export function OverviewPage({ variant }: { variant?: string }) {
                   <p>
                     API {ov.apiVersion ?? "—"} · Banco {ov.dbOk ? "OK" : "Degradado"} · Scanner{" "}
                     {ov.scannerAlive ? "ativo" : "inativo"}
+                    {ov.scannerVersion ? ` (v${ov.scannerVersion})` : ""}
+                    {ov.webdavHealth ? ` · WebDAV: ${ov.webdavHealth}` : ""}
+                    {ov.lastBackupStatus ? ` · Backup: ${ov.lastBackupStatus}` : ""}
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -221,6 +224,12 @@ export function OverviewPage({ variant }: { variant?: string }) {
                   <div style={{ fontSize: 22, fontWeight: 700 }}>{formatBytes(ov.diskFreeBytes)}</div>
                 </div>
               </div>
+              <p style={{ marginTop: 12, fontSize: 12, color: "var(--text-muted)" }}>
+                PC Sync: {backend.pcAgent?.lastSyncAt ?? "sem sync recente"}
+                {backend.pcAgent?.lastError ? ` · erro: ${backend.pcAgent.lastError}` : ""}
+                {backend.pcAgent?.pendingCount ? ` · pendentes: ${backend.pcAgent.pendingCount}` : ""}
+                {" · "}Switch Recomps: {backend.switchAgent?.games.length ?? 0} jogo(s)
+              </p>
             </Panel>
 
             <Panel>

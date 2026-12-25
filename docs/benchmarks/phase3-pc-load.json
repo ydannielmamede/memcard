@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "mode": "load-pc",
+  "generated_at": "2026-12-25T13:13:06.235004+00:00",
+  "environment": {
+    "git_commit": "3cf07b9",
+    "platform": "Linux-7.3.10-arch1-1-x86_64-with-glibc2.44",
+    "python": "3.14.10",
+    "cpu_count": 12
+  },
+  "load_config": {
+    "file_count": 40,
+    "burst_events": 50,
+    "queue_max_size": 64
+  },
+  "checks": {
+    "has_in_modify": false,
+    "bounded_queue_ok": true,
+    "queue_len_after_overflow": 64,
+    "overflow_coalesced": 37,
+    "active_game_state": "running",
+    "active_game_save_reads": 0,
+    "idle_cpu_pct": 0.025
+  },
+  "gate": {
+    "verdict": "INCONCLUSIVE_NO_GPU_FRAMETIME",
+    "passed": false,
+    "p95_delta_pct": 0.0,
+    "p99_delta_pct": 0.0,
+    "idle_cpu_pct": 0.025,
+    "active_game_save_reads": 0,
+    "limits": {
+      "p95_max_regression_pct": 2.0,
+      "p99_max_regression_pct": 3.0,
+      "idle_cpu_max_pct": 0.5,
+      "active_game_save_reads_max": 0
+    },
+    "reasons": [
+      "no real GPU frametime capture provided (load harness validates queue/deferral/idle CPU only)"
+    ]
+  },
+  "baseline_off": {
+    "stats": {
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "stutter_count": 0
+    }
+  },
+  "watcher_on": {
+    "stats": {
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "stutter_count": 0
+    }
+  },
+  "reproduced_stutter_causes": []
+}

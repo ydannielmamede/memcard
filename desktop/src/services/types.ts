@@ -39,6 +39,36 @@ export type AppSettingsDto = {
   theme: "system" | "dark" | "light";
   compact: boolean;
   allowInsecureLocalHttp: boolean;
+  telemetryOptIn?: boolean;
+};
+
+export type WatcherControlStatusDto = {
+  state: string;
+  paused: boolean;
+  pausedUntil: string | null;
+  pauseDuringGameplay: boolean;
+  syncOnGameClose: boolean;
+  queueLen: number;
+  deferredGames: string[];
+  syncSuccessCount: number;
+  syncErrorCount: number;
+};
+
+export type SyncOverlapWarningDto = {
+  clientA: string;
+  labelA: string;
+  pathA: string;
+  clientB: string;
+  labelB: string;
+  pathB: string;
+  message: string;
+};
+
+export type DiagnosticsExportResultDto = {
+  path: string;
+  bytes: number;
+  redacted: boolean;
+  generatedAt: string;
 };
 
 export type CredentialStoreStatusDto = {
@@ -108,6 +138,7 @@ export type ConflictCandidateDto = {
   integrityDetail: string;
   modifiedAt: string | null;
   detectedAt: string | null;
+  profile?: string | null;
 };
 
 export type ConflictDetailDto = {
@@ -115,6 +146,10 @@ export type ConflictDetailDto = {
   resolutionNote: string;
   resolutionReason: string;
   allowRestore: boolean;
+  convergenceStatus?: string;
+  canUndo?: boolean;
+  convergedAt?: string | null;
+  gameConflictPolicy?: string;
   candidates: ConflictCandidateDto[];
   fetchedAt: string;
 };
@@ -357,6 +392,9 @@ export type OverviewSnapshotDto = {
   dbOk: boolean;
   scannerAlive: boolean;
   scannerHeartbeatAgeS: number | null;
+  scannerVersion?: string | null;
+  webdavHealth?: string | null;
+  lastBackupStatus?: string | null;
   gamesCount: number;
   versionsCount: number;
   openConflicts: number;
@@ -410,6 +448,7 @@ export type PcConfiguredGameDto = {
   launcher: string;
   path: string | null;
   accessible: boolean;
+  conflictPolicy?: string;
 };
 
 export type ToolDiagnosticDto = {
@@ -445,6 +484,7 @@ export type PcAgentStatusDto = {
   wrappedCount?: number;
   systemdAvailable?: boolean;
   watchServiceActive?: boolean;
+  watcherStatus?: WatcherControlStatusDto | null;
   tools?: ToolDiagnosticDto[];
   message: string;
 };
@@ -660,6 +700,7 @@ export type SwitchAgentStatusDto = {
   rcloneAvailable: boolean;
   systemdAvailable: boolean;
   watchServiceActive: boolean;
+  watcherStatus?: WatcherControlStatusDto | null;
   tools?: ToolDiagnosticDto[];
   message: string;
 };

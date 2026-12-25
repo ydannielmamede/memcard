@@ -77,3 +77,10 @@ podem ser liberados e o motivo da exclusão. Versões ligadas a conflitos aberto
 ou marcadas com pin são protegidas; saves ativos nunca são removidos pela
 retenção de snapshots. GC e compressão retroativa exigem confirmação explícita
 no painel ou no comando administrativo, e são registrados na auditoria.
+
+## Recuperação do MemCard Desktop e convergência pós-restauração
+
+- **Cópia pré-restauração e desfazer:** toda restauração executada pelo painel/API v1 valida SHA-256 + integridade e grava uma cópia pré-restauração atômica em `DATA_DIR/pre-restore/`. Use **Desfazer restauração** na tela **Conflitos** se precisar voltar imediatamente à cópia anterior.
+- **Convergência:** após resolver um conflito, o estado fica como `pending` até confirmação explícita (**Confirmar convergência**) depois de verificar os dispositivos afetados.
+- **Reset local do Desktop:** desconectar o servidor remove apenas a credencial local do keyring e o cache offline; saves remotos e histórico no servidor permanecem intactos. Caso precise reiniciar o estado local do Desktop, faça backup do SQLite em `~/.local/share/` antes de removê-lo e pareie novamente via URL.
+- **Rollback de agente:** desative o watcher contínuo antes de substituir o executável em `~/.local/bin/`; `config.json` e `state.json` são preservados.

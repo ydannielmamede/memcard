@@ -16,8 +16,15 @@ from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun
 from .services.audit import authenticate_api_token
 from .services.jobs import is_scanner_worker_alive, scanner_heartbeat_age_seconds
 from .services.maintenance import read_backup_status, read_snapshot_verify_status
-from .services.observability import collect_operational_metrics
+from .services.observability import (
+    SCANNER_VERSION,
+    _client_sync_summary,
+    _webdav_check,
+    build_operational_report,
+    collect_operational_metrics,
+)
 from .services.providers import read_all_client_statuses
+from .services.redaction import redact_sensitive_text
 from .services.runtime_settings import get_setting
 from .services.storage import compute_storage_summary
 
@@ -267,8 +274,34 @@ def api_v1_storage(request):
             "disk": summary["data_disk"],
             "backup_status": read_backup_status(),
             "snapshot_verify_status": read_snapshot_verify_status(),
+            "scanner_version": SCANNER_VERSION,
+            "webdav_health": _webdav_check(),
+            "client_sync_summary": _client_sync_summary(),
         }
     )
+
+
+@require_GET
+@_api_v1_required
+def api_v1_diagnostics(request):
+    """Redacted operational diagnostics bundle accessible via ApiToken."""
+    report = build_operational_report()
+    safe_payload = {
+        "ok": True,
+        "scanner_version": SCANNER_VERSION,
+        "status": report.get("status", "unknown"),
+        "webdav_health": _webdav_check(),
+        "client_sync_summary": _client_sync_summary(),
+        "checks": [
+            {
+                "name": c.get("name"),
+                "status": c.get("status"),
+                "detail": redact_sensitive_text(c.get("detail", ""), redact_paths=True),
+            }
+            for c in (report.get("checks") or [])
+        ],
+    }
+    return JsonResponse(safe_payload)
 
 
 @require_GET

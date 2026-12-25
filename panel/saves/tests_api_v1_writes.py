@@ -455,8 +455,17 @@ class ApiV1WritesTests(TestCase):
 
         mega_dir = self.saves_root / "pc" / "Megabonk"
         mega_dir.mkdir(parents=True, exist_ok=True)
-        old_bytes = b"PK\x03\x04OLD-MEGABONK-SAVE"
-        new_bytes = b"PK\x03\x04NEW-MEGABONK-SAVE"
+        import io
+        import zipfile
+
+        def _make_zip_bytes(label: str) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("save.dat", label)
+            return buf.getvalue()
+
+        old_bytes = _make_zip_bytes("OLD-MEGABONK-SAVE")
+        new_bytes = _make_zip_bytes("NEW-MEGABONK-SAVE")
         old_rel = "pc/Megabonk/Megabonk_19-12-2026_01-49-32.zip"
         new_rel = "pc/Megabonk/Megabonk_20-12-2026_23-59-59.zip"
         (self.saves_root / old_rel).write_bytes(old_bytes)

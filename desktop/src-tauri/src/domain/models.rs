@@ -13,6 +13,8 @@ pub struct AppSettingsDto {
     pub theme: String,
     pub compact: bool,
     pub allow_insecure_local_http: bool,
+    #[serde(default)]
+    pub telemetry_opt_in: bool,
 }
 
 impl Default for AppSettingsDto {
@@ -21,8 +23,44 @@ impl Default for AppSettingsDto {
             theme: "system".to_string(),
             compact: false,
             allow_insecure_local_http: false,
+            telemetry_opt_in: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WatcherControlStatusDto {
+    pub state: String,
+    pub paused: bool,
+    pub paused_until: Option<String>,
+    pub pause_during_gameplay: bool,
+    pub sync_on_game_close: bool,
+    pub queue_len: usize,
+    pub deferred_games: Vec<String>,
+    pub sync_success_count: u64,
+    pub sync_error_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncOverlapWarningDto {
+    pub client_a: String,
+    pub label_a: String,
+    pub path_a: String,
+    pub client_b: String,
+    pub label_b: String,
+    pub path_b: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsExportResultDto {
+    pub path: String,
+    pub bytes: u64,
+    pub redacted: bool,
+    pub generated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -115,6 +153,8 @@ pub struct ConflictCandidateDto {
     pub integrity_detail: String,
     pub modified_at: Option<String>,
     pub detected_at: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,6 +164,14 @@ pub struct ConflictDetailDto {
     pub resolution_note: String,
     pub resolution_reason: String,
     pub allow_restore: bool,
+    #[serde(default)]
+    pub convergence_status: String,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub converged_at: Option<String>,
+    #[serde(default)]
+    pub game_conflict_policy: String,
     pub candidates: Vec<ConflictCandidateDto>,
     pub fetched_at: String,
 }
@@ -427,6 +475,12 @@ pub struct OverviewSnapshotDto {
     pub db_ok: bool,
     pub scanner_alive: bool,
     pub scanner_heartbeat_age_s: Option<f64>,
+    #[serde(default)]
+    pub scanner_version: Option<String>,
+    #[serde(default)]
+    pub webdav_health: Option<String>,
+    #[serde(default)]
+    pub last_backup_status: Option<String>,
     pub games_count: i64,
     pub versions_count: i64,
     pub open_conflicts: i64,
@@ -496,6 +550,8 @@ pub struct PcConfiguredGameDto {
     pub launcher: String,
     pub path: Option<String>,
     pub accessible: bool,
+    #[serde(default)]
+    pub conflict_policy: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -550,6 +606,8 @@ pub struct PcAgentStatusDto {
     pub systemd_available: bool,
     #[serde(default)]
     pub watch_service_active: bool,
+    #[serde(default)]
+    pub watcher_status: Option<WatcherControlStatusDto>,
     #[serde(default)]
     pub tools: Vec<ToolDiagnosticDto>,
     pub message: String,
@@ -646,6 +704,8 @@ pub struct SwitchAgentStatusDto {
     pub systemd_available: bool,
     #[serde(default)]
     pub watch_service_active: bool,
+    #[serde(default)]
+    pub watcher_status: Option<WatcherControlStatusDto>,
     #[serde(default)]
     pub tools: Vec<ToolDiagnosticDto>,
     pub message: String,

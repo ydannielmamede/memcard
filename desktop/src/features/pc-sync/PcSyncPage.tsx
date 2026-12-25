@@ -436,6 +436,72 @@ export function PcSyncPage({
                   {`Versão: ${pc?.agentVersion ? `v${pc.agentVersion}` : "—"} (${pc?.source ?? "—"})`}
                 </Tag>
               </div>
+              {pc?.watcherStatus ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <Tag tone={pc.watcherStatus.paused ? "warning" : "neutral"}>
+                    Watcher: {pc.watcherStatus.state} · fila: {pc.watcherStatus.queueLen}
+                  </Tag>
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void runStatusAction(
+                        async () => {
+                          await tauriClient.setPcWatcherControls({
+                            paused: true,
+                            pauseMinutes: 15,
+                            pauseDuringGameplay: pc.watcherStatus?.pauseDuringGameplay ?? true,
+                            syncOnGameClose: pc.watcherStatus?.syncOnGameClose ?? true,
+                          });
+                          return backend.refreshPcAgent();
+                        },
+                        "Watcher pausado por 15 minutos.",
+                      )
+                    }
+                  >
+                    Pausar 15 min
+                  </Button>
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void runStatusAction(
+                        async () => {
+                          await tauriClient.setPcWatcherControls({
+                            paused: false,
+                            pauseMinutes: null,
+                            pauseDuringGameplay: pc.watcherStatus?.pauseDuringGameplay ?? true,
+                            syncOnGameClose: pc.watcherStatus?.syncOnGameClose ?? true,
+                          });
+                          return backend.refreshPcAgent();
+                        },
+                        "Watcher retomado.",
+                      )
+                    }
+                  >
+                    Retomar
+                  </Button>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={pc.watcherStatus.pauseDuringGameplay}
+                      onChange={(e) =>
+                        void runStatusAction(
+                          async () => {
+                            await tauriClient.setPcWatcherControls({
+                              paused: pc.watcherStatus?.paused ?? false,
+                              pauseMinutes: null,
+                              pauseDuringGameplay: e.target.checked,
+                              syncOnGameClose: pc.watcherStatus?.syncOnGameClose ?? true,
+                            });
+                            return backend.refreshPcAgent();
+                          },
+                          "Preferência de pausa durante jogo salva.",
+                        )
+                      }
+                    />
+                    Pausar durante gameplay
+                  </label>
+                </div>
+              ) : null}
               {(pc?.tools?.length ?? 0) > 0 ? (
                 <ToolsDiagnosticsList
                   tools={pc?.tools}

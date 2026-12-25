@@ -213,6 +213,14 @@ struct RawConflictDetailResponse {
     #[serde(default)]
     allow_restore: bool,
     #[serde(default)]
+    convergence_status: String,
+    #[serde(default)]
+    can_undo: bool,
+    #[serde(default)]
+    converged_at: Option<String>,
+    #[serde(default)]
+    game_conflict_policy: String,
+    #[serde(default)]
     candidates: Vec<ConflictCandidateDtoRaw>,
 }
 
@@ -237,6 +245,8 @@ struct ConflictCandidateDtoRaw {
     integrity_detail: String,
     modified_at: Option<String>,
     detected_at: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -511,6 +521,10 @@ impl HttpMemCardServerAdapter {
             resolution_note: c.resolution_note,
             resolution_reason: c.resolution_reason,
             allow_restore: raw.allow_restore,
+            convergence_status: raw.convergence_status,
+            can_undo: raw.can_undo,
+            converged_at: raw.converged_at,
+            game_conflict_policy: raw.game_conflict_policy,
             candidates: raw
                 .candidates
                 .into_iter()
@@ -529,6 +543,7 @@ impl HttpMemCardServerAdapter {
                     integrity_detail: v.integrity_detail,
                     modified_at: v.modified_at,
                     detected_at: v.detected_at,
+                    profile: v.profile,
                 })
                 .collect(),
             fetched_at: Utc::now().to_rfc3339(),

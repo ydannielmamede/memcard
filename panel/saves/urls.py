@@ -110,6 +110,22 @@ urlpatterns = [
         api_v1_writes.api_v1_conflict_resolve,
         name="api_v1_conflict_resolve",
     ),
+    path(
+        "api/v1/conflicts/<int:conflict_id>/confirm-convergence/",
+        api_v1_writes.api_v1_conflict_confirm_convergence,
+        name="api_v1_conflict_confirm_convergence",
+    ),
+    path(
+        "api/v1/conflicts/<int:conflict_id>/undo/",
+        api_v1_writes.api_v1_conflict_undo,
+        name="api_v1_conflict_undo",
+    ),
+    path(
+        "api/v1/games/<int:game_id>/conflict-policy/",
+        api_v1_writes.api_v1_game_conflict_policy,
+        name="api_v1_game_conflict_policy",
+    ),
+    path("api/v1/diagnostics/", api_v1.api_v1_diagnostics, name="api_v1_diagnostics"),
     path("api/v1/storage/", api_v1.api_v1_storage, name="api_v1_storage"),
     path(
         "api/v1/storage/prune/",

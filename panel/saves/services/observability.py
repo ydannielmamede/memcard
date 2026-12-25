@@ -250,12 +250,16 @@ def _directory_check(
     }
 
 
+SCANNER_VERSION = "1.1.0"
+
+
 def _webdav_check() -> dict:
     url = str(os.environ.get("WEBDAV_INTERNAL_URL", "") or "").strip()
     if not url:
         return {
             "name": "WebDAV",
             "status": "unknown",
+            "auth_checked": False,
             "detail": "WEBDAV_INTERNAL_URL não configurada; conectividade não verificada.",
         }
     parsed = urlsplit(url)
@@ -270,14 +274,20 @@ def _webdav_check() -> dict:
         return {
             "name": "WebDAV",
             "status": "error",
+            "auth_checked": False,
             "detail": "WEBDAV_INTERNAL_URL inválida; configure um endpoint HTTP(S) sem credenciais.",
         }
     probe_url = urlunsplit(
         (parsed.scheme, parsed.netloc, parsed.path.rstrip("/") + "/", "", "")
     )
+    user = str(getattr(settings, "WEBDAV_USER", "") or "").strip()
+    passwd = str(getattr(settings, "WEBDAV_PASS", "") or "")
+    auth_tuple = (user, passwd) if (user and passwd) else None
     try:
-        response = requests.get(
+        response = requests.request(
+            "OPTIONS" if auth_tuple else "GET",
             probe_url,
+            auth=auth_tuple,
             timeout=(1.5, 1.5),
             allow_redirects=False,
             stream=True,
@@ -287,13 +297,36 @@ def _webdav_check() -> dict:
         return {
             "name": "WebDAV",
             "status": "error",
+            "auth_checked": auth_tuple is not None,
             "detail": "Serviço WebDAV não respondeu; verifique o container e a rede interna.",
         }
+    ok_status = response.status_code < 400 or (auth_tuple is None and response.status_code == 401)
     return {
         "name": "WebDAV",
-        "status": "ok",
-        "detail": f"Endpoint respondeu com HTTP {response.status_code}; autenticação não foi testada.",
+        "status": "ok" if ok_status else "error",
+        "auth_checked": auth_tuple is not None,
+        "detail": (
+            f"Endpoint respondeu com HTTP {response.status_code} "
+            f"({'autenticação verificada' if auth_tuple else 'autenticação não testada'})."
+        ),
         "http_status": response.status_code,
+    }
+
+
+def _client_sync_summary() -> dict:
+    try:
+        from saves.services.providers import read_all_client_statuses
+
+        clients = read_all_client_statuses()
+    except Exception:
+        return {"total": 0, "online": 0, "errors": 0, "pending": 0}
+    errors = sum(1 for c in clients if c.get("last_error"))
+    pending = sum(int(c.get("pending_count") or 0) for c in clients)
+    return {
+        "total": len(clients),
+        "online": sum(1 for c in clients if c.get("is_online")),
+        "errors": errors,
+        "pending": pending,
     }
 
 

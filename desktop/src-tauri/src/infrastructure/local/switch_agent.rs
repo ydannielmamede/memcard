@@ -336,7 +336,7 @@ fn default_switch_sync_object() -> Map<String, Value> {
         json!(["~/.local/share", "~/.config", "~/Games", "~/.var/app"]),
     );
     obj.insert("recomp_exclude_dirs".into(), json!([]));
-    obj.insert("initial_conflict_policy".into(), json!("newest"));
+    obj.insert("initial_conflict_policy".into(), json!("ask"));
     obj.insert("remote_config_sync".into(), json!(false));
     obj.insert("auto_wrap_desktop".into(), json!(true));
     obj.insert("wrap_emulators".into(), json!(false));
@@ -372,7 +372,7 @@ pub fn write_switch_sync_config(
 ) -> AppResult<()> {
     let policy = input.initial_conflict_policy.trim().to_ascii_lowercase();
     let effective_policy = if policy.is_empty() {
-        "newest".to_string()
+        "ask".to_string()
     } else if VALID_CONFLICT_POLICIES.contains(&policy.as_str()) {
         policy
     } else {
@@ -543,7 +543,7 @@ pub fn inspect_switch_agent_with_resources(
         .and_then(|o| o.get("initial_conflict_policy"))
         .and_then(Value::as_str)
         .filter(|s| VALID_CONFLICT_POLICIES.contains(&s.trim().to_ascii_lowercase().as_str()))
-        .unwrap_or("newest")
+        .unwrap_or("ask")
         .trim()
         .to_ascii_lowercase();
 
@@ -771,6 +771,7 @@ pub fn inspect_switch_agent_with_resources(
         rclone_available,
         systemd_available,
         watch_service_active,
+        watcher_status: crate::infrastructure::local::pc_agent::read_watcher_control_status(state_dir),
         tools,
         message,
     }

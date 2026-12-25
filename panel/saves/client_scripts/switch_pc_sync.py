@@ -40,6 +40,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -61,7 +62,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.5.2"
+AGENT_VERSION = "2.6.0"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -715,6 +716,7 @@ class GameMapping:
     ignore_patterns: tuple[str, ...] = tuple(DEFAULT_IGNORE_PATTERNS)
     jksv_profile: str = ""
     enabled: bool = True
+    conflict_policy: str = ""  # "" (inherit) | ask | newest | prefer_switch | prefer_pc
 
     @property
     def slug(self) -> str:
@@ -1908,8 +1910,9 @@ def sync_game(
         return _do_push()
 
     # Ambos mudaram de forma divergente (ou primeiro sync com conteúdo diferente nos dois lados)
-    if not last_synced_hash and config.initial_conflict_policy != "ask":
-        policy = config.initial_conflict_policy
+    effective_initial_policy = game.conflict_policy or config.initial_conflict_policy
+    if not last_synced_hash and effective_initial_policy != "ask":
+        policy = effective_initial_policy
         if policy == "prefer_switch":
             logger.info(
                 "[%s] 1º sync com saves nos dois lados -> aplicando política 'prefer_switch'.",
@@ -4907,17 +4910,164 @@ _IN_CLOEXEC = 0o2000000
 _INOTIFY_EVENT_STRUCT = struct.Struct("iIII")
 
 
+SWITCH_WATCHER_MAX_DEPTH = 4
+SWITCH_WATCHER_MAX_DIRS = 512
+SWITCH_WATCHER_MAX_QUEUE = 64
+SWITCH_FALLBACK_BASE_S = 10.0
+SWITCH_FALLBACK_MAX_S = 60.0
+SWITCH_BACKOFF_BASE_S = 15.0
+SWITCH_BACKOFF_MAX_S = 300.0
+SWITCH_MAX_RETRIES = 5
+
+
+class BoundedSwitchQueue:
+    """Bounded coalescing queue mapping game slug -> latest event monotonic timestamp."""
+
+    def __init__(self, max_size: int = SWITCH_WATCHER_MAX_QUEUE):
+        self.max_size = max(1, int(max_size))
+        self._items: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._overflow_coalesced = 0
+
+    def enqueue(self, slug: str, now_ts: float | None = None) -> None:
+        ts = time.monotonic() if now_ts is None else float(now_ts)
+        with self._lock:
+            if slug in self._items:
+                self._items[slug] = ts
+                return
+            if len(self._items) >= self.max_size:
+                oldest = min(self._items, key=self._items.__getitem__)
+                self._items[oldest] = ts
+                self._overflow_coalesced += 1
+                return
+            self._items[slug] = ts
+
+    def pop_ready(self, debounce_seconds: float, now_ts: float | None = None) -> list[str]:
+        now = time.monotonic() if now_ts is None else float(now_ts)
+        ready: list[str] = []
+        with self._lock:
+            for slug, ts in list(self._items.items()):
+                if (now - ts) >= max(0.0, debounce_seconds):
+                    ready.append(slug)
+                    del self._items[slug]
+        return ready
+
+    def snapshot_len(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def load_watcher_control(state_dir: Path) -> dict:
+    defaults = {
+        "paused": False,
+        "paused_until": None,
+        "pause_during_gameplay": True,
+        "sync_on_game_close": True,
+    }
+    path = state_dir / "watcher-control.json"
+    if not path.is_file():
+        return defaults
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            defaults["paused"] = bool(raw.get("paused", False))
+            defaults["paused_until"] = raw.get("paused_until") or None
+            defaults["pause_during_gameplay"] = bool(raw.get("pause_during_gameplay", True))
+            defaults["sync_on_game_close"] = bool(raw.get("sync_on_game_close", True))
+    except (OSError, ValueError):
+        pass
+    return defaults
+
+
+def _is_watcher_paused(control: dict) -> tuple[bool, str | None]:
+    if control.get("paused"):
+        return True, control.get("paused_until")
+    paused_until = control.get("paused_until")
+    if paused_until:
+        try:
+            until_dt = datetime.fromisoformat(str(paused_until).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) < until_dt:
+                return True, str(paused_until)
+        except ValueError:
+            pass
+    return False, None
+
+
+def _write_watcher_status(state_dir: Path, payload: dict) -> None:
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        _atomic_write_json(state_dir / "watcher-status.json", payload)
+    except OSError:
+        pass
+
+
+def _dir_fingerprint(game_dir: Path) -> tuple[int, int, int]:
+    if not game_dir.is_dir():
+        return 0, 0, 0
+    count = 0
+    total_bytes = 0
+    max_mtime_ns = 0
+    for root, dirnames, filenames in os.walk(game_dir):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            try:
+                st = (Path(root) / fname).stat()
+            except OSError:
+                continue
+            count += 1
+            total_bytes += st.st_size
+            if st.st_mtime_ns > max_mtime_ns:
+                max_mtime_ns = st.st_mtime_ns
+    return count, total_bytes, max_mtime_ns
+
+
+def _check_save_stability(
+    game_dir: Path,
+    stability_seconds: float,
+    stop_event: threading.Event | None = None,
+) -> tuple[int, int, int] | None:
+    prev = _dir_fingerprint(game_dir)
+    if stop_event is not None:
+        if stop_event.wait(max(0.05, stability_seconds)):
+            return None
+    else:
+        time.sleep(max(0.05, stability_seconds))
+    cur = _dir_fingerprint(game_dir)
+    return cur if cur == prev else None
+
+
 class LocalSaveWatcher:
-    """Monitora pastas locais de saves via `inotify` nativo (Linux ctypes) com fallback leve por mtime."""
+    """Monitora pastas locais de saves via `inotify` recursivo limitado com fallback adaptativo."""
 
     def __init__(self, games: list[GameMapping], *, enable_inotify: bool = True):
         self._fd: int | None = None
         self._libc = None
         self._wd_to_slug: dict[int, str] = {}
         self._watched_dirs: dict[Path, str] = {}
-        self._mtime_cache: dict[str, tuple[int, float]] = {}
+        self._mtime_cache: dict[str, tuple[int, int, int]] = {}
         self._games_by_slug: dict[str, GameMapping] = {}
         self._enable_inotify = enable_inotify and sys.platform.startswith("linux")
+        self._fallback_interval = SWITCH_FALLBACK_BASE_S
         self._init_inotify()
         self.update_games(games)
 
@@ -4943,28 +5093,13 @@ class LocalSaveWatcher:
             self._fd = None
             self._libc = None
 
-    def _snapshot_game_dir(self, game: GameMapping) -> tuple[int, float]:
-        if not game.local_dir.is_dir():
-            return 0, 0.0
-        count = 0
-        newest = 0.0
-        for root, dirnames, filenames in os.walk(game.local_dir):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-            for fname in filenames:
-                if fname.startswith("."):
-                    continue
-                full = Path(root) / fname
-                try:
-                    st = full.stat()
-                except OSError:
-                    continue
-                count += 1
-                if st.st_mtime > newest:
-                    newest = st.st_mtime
-        return count, newest
+    def _snapshot_game_dir(self, game: GameMapping) -> tuple[int, int, int]:
+        return _dir_fingerprint(game.local_dir)
 
     def _add_watch_dir(self, path: Path, slug: str) -> None:
         if self._fd is None or self._libc is None or not path.is_dir():
+            return
+        if len(self._watched_dirs) >= SWITCH_WATCHER_MAX_DIRS:
             return
         try:
             resolved = path.resolve()
@@ -4984,13 +5119,18 @@ class LocalSaveWatcher:
             if game.slug not in self._mtime_cache:
                 self._mtime_cache[game.slug] = self._snapshot_game_dir(game)
             if self._fd is not None and game.local_dir.is_dir():
-                self._add_watch_dir(game.local_dir, game.slug)
-                try:
-                    for sub in game.local_dir.iterdir():
-                        if sub.is_dir() and not sub.name.startswith("."):
-                            self._add_watch_dir(sub, game.slug)
-                except OSError:
-                    pass
+                base_depth = len(game.local_dir.parts)
+                for root, dirnames, _files in os.walk(game.local_dir):
+                    cur_path = Path(root)
+                    depth = len(cur_path.parts) - base_depth
+                    dirnames[:] = [
+                        d
+                        for d in dirnames
+                        if depth < SWITCH_WATCHER_MAX_DEPTH and not d.startswith(".")
+                    ]
+                    self._add_watch_dir(cur_path, game.slug)
+                    if len(self._watched_dirs) >= SWITCH_WATCHER_MAX_DIRS:
+                        break
 
     def wait_for_changes(self, timeout: float) -> set[str]:
         """Aguarda até `timeout` segundos por eventos locais e retorna slugs de jogos alterados."""
@@ -5024,15 +5164,19 @@ class LocalSaveWatcher:
                         changed.add(slug)
             return changed
 
-        # Fallback cross-platform (Windows/macOS/sem inotify)
-        if wait_sec > 0:
-            time.sleep(wait_sec)
+        # Fallback adaptativo cross-platform (Windows/macOS/sem inotify)
+        sleep_for = max(1.0, self._fallback_interval) if wait_sec <= 1.0 else max(wait_sec, self._fallback_interval)
+        time.sleep(sleep_for)
         for slug, game in self._games_by_slug.items():
             snap = self._snapshot_game_dir(game)
             prev = self._mtime_cache.get(slug)
             if prev is not None and snap != prev:
                 changed.add(slug)
             self._mtime_cache[slug] = snap
+        if changed:
+            self._fallback_interval = SWITCH_FALLBACK_BASE_S
+        else:
+            self._fallback_interval = min(SWITCH_FALLBACK_MAX_S, self._fallback_interval * 1.5)
         return changed
 
     def refresh_snapshots(self, slugs: set[str] | None = None) -> None:
@@ -5098,8 +5242,39 @@ def run_watch_loop(
                 )
 
     watcher = LocalSaveWatcher(games, enable_inotify=enable_inotify)
-    pending_local_slugs: dict[str, float] = {}
+    event_queue = BoundedSwitchQueue(max_size=SWITCH_WATCHER_MAX_QUEUE)
+    deferred_running: set[str] = set()
+    retry_state: dict[str, tuple[int, float]] = {}
+    counters = {"success": 0, "error": 0, "last_event_at": None}
     local_debounce = max(2.0, float(config.save_debounce_seconds or 0.0))
+    last_deferred_check = 0.0
+
+    def _any_game_running() -> bool:
+        if ignore_running:
+            return False
+        for g in games:
+            if g.process_names and find_running_processes(g.process_names):
+                return True
+        return False
+
+    def _publish_status(label: str, paused_until: str | None = None, control: dict | None = None) -> None:
+        ctrl = control or load_watcher_control(config.state_dir)
+        _write_watcher_status(
+            config.state_dir,
+            {
+                "state": label,
+                "queue_len": event_queue.snapshot_len(),
+                "deferred_games": sorted(deferred_running),
+                "backoff_games": sorted(retry_state.keys()),
+                "paused_until": paused_until,
+                "pause_during_gameplay": bool(ctrl.get("pause_during_gameplay", True)),
+                "sync_on_game_close": bool(ctrl.get("sync_on_game_close", True)),
+                "sync_success_count": counters["success"],
+                "sync_error_count": counters["error"],
+                "last_event_at": counters["last_event_at"],
+                "watcher_backend": "inotify" if watcher.using_inotify else "mtime_adaptive",
+            },
+        )
 
     if os.environ.get("MEMCARD_AUTO_UPDATED") == "1":
         # Recém-reiniciado após auto-update: registra o marker atual e libera futuras atualizações no daemon
@@ -5121,9 +5296,38 @@ def run_watch_loop(
         while max_iterations is None or iterations < max_iterations:
             iterations += 1
             now_mono = time.monotonic()
+            control = load_watcher_control(config.state_dir)
+            paused, paused_until = _is_watcher_paused(control)
+            if paused:
+                _publish_status("paused", paused_until=paused_until, control=control)
+                if max_iterations is not None and iterations >= max_iterations:
+                    break
+                time.sleep(min(2.0, max(0.25, next_remote_check - time.monotonic())))
+                continue
+
+            pause_during_gameplay = bool(control.get("pause_during_gameplay", True)) and not ignore_running
+
+            # Recheck deferred active games every 10s without spinning sync_game
+            if deferred_running and (now_mono - last_deferred_check >= 10.0):
+                last_deferred_check = now_mono
+                games_map = {g.slug: g for g in games}
+                for slug in list(deferred_running):
+                    g = games_map.get(slug)
+                    if g is None:
+                        deferred_running.discard(slug)
+                        continue
+                    if not (g.process_names and find_running_processes(g.process_names)):
+                        deferred_running.discard(slug)
+                        event_queue.enqueue(slug, now_ts=now_mono)
+
+            # Retry games whose backoff window expired
+            for slug, (fails, next_ts) in list(retry_state.items()):
+                if now_mono >= next_ts and fails < SWITCH_MAX_RETRIES:
+                    event_queue.enqueue(slug, now_ts=now_mono - local_debounce)
+                    retry_state.pop(slug, None)
 
             # 1. Verifica mudanças remotas (polling adaptativo com ETag/HTTP HEAD)
-            if now_mono >= next_remote_check:
+            if now_mono >= next_remote_check and not (pause_during_gameplay and _any_game_running()):
                 try:
                     # 1a. Verifica se há nova versão do agente publicada em /jksv/.memcard-agent/
                     if config.auto_update and not dry_run:
@@ -5224,11 +5428,7 @@ def run_watch_loop(
                 next_remote_check = time.monotonic() + current_remote_interval
 
             # 2. Sincroniza jogos alterados localmente assim que o debounce expirar
-            ready_slugs = [
-                slug
-                for slug, ts in list(pending_local_slugs.items())
-                if (time.monotonic() - ts) >= local_debounce
-            ]
+            ready_slugs = event_queue.pop_ready(local_debounce, now_ts=time.monotonic())
             if ready_slugs:
                 games_by_slug = {g.slug: g for g in games}
                 try:
@@ -5238,8 +5438,16 @@ def run_watch_loop(
                         for slug in ready_slugs:
                             game = games_by_slug.get(slug)
                             if game is None:
-                                pending_local_slugs.pop(slug, None)
                                 continue
+                            if pause_during_gameplay and game.process_names and find_running_processes(game.process_names):
+                                deferred_running.add(slug)
+                                continue
+                            # Fail-safe stability check when process_names is empty or unknown
+                            if max_iterations is None:
+                                stability_s = 10.0 if not game.process_names else 3.0
+                                if _check_save_stability(game.local_dir, stability_s) is None:
+                                    event_queue.enqueue(slug)
+                                    continue
                             eff_prof = (
                                 game.jksv_profile
                                 or config.profile_for_folder(game.jksv_folder)
@@ -5257,11 +5465,21 @@ def run_watch_loop(
                                 )
                                 logger.info("[watch:local:%s] %s: %s", res.game, res.action, res.detail)
                                 if res.action == "skipped_running":
-                                    # Processo ainda rodando: reagenda debounce
-                                    pending_local_slugs[slug] = time.monotonic()
+                                    deferred_running.add(slug)
                                 else:
-                                    pending_local_slugs.pop(slug, None)
                                     recorded_local.append((game, res, eff_prof))
+                                    if res.action == "error":
+                                        counters["error"] += 1
+                                        prev_fails = retry_state.get(slug, (0, 0.0))[0]
+                                        next_fails = prev_fails + 1
+                                        delay = min(
+                                            SWITCH_BACKOFF_MAX_S,
+                                            SWITCH_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
+                                        )
+                                        retry_state[slug] = (next_fails, time.monotonic() + delay)
+                                    else:
+                                        counters["success"] += 1
+                                        retry_state.pop(slug, None)
                                     if (
                                         not dry_run
                                         and res.action == "pushed"
@@ -5274,7 +5492,14 @@ def run_watch_loop(
                                         )
                             except Exception as exc:
                                 logger.warning("[watch:local:%s] Falha ao sincronizar: %s", game.name, exc)
-                                pending_local_slugs.pop(slug, None)
+                                counters["error"] += 1
+                                prev_fails = retry_state.get(slug, (0, 0.0))[0]
+                                next_fails = prev_fails + 1
+                                delay = min(
+                                    SWITCH_BACKOFF_MAX_S,
+                                    SWITCH_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
+                                )
+                                retry_state[slug] = (next_fails, time.monotonic() + delay)
                         if not dry_run and recorded_local:
                             _save_state(state_file, state)
                             watcher.refresh_snapshots({g.slug for g, _, _ in recorded_local})
@@ -5284,20 +5509,26 @@ def run_watch_loop(
                             current_remote_interval = base_interval
                 except SyncLockBusyError:
                     logger.debug("[watch:local] Lock ocupado; adiando envio local.")
+                    for slug in ready_slugs:
+                        event_queue.enqueue(slug)
+
+            _publish_status("paused_gameplay" if deferred_running else "running", control=control)
 
             if max_iterations is not None and iterations >= max_iterations:
                 break
 
-            sleep_budget = max(0.25, min(1.0, next_remote_check - time.monotonic()))
+            sleep_budget = max(0.25, min(2.0, next_remote_check - time.monotonic()))
             local_hits = watcher.wait_for_changes(sleep_budget)
             if local_hits:
                 hit_ts = time.monotonic()
+                counters["last_event_at"] = datetime.now(timezone.utc).isoformat()
                 for slug in local_hits:
-                    pending_local_slugs[slug] = hit_ts
+                    event_queue.enqueue(slug, now_ts=hit_ts)
     except KeyboardInterrupt:
         logger.info("[watch] Encerrado pelo usuário.")
     finally:
         watcher.close()
+        _publish_status("stopped")
     return 0
 
 

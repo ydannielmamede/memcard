@@ -17,6 +17,25 @@ pub fn switch_agent_status(
 }
 
 #[tauri::command]
+pub fn switch_agent_set_watcher_controls(
+    paused: bool,
+    pause_minutes: Option<u64>,
+    pause_during_gameplay: bool,
+    sync_on_game_close: bool,
+) -> Result<crate::domain::models::WatcherControlStatusDto, CommandErrorDto> {
+    let state_dir =
+        crate::infrastructure::local::switch_agent::default_switch_agent_state_dir();
+    crate::infrastructure::local::pc_agent::set_watcher_controls(
+        &state_dir,
+        paused,
+        pause_minutes,
+        pause_during_gameplay,
+        sync_on_game_close,
+    )
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn switch_agent_install_persistent(
     state: State<'_, Arc<AppState>>,
 ) -> Result<SwitchAgentStatusDto, CommandErrorDto> {
