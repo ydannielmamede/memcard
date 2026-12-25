@@ -50,12 +50,12 @@ describe("AppNavigation integration", () => {
 
   it("switches Topbar session state and profile label across routes", () => {
     const { unmount } = renderApp("/connect");
-    expect(screen.getByText("○ Desconectado")).toBeInTheDocument();
+    expect(screen.getByText("Desconectado")).toBeInTheDocument();
     expect(screen.getByText("Dados ainda não atualizados")).toBeInTheDocument();
     unmount();
 
     const { unmount: unmount2 } = renderApp("/connect/connecting");
-    expect(screen.getByText("◌ Conectando")).toBeInTheDocument();
+    expect(screen.getByText("Conectando")).toBeInTheDocument();
     unmount2();
 
     const { unmount: unmount3 } = renderApp("/connect/connected");
@@ -63,23 +63,23 @@ describe("AppNavigation integration", () => {
     unmount3();
 
     renderApp("/settings/read-only");
-    expect(screen.getByRole("button", { name: /Rafa Lima\s+·\s+Somente leitura/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Rafa Lima\s+·\s+Somente leitura/ })).toBeInTheDocument();
   });
 
   it("toggles theme, compact mode, and sidebar navigation", async () => {
     const user = userEvent.setup();
-    renderApp("/overview");
+    renderApp("/settings");
 
     expect(document.documentElement.dataset.theme).toBe("dark");
-    await user.click(screen.getByRole("button", { name: "Tema escuro" }));
+    await user.click(screen.getByRole("button", { name: "Claro" }));
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(screen.getByRole("button", { name: "Tema claro" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tema claro" }));
+    await user.click(screen.getByRole("button", { name: "Escuro" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
 
     expect(document.documentElement.dataset.compact).toBe("false");
-    await user.click(screen.getByRole("button", { name: /Janela de 1100/ }));
+    await user.click(screen.getByRole("switch", { name: "Layout compacto" }));
     expect(document.documentElement.dataset.compact).toBe("true");
-    await user.click(screen.getByRole("button", { name: /Janela de 1440/ }));
+    await user.click(screen.getByRole("switch", { name: "Layout compacto" }));
 
     await user.click(screen.getByRole("link", { name: /Armazenamento/ }));
     expect(screen.getByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();

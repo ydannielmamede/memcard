@@ -15,7 +15,7 @@ body {
   background: var(--surface-window);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
@@ -49,16 +49,24 @@ input[type="number"],
 select,
 textarea {
   font-family: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.4;
   color: var(--text-primary);
   background: var(--surface-input);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
   transition-property: border-color, box-shadow, background-color;
   transition-duration: 140ms;
   transition-timing-function: ease-out;
+}
+
+input[type="text"]::placeholder,
+input[type="url"]::placeholder,
+input[type="password"]::placeholder,
+input[type="search"]::placeholder,
+textarea::placeholder {
+  color: var(--text-muted-soft);
 }
 
 input[type="text"]:focus,
@@ -70,19 +78,19 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(113, 228, 202, 0.2);
+  box-shadow: var(--focus-ring);
 }
 
 input[type="checkbox"] {
   accent-color: var(--surface-accent);
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   cursor: pointer;
 }
 
 code {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: 0.9em;
 }
 
 a {
@@ -103,6 +111,25 @@ button {
 :focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
+}
+
+/* Scrollbar discreta */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {

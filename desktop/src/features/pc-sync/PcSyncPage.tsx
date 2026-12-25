@@ -9,6 +9,7 @@ import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { AgentCard } from "./components/AgentCard";
@@ -314,8 +315,10 @@ export function PcSyncPage({
                 <div className={styles.table} role="table" aria-label="Jogos configurados">
                   <div className={styles.tableHeader} role="row">
                     <span role="columnheader">JOGO</span>
-                    <span role="columnheader">PASTA DOS SAVES</span>
-                    <span role="columnheader">AÇÕES</span>
+                    <span role="columnheader">PASTA DE SAVES</span>
+                    <span role="columnheader">ESTADO</span>
+                    <span role="columnheader">AO ABRIR / FECHAR</span>
+                    <span role="columnheader">AÇÃO MANUAL</span>
                   </div>
                   {pc.games.map((row) => (
                     <Fragment key={`${row.launcher}-${row.name}`}>
@@ -339,20 +342,28 @@ export function PcSyncPage({
                             </>
                           ) : "Sem pasta configurada"}
                         </span>
-                        <span role="cell" className={styles.gameTableActions}>
-                          <Tag tone={row.wrapped ? "success" : "neutral"}>
-                            {row.wrapped ? "Automático" : "Manual"}
-                          </Tag>
-                          {!row.accessible ? <Tag tone="warning">Pasta ausente</Tag> : null}
-                          <Button
-                            tone={row.wrapped ? "success" : "default"}
+                        <span role="cell" className={styles.statusDotRow}>
+                          <span
+                            className={row.accessible ? styles.dotOk : styles.dotWarning}
+                            aria-hidden="true"
+                          />
+                          <span>{!row.accessible ? "Pasta ausente" : row.wrapped ? "Automático" : "Manual"}</span>
+                        </span>
+                        <span role="cell">
+                          <ToggleSwitch
+                            variant="pill"
+                            label="Auto sync"
+                            ariaLabel={
+                              row.wrapped
+                                ? `Desativar automação de ${row.name}`
+                                : `Ativar automação de ${row.name} ao abrir e fechar`
+                            }
+                            checked={row.wrapped}
                             disabled={busy || !pc.installed || !row.accessible || Boolean(pc.steamRunning)}
-                            aria-label={row.wrapped ? `Desativar automação de ${row.name}` : `Ativar automação de ${row.name} ao abrir e fechar`}
-                            onClick={() => void handleGameWrapper(row.name, !row.wrapped)}
-                          >
-                            <ActionIcon name={row.wrapped ? "unlink" : "zap"} />
-                            {row.wrapped ? "Automático · desativar" : "Ativar ao abrir/fechar"}
-                          </Button>
+                            onChange={(next) => void handleGameWrapper(row.name, next)}
+                          />
+                        </span>
+                        <span role="cell" className={styles.gameTableActions}>
                           <Button
                             disabled={busy || !pc.installed}
                             onClick={() =>

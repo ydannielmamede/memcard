@@ -1,32 +1,54 @@
 .header {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
   width: 100%;
 }
 
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
 .eyebrow {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   line-height: 14px;
-  color: var(--text-accent);
-  white-space: pre;
+  color: var(--text-secondary);
 }
 
 .title {
-  font-size: 26px;
+  font-size: 38px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.1;
   letter-spacing: -0.025em;
   text-wrap: balance;
   color: var(--text-primary);
 }
 
+:global(:root[data-compact="true"]) .title {
+  font-size: 30px;
+}
+
 .subtitle {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.45;
   text-wrap: pretty;
   color: var(--text-secondary);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
-import { useOptionalUiPrefs } from "../../app/providers/UiPrefs";
+import { useOptionalUiPrefs, type ThemeMode } from "../../app/providers/UiPrefs";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Tag } from "../../components/ui/Tag";
+import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
@@ -23,12 +25,9 @@ import { SessionRolePanel } from "./components/SessionRolePanel";
 import { READ_ONLY_ALERT, resolveSettingsVariant } from "./mocks/settingsData";
 import styles from "./SettingsPage.module.css";
 
-/**
- * Configurações e segurança. Frames Figma: 2:707 (default), 2:2478 (read-only).
- * Separa explicitamente:
- *  - Preferências locais do desktop (SQLite: tema, compacto, HTTP local)
- *  - Configurações e segurança compartilhadas do servidor (API v1)
- */
+type SettingsTab = "general" | "admin";
+
+/** Configurações — Figma frames `3:397` (Geral) e `11:109` (Administração). */
 export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveSettingsVariant(rawVariant);
   const backend = useBackend();
@@ -37,6 +36,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const { openDialog } = useDialog();
   const toast = useOptionalToast();
 
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [devices, setDevices] = useState<ServerDeviceDto[]>([]);
   const [tokens, setTokens] = useState<ServerTokenDto[]>([]);
   const [shared, setShared] = useState<SharedServerSettingsDto | null>(null);
@@ -89,6 +89,43 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
             <section className={styles.alertBanner} role="alert">
               <h2 className={styles.alertTitle}>{READ_ONLY_ALERT.title}</h2>
               <p className={styles.alertText}>{READ_ONLY_ALERT.description}</p>
+            </section>
+          ) : null}
+
+          {uiPrefs ? (
+            <section className={styles.prefList} aria-label="Preferências locais">
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Tema</span>
+                  <span className={styles.prefDesc}>
+                    Escolha entre seguir o sistema ou fixar o visual escuro ou claro.
+                  </span>
+                </div>
+                <SegmentedControl<ThemeMode>
+                  ariaLabel="Tema da interface"
+                  mode="group"
+                  value={uiPrefs.themeMode}
+                  onChange={(mode) => uiPrefs.setThemeMode(mode)}
+                  options={[
+                    { value: "system", label: "Sistema" },
+                    { value: "dark", label: "Escuro" },
+                    { value: "light", label: "Claro" },
+                  ]}
+                />
+              </div>
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Layout compacto</span>
+                  <span className={styles.prefDesc}>
+                    Reduz margens e barra lateral para janelas menores (1100 × 700).
+                  </span>
+                </div>
+                <ToggleSwitch
+                  ariaLabel="Layout compacto"
+                  checked={uiPrefs.compact}
+                  onChange={() => uiPrefs.toggleCompact()}
+                />
+              </div>
             </section>
           ) : null}
 
@@ -176,6 +213,16 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
         subtitle="Ajuste a aparência deste app e gerencie dispositivos e acessos no servidor."
       />
       <div className={styles.content}>
+        <SegmentedControl<SettingsTab>
+          ariaLabel="Seções de configurações"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: "general", label: "Geral" },
+            { value: "admin", label: "Administração" },
+          ]}
+        />
+
         {msg ? (
           <Callout tone="success" onDismiss={() => setMsg(null)}>
             {msg}
@@ -187,211 +234,243 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
           </Callout>
         ) : null}
 
-        <Panel>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 className={styles.sectionTitle}>Aparência deste computador</h2>
-            <Tag tone="neutral">Neste PC</Tag>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 12, alignItems: "center" }}>
-            <span style={{ fontSize: 13 }}>
-              Tema:{" "}
-              <strong>
-                Segue automaticamente o sistema ({uiPrefs?.theme === "light" ? "Claro" : "Escuro"})
-              </strong>
-            </span>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <input
-                type="checkbox"
-                checked={backend.settings.compact}
-                onChange={(e) => void handleLocalChange({ compact: e.target.checked })}
-              />
-              Layout compacto
-            </label>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <input
-                type="checkbox"
-                checked={backend.settings.allowInsecureLocalHttp}
-                onChange={(e) =>
-                  void handleLocalChange({ allowInsecureLocalHttp: e.target.checked })
-                }
-              />
-              Permitir HTTP local (sem TLS)
-            </label>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <input
-                type="checkbox"
-                checked={Boolean(backend.settings.telemetryOptIn)}
-                onChange={(e) => void handleLocalChange({ telemetryOptIn: e.target.checked })}
-              />
-              Enviar métricas anônimas de sucesso/erro (opt-in; nunca coleta conteúdo de saves)
-            </label>
-            <Button
-              onClick={async () => {
-                setMsg(null);
-                setErrMsg(null);
-                try {
-                  const res = await tauriClient.exportDiagnostics();
-                  setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
-                  toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
-                } catch (err) {
-                  setErrMsg(normalizeCommandError(err).message);
-                }
-              }}
-            >
-              Exportar diagnóstico (redigido)
-            </Button>
-          </div>
-        </Panel>
-
-        <Panel>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 className={styles.sectionTitle}>Diagnóstico de ferramentas</h2>
-            <Tag tone="neutral">Local (SHA-256)</Tag>
-          </div>
-          <p className={styles.sectionSubtitle}>
-            Ferramentas embutidas no AppImage têm prioridade sobre cópias do PATH do sistema.
-          </p>
-          <div style={{ marginTop: 10 }}>
-            <ToolsDiagnosticsList
-              tools={backend.appStatus?.tools ?? backend.pcAgent?.tools}
-              onChanged={() => backend.refresh()}
-            />
-          </div>
-        </Panel>
-
-        <Panel>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 className={styles.sectionTitle}>Sessão e escopos no servidor</h2>
-            <Tag tone="neutral">No servidor</Tag>
-          </div>
-          <p className={styles.sectionSubtitle}>
-            {backend.whoAmI
-              ? `${backend.whoAmI.userName} · papel: ${backend.whoAmI.userRole} · escopos: ${backend.whoAmI.scopes.join(", ")} · ALLOW_RESTORE: ${backend.whoAmI.allowRestore ? "habilitado" : "desativado"}`
-              : "Conecte um servidor para carregar configurações compartilhadas."}
-          </p>
-        </Panel>
-
-        {backend.serverProfile ? (
+        {activeTab === "general" ? (
           <>
-            <Panel>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h2 className={styles.sectionTitle}>Políticas de retenção compartilhadas</h2>
-                <Tag tone={backend.isAdminSession ? "success" : "warning"}>
-                  {backend.isAdminSession ? "Editável (admin)" : "Somente leitura"}
-                </Tag>
+            <section className={styles.prefList} aria-label="Preferências deste computador">
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Tema</span>
+                  <span className={styles.prefDesc}>
+                    Escolha entre seguir o sistema ({uiPrefs?.theme === "light" ? "Claro" : "Escuro"}) ou fixar um tema.
+                  </span>
+                </div>
+                <SegmentedControl<ThemeMode>
+                  ariaLabel="Tema da interface"
+                  mode="group"
+                  value={backend.settings.theme}
+                  onChange={(mode) => void handleLocalChange({ theme: mode })}
+                  options={[
+                    { value: "system", label: "Sistema" },
+                    { value: "dark", label: "Escuro" },
+                    { value: "light", label: "Claro" },
+                  ]}
+                />
               </div>
-              {shared ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 12, alignItems: "center" }}>
-                  <label style={{ fontSize: 13 }}>
-                    Política:
-                    <select
-                      value={policy}
-                      disabled={!backend.isAdminSession}
-                      onChange={(e) => setPolicy(e.target.value)}
-                      style={{ marginLeft: 6 }}
-                    >
-                      <option value="gfs">GFS</option>
-                      <option value="linear">Linear</option>
-                    </select>
-                  </label>
-                  <label style={{ fontSize: 13 }}>
-                    Saves mantidos:
-                    <input
-                      type="number"
-                      min={1}
-                      max={500}
-                      value={keepSaves}
-                      disabled={!backend.isAdminSession}
-                      onChange={(e) => setKeepSaves(e.target.value)}
-                      style={{
-                        marginLeft: 6,
-                        width: 80,
-                        padding: "6px 8px",
-                        borderRadius: 6,
-                        border: "1px solid var(--border)",
-                        background: "var(--bg)",
-                        color: "var(--text)",
-                      }}
-                    />
-                  </label>
-                  <Button
-                    tone="accent"
-                    disabled={!backend.isAdminSession}
-                    onClick={() => void handleSaveShared()}
-                  >
-                    Salvar no servidor
-                  </Button>
+
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Layout compacto</span>
+                  <span className={styles.prefDesc}>
+                    Reduz margens e largura da barra lateral para telas menores.
+                  </span>
                 </div>
-              ) : null}
-            </Panel>
+                <ToggleSwitch
+                  ariaLabel="Layout compacto"
+                  checked={backend.settings.compact}
+                  onChange={(next) => void handleLocalChange({ compact: next })}
+                />
+              </div>
+
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Permitir HTTP local (sem TLS)</span>
+                  <span className={styles.prefDesc}>
+                    Use apenas em rede doméstica confiável quando não houver HTTPS configurado.
+                  </span>
+                </div>
+                <ToggleSwitch
+                  ariaLabel="Permitir HTTP local (sem TLS)"
+                  checked={backend.settings.allowInsecureLocalHttp}
+                  onChange={(next) => void handleLocalChange({ allowInsecureLocalHttp: next })}
+                />
+              </div>
+
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Enviar diagnóstico (opt-in)</span>
+                  <span className={styles.prefDesc}>
+                    Métricas anônimas de sucesso/erro; nunca coleta conteúdo de saves.
+                  </span>
+                </div>
+                <ToggleSwitch
+                  ariaLabel="Enviar métricas anônimas de sucesso/erro"
+                  checked={Boolean(backend.settings.telemetryOptIn)}
+                  onChange={(next) => void handleLocalChange({ telemetryOptIn: next })}
+                />
+              </div>
+
+              <div className={styles.prefRow}>
+                <div className={styles.prefCopy}>
+                  <span className={styles.prefTitle}>Exportar diagnóstico</span>
+                  <span className={styles.prefDesc}>
+                    Gera um relatório redigido sem tokens, senhas ou caminhos sensíveis.
+                  </span>
+                </div>
+                <Button
+                  onClick={async () => {
+                    setMsg(null);
+                    setErrMsg(null);
+                    try {
+                      const res = await tauriClient.exportDiagnostics();
+                      setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
+                      toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
+                    } catch (err) {
+                      setErrMsg(normalizeCommandError(err).message);
+                    }
+                  }}
+                >
+                  Exportar diagnóstico (redigido)
+                </Button>
+              </div>
+            </section>
 
             <Panel>
-              <h2 className={styles.sectionTitle}>Dispositivos conhecidos ({devices.length})</h2>
-              {devices.map((d) => (
-                <p key={d.id} className={styles.sectionSubtitle}>
-                  {d.name}
-                  {d.notes ? ` — ${d.notes}` : ""}
-                </p>
-              ))}
-              {backend.isAdminSession ? (
-                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                  <input
-                    type="text"
-                    placeholder="Nome do novo dispositivo"
-                    value={newDeviceName}
-                    onChange={(e) => setNewDeviceName(e.target.value)}
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      border: "1px solid var(--border)",
-                      background: "var(--bg)",
-                      color: "var(--text)",
-                    }}
-                  />
-                  <Button disabled={!newDeviceName.trim()} onClick={() => void handleCreateDevice()}>
-                    Adicionar
-                  </Button>
-                </div>
-              ) : null}
-            </Panel>
-
-            {backend.isAdminSession ? (
-              <Panel>
-                <h2 className={styles.sectionTitle}>Tokens de API ({tokens.length})</h2>
-                {tokens.map((t) => (
-                  <div
-                    key={t.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "8px 0",
-                      borderTop: "1px solid var(--border)",
-                    }}
-                  >
-                    <div>
-                      <strong>{t.name}</strong> ({t.prefix}…) · escopos: {t.scopes.join(", ")}
-                    </div>
-                    {t.isActive ? (
-                      <Button onClick={() => void handleRevokeToken(t.id)}>Revogar</Button>
-                    ) : (
-                      <Tag tone="warning">Revogado</Tag>
-                    )}
-                  </div>
-                ))}
-              </Panel>
-            ) : null}
-
-            <Panel>
-              <h2 className={styles.sectionTitle}>Histórico de auditoria ({audit.length})</h2>
-              {audit.slice(0, 15).map((ev) => (
-                <p key={ev.id} className={styles.sectionSubtitle}>
-                  [{ev.actionLabel}] {ev.actor}: {ev.target} {ev.detail ? `— ${ev.detail}` : ""}
-                </p>
-              ))}
+              <div className={styles.row}>
+                <h2 className={styles.sectionTitle}>Diagnóstico de ferramentas</h2>
+                <Tag tone="neutral">Local (SHA-256)</Tag>
+              </div>
+              <p className={styles.sectionSubtitle}>
+                Ferramentas embutidas no AppImage têm prioridade sobre cópias do PATH do sistema.
+              </p>
+              <div style={{ marginTop: 6 }}>
+                <ToolsDiagnosticsList
+                  tools={backend.appStatus?.tools ?? backend.pcAgent?.tools}
+                  onChanged={() => backend.refresh()}
+                />
+              </div>
             </Panel>
           </>
-        ) : null}
+        ) : (
+          <>
+            <Panel>
+              <div className={styles.row}>
+                <div className={styles.rowInfo}>
+                  <h2 className={styles.sectionTitle}>Sessão e escopos no servidor</h2>
+                  <p className={styles.sectionSubtitle}>
+                    {backend.whoAmI
+                      ? `${backend.whoAmI.userName} · papel: ${backend.whoAmI.userRole} · escopos: ${backend.whoAmI.scopes.join(", ")}`
+                      : "Conecte um servidor para carregar configurações compartilhadas."}
+                  </p>
+                </div>
+                {backend.whoAmI ? (
+                  <Tag tone={backend.whoAmI.allowRestore ? "success" : "warning"} dot>
+                    ALLOW_RESTORE: {backend.whoAmI.allowRestore ? "habilitado" : "desativado"}
+                  </Tag>
+                ) : null}
+              </div>
+            </Panel>
+
+            {backend.serverProfile ? (
+              <>
+                <Panel>
+                  <div className={styles.row}>
+                    <h2 className={styles.sectionTitle}>Políticas de retenção compartilhadas</h2>
+                    <Tag tone={backend.isAdminSession ? "success" : "warning"}>
+                      {backend.isAdminSession ? "Editável (admin)" : "Somente leitura"}
+                    </Tag>
+                  </div>
+                  {shared ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 6, alignItems: "center" }}>
+                      <label style={{ fontSize: 13 }}>
+                        Política:{" "}
+                        <select
+                          value={policy}
+                          disabled={!backend.isAdminSession}
+                          onChange={(e) => setPolicy(e.target.value)}
+                        >
+                          <option value="gfs">GFS</option>
+                          <option value="linear">Linear</option>
+                        </select>
+                      </label>
+                      <label style={{ fontSize: 13 }}>
+                        Saves mantidos:{" "}
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={keepSaves}
+                          disabled={!backend.isAdminSession}
+                          onChange={(e) => setKeepSaves(e.target.value)}
+                          style={{ width: 96 }}
+                        />
+                      </label>
+                      <Button
+                        tone="accent"
+                        disabled={!backend.isAdminSession}
+                        onClick={() => void handleSaveShared()}
+                      >
+                        Salvar no servidor
+                      </Button>
+                    </div>
+                  ) : null}
+                </Panel>
+
+                <div className={styles.adminGrid}>
+                  <Panel>
+                    <h2 className={styles.sectionTitle}>Dispositivos conhecidos ({devices.length})</h2>
+                    {devices.map((d) => (
+                      <p key={d.id} className={styles.sectionSubtitle}>
+                        {d.name}
+                        {d.notes ? ` — ${d.notes}` : ""}
+                      </p>
+                    ))}
+                    {backend.isAdminSession ? (
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        <input
+                          type="text"
+                          placeholder="Nome do novo dispositivo"
+                          value={newDeviceName}
+                          onChange={(e) => setNewDeviceName(e.target.value)}
+                          style={{ flex: 1 }}
+                        />
+                        <Button disabled={!newDeviceName.trim()} onClick={() => void handleCreateDevice()}>
+                          Adicionar
+                        </Button>
+                      </div>
+                    ) : null}
+                  </Panel>
+
+                  {backend.isAdminSession ? (
+                    <Panel>
+                      <h2 className={styles.sectionTitle}>Tokens de API ({tokens.length})</h2>
+                      {tokens.map((t) => (
+                        <div
+                          key={t.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 10,
+                            padding: "10px 0",
+                            borderTop: "1px solid var(--border-subtle)",
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <strong>{t.name}</strong> ({t.prefix}…) · escopos: {t.scopes.join(", ")}
+                          </div>
+                          {t.isActive ? (
+                            <Button onClick={() => void handleRevokeToken(t.id)}>Revogar</Button>
+                          ) : (
+                            <Tag tone="warning">Revogado</Tag>
+                          )}
+                        </div>
+                      ))}
+                    </Panel>
+                  ) : null}
+                </div>
+
+                <Panel>
+                  <h2 className={styles.sectionTitle}>Histórico de auditoria ({audit.length})</h2>
+                  {audit.slice(0, 15).map((ev) => (
+                    <p key={ev.id} className={styles.sectionSubtitle}>
+                      [{ev.actionLabel}] {ev.actor}: {ev.target} {ev.detail ? `— ${ev.detail}` : ""}
+                    </p>
+                  ))}
+                </Panel>
+              </>
+            ) : null}
+          </>
+        )}
       </div>
     </>
   );

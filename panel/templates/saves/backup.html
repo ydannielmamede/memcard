@@ -28,6 +28,8 @@
   </div>
 </header>
 
+{% include "saves/_settings_tabs.html" %}
+
 <section class="metrics-strip" aria-label="Status do backup">
   <span class="metric-item">
     {% if backup_status and backup_status.status == "ok" %}

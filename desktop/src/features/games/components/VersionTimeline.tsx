@@ -1,5 +1,3 @@
-import { Fragment } from "react";
-import { Panel } from "../../../components/ui/Panel";
 import type { GameVersionEntry } from "../mocks/catalog";
 import styles from "./VersionTimeline.module.css";
 
@@ -10,35 +8,48 @@ type VersionTimelineProps = {
 
 export function VersionTimeline({ entries, onPinClick }: VersionTimelineProps) {
   return (
-    <Panel className={styles.panel}>
+    <section className={styles.section}>
       <h2 className={styles.heading}>Histórico de versões</h2>
-      {entries.map((entry) => (
-        <Fragment key={entry.id}>
-          <div className={styles.divider} />
-          <div className={styles.entry}>
-            <span className={styles.marker} aria-hidden="true">
-              {entry.isLatest ? "◆" : "◇"}
-            </span>
-            <div className={styles.details}>
-              <p className={styles.headline}>{entry.headline}</p>
-              <p className={styles.hash}>{`${entry.size}   /   SHA-256  ${entry.sha256}`}</p>
-              <p className={styles.note}>{entry.note}</p>
+      <div className={styles.list}>
+        {entries.map((entry) => {
+          const isPinned = entry.pinState === "pinned";
+          return (
+            <div
+              key={entry.id}
+              className={[
+                styles.entry,
+                entry.isLatest ? styles.entryLatest : "",
+                !entry.isLatest && isPinned ? styles.entryPinned : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <div className={styles.details}>
+                <div className={styles.headlineRow}>
+                  <p className={styles.headline}>{entry.headline}</p>
+                  {entry.isLatest ? (
+                    <span className={`${styles.pill} ${styles.verified}`}>✓ Save atual</span>
+                  ) : null}
+                </div>
+                <p className={styles.hash}>{`${entry.size} · SHA-256 ${entry.sha256}`}</p>
+                {entry.note ? <p className={styles.note}>{entry.note}</p> : null}
+              </div>
+              <span className={`${styles.pill} ${styles.verified}`}>{entry.integrityLabel}</span>
+              {isPinned ? (
+                <span className={`${styles.pill} ${styles.pinned}`}>◆ Fixada</span>
+              ) : entry.pinState === "can-pin" ? (
+                <button
+                  type="button"
+                  className={`${styles.pill} ${styles.selection}`}
+                  onClick={onPinClick}
+                >
+                  ◇ Fixar
+                </button>
+              ) : null}
             </div>
-            <span className={`${styles.pill} ${styles.verified}`}>{entry.integrityLabel}</span>
-            {entry.pinState === "pinned" ? (
-              <span className={`${styles.pill} ${styles.selection}`}>◆ Fixada</span>
-            ) : entry.pinState === "can-pin" ? (
-              <button
-                type="button"
-                className={`${styles.pill} ${styles.selection}`}
-                onClick={onPinClick}
-              >
-                ◇ Fixar
-              </button>
-            ) : null}
-          </div>
-        </Fragment>
-      ))}
-    </Panel>
+          );
+        })}
+      </div>
+    </section>
   );
 }

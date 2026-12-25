@@ -1,289 +1,205 @@
 .content {
   display: flex;
   flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
   width: 100%;
 }
 
-/* Aviso de conexão (offline / sessão expirada — sem borda no Figma) */
+@media (max-width: 960px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.conflictBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-error);
+  background: var(--surface-error);
+}
+
+.conflictBannerCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.conflictBannerTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.conflictBannerBody {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.activitySection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sectionTitle {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.activityList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.activityRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.activityTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityDesc {
+  font-size: 14px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityTime {
+  font-size: 13px;
+  color: var(--text-muted-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.quickLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Mantidos para componentes legados usados nos modos offline/expired */
 .connectionBanner {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
-  padding: 12px 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--border-warning);
   border-radius: var(--radius-lg);
-  background: var(--surface-alert);
+  background: var(--surface-warning);
 }
 
 .connectionBannerTitle {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
-  line-height: 20px;
   color: var(--text-warning);
 }
 
 .connectionBannerBody {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13.5px;
   color: var(--text-primary);
 }
 
 .connectionBannerAction {
-  padding: 8px 14px;
-  border-radius: var(--radius-md);
-  font-size: 12px;
-  line-height: 17px;
+  margin-top: 4px;
 }
 
-/* Hero do servidor */
-.heroCard {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-  padding: 16px 20px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--surface-server);
-}
-
-.heroTop {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  width: 100%;
-}
-
-.heroIdentity {
-  display: flex;
-  flex: 1 0 0;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.heroEyebrow {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--text-accent);
-  white-space: pre;
-}
-
-.heroTitle {
-  font-size: 25px;
-  font-weight: 700;
-  line-height: 34px;
-  color: var(--text-primary);
-}
-
-.heroMeta {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-}
-
-.heroTrace {
-  flex-shrink: 0;
-  display: block;
-}
-
-/* Aviso do scanner */
-.scannerAlert {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 10px 16px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--surface-alert);
-}
-
-.scannerAlertCopy {
-  display: flex;
-  flex: 1 0 0;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.scannerAlertTitle {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--text-warning);
-}
-
-.scannerAlertBody {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--text-primary);
-}
-
-/* Operações do servidor (3 colunas iguais) */
-.operationsGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  width: 100%;
-  align-items: stretch;
-}
-
-.operationCard {
-  gap: 6px;
-}
-
-.metricTitle {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--text-secondary);
-}
-
-.metricValue {
-  font-family: var(--font-mono);
-  font-size: 26px;
-  font-weight: 400;
-  line-height: 36px;
-  color: var(--text-primary);
-}
-
-.metricMeta {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--text-secondary);
-}
-
-/* Barra de progresso */
-.progressTrack {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 6px;
-  border-radius: 4px;
-  background: var(--border-default);
-  overflow: hidden;
-}
-
-.progressFill {
-  height: 6px;
-  border-radius: 4px;
-  background: var(--surface-accent);
-}
-
-/* Dispositivos e armazenamento (2 colunas iguais) */
-.detailsGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  width: 100%;
-  align-items: stretch;
-}
-
-.devicesCard {
-  gap: 6px;
-}
-
-.storageCard {
-  gap: 8px;
-}
-
-.sectionTitle {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 21px;
-  color: var(--text-primary);
-}
-
-.deviceList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  width: 100%;
-}
-
-.deviceRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-default);
-}
-
-.deviceGlyph {
-  font-size: 14px;
-  line-height: 19px;
-  color: var(--text-accent);
-  flex-shrink: 0;
-}
-
-.deviceName {
-  flex: 1 0 0;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 17px;
-  color: var(--text-primary);
-}
-
-.deviceStatus {
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--text-success);
-  white-space: nowrap;
-}
-
-.storageValue {
-  font-family: var(--font-mono);
-  font-size: 23px;
-  font-weight: 400;
-  line-height: 32px;
-  color: var(--text-primary);
-}
-
-.storageMeta {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--text-secondary);
-}
-
-/* Linha de ações compartilhada entre cartões */
-.actionRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-/* Estados da conexão (rodapé) */
 .statesRow {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  flex-wrap: wrap;
 }
 
 .statesLabel {
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--text-secondary);
-  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted-soft);
 }
 
 .stateLink {
   display: inline-flex;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
 }
 
-.stateLink:hover {
-  filter: brightness(1.08);
+.actionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
+
+/* Classes compatíveis para componentes auxiliares legados */
+.heroCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 22px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background: var(--surface-panel);
+}
+.heroTop { display: flex; align-items: center; gap: 16px; }
+.heroIdentity { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.heroEyebrow { font-size: 11px; color: var(--text-secondary); }
+.heroTitle { font-size: 22px; font-weight: 700; color: var(--text-primary); }
+.heroMeta { font-size: 12.5px; color: var(--text-secondary); }
+.heroTrace { flex-shrink: 0; display: block; }
+.scannerAlert { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border: 1px solid var(--border-warning); border-radius: var(--radius-lg); background: var(--surface-warning); }
+.scannerAlertCopy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.scannerAlertTitle { font-size: 13.5px; font-weight: 600; color: var(--text-warning); }
+.scannerAlertBody { font-size: 13px; color: var(--text-primary); }
+.operationsGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.operationCard { gap: 6px; }
+.metricTitle { font-size: 13px; color: var(--text-secondary); }
+.metricValue { font-size: 24px; font-weight: 700; color: var(--text-primary); }
+.metricMeta { font-size: 12.5px; color: var(--text-secondary); }
+.progressTrack { width: 100%; height: 6px; border-radius: 9999px; background: var(--border-default); overflow: hidden; }
+.progressFill { height: 6px; border-radius: 9999px; background: var(--surface-accent); }
+.detailsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.devicesCard, .storageCard { gap: 8px; }
+.deviceList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.deviceRow { display: flex; align-items: center; gap: 10px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.deviceGlyph { color: var(--text-accent); }
+.deviceName { flex: 1; font-size: 13px; color: var(--text-primary); }
+.deviceStatus { font-size: 12px; color: var(--text-success); }
+.storageValue { font-size: 22px; font-weight: 700; color: var(--text-primary); }
+.storageMeta { font-size: 12.5px; color: var(--text-secondary); }

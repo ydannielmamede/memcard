@@ -74,7 +74,7 @@ describe("ConnectPage", () => {
     expect(screen.getByText("Versão da API")).toBeInTheDocument();
     expect(screen.getByText("v1.8.4")).toBeInTheDocument();
     expect(screen.getByText("Usuário identificado")).toBeInTheDocument();
-    expect(screen.getByText("Rafa Lima")).toBeInTheDocument();
+    expect(screen.getAllByText("Rafa Lima").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Papel")).toBeInTheDocument();
     expect(screen.getByText("Administrador")).toBeInTheDocument();
     expect(screen.getByText("Escopos")).toBeInTheDocument();

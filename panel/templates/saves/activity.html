@@ -15,7 +15,7 @@
     <select class="select" name="platform" onchange="this.form.submit()">
       <option value="">Todas as plataformas</option>
       {% for plat in platforms %}
-        <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat }}</option>
+        <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat|display_platform }}</option>
       {% endfor %}
     </select>
     <select class="select" name="device" onchange="this.form.submit()">
@@ -47,7 +47,7 @@
     <h2 style="margin:0 0 0.65rem;font-size:1rem;">Por Plataforma</h2>
     {% for row in platform_stats %}
     <div class="bar-row">
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label }}">{{ row.label }}</span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label|display_platform }}">{{ row.label|display_platform }}</span>
       <div class="bar-track"><div class="bar-fill" style="width:{{ row.pct }}%;"></div></div>
       <span class="muted" style="text-align:right;font-size:0.78rem;">{{ row.total }} ({{ row.total_bytes|human_bytes }})</span>
     </div>
@@ -60,7 +60,7 @@
     <h2 style="margin:0 0 0.65rem;font-size:1rem;">Por Dispositivo</h2>
     {% for row in device_stats %}
     <div class="bar-row">
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label }}">{{ row.label }}</span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ row.label|display_platform }}">{{ row.label|display_platform }}</span>
       <div class="bar-track"><div class="bar-fill" style="width:{{ row.pct }}%;"></div></div>
       <span class="muted" style="text-align:right;font-size:0.78rem;">{{ row.total }}</span>
     </div>
@@ -97,7 +97,7 @@
             <a href="{% url 'saves:game_detail' ver.game_id %}" style="font-weight:600;">
               {% if ver.game.is_favorite %}★ {% endif %}{{ ver.game.name }}
             </a>
-            <div><span class="badge badge-accent">{{ ver.game.platform }}</span></div>
+            <div><span class="badge badge-accent">{{ ver.game.platform|display_platform }}</span></div>
           </td>
           <td data-label="Arquivo">
             <div class="mono" style="font-size:0.84rem;">

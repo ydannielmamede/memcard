@@ -121,21 +121,21 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
 
     const metaLine = game.slotLabel
-      ? `${game.platformsLabel}   /   ${game.slotLabel}   /   ${game.lastActivityDetail}`
-      : `${game.platformsLabel}  /  ${game.lastActivityDetail}`;
+      ? `${game.platformsLabel} · ${game.slotLabel} · ${game.lastActivityDetail}`
+      : `${game.platformsLabel} · ${game.lastActivityDetail}`;
 
     return (
       <>
+        <div className={styles.topBar}>
+          <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+          <Tag tone="neutral">No servidor</Tag>
+        </div>
         <PageHeader
-          eyebrow="BIBLIOTECA  /  JOGOS"
+          eyebrow="BIBLIOTECA / JOGOS"
           title={game.title}
           subtitle="Consultar o histórico não inicia o jogo nem altera seus arquivos."
         />
         <div className={styles.content}>
-          <div className={styles.actions}>
-            <LinkButton to="/games">← Voltar aos jogos</LinkButton>
-            <Tag tone="neutral">No servidor</Tag>
-          </div>
           <Panel className={styles.hero}>
             <div className={styles.heroRow}>
               <div
@@ -152,12 +152,21 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               </div>
             </div>
           </Panel>
-          <VersionTimeline
-            entries={game.history}
-            onPinClick={() =>
-              openDialog(readOnly ? GAMES_DIALOG_IDS.restrictedAction : GAMES_DIALOG_IDS.pinVersion)
-            }
-          />
+          <div className={styles.detailGrid}>
+            <VersionTimeline
+              entries={game.history}
+              onPinClick={() =>
+                openDialog(readOnly ? GAMES_DIALOG_IDS.restrictedAction : GAMES_DIALOG_IDS.pinVersion)
+              }
+            />
+            <Panel className={styles.policyCard}>
+              <h2 className={styles.versionsTitle}>Política deste jogo</h2>
+              <p className={styles.meta}>
+                Manter versões recentes e snapshots protegidos contra limpeza automática.
+              </p>
+              <span className={styles.infoPill}>Retenção padrão do servidor</span>
+            </Panel>
+          </div>
         </div>
       </>
     );
@@ -575,14 +584,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
         <div className={styles.steamHeroInner}>
           <div className={styles.steamHeroTopBar}>
-            <p className={styles.steamHeroEyebrow}>BIBLIOTECA  /  JOGOS</p>
-            <div className={styles.actions} style={{ flexWrap: "wrap" }}>
-              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
-              {detail ? (
-                <Button disabled={!canWrite} onClick={() => void handleToggleFavorite()}>
-                  {detail.isFavorite ? "★ Remover favorito" : "☆ Favoritar"}
-                </Button>
-              ) : null}
+            <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+            <div className={styles.actions}>
               {detail?.steamgriddbConfigured && canWrite ? (
                 <>
                   <Button
@@ -610,33 +613,6 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               <Button disabled={loading} onClick={() => void loadDetail()}>
                 {loading ? "Atualizando..." : "Atualizar"}
               </Button>
-              {canForcePullLocal ? (
-                <Button
-                  disabled={pullBusy || restoreBusy || deleteBusy}
-                  onClick={() => setConfirmLocalPull((v) => !v)}
-                >
-                  Carregar neste PC
-                </Button>
-              ) : null}
-              {detail ? (
-                <Button
-                  tone="danger"
-                  disabled={!canRestore || deleteBusy || restoreBusy}
-                  title={
-                    !canRestore
-                      ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                      : "Apagar todos os saves deste jogo em todo o sistema"
-                  }
-                  onClick={() => {
-                    setShowGameDeleteConfirm((v) => !v);
-                    setGameDeleteConfirmText("");
-                    setDeleteVersionId(null);
-                    setRestoreVersionId(null);
-                  }}
-                >
-                  Apagar todos os saves
-                </Button>
-              ) : null}
               {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
             </div>
           </div>
@@ -661,8 +637,12 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                   <>
                     <Tag tone="selection">{formatPlatformLabel(detail.platform)}</Tag>
                     {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
-                    <Tag tone="neutral">{`ID #${detail.id}`}</Tag>
-                    <Tag tone="neutral">{`${detail.versions.length} versão(ões)`}</Tag>
+                    <span className={styles.meta}>
+                      {`${detail.versions.length} versão(ões)`}
+                      {detail.versions[0]?.modifiedAt
+                        ? ` · atualizado em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
+                        : ""}
+                    </span>
                   </>
                 ) : (
                   <p className={styles.steamHeroSubtitle}>
@@ -671,36 +651,37 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                 )}
               </div>
               {detail ? (
-                <>
-                  <p className={styles.meta}>
-                    {detail.versions[0]?.modifiedAt
-                      ? `Última atualização em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
-                      : "Sem registros de modificação"}
-                    {"  ·  "}
-                    {detail.retentionKeepOverride !== null
-                      ? `Retenção personalizada: ${detail.retentionKeepOverride} versões`
-                      : "Retenção padrão global"}
-                    {detail.fetchedAt ? `  ·  Sincronizado em ${formatShortTimestamp(detail.fetchedAt)}` : ""}
-                  </p>
-                  <div className={styles.steamHeroControls}>
-                    <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                      Retenção (1–500):
-                      <input
-                        type="number"
-                        min={1}
-                        max={500}
-                        placeholder="global"
-                        value={retentionInput}
-                        disabled={!canWrite}
-                        onChange={(e) => setRetentionInput(e.target.value)}
-                        className={styles.retentionInput}
-                      />
-                    </label>
-                    <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
-                      Salvar retenção
+                <div className={styles.steamHeroCtas}>
+                  {canForcePullLocal ? (
+                    <Button
+                      tone="accent"
+                      disabled={pullBusy || restoreBusy || deleteBusy}
+                      onClick={() => setConfirmLocalPull((v) => !v)}
+                    >
+                      Carregar neste PC
                     </Button>
-                  </div>
-                </>
+                  ) : null}
+                  <Button disabled={!canWrite} onClick={() => void handleToggleFavorite()}>
+                    {detail.isFavorite ? "★ Remover favorito" : "☆ Favoritar"}
+                  </Button>
+                  <Button
+                    tone="danger"
+                    disabled={!canRestore || deleteBusy || restoreBusy}
+                    title={
+                      !canRestore
+                        ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                        : "Apagar todos os saves deste jogo em todo o sistema"
+                    }
+                    onClick={() => {
+                      setShowGameDeleteConfirm((v) => !v);
+                      setGameDeleteConfirmText("");
+                      setDeleteVersionId(null);
+                      setRestoreVersionId(null);
+                    }}
+                  >
+                    Apagar todos os saves
+                  </Button>
+                </div>
               ) : null}
             </div>
           </div>
@@ -826,344 +807,320 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       ) : null}
 
       {detail ? (
-        <>
-          {jksvFolder ? (
-            <Panel>
-              <SwitchProfilePicker
-                jksvFolder={jksvFolder}
-                initialProfiles={jksvVersionProfiles}
-              />
-            </Panel>
-          ) : null}
-
-            <Panel>
-              <h2 className={styles.versionsTitle}>Linha do tempo ({detail.versions.length})</h2>
-              {detail.versions.map((v) => (
-                <div
-                  key={v.id}
-                  style={{
-                    padding: "12px 0",
-                    borderTop: "1px solid var(--border-default)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
+        <div className={styles.detailGrid}>
+          <section className={styles.timelineSection}>
+            <div className={styles.timelineHeader}>
+              <h2 className={styles.versionsTitle}>
+                Linha do tempo · {detail.versions.length} versão(ões)
+              </h2>
+              <p className={styles.meta}>
+                Restaure uma versão ou fixe um save para protegê-lo da retenção automática.
+              </p>
+            </div>
+            <div className={styles.timelineList}>
+              {detail.versions.map((v, idx) => {
+                const isCurrent = idx === 0;
+                return (
                   <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      justifyContent: "space-between",
-                      gap: 10,
-                      alignItems: "center",
-                    }}
+                    key={v.id}
+                    className={[
+                      styles.versionCard,
+                      isCurrent ? styles.versionCardCurrent : "",
+                      !isCurrent && v.pinned ? styles.versionCardPinned : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
-                    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                      <div style={{ fontWeight: 600, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                        <span>
-                          {v.pinned ? "📌 " : ""}
-                          {v.filename}
-                        </span>
-                        <Tag tone={v.integrityStatus === "ok" ? "success" : "warning"}>
-                          {v.integrityStatus}
-                        </Tag>
-                        <code style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                          {v.sha256.slice(0, 12)}
-                        </code>
+                    <div className={styles.versionRow}>
+                      <div className={styles.versionInfo}>
+                        <div className={styles.versionHeadline}>
+                          <span>
+                            {v.pinned ? "📌 " : ""}
+                            {v.filename}
+                          </span>
+                          {isCurrent ? <Tag tone="success">✓ Save atual</Tag> : null}
+                          {v.pinned ? <Tag tone="pinned">Fixado</Tag> : null}
+                          <Tag tone={v.integrityStatus === "ok" ? "success" : "warning"}>
+                            {v.integrityStatus}
+                          </Tag>
+                        </div>
+                        <div className={styles.versionMeta}>
+                          {v.device ?? "dispositivo desconhecido"} · {formatBytes(v.size)} ·{" "}
+                          {formatShortTimestamp(v.modifiedAt) || "data indisponível"} · SHA{" "}
+                          <code>{v.sha256.slice(0, 12)}</code>
+                        </div>
+                        {v.note ? <div className={styles.versionNote}>&ldquo;{v.note}&rdquo;</div> : null}
                       </div>
-                      <div className={styles.meta}>
-                        {v.device ?? "dispositivo desconhecido"} · {formatBytes(v.size)} ·{" "}
-                        {formatShortTimestamp(v.modifiedAt) || "data indisponível"}
-                        {v.note ? ` · "${v.note}"` : ""}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <Button onClick={() => void handleDownload(v.id, v.sha256)}>Baixar</Button>
-                      <Button disabled={!canWrite} onClick={() => void handleTogglePin(v.id, v.pinned)}>
-                        {v.pinned ? "Desfixar" : "Fixar"}
-                      </Button>
-                      <Button
-                        disabled={!canWrite}
-                        onClick={() => {
-                          setEditingNoteId(editingNoteId === v.id ? null : v.id);
-                          setNoteDraft(v.note);
-                        }}
-                      >
-                        Nota
-                      </Button>
-                      <Button
-                        tone="accent"
-                        disabled={!canRestore || deleteBusy}
-                        title={
-                          !canRestore
-                            ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                            : "Restaurar esta versão como save ativo no servidor"
-                        }
-                        onClick={() => {
-                          setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
-                          setDeleteVersionId(null);
-                          setConfirmText("");
-                        }}
-                      >
-                        Restaurar
-                      </Button>
-                      <Button
-                        tone="danger"
-                        disabled={!canRestore || deleteBusy}
-                        title={
-                          !canRestore
-                            ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                            : "Apagar esta versão permanentemente de todo o sistema"
-                        }
-                        onClick={() => {
-                          setDeleteVersionId(deleteVersionId === v.id ? null : v.id);
-                          setRestoreVersionId(null);
-                          setShowGameDeleteConfirm(false);
-                          setDeleteConfirmText("");
-                        }}
-                      >
-                        Apagar
-                      </Button>
-                    </div>
-                  </div>
-                  {editingNoteId === v.id ? (
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <input
-                        type="text"
-                        placeholder="Ex.: antes do chefe final"
-                        value={noteDraft}
-                        onChange={(e) => setNoteDraft(e.target.value)}
-                        style={{
-                          flex: "1 1 240px",
-                          padding: "6px 10px",
-                          borderRadius: 6,
-                          border: "1px solid var(--border-default)",
-                          background: "var(--surface-panel)",
-                          color: "var(--text-primary)",
-                        }}
-                      />
-                      <Button tone="accent" onClick={() => void handleSaveNote(v.id)}>
-                        Salvar nota
-                      </Button>
-                      <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
-                    </div>
-                  ) : null}
-                  {restoreVersionId === v.id ? (
-                    <div
-                      role="region"
-                      aria-label={`Confirmar restauração de ${v.filename}`}
-                      style={{
-                        padding: 12,
-                        borderRadius: 8,
-                        border: "1px solid var(--accent-primary)",
-                        background: "var(--surface-server)",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 8,
-                      }}
-                    >
-                      <h4 style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
-                        Confirmar restauração de {v.filename} (#{v.id})
-                      </h4>
-                      <p className={styles.meta}>
-                        Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
-                      </p>
-                      {canForcePullLocal ? (
-                        <label
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                            fontSize: 12,
-                            color: "var(--text-primary)",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={applyToPcAfterRestore}
-                            disabled={restoreBusy}
-                            onChange={(e) => setApplyToPcAfterRestore(e.target.checked)}
-                          />
-                          Também aplicar este save neste PC agora (feche o jogo antes)
-                        </label>
-                      ) : null}
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                        <input
-                          type="text"
-                          autoFocus
-                          placeholder="CONFIRMAR"
-                          value={confirmText}
-                          onChange={(e) => setConfirmText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (
-                              e.key === "Enter" &&
-                              confirmText.trim().toUpperCase() === "CONFIRMAR" &&
-                              !restoreBusy
-                            ) {
-                              void handleRestoreConfirm();
-                            }
-                          }}
-                          style={{
-                            padding: "6px 10px",
-                            borderRadius: 6,
-                            border: "1px solid var(--border-default)",
-                            background: "var(--surface-panel)",
-                            color: "var(--text-primary)",
-                          }}
-                        />
-                        <Button
-                          tone="accent"
-                          disabled={restoreBusy || confirmText.trim().toUpperCase() !== "CONFIRMAR"}
-                          onClick={() => void handleRestoreConfirm()}
-                        >
-                          {restoreBusy ? "Restaurando..." : "Aplicar restauração"}
+                      <div className={styles.versionActions}>
+                        <Button onClick={() => void handleDownload(v.id, v.sha256)}>Baixar</Button>
+                        <Button disabled={!canWrite} onClick={() => void handleTogglePin(v.id, v.pinned)}>
+                          {v.pinned ? "Desfixar" : "Fixar"}
                         </Button>
                         <Button
-                          disabled={restoreBusy}
+                          disabled={!canWrite}
                           onClick={() => {
-                            setRestoreVersionId(null);
+                            setEditingNoteId(editingNoteId === v.id ? null : v.id);
+                            setNoteDraft(v.note);
+                          }}
+                        >
+                          Nota
+                        </Button>
+                        <Button
+                          tone={isCurrent ? "success" : "accent"}
+                          disabled={!canRestore || deleteBusy}
+                          title={
+                            !canRestore
+                              ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                              : "Restaurar esta versão como save ativo no servidor"
+                          }
+                          onClick={() => {
+                            setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
+                            setDeleteVersionId(null);
                             setConfirmText("");
                           }}
                         >
-                          Cancelar
+                          Restaurar
                         </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                  {deleteVersionId === v.id ? (
-                    <div
-                      role="region"
-                      aria-label={`Confirmar exclusão de ${v.filename}`}
-                      style={{
-                        padding: 12,
-                        borderRadius: 8,
-                        border: "1px solid var(--danger, #e5484d)",
-                        background: "var(--surface-server)",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 8,
-                      }}
-                    >
-                      <h4 style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
-                        Confirmar exclusão permanente de {v.filename} (#{v.id})
-                      </h4>
-                      <p className={styles.meta}>
-                        Este save será apagado permanentemente do servidor, snapshots, banco de dados
-                        e cópias/estado de sincronização locais para evitar erros de sincronização.
-                      </p>
-                      {v.pinned ? (
-                        <Callout tone="warning">
-                          Esta versão está fixada (protegida contra retenção automática).
-                        </Callout>
-                      ) : null}
-                      {detail.versions.length === 1 ? (
-                        <Callout tone="warning">
-                          Esta é a única versão deste jogo. Ao apagá-la, o jogo também será removido
-                          do catálogo e um tombstone impedirá ressincronização automática.
-                        </Callout>
-                      ) : null}
-                      <p className={styles.meta}>
-                        Digite <code>CONFIRMAR</code> para apagar esta versão permanentemente.
-                      </p>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                        <input
-                          type="text"
-                          autoFocus
-                          placeholder="CONFIRMAR"
-                          value={deleteConfirmText}
-                          onChange={(e) => setDeleteConfirmText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (
-                              e.key === "Enter" &&
-                              deleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
-                              !deleteBusy
-                            ) {
-                              void handleDeleteVersionConfirm(v.id);
-                            }
-                          }}
-                          style={{
-                            padding: "6px 10px",
-                            borderRadius: 6,
-                            border: "1px solid var(--border-default)",
-                            background: "var(--surface-panel)",
-                            color: "var(--text-primary)",
-                          }}
-                        />
                         <Button
                           tone="danger"
-                          disabled={
-                            deleteBusy || deleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"
+                          disabled={!canRestore || deleteBusy}
+                          title={
+                            !canRestore
+                              ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                              : "Apagar esta versão permanentemente de todo o sistema"
                           }
-                          onClick={() => void handleDeleteVersionConfirm(v.id)}
-                        >
-                          {deleteBusy ? "Apagando..." : "Apagar permanentemente"}
-                        </Button>
-                        <Button
-                          disabled={deleteBusy}
                           onClick={() => {
-                            setDeleteVersionId(null);
+                            setDeleteVersionId(deleteVersionId === v.id ? null : v.id);
+                            setRestoreVersionId(null);
+                            setShowGameDeleteConfirm(false);
                             setDeleteConfirmText("");
                           }}
                         >
-                          Cancelar
+                          Apagar
                         </Button>
                       </div>
                     </div>
-                  ) : null}
-                </div>
-              ))}
+                    {editingNoteId === v.id ? (
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <input
+                          type="text"
+                          placeholder="Ex.: antes do chefe final"
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          style={{ flex: "1 1 240px" }}
+                        />
+                        <Button tone="accent" onClick={() => void handleSaveNote(v.id)}>
+                          Salvar nota
+                        </Button>
+                        <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
+                      </div>
+                    ) : null}
+                    {restoreVersionId === v.id ? (
+                      <div
+                        role="region"
+                        aria-label={`Confirmar restauração de ${v.filename}`}
+                        className={styles.confirmBox}
+                      >
+                        <h4 style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
+                          Confirmar restauração de {v.filename} (#{v.id})
+                        </h4>
+                        <p className={styles.meta}>
+                          Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
+                        </p>
+                        {canForcePullLocal ? (
+                          <label
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              fontSize: 12.5,
+                              color: "var(--text-primary)",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={applyToPcAfterRestore}
+                              disabled={restoreBusy}
+                              onChange={(e) => setApplyToPcAfterRestore(e.target.checked)}
+                            />
+                            Também aplicar este save neste PC agora (feche o jogo antes)
+                          </label>
+                        ) : null}
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                          <input
+                            type="text"
+                            autoFocus
+                            placeholder="CONFIRMAR"
+                            value={confirmText}
+                            onChange={(e) => setConfirmText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (
+                                e.key === "Enter" &&
+                                confirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                                !restoreBusy
+                              ) {
+                                void handleRestoreConfirm();
+                              }
+                            }}
+                          />
+                          <Button
+                            tone="accent"
+                            disabled={restoreBusy || confirmText.trim().toUpperCase() !== "CONFIRMAR"}
+                            onClick={() => void handleRestoreConfirm()}
+                          >
+                            {restoreBusy ? "Restaurando..." : "Aplicar restauração"}
+                          </Button>
+                          <Button
+                            disabled={restoreBusy}
+                            onClick={() => {
+                              setRestoreVersionId(null);
+                              setConfirmText("");
+                            }}
+                          >
+                            Cancelar
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                    {deleteVersionId === v.id ? (
+                      <div
+                        role="region"
+                        aria-label={`Confirmar exclusão de ${v.filename}`}
+                        className={`${styles.confirmBox} ${styles.confirmBoxDanger}`}
+                      >
+                        <h4 style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
+                          Confirmar exclusão permanente de {v.filename} (#{v.id})
+                        </h4>
+                        <p className={styles.meta}>
+                          Este save será apagado permanentemente do servidor, snapshots, banco de dados
+                          e cópias/estado de sincronização locais para evitar erros de sincronização.
+                        </p>
+                        {v.pinned ? (
+                          <Callout tone="warning">
+                            Esta versão está fixada (protegida contra retenção automática).
+                          </Callout>
+                        ) : null}
+                        {detail.versions.length === 1 ? (
+                          <Callout tone="warning">
+                            Esta é a única versão deste jogo. Ao apagá-la, o jogo também será removido
+                            do catálogo e um tombstone impedirá ressincronização automática.
+                          </Callout>
+                        ) : null}
+                        <p className={styles.meta}>
+                          Digite <code>CONFIRMAR</code> para apagar esta versão permanentemente.
+                        </p>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                          <input
+                            type="text"
+                            autoFocus
+                            placeholder="CONFIRMAR"
+                            value={deleteConfirmText}
+                            onChange={(e) => setDeleteConfirmText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (
+                                e.key === "Enter" &&
+                                deleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                                !deleteBusy
+                              ) {
+                                void handleDeleteVersionConfirm(v.id);
+                              }
+                            }}
+                          />
+                          <Button
+                            tone="danger"
+                            disabled={
+                              deleteBusy || deleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"
+                            }
+                            onClick={() => void handleDeleteVersionConfirm(v.id)}
+                          >
+                            {deleteBusy ? "Apagando..." : "Apagar permanentemente"}
+                          </Button>
+                          <Button
+                            disabled={deleteBusy}
+                            onClick={() => {
+                              setDeleteVersionId(null);
+                              setDeleteConfirmText("");
+                            }}
+                          >
+                            Cancelar
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <Panel className={styles.policyCard}>
+              <h2 className={styles.versionsTitle}>Política deste jogo</h2>
+              <p className={styles.meta}>
+                {detail.retentionKeepOverride !== null
+                  ? `Retenção personalizada: ${detail.retentionKeepOverride} versões.`
+                  : "Usando o padrão global do servidor."}
+              </p>
+              <label className={styles.policyField}>
+                <span className={styles.policyLabel}>Versões a manter (1–500)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  placeholder="global"
+                  value={retentionInput}
+                  disabled={!canWrite}
+                  onChange={(e) => setRetentionInput(e.target.value)}
+                  className={styles.retentionInput}
+                />
+              </label>
+              <Button tone="accent" disabled={!canWrite} onClick={() => void handleSaveRetention()}>
+                Salvar retenção
+              </Button>
             </Panel>
 
-            <Panel>
-              <h3>Enviar save manual (API v1)</h3>
+            {jksvFolder ? (
+              <Panel>
+                <SwitchProfilePicker
+                  jksvFolder={jksvFolder}
+                  initialProfiles={jksvVersionProfiles}
+                />
+              </Panel>
+            ) : null}
+
+            <Panel className={styles.policyCard}>
+              <h3 className={styles.versionsTitle}>Enviar save manual</h3>
               <p className={styles.meta}>
                 {canRestore
                   ? "Envie um arquivo de um diretório autorizado (RetroArch ou Downloads/MemCard)."
                   : "Upload direto bloqueado: requer escopo write/admin e ALLOW_RESTORE=True no servidor."}
               </p>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                <input
-                  type="text"
-                  placeholder="Caminho relativo no servidor"
-                  value={uploadTarget}
-                  disabled={!canRestore}
-                  onChange={(e) => setUploadTarget(e.target.value)}
-                  style={{
-                    flex: "1 1 220px",
-                    padding: "8px 10px",
-                    borderRadius: 6,
-                    border: "1px solid var(--border-default)",
-                    background: "var(--surface-panel)",
-                    color: "var(--text-primary)",
-                  }}
-                />
-                <input
-                  type="text"
-                  placeholder="Caminho local autorizado"
-                  value={uploadLocalPath}
-                  disabled={!canRestore}
-                  onChange={(e) => setUploadLocalPath(e.target.value)}
-                  style={{
-                    flex: "1 1 220px",
-                    padding: "8px 10px",
-                    borderRadius: 6,
-                    border: "1px solid var(--border-default)",
-                    background: "var(--surface-panel)",
-                    color: "var(--text-primary)",
-                  }}
-                />
-                <Button
-                  tone="accent"
-                  disabled={!canRestore || !uploadTarget.trim() || !uploadLocalPath.trim()}
-                  onClick={() => void handleUpload()}
-                >
-                  Enviar save
-                </Button>
-              </div>
+              <input
+                type="text"
+                placeholder="Caminho relativo no servidor"
+                value={uploadTarget}
+                disabled={!canRestore}
+                onChange={(e) => setUploadTarget(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="Caminho local autorizado"
+                value={uploadLocalPath}
+                disabled={!canRestore}
+                onChange={(e) => setUploadLocalPath(e.target.value)}
+              />
+              <Button
+                tone="default"
+                disabled={!canRestore || !uploadTarget.trim() || !uploadLocalPath.trim()}
+                onClick={() => void handleUpload()}
+              >
+                Enviar save
+              </Button>
             </Panel>
-          </>
-        ) : null}
+          </div>
+        </div>
+      ) : null}
       </div>
   );
 }

@@ -1,32 +1,40 @@
-.panel {
-  gap: 8px;
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .heading {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 25px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
   color: var(--text-primary);
 }
 
-.divider {
-  height: 1px;
-  width: 100%;
-  background: var(--border-default);
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .entry {
   display: flex;
-  gap: 12px;
   align-items: center;
-  width: 100%;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
 }
 
-.marker {
-  font-size: 16px;
-  line-height: 22px;
-  color: var(--text-accent);
-  flex-shrink: 0;
+.entryLatest {
+  background: var(--surface-success);
+  border-color: var(--border-success);
+}
+
+.entryPinned {
+  background: var(--surface-pinned);
+  border-color: var(--border-pinned);
 }
 
 .details {
@@ -37,47 +45,66 @@
   min-width: 0;
 }
 
+.headlineRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .headline {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 18px;
   color: var(--text-primary);
-  white-space: pre-wrap;
 }
 
 .hash {
   font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: 12px;
   color: var(--text-secondary);
-  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-all;
 }
 
 .note {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 12.5px;
   color: var(--text-secondary);
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
   font-weight: 600;
-  line-height: 15px;
   white-space: nowrap;
   flex-shrink: 0;
+  border: 1px solid var(--border-default);
+  background: var(--surface-button);
+  color: var(--text-secondary);
 }
 
 .verified {
   background: var(--surface-success);
+  border-color: var(--border-success);
   color: var(--text-success);
 }
 
+.pinned {
+  background: var(--surface-pinned);
+  border-color: var(--border-pinned);
+  color: var(--text-pinned);
+}
+
 .selection {
-  background: var(--surface-selection);
-  color: var(--text-accent);
+  background: var(--surface-button);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.selection:hover {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
 }

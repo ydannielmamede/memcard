@@ -14,7 +14,11 @@ import {
   normalizeCommandError,
   tauriClient,
 } from "../../services/tauriClient";
-import type { ConnectionTestResultDto, DevicePairingStartDto } from "../../services/types";
+import type {
+  ConnectionTestResultDto,
+  DevicePairingStartDto,
+  ServerDeviceDto,
+} from "../../services/types";
 import { CredentialsPanel } from "./components/CredentialsPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { SecretStoragePanel } from "./components/SecretStoragePanel";
@@ -30,10 +34,15 @@ type PairingPhase =
   | "revoked"
   | "error";
 
+const MOCK_DEVICES = [
+  { id: "d1", name: "Este computador", notes: "Linux · MemCard Desktop", status: "Online" },
+  { id: "d2", name: "Steam Deck", notes: "Windows (Proton) + Recompilados", status: "Online" },
+  { id: "d3", name: "Pixel 7", notes: "Android · WebDAV", status: "Sincronizado" },
+] as const;
+
 /**
- * Conectar ao MemCard. Em runtime Tauri, oferece pareamento simples por URL
- * (sem copiar token nem rodar comandos) com estados claros e pareamento WebDAV separado.
- * O modo manual com token/credenciais fica preservado em Configuração manual (avançado).
+ * Conectar ao MemCard — Frames Figma `3:46` (desconectado centralizado) e `3:89` (conectado).
+ * Preserva 100% do pareamento por URL, WebDAV separado e configuração manual avançada.
  */
 export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const variant = resolveConnectVariant(rawVariant);
@@ -75,18 +84,13 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const [davBusy, setDavBusy] = useState(false);
   const [davMsg, setDavMsg] = useState<string | null>(null);
   const [davErr, setDavErr] = useState<string | null>(null);
+  const [connectedDevices, setConnectedDevices] = useState<ServerDeviceDto[]>([]);
 
   useEffect(() => {
     if (!backend.isTauri) return;
-    if (backend.webdav?.baseUrl && !davUrl) {
-      setDavUrl(backend.webdav.baseUrl);
-    }
-    if (backend.webdav?.username && !davUser) {
-      setDavUser(backend.webdav.username);
-    }
-    if (backend.webdav) {
-      setDavAllowHttp(backend.webdav.allowInsecureLocalHttp);
-    }
+    if (backend.webdav?.baseUrl && !davUrl) setDavUrl(backend.webdav.baseUrl);
+    if (backend.webdav?.username && !davUser) setDavUser(backend.webdav.username);
+    if (backend.webdav) setDavAllowHttp(backend.webdav.allowInsecureLocalHttp);
   }, [backend.isTauri, backend.webdav, davUrl, davUser]);
 
   useEffect(() => {
@@ -109,6 +113,22 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   }, [backend.isTauri, backend.connectionState, pairingPhase]);
 
   useEffect(() => {
+    if (!backend.isTauri || backend.connectionState !== "connected") return;
+    let active = true;
+    tauriClient
+      .listServerDevices()
+      .then((list) => {
+        if (active && Array.isArray(list)) setConnectedDevices(list);
+      })
+      .catch(() => {
+        /* fallback silencioso quando offline ou sem escopo */
+      });
+    return () => {
+      active = false;
+    };
+  }, [backend.isTauri, backend.connectionState]);
+
+  useEffect(() => {
     return () => {
       cancelledRef.current = true;
     };
@@ -124,6 +144,61 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   }, [backend.isTauri, variant, navigate]);
 
   if (!backend.isTauri) {
+    if (variant === "connected") {
+      return (
+        <>
+          <PageHeader
+            eyebrow="ACESSO AO SERVIDOR"
+            title="Conectar ao MemCard"
+            subtitle="Este computador está pareado ao seu servidor pessoal."
+            actions={
+              <LinkButton to="/overview" tone="accent">
+                Ir à visão geral
+              </LinkButton>
+            }
+          />
+          <div className={styles.content}>
+            <Panel className={styles.vaultPanel}>
+              <div className={styles.statusTagRow}>
+                <Tag tone="success" dot>
+                  Conectado
+                </Tag>
+                <span className={styles.diagnosticValue}>{CONNECT_DEFAULTS.serverUrl}</span>
+              </div>
+              <p className={styles.vaultDescription}>
+                Conectado como <strong>Rafa Lima</strong> · Administrador.
+              </p>
+              <div className={styles.actionRow}>
+                <LinkButton to="/connect">Desconectar</LinkButton>
+              </div>
+            </Panel>
+
+            <Panel>
+              <h2 className={styles.sectionTitle}>Aparelhos conectados</h2>
+              <div className={styles.deviceList}>
+                {MOCK_DEVICES.map((dev) => (
+                  <div key={dev.id} className={styles.deviceRow}>
+                    <div>
+                      <p className={styles.deviceName}>{dev.name}</p>
+                      <p className={styles.deviceMeta}>{dev.notes}</p>
+                    </div>
+                    <Tag tone="success" dot>
+                      {dev.status}
+                    </Tag>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+
+            <div className={styles.topGrid}>
+              <DiagnosticsPanel variant={variant} onOpenDialog={openDialog} />
+              <SecretStoragePanel onOpenDialog={openDialog} />
+            </div>
+          </div>
+        </>
+      );
+    }
+
     return (
       <>
         <PageHeader
@@ -362,6 +437,7 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
       await backend.disconnectServer();
       setTestResult(null);
       setTokenValue("");
+      setConnectedDevices([]);
       setPairingPhase("idle");
       setNoticeMsg("Servidor desconectado; credencial e cache local removidos.");
       toast.info("Servidor desconectado deste PC.");
@@ -411,194 +487,399 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const keyring = backend.appStatus?.keyring ?? null;
   const isRevoked = backend.connectionState === "revoked" || pairingPhase === "revoked";
 
+  const manualAdvancedBlock = (
+    <AdvancedDetails title="Configuração manual (avançado)">
+      <div className={styles.topGrid}>
+        <div className={styles.credentialsPanel}>
+          <h3 className={styles.sectionTitle}>Conectar com token manual</h3>
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor="connect-server-url">
+              Endereço do servidor
+            </label>
+            <input
+              id="connect-server-url"
+              type="url"
+              placeholder="https://memcard.home.arpa"
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+              className={styles.urlInput}
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor="connect-api-token">
+              Chave de acesso
+            </label>
+            <div className={styles.tokenField}>
+              <input
+                id="connect-api-token"
+                type={showToken ? "text" : "password"}
+                placeholder="mc_…"
+                value={tokenValue}
+                onChange={(event) => setTokenValue(event.target.value)}
+                className={styles.tokenInput}
+                aria-describedby="connect-token-helper"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className={styles.showTokenButton}
+                onClick={() => setShowToken((v) => !v)}
+              >
+                {showToken ? "Ocultar" : "Mostrar"}
+              </button>
+            </div>
+          </div>
+
+          <p id="connect-token-helper" className={styles.helperText}>
+            Você gera essa chave manualmente no painel web em{" "}
+            <strong>Configurações → Segurança</strong>.
+          </p>
+
+          {errorMsg ? (
+            <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
+              {errorMsg}
+            </Callout>
+          ) : null}
+          {noticeMsg ? (
+            <Callout tone="success" onDismiss={() => setNoticeMsg(null)}>
+              {noticeMsg}
+            </Callout>
+          ) : null}
+
+          <div className={styles.actionRow}>
+            <Button
+              disabled={testing || connecting || !serverUrl.trim() || !tokenValue.trim()}
+              onClick={() => void handleTestConnection()}
+            >
+              {testing ? "Testando…" : "Testar conexão"}
+            </Button>
+            <Button
+              tone="accent"
+              disabled={testing || connecting || !serverUrl.trim() || !tokenValue.trim()}
+              onClick={() => void handleConnect()}
+            >
+              {connecting
+                ? "Conectando…"
+                : savedProfile
+                  ? "Renovar e salvar"
+                  : "Conectar e salvar"}
+            </Button>
+          </div>
+        </div>
+
+        <div className={styles.diagnosticsPanel}>
+          <h3 className={styles.sectionTitle}>Resultado do teste manual</h3>
+          {!testResult && !testing ? (
+            <p className={styles.diagnosticStatus}>
+              Clique em <strong>Testar conexão</strong> para confirmar se o servidor está acessível.
+            </p>
+          ) : null}
+          {testing ? (
+            <p className={styles.diagnosticStatus} role="status" aria-live="polite">
+              Testando conexão com o servidor…
+            </p>
+          ) : null}
+          {testResult ? (
+            <>
+              <div className={styles.statusTagRow}>
+                <Tag tone={testResult.httpsValid ? "success" : "warning"} dot>
+                  {testResult.httpsValid ? "Conexão segura" : "Rede local"}
+                </Tag>
+                <Tag tone={testResult.dbOk ? "success" : "warning"} dot>
+                  {testResult.dbOk ? "Servidor OK" : "Servidor com alerta"}
+                </Tag>
+                <Tag tone={testResult.scannerAlive ? "success" : "warning"} dot>
+                  {testResult.scannerAlive ? "Atualização ativa" : "Atualização parada"}
+                </Tag>
+              </div>
+              <div className={styles.divider} />
+              <div className={styles.diagnosticRow}>
+                <span className={styles.diagnosticLabel}>Conta</span>
+                <span className={styles.diagnosticValue}>
+                  {testResult.userName ?? "Acesso ativo"}
+                </span>
+              </div>
+              <div className={styles.diagnosticRow}>
+                <span className={styles.diagnosticLabel}>API</span>
+                <span className={styles.diagnosticValue}>{testResult.apiVersion ?? "—"}</span>
+              </div>
+              <div className={styles.diagnosticRow}>
+                <span className={styles.diagnosticLabel}>Escopos</span>
+                <span className={styles.diagnosticValue}>
+                  {testResult.scopes.length > 0 ? testResult.scopes.join(", ") : "não informados"}
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <div style={{ marginTop: 16, display: "grid", gap: 10 }}>
+        <h3 className={styles.sectionTitle}>WebDAV manual</h3>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 10,
+          }}
+        >
+          <input
+            type="url"
+            aria-label="Endereço da pasta de saves"
+            placeholder="http://192.168.0.81:8080"
+            value={davUrl}
+            onChange={(e) => setDavUrl(e.target.value)}
+            className={styles.urlInput}
+          />
+          <input
+            type="text"
+            aria-label="Usuário da pasta de saves"
+            placeholder="Usuário"
+            value={davUser}
+            onChange={(e) => setDavUser(e.target.value)}
+            className={styles.urlInput}
+          />
+          <input
+            type="password"
+            aria-label="Senha da pasta de saves"
+            placeholder="Senha"
+            value={davPass}
+            onChange={(e) => setDavPass(e.target.value)}
+            className={styles.urlInput}
+          />
+        </div>
+        <label
+          className={styles.helperText}
+          style={{ display: "flex", gap: 8, alignItems: "center" }}
+        >
+          <input
+            type="checkbox"
+            checked={davAllowHttp}
+            onChange={(e) => setDavAllowHttp(e.target.checked)}
+          />
+          Permitir conexão local sem HTTPS (apenas na sua rede de casa)
+        </label>
+        <div className={styles.actionRow}>
+          <Button
+            tone="accent"
+            disabled={davBusy || !davUrl.trim()}
+            onClick={() => void handleSaveFilesServer()}
+          >
+            {davBusy ? "Conectando…" : "Testar e salvar"}
+          </Button>
+        </div>
+      </div>
+
+      <p className={styles.helperText} style={{ marginTop: 12 }}>
+        <strong>Cofre de senhas do sistema:</strong>{" "}
+        {keyring?.available
+          ? `Disponível (${keyring.backend}).`
+          : "Indisponível — ative o GNOME Keyring ou KWallet."}
+      </p>
+    </AdvancedDetails>
+  );
+
+  // Frame 3:46 — Desconectado (centralizado minimalista)
+  if (!savedProfile) {
+    return (
+      <div className={styles.content}>
+        <div className={styles.centeredWrap}>
+          <div className={styles.centeredCard}>
+            <div className={styles.heroIconBox} aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="6" y="3" width="12" height="18" rx="3" />
+                <path d="M10 7h4" />
+              </svg>
+            </div>
+            <h1 className={styles.centeredTitle}>Conecte ao seu servidor</h1>
+            <p className={styles.centeredSubtitle}>
+              Informe o endereço do MemCard para ver seus jogos, versões e conflitos neste computador.
+            </p>
+
+            <div className={styles.centeredForm}>
+              <div className={styles.field}>
+                <label className={styles.fieldLabel} htmlFor="pair-server-url">
+                  Endereço do painel
+                </label>
+                <input
+                  id="pair-server-url"
+                  type="url"
+                  placeholder="https://memcard.home.arpa"
+                  value={serverUrl}
+                  onChange={(event) => setServerUrl(event.target.value)}
+                  className={styles.urlInput}
+                  disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.fieldLabel} htmlFor="pair-device-name">
+                  Nome deste dispositivo
+                </label>
+                <input
+                  id="pair-device-name"
+                  type="text"
+                  maxLength={50}
+                  placeholder="Meu Desktop"
+                  value={deviceName}
+                  onChange={(event) => setDeviceName(event.target.value)}
+                  className={styles.urlInput}
+                  disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
+                />
+              </div>
+
+              <label
+                className={styles.helperText}
+                style={{ display: "flex", gap: 8, alignItems: "center" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowInsecureLocalHttp}
+                  onChange={(event) => setAllowInsecureLocalHttp(event.target.checked)}
+                  disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
+                />
+                Permitir conexão local sem HTTPS (apenas na sua rede de casa)
+              </label>
+
+              {pairingErr ? (
+                <Callout tone="error" onDismiss={() => setPairingErr(null)}>
+                  {pairingErr}
+                </Callout>
+              ) : null}
+              {pairingMsg ? (
+                <Callout tone="success" onDismiss={() => setPairingMsg(null)}>
+                  {pairingMsg}
+                </Callout>
+              ) : null}
+
+              {pairingPhase === "waiting" && pairingInfo ? (
+                <div role="status" aria-live="polite" className={styles.pairingBox}>
+                  <strong>Aguardando aprovação no painel</strong>
+                  <span className={styles.pairingCode}>{pairingInfo.code}</span>
+                  <span className={styles.helperText}>
+                    Confirme no navegador que o nome do dispositivo é{" "}
+                    <strong>{pairingInfo.deviceName || deviceName}</strong>.
+                  </span>
+                  <a href={pairingInfo.approvalUrl} target="_blank" rel="noreferrer">
+                    Abrir página de aprovação manualmente
+                  </a>
+                  <div className={styles.actionRow}>
+                    <Button onClick={() => void handleCancelPairing()}>Cancelar</Button>
+                  </div>
+                </div>
+              ) : pairingPhase === "pairing_webdav" ? (
+                <p role="status" className={styles.diagnosticStatus}>
+                  Pareando pasta de saves (WebDAV) com o painel…
+                </p>
+              ) : (
+                <div className={styles.actionRow}>
+                  <Button
+                    tone="accent"
+                    className={styles.fullWidthBtn}
+                    disabled={!serverUrl.trim()}
+                    onClick={() => void handleStartPairing()}
+                  >
+                    {pairingPhase === "expired" || pairingPhase === "error"
+                      ? "Tentar novamente"
+                      : "Iniciar pareamento"}
+                  </Button>
+                  {pairingPhase === "expired" || pairingPhase === "error" ? (
+                    <Button onClick={handleResetPairing}>Voltar</Button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {manualAdvancedBlock}
+      </div>
+    );
+  }
+
+  // Frame 3:89 — Conectado
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURAÇÃO INICIAL"
         title="Conectar ao MemCard"
-        subtitle="Informe apenas o endereço do seu painel para parear este computador sem copiar tokens nem digitar comandos."
+        subtitle="Gerencie o pareamento deste computador e veja os aparelhos conectados ao servidor."
+        actions={
+          backend.connectionState === "connected" ? (
+            <LinkButton to="/overview" tone="accent">
+              Ir à visão geral
+            </LinkButton>
+          ) : undefined
+        }
       />
       <div className={styles.content}>
-        {savedProfile ? (
-          <Panel className={styles.vaultPanel}>
-            <div className={styles.statusTagRow}>
-              <Tag
-                tone={
-                  backend.connectionState === "connected"
-                    ? "success"
-                    : isRevoked
-                      ? "error"
-                      : backend.connectionState === "expired" ||
-                          backend.connectionState === "offline"
-                        ? "warning"
-                        : "neutral"
-                }
-              >
-                {backend.connectionState === "connected"
-                  ? "✓ Conectado"
+        <Panel className={styles.vaultPanel}>
+          <div className={styles.statusTagRow}>
+            <Tag
+              dot
+              tone={
+                backend.connectionState === "connected"
+                  ? "success"
                   : isRevoked
-                    ? "× Acesso revogado"
-                    : backend.connectionState === "expired"
-                      ? "△ Acesso expirado"
-                      : backend.connectionState === "offline"
-                        ? "○ Sem conexão (usando cópia local)"
-                        : "○ Salvo"}
-              </Tag>
-              <span className={styles.diagnosticValue}>{savedProfile.baseUrl}</span>
-            </div>
-            <p className={styles.vaultDescription}>
-              {isRevoked
-                ? "Este dispositivo foi revogado no painel web. Remova a credencial local e inicie um novo pareamento se desejar reconectar."
-                : backend.whoAmI
-                  ? `Conectado como ${backend.whoAmI.userName}. ${
-                      backend.whoAmI.allowRestore
-                        ? "Você pode restaurar e enviar saves normalmente."
-                        : "Modo somente consulta (restauração desativada no servidor)."
-                    }`
-                  : "Inicie um novo pareamento abaixo para reconectar ou desconecte para trocar de servidor."}
-            </p>
-            <div className={styles.actionRow}>
-              {!isRevoked ? (
-                <Button onClick={() => void backend.refresh()}>Verificar agora</Button>
-              ) : null}
-              {backend.connectionState === "connected" ? (
-                <LinkButton to="/overview" tone="accent">
-                  Ir à visão geral
-                </LinkButton>
-              ) : null}
-              {backend.connectionState === "connected" && !backend.webdav ? (
-                <Button disabled={davBusy} onClick={() => void handlePairWebDavStep()}>
-                  {davBusy ? "Pareando arquivos…" : "Parear arquivos WebDAV"}
-                </Button>
-              ) : null}
-              <Button onClick={() => void handleDisconnect()}>
-                {isRevoked ? "Remover credencial local" : "Desconectar"}
+                    ? "error"
+                    : backend.connectionState === "expired" ||
+                        backend.connectionState === "offline"
+                      ? "warning"
+                      : "neutral"
+              }
+            >
+              {backend.connectionState === "connected"
+                ? "Conectado"
+                : isRevoked
+                  ? "Acesso revogado"
+                  : backend.connectionState === "expired"
+                    ? "Acesso expirado"
+                    : backend.connectionState === "offline"
+                      ? "Sem conexão (cache)"
+                      : "Salvo"}
+            </Tag>
+            <span className={styles.diagnosticValue}>{savedProfile.baseUrl}</span>
+          </div>
+          <p className={styles.vaultDescription}>
+            {isRevoked
+              ? "Este dispositivo foi revogado no painel web. Remova a credencial local e inicie um novo pareamento se desejar reconectar."
+              : backend.whoAmI
+                ? `Este computador · ${backend.whoAmI.userName}. ${
+                    backend.whoAmI.allowRestore
+                      ? "Restauração e envio de saves habilitados."
+                      : "Modo somente consulta (restauração desativada no servidor)."
+                  }`
+                : "Inicie um novo pareamento abaixo para reconectar ou desconecte para trocar de servidor."}
+          </p>
+          <div className={styles.actionRow}>
+            {!isRevoked ? (
+              <Button onClick={() => void backend.refresh()}>Verificar agora</Button>
+            ) : null}
+            {backend.connectionState === "connected" && !backend.webdav ? (
+              <Button disabled={davBusy} onClick={() => void handlePairWebDavStep()}>
+                {davBusy ? "Pareando arquivos…" : "Parear arquivos WebDAV"}
               </Button>
-            </div>
-          </Panel>
-        ) : null}
+            ) : null}
+            <Button onClick={() => void handleDisconnect()}>
+              {isRevoked ? "Remover credencial local" : "Desconectar"}
+            </Button>
+          </div>
+        </Panel>
 
         <div className={styles.topGrid}>
-          <Panel className={styles.credentialsPanel}>
-            <p className={styles.sectionEyebrow}>{"PASSO 1  /  PAREAMENTO SIMPLES"}</p>
-            <h2 className={styles.sectionTitle}>Conectar este computador</h2>
-
-            <div className={styles.field}>
-              <label className={styles.fieldLabel} htmlFor="pair-server-url">
-                Endereço do painel
-              </label>
-              <input
-                id="pair-server-url"
-                type="url"
-                placeholder="https://memcard.home.arpa"
-                value={serverUrl}
-                onChange={(event) => setServerUrl(event.target.value)}
-                className={styles.urlInput}
-                disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
-              />
-            </div>
-
-            <div className={styles.field}>
-              <label className={styles.fieldLabel} htmlFor="pair-device-name">
-                Nome deste dispositivo
-              </label>
-              <input
-                id="pair-device-name"
-                type="text"
-                maxLength={50}
-                placeholder="Meu Desktop"
-                value={deviceName}
-                onChange={(event) => setDeviceName(event.target.value)}
-                className={styles.urlInput}
-                disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
-              />
-            </div>
-
-            <label
-              className={styles.helperText}
-              style={{ display: "flex", gap: 8, alignItems: "center" }}
-            >
-              <input
-                type="checkbox"
-                checked={allowInsecureLocalHttp}
-                onChange={(event) => setAllowInsecureLocalHttp(event.target.checked)}
-                disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
-              />
-              Permitir conexão local sem HTTPS (apenas na sua rede de casa)
-            </label>
-
-            {pairingErr ? (
-              <Callout tone="error" onDismiss={() => setPairingErr(null)}>
-                {pairingErr}
-              </Callout>
-            ) : null}
-            {pairingMsg ? (
-              <Callout tone="success" onDismiss={() => setPairingMsg(null)}>
-                {pairingMsg}
-              </Callout>
-            ) : null}
-
-            {pairingPhase === "waiting" && pairingInfo ? (
-              <div
-                role="status"
-                aria-live="polite"
-                style={{
-                  padding: 12,
-                  borderRadius: 8,
-                  border: "1px solid var(--border)",
-                  display: "grid",
-                  gap: 6,
-                }}
-              >
-                <strong>Aguardando aprovação no painel</strong>
-                <span className={styles.diagnosticValue}>
-                  Código: <code style={{ fontSize: "1.1em" }}>{pairingInfo.code}</code>
-                </span>
-                <span className={styles.helperText}>
-                  Confirme no navegador que o nome do dispositivo é{" "}
-                  <strong>{pairingInfo.deviceName || deviceName}</strong>.
-                </span>
-                <a href={pairingInfo.approvalUrl} target="_blank" rel="noreferrer">
-                  Abrir página de aprovação manualmente
-                </a>
-                <div className={styles.actionRow}>
-                  <Button onClick={() => void handleCancelPairing()}>Cancelar</Button>
-                </div>
-              </div>
-            ) : pairingPhase === "pairing_webdav" ? (
-              <p role="status" className={styles.diagnosticStatus}>
-                ◌ Pareando pasta de saves (WebDAV) com o painel…
-              </p>
-            ) : (
-              <div className={styles.actionRow}>
-                <Button
-                  tone="accent"
-                  disabled={!serverUrl.trim()}
-                  onClick={() => void handleStartPairing()}
-                >
-                  {pairingPhase === "expired" || pairingPhase === "error" || isRevoked
-                    ? "Tentar novamente"
-                    : "Iniciar pareamento"}
-                </Button>
-                {pairingPhase === "expired" || pairingPhase === "error" ? (
-                  <Button onClick={handleResetPairing}>Voltar</Button>
-                ) : null}
-              </div>
-            )}
-          </Panel>
-
           <Panel className={styles.diagnosticsPanel}>
-            <p className={styles.sectionEyebrow}>{"PASSO 2  /  ARQUIVOS (WEBDAV)"}</p>
-            <h2 className={styles.sectionTitle}>Pasta de saves</h2>
+            <p className={styles.sectionEyebrow}>PASTA DE SAVES (WEBDAV)</p>
+            <h2 className={styles.sectionTitle}>Arquivos e sincronização</h2>
             <div className={styles.statusTagRow}>
-              <Tag tone={backend.webdav ? "success" : "neutral"}>
-                {backend.webdav ? "✓ Pronto para sincronizar" : "Opcional / separado"}
+              <Tag tone={backend.webdav ? "success" : "neutral"} dot={Boolean(backend.webdav)}>
+                {backend.webdav ? "Pronto para sincronizar" : "Opcional / separado"}
               </Tag>
             </div>
             <p className={styles.diagnosticStatus}>
               {backend.webdav
                 ? `Conectado em ${backend.webdav.baseUrl} (${backend.webdav.username}).`
-                : "As credenciais WebDAV são pareadas em uma etapa separada depois que o painel aprovar este desktop."}
+                : "Pareie as credenciais WebDAV para sincronizar jogos neste computador."}
             </p>
             {davErr ? (
               <Callout tone="error" onDismiss={() => setDavErr(null)}>
@@ -629,200 +910,80 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
               </div>
             ) : null}
           </Panel>
-        </div>
 
-        <AdvancedDetails title="Configuração manual (avançado)">
-          <div className={styles.topGrid}>
-            <div className={styles.credentialsPanel}>
-              <h3 className={styles.sectionTitle}>Conectar com token manual</h3>
-              <div className={styles.field}>
-                <label className={styles.fieldLabel} htmlFor="connect-server-url">
-                  Endereço do servidor
-                </label>
-                <input
-                  id="connect-server-url"
-                  type="url"
-                  placeholder="https://memcard.home.arpa"
-                  value={serverUrl}
-                  onChange={(event) => setServerUrl(event.target.value)}
-                  className={styles.urlInput}
-                />
+          <Panel>
+            <p className={styles.sectionEyebrow}>APARELHOS CONECTADOS</p>
+            <h2 className={styles.sectionTitle}>
+              {connectedDevices.length > 0
+                ? `${connectedDevices.length} dispositivo(s)`
+                : "Renovar ou parear"}
+            </h2>
+            {connectedDevices.length > 0 ? (
+              <div className={styles.deviceList}>
+                {connectedDevices.slice(0, 5).map((dev) => (
+                  <div key={dev.id} className={styles.deviceRow}>
+                    <div>
+                      <p className={styles.deviceName}>{dev.name}</p>
+                      {dev.notes ? <p className={styles.deviceMeta}>{dev.notes}</p> : null}
+                    </div>
+                  </div>
+                ))}
               </div>
-
-              <div className={styles.field}>
-                <label className={styles.fieldLabel} htmlFor="connect-api-token">
-                  Chave de acesso
-                </label>
-                <div className={styles.tokenField}>
-                  <input
-                    id="connect-api-token"
-                    type={showToken ? "text" : "password"}
-                    placeholder="mc_…"
-                    value={tokenValue}
-                    onChange={(event) => setTokenValue(event.target.value)}
-                    className={styles.tokenInput}
-                    aria-describedby="connect-token-helper"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                  <button
-                    type="button"
-                    className={styles.showTokenButton}
-                    onClick={() => setShowToken((v) => !v)}
-                  >
-                    {showToken ? "Ocultar" : "Mostrar"}
-                  </button>
-                </div>
-              </div>
-
-              <p id="connect-token-helper" className={styles.helperText}>
-                Você gera essa chave manualmente no painel web em{" "}
-                <strong>Sistema → Segurança</strong>.
+            ) : (
+              <p className={styles.diagnosticStatus}>
+                Reemita o pareamento deste computador caso o token tenha expirado ou sido revogado.
               </p>
-
-              {errorMsg ? (
-                <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
-                  {errorMsg}
-                </Callout>
-              ) : null}
-              {noticeMsg ? (
-                <Callout tone="success" onDismiss={() => setNoticeMsg(null)}>
-                  {noticeMsg}
-                </Callout>
-              ) : null}
-
-              <div className={styles.actionRow}>
-                <Button
-                  disabled={testing || connecting || !serverUrl.trim() || !tokenValue.trim()}
-                  onClick={() => void handleTestConnection()}
-                >
-                  {testing ? "Testando…" : "Testar conexão"}
-                </Button>
-                <Button
-                  tone="accent"
-                  disabled={testing || connecting || !serverUrl.trim() || !tokenValue.trim()}
-                  onClick={() => void handleConnect()}
-                >
-                  {connecting
-                    ? "Conectando…"
-                    : savedProfile
-                      ? "Renovar e salvar"
-                      : "Conectar e salvar"}
-                </Button>
-              </div>
-            </div>
-
-            <div className={styles.diagnosticsPanel}>
-              <h3 className={styles.sectionTitle}>Resultado do teste manual</h3>
-              {!testResult && !testing ? (
-                <p className={styles.diagnosticStatus}>
-                  ○ Clique em <strong>Testar conexão</strong> para confirmar se o servidor está
-                  acessível.
-                </p>
-              ) : null}
-              {testing ? (
-                <p className={styles.diagnosticStatus} role="status" aria-live="polite">
-                  ◌ Testando conexão com o servidor…
-                </p>
-              ) : null}
-              {testResult ? (
-                <>
-                  <div className={styles.statusTagRow}>
-                    <Tag tone={testResult.httpsValid ? "success" : "warning"}>
-                      {testResult.httpsValid ? "✓ Conexão segura" : "△ Rede local"}
-                    </Tag>
-                    <Tag tone={testResult.dbOk ? "success" : "warning"}>
-                      {testResult.dbOk ? "Servidor OK" : "Servidor com alerta"}
-                    </Tag>
-                    <Tag tone={testResult.scannerAlive ? "success" : "warning"}>
-                      {testResult.scannerAlive ? "Atualização ativa" : "Atualização parada"}
-                    </Tag>
-                  </div>
-                  <div className={styles.divider} />
-                  <div className={styles.diagnosticRow}>
-                    <span className={styles.diagnosticLabel}>Conta</span>
-                    <span className={styles.diagnosticValue}>
-                      {testResult.userName ?? "Acesso ativo"}
-                    </span>
-                  </div>
-                  <div className={styles.diagnosticRow}>
-                    <span className={styles.diagnosticLabel}>API</span>
-                    <span className={styles.diagnosticValue}>{testResult.apiVersion ?? "—"}</span>
-                  </div>
-                  <div className={styles.diagnosticRow}>
-                    <span className={styles.diagnosticLabel}>Escopos</span>
-                    <span className={styles.diagnosticValue}>
-                      {testResult.scopes.length > 0 ? testResult.scopes.join(", ") : "não informados"}
-                    </span>
-                  </div>
-                </>
-              ) : null}
-            </div>
-          </div>
-
-          <div style={{ marginTop: 16, display: "grid", gap: 10 }}>
-            <h3 className={styles.sectionTitle}>WebDAV manual</h3>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                gap: 10,
-              }}
-            >
+            )}
+            <div className={styles.field}>
+              <label className={styles.fieldLabel} htmlFor="pair-device-name">
+                Nome deste dispositivo
+              </label>
               <input
-                type="url"
-                aria-label="Endereço da pasta de saves"
-                placeholder="http://192.168.0.81:8080"
-                value={davUrl}
-                onChange={(e) => setDavUrl(e.target.value)}
-                className={styles.urlInput}
-              />
-              <input
+                id="pair-device-name"
                 type="text"
-                aria-label="Usuário da pasta de saves"
-                placeholder="Usuário"
-                value={davUser}
-                onChange={(e) => setDavUser(e.target.value)}
+                maxLength={50}
+                placeholder="Meu Desktop"
+                value={deviceName}
+                onChange={(event) => setDeviceName(event.target.value)}
                 className={styles.urlInput}
-              />
-              <input
-                type="password"
-                aria-label="Senha da pasta de saves"
-                placeholder="Senha"
-                value={davPass}
-                onChange={(e) => setDavPass(e.target.value)}
-                className={styles.urlInput}
+                disabled={pairingPhase === "waiting" || pairingPhase === "pairing_webdav"}
               />
             </div>
-            <label
-              className={styles.helperText}
-              style={{ display: "flex", gap: 8, alignItems: "center" }}
-            >
-              <input
-                type="checkbox"
-                checked={davAllowHttp}
-                onChange={(e) => setDavAllowHttp(e.target.checked)}
-              />
-              Permitir conexão local sem HTTPS (apenas na sua rede de casa)
-            </label>
             <div className={styles.actionRow}>
               <Button
-                tone="accent"
-                disabled={davBusy || !davUrl.trim()}
-                onClick={() => void handleSaveFilesServer()}
+                tone="default"
+                onClick={() => void handleStartPairing()}
+                disabled={pairingPhase === "waiting" || !serverUrl.trim()}
               >
-                {davBusy ? "Conectando…" : "Testar e salvar"}
+                {pairingPhase === "waiting" ? "Aguardando aprovação…" : "Iniciar novo pareamento"}
               </Button>
             </div>
-          </div>
+            {pairingErr ? (
+              <Callout tone="error" onDismiss={() => setPairingErr(null)}>
+                {pairingErr}
+              </Callout>
+            ) : null}
+            {pairingMsg ? (
+              <Callout tone="success" onDismiss={() => setPairingMsg(null)}>
+                {pairingMsg}
+              </Callout>
+            ) : null}
+            {pairingPhase === "waiting" && pairingInfo ? (
+              <div role="status" aria-live="polite" className={styles.pairingBox}>
+                <strong>Código de aprovação</strong>
+                <span className={styles.pairingCode}>{pairingInfo.code}</span>
+                <a href={pairingInfo.approvalUrl} target="_blank" rel="noreferrer">
+                  Abrir página de aprovação manualmente
+                </a>
+                <div className={styles.actionRow}>
+                  <Button onClick={() => void handleCancelPairing()}>Cancelar</Button>
+                </div>
+              </div>
+            ) : null}
+          </Panel>
+        </div>
 
-          <p className={styles.helperText} style={{ marginTop: 12 }}>
-            <strong>Cofre de senhas do sistema:</strong>{" "}
-            {keyring?.available
-              ? `Disponível (${keyring.backend}).`
-              : "Indisponível — ative o GNOME Keyring ou KWallet."}
-          </p>
-        </AdvancedDetails>
+        {manualAdvancedBlock}
       </div>
     </>
   );

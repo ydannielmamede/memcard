@@ -1,36 +1,47 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   width: 100%;
 }
 
 .actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .hero {
   position: relative;
   overflow: hidden;
-  background: var(--surface-server);
-  gap: 0;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
 }
 
 .heroRow {
   display: flex;
-  gap: 16px;
+  gap: 20px;
   align-items: center;
   width: 100%;
 }
 
 .coverFrame {
-  width: 180px;
-  height: 112px;
+  width: 112px;
+  aspect-ratio: 2 / 3;
   border-radius: var(--radius-md);
   overflow: hidden;
   flex-shrink: 0;
+  border: 1px solid var(--border-default);
 }
 
 .cover {
@@ -44,68 +55,61 @@
   display: flex;
   flex: 1 0 0;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   align-items: flex-start;
   min-width: 0;
 }
 
 .gameEyebrow {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--text-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
 }
 
 .versionsTitle {
   font-size: 20px;
-  font-weight: 600;
-  line-height: 27px;
+  font-weight: 700;
+  line-height: 1.25;
   color: var(--text-primary);
 }
 
 .meta {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--text-secondary);
-  white-space: pre-wrap;
 }
 
 .infoPill {
   display: inline-flex;
   align-items: center;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-selection);
-  color: var(--text-accent);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 15px;
-  white-space: nowrap;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .notFoundTitle {
   font-size: 16px;
   font-weight: 600;
-  line-height: 22px;
   color: var(--text-primary);
 }
 
 .notFoundBody {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
 .steamHero {
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--surface-selection) 55%, var(--surface-panel)),
-    var(--surface-server)
-  );
+  background: var(--surface-panel);
 }
 
 .steamHeroBanner {
@@ -123,27 +127,36 @@
   background:
     linear-gradient(
       90deg,
-      color-mix(in srgb, var(--bg-canvas) 90%, transparent) 0%,
-      color-mix(in srgb, var(--bg-canvas) 72%, transparent) 52%,
-      color-mix(in srgb, var(--bg-canvas) 38%, transparent) 100%
+      rgba(11, 12, 14, 0.92) 0%,
+      rgba(11, 12, 14, 0.78) 55%,
+      rgba(11, 12, 14, 0.35) 100%
     ),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-canvas) 50%, transparent) 0%,
-      color-mix(in srgb, var(--bg-canvas) 78%, transparent) 58%,
-      color-mix(in srgb, var(--surface-panel) 96%, transparent) 100%
+      rgba(11, 12, 14, 0.3) 0%,
+      rgba(23, 25, 29, 0.85) 100%
+    );
+}
+
+:global([data-theme="light"]) .steamHeroScrim {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(255, 255, 255, 0.82) 55%,
+      rgba(255, 255, 255, 0.38) 100%
     );
 }
 
 .steamHeroInner {
   position: relative;
   z-index: 2;
-  padding: 20px 24px 22px;
-  min-height: 276px;
+  padding: 22px 26px;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 20px;
+  gap: 18px;
 }
 
 .steamHeroTopBar {
@@ -154,30 +167,21 @@
   flex-wrap: wrap;
 }
 
-.steamHeroEyebrow {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 15px;
-  letter-spacing: 0.08em;
-  color: var(--text-accent);
-  text-transform: uppercase;
-}
-
 .steamHeroMain {
   display: flex;
-  align-items: flex-end;
-  gap: 20px;
+  align-items: center;
+  gap: 22px;
   flex-wrap: wrap;
 }
 
 .liveCoverFrame {
-  width: 156px;
+  width: 120px;
   aspect-ratio: 2 / 3;
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border-default);
-  background: radial-gradient(circle at 50% 35%, var(--surface-selection), var(--surface-server));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  background: var(--surface-panel-elevated);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -185,40 +189,162 @@
 }
 
 .steamHeroTitle {
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
 }
 
 .steamHeroSubtitle {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 13.5px;
   color: var(--text-secondary);
 }
 
 .steamHeroMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
-.steamHeroControls {
+.steamHeroCtas {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
   margin-top: 6px;
 }
 
-.retentionInput {
-  margin-left: 6px;
-  width: 84px;
-  padding: 5px 8px;
-  border-radius: 6px;
+/* Grid 2 colunas (Frame 7:2): Linha do tempo + Política deste jogo */
+.detailGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .detailGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.timelineSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.timelineHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.timelineList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.versionCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
+}
+
+.versionCardCurrent {
+  background: var(--surface-success);
+  border-color: var(--border-success);
+}
+
+.versionCardPinned {
+  background: var(--surface-pinned);
+  border-color: var(--border-pinned);
+}
+
+.versionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.versionInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.versionHeadline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text-primary);
+}
+
+.versionMeta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.versionNote {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.versionActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.policyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.policyField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.policyLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.retentionInput {
+  width: 100%;
+}
+
+.confirmBox {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirmBoxDanger {
+  border-color: var(--border-error);
+  background: var(--surface-error);
 }

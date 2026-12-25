@@ -1,61 +1,78 @@
 /*
- * Tokens extraídos do Figma (file ErLKUiRggvPIDUJjZeUaYu) via get_variable_defs.
- * Nomes originais das variáveis Figma estão nos comentários. Tema escuro = padrão.
- * Valores marcados "PENDENTE" não existem como variável no tema claro e não foram
- * confirmados no Figma ainda (ver docs/figma/design-tokens.md).
+ * Design System MemCard — Obsidian + Electric Lime
+ * Consolidado a partir do arquivo Figma GH2eiwTa44dfWUQpGHKZR1 (22 frames).
+ * Tema escuro = padrão; tema claro derivado da mesma paleta.
  */
 :root,
 [data-theme="dark"] {
-  --surface-window: #12181a; /* surface/window */
-  --surface-sidebar: #151d20; /* surface/sidebar */
-  --surface-topbar: #171f22; /* surface/topbar */
-  --surface-panel: #1b2428; /* surface/panel */
-  --surface-panel-elevated: #202b30;
-  --surface-input: #141c1f;
-  --surface-button: #273438; /* surface/button */
-  --surface-button-hover: #304046;
-  --surface-tag: #202b2e; /* surface/tag */
-  --surface-selection: #193a34; /* surface/selection */
-  --surface-server: #172d2b; /* surface/server */
-  --surface-accent: #71e4ca; /* surface/accent */
-  --surface-accent-hover: #8ef0d8;
-  --surface-success: #20392d; /* surface/success */
-  --surface-warning: #392f24; /* surface/warning */
-  --surface-warning-action: #403529; /* surface/warning-action */
-  --surface-alert: #30271f; /* surface/alert */
-  --surface-error: rgba(248, 113, 113, 0.14);
-  --surface-info: rgba(56, 189, 248, 0.13);
+  --surface-window: #0b0c0e;
+  --surface-sidebar: #0b0c0e;
+  --surface-nav-active: #17191d;
+  --surface-topbar: #0b0c0e;
+  --surface-panel: #17191d;
+  --surface-panel-elevated: #191c20;
+  --surface-input: #17191d;
+  --surface-button: #17191d;
+  --surface-button-hover: #202329;
+  --surface-tag: #1f2228;
+  --surface-selection: #1f2228;
+  --surface-server: #17191d;
+  --surface-accent: #b9f478;
+  --surface-accent-hover: #c8f892;
+  --status-ok: #65dda1;
+  --surface-success: #14251c;
+  --surface-warning: #2b2317;
+  --surface-warning-action: #352b1c;
+  --surface-alert: #2b2317;
+  --status-danger: #ff718d;
+  --surface-error: rgba(255, 113, 141, 0.1);
+  --surface-info: rgba(125, 211, 252, 0.1);
+  --surface-pinned: #1a1625;
 
-  --text-primary: #eef4f3; /* text/primary */
-  --text-secondary: #a8b9ba; /* text/secondary */
-  --text-accent: #71e4ca; /* text/accent */
-  --text-success: #a2e6b0; /* text/success */
-  --text-warning: #f1c47d; /* text/warning */
-  --text-error: #ffaaa6; /* text/error */
+  --text-primary: #f4f5f7;
+  --text-secondary: #a9adb7;
+  --text-muted-soft: #8e93a0;
+  --text-accent: #b9f478;
+  --text-success: #88e7a9;
+  --text-warning: #f1c47d;
+  --text-error: #ff718d;
   --text-info: #7dd3fc;
-  --text-on-accent: #102824; /* text/on-accent */
+  --text-pinned: #c4b5fd;
+  --text-on-accent: #182810;
 
-  --border-default: #303e42; /* border/default */
-  --border-selection: #315e53; /* border/selection */
-  --border-focus: #71e4ca; /* border/focus */
-  --border-success: rgba(113, 228, 202, 0.36);
-  --border-warning: rgba(241, 196, 125, 0.38);
-  --border-error: rgba(248, 113, 113, 0.38);
-  --border-info: rgba(56, 189, 248, 0.34);
-  --surface-scrim: rgba(0, 0, 0, 0.55); /* overlay backdrop dos diálogos (literal) */
-  --shadow-panel: 0 2px 10px rgba(0, 0, 0, 0.22);
-  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
-  --image-outline: rgba(255, 255, 255, 0.1);
+  --border-default: #2a2d34;
+  --border-subtle: #1f2228;
+  --border-hover: #343841;
+  --border-selection: #343841;
+  --border-focus: #b9f478;
+  --border-success: #2e4a3f;
+  --border-warning: #5a4a1e;
+  --border-error: #ff718d;
+  --border-info: rgba(125, 211, 252, 0.3);
+  --border-pinned: #5b468f;
 
-  /* Aliases compatíveis para estilos inline e componentes legados */
+  --pill-active-bg: #f4f5f7;
+  --pill-active-fg: #0b0c0e;
+  --switch-off-bg: #2a2d34;
+  --switch-off-thumb: #a9adb7;
+  --switch-on-thumb: #182810;
+
+  --surface-scrim: rgba(0, 0, 0, 0.65);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-toast: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --image-outline: rgba(255, 255, 255, 0.08);
+  --focus-ring: 0 0 0 3px rgba(185, 244, 120, 0.22);
+
+  /* Aliases compatíveis */
   --bg: var(--surface-window);
   --bg-canvas: var(--surface-window);
   --surface: var(--surface-panel);
+  --surface-2: var(--surface-panel-elevated);
   --border: var(--border-default);
   --text: var(--text-primary);
-  --text-muted: var(--text-secondary);
+  --text-muted: var(--text-muted-soft);
   --accent-primary: var(--surface-accent);
-  --danger: var(--text-error);
+  --danger: var(--status-danger);
   --danger-bg: var(--surface-error);
   --danger-border: var(--border-error);
   --warn-bg: var(--surface-warning);
@@ -64,56 +81,74 @@
 }
 
 [data-theme="light"] {
-  --surface-window: #f2f6f5;
-  --surface-sidebar: #e8f0ed;
-  --surface-topbar: #f8faf9;
+  --surface-window: #f6f7f9;
+  --surface-sidebar: #ffffff;
+  --surface-nav-active: #eef0f4;
+  --surface-topbar: #ffffff;
   --surface-panel: #ffffff;
-  --surface-panel-elevated: #ffffff;
-  --surface-input: #f8fbfa;
-  --surface-button: #e0eae7;
-  --surface-button-hover: #d1e0dc;
-  --surface-tag: #edf3f1;
-  --surface-selection: #d8f0e8;
-  --surface-server: #e3f1eb;
-  --surface-accent: #91ebd4;
-  --surface-accent-hover: #79e4c9;
-  --surface-success: #e0f2e4;
-  --surface-warning: #f5ead7;
-  --surface-warning-action: #f0e2c8;
-  --surface-alert: #faeedc;
-  --surface-error: #fdecec;
-  --surface-info: #e6f4fb;
+  --surface-panel-elevated: #eef0f4;
+  --surface-input: #ffffff;
+  --surface-button: #f1f3f6;
+  --surface-button-hover: #e5e8ee;
+  --surface-tag: #eef0f4;
+  --surface-selection: #eef0f4;
+  --surface-server: #ffffff;
+  --surface-accent: #b9f478;
+  --surface-accent-hover: #a8ec62;
+  --status-ok: #0d7a4c;
+  --surface-success: #e7f7ef;
+  --surface-warning: #fef6e7;
+  --surface-warning-action: #fae8c3;
+  --surface-alert: #fef6e7;
+  --status-danger: #cc294c;
+  --surface-error: #fdecef;
+  --surface-info: #e8f4fc;
+  --surface-pinned: #f3effd;
 
-  --text-primary: #172522;
-  --text-secondary: #485d56;
-  --text-accent: #17634f;
-  --text-success: #265933;
-  --text-warning: #704715;
-  /* Fallback acessível (>= 4.5:1 em #ffffff e #faeedc) até confirmação de text/error claro no Figma. */
-  --text-error: #a62b26;
+  --text-primary: #111318;
+  --text-secondary: #525866;
+  --text-muted-soft: #666d7d;
+  --text-accent: #3f7312;
+  --text-success: #0b663f;
+  --text-warning: #8a5a00;
+  --text-error: #b31e3f;
   --text-info: #0c5f82;
-  /* PENDENTE: text/on-accent sem valor claro confirmado; mantido do tema escuro. */
+  --text-pinned: #5b21b6;
+  --text-on-accent: #182810;
 
-  --border-default: #c6d4d0;
-  --border-selection: #6fa697;
-  --border-focus: #287b64;
-  --border-success: #86c9a5;
-  --border-warning: #ddb676;
-  --border-error: #e8a4a4;
+  --border-default: #d8dde6;
+  --border-subtle: #e6e9ef;
+  --border-hover: #bcc4d2;
+  --border-selection: #bcc4d2;
+  --border-focus: #4f8f18;
+  --border-success: #9ed8bc;
+  --border-warning: #e9c882;
+  --border-error: #ea9cb0;
   --border-info: #93cce8;
-  --shadow-panel: 0 2px 10px rgba(15, 35, 30, 0.06);
-  --shadow-toast: 0 10px 28px rgba(15, 35, 30, 0.14);
-  --image-outline: rgba(0, 0, 0, 0.1);
+  --border-pinned: #c4b5fd;
 
-  /* Aliases compatíveis para estilos inline e componentes legados */
+  --pill-active-bg: #111318;
+  --pill-active-fg: #ffffff;
+  --switch-off-bg: #cbd2dd;
+  --switch-off-thumb: #ffffff;
+  --switch-on-thumb: #182810;
+
+  --surface-scrim: rgba(17, 19, 24, 0.45);
+  --shadow-panel: 0 1px 3px rgba(17, 19, 24, 0.05);
+  --shadow-toast: 0 12px 30px rgba(17, 19, 24, 0.14);
+  --image-outline: rgba(17, 19, 24, 0.08);
+  --focus-ring: 0 0 0 3px rgba(79, 143, 24, 0.22);
+
+  /* Aliases compatíveis */
   --bg: var(--surface-window);
   --bg-canvas: var(--surface-window);
   --surface: var(--surface-panel);
+  --surface-2: var(--surface-panel-elevated);
   --border: var(--border-default);
   --text: var(--text-primary);
-  --text-muted: var(--text-secondary);
+  --text-muted: var(--text-muted-soft);
   --accent-primary: var(--surface-accent);
-  --danger: var(--text-error);
+  --danger: var(--status-danger);
   --danger-bg: var(--surface-error);
   --danger-border: var(--border-error);
   --warn-bg: var(--surface-warning);
@@ -125,23 +160,24 @@
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --radius-sm: 6px; /* botões, tags */
-  --radius-md: 8px; /* itens de navegação */
-  --radius-lg: 10px; /* painéis */
-  --radius-xl: 12px; /* diálogos */
-  --shadow-dialog: 0 12px 32px 0 #00000073; /* sombra dos diálogos */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-pill: 9999px;
+  --shadow-dialog: 0 16px 40px 0 rgba(0, 0, 0, 0.55);
 
-  --sidebar-width: 256px;
-  --topbar-height: 64px;
-  --topbar-padding-x: 24px;
+  --sidebar-width: 240px;
+  --topbar-height: 56px;
+  --topbar-padding-x: 32px;
   --topbar-gap: 12px;
-  --page-padding: 24px 32px;
+  --page-padding: 36px 48px;
 }
 
-/* Janela compacta (frame "Visão geral · 1100 × 700": sidebar 224px, topbar 16px/gap 8, página 20px). */
+/* Janela compacta (1100 × 700) */
 :root[data-compact="true"] {
-  --sidebar-width: 224px;
-  --topbar-padding-x: 16px;
-  --topbar-gap: 8px;
-  --page-padding: 20px;
+  --sidebar-width: 216px;
+  --topbar-padding-x: 20px;
+  --topbar-gap: 10px;
+  --page-padding: 24px 28px;
 }

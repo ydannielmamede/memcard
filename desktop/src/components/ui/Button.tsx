@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 import styles from "./Button.module.css";
 
-export type ButtonTone = "default" | "warning" | "accent" | "danger" | "success";
+export type ButtonTone = "default" | "ghost" | "warning" | "accent" | "danger" | "success";
 
 type CommonProps = { tone?: ButtonTone; children: ReactNode; className?: string };
 

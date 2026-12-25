@@ -8,12 +8,12 @@ import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataS
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GamesPageDto } from "../../services/types";
+import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
 import { GameCard } from "./components/GameCard";
 import { GameCover } from "./components/GameCover";
-import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
-import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
@@ -25,8 +25,7 @@ import {
 import styles from "./GamesPage.module.css";
 
 /**
- * Catálogo de jogos. Frames Figma: 2:233, 2:865, 2:4372, 2:4504, 2:4635.
- * Em runtime Tauri, consulta `/api/v1/games/` com capas reais, filtros, tabela/grade e paginação.
+ * Catálogo de jogos — Figma frame `3:133` (Obsidian + Electric Lime).
  */
 export function GamesPage({ variant }: { variant?: string }) {
   const activeVariant = normalizeGamesVariant(variant);
@@ -121,7 +120,6 @@ export function GamesPage({ variant }: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="BIBLIOTECA"
           title="Jogos"
           subtitle="Consulte saves catalogados sem abrir jogos nem sobrescrever arquivos."
         />
@@ -163,9 +161,25 @@ export function GamesPage({ variant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="BIBLIOTECA"
         title="Jogos"
-        subtitle="Catálogo em tempo real com capas, versões e status de conflito do servidor MemCard."
+        subtitle={
+          data
+            ? `${data.total} jogo(s) catalogado(s)${data.fetchedAt ? ` · atualizado em ${formatShortTimestamp(data.fetchedAt)}` : ""}`
+            : "Catálogo em tempo real com capas, versões e status de conflito do servidor MemCard."
+        }
+        actions={
+          <input
+            type="search"
+            aria-label="Buscar jogos"
+            placeholder="Buscar jogo ou plataforma"
+            value={query}
+            onChange={(e) => {
+              setPage(1);
+              setQuery(e.target.value);
+            }}
+            className={styles.searchInput}
+          />
+        }
       />
       <div className={styles.content}>
         {deletedBanner ? (
@@ -173,59 +187,22 @@ export function GamesPage({ variant }: { variant?: string }) {
             {deletedBanner}
           </Callout>
         ) : null}
-        <DataStateBanner
-          loading={loading}
-          error={errorMsg}
-          fromCache={Boolean(data?.fromCache)}
-          fetchedAt={data?.fetchedAt ?? null}
-          onRefresh={() => void loadGames()}
-          emptyText={
-            !loading && !errorMsg && data && displayedLiveGames.length === 0
-              ? "Nenhum jogo encontrado para os filtros informados."
-              : null
-          }
-        />
 
-        <Panel>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <input
-              type="search"
-              aria-label="Buscar jogos"
-              placeholder="Buscar por nome, plataforma ou core…"
-              value={query}
-              onChange={(e) => {
-                setPage(1);
-                setQuery(e.target.value);
-              }}
-              style={{
-                flex: "1 1 240px",
-                padding: "9px 12px",
-                borderRadius: 8,
-                border: "1px solid var(--border-default)",
-                background: "var(--surface-base, var(--bg))",
-                color: "var(--text-primary)",
-                fontSize: 13,
-              }}
-            />
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <Button
-                tone={viewMode === "cards" ? "accent" : "default"}
-                onClick={() => setViewMode("cards")}
-              >
-                Grade
-              </Button>
-              <Button
-                tone={viewMode === "table" ? "accent" : "default"}
-                onClick={() => setViewMode("table")}
-              >
-                Tabela
-              </Button>
-            </div>
-          </div>
+        {errorMsg || data?.fromCache ? (
+          <DataStateBanner
+            loading={loading}
+            error={errorMsg}
+            fromCache={Boolean(data?.fromCache)}
+            fetchedAt={data?.fetchedAt ?? null}
+            onRefresh={() => void loadGames()}
+          />
+        ) : null}
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
-            <Button
-              tone={!favoritesOnly && !conflictsOnly && !platform ? "accent" : "default"}
+        <div className={styles.toolbarRow}>
+          <div className={styles.pills}>
+            <button
+              type="button"
+              className={`${styles.pill} ${!favoritesOnly && !conflictsOnly && !platform ? styles.pillActive : ""}`}
               onClick={() => {
                 setPage(1);
                 setFavoritesOnly(false);
@@ -234,196 +211,177 @@ export function GamesPage({ variant }: { variant?: string }) {
               }}
             >
               Todos
-            </Button>
-            <Button
-              tone={favoritesOnly ? "accent" : "default"}
+            </button>
+            <button
+              type="button"
+              className={`${styles.pill} ${favoritesOnly ? styles.pillActive : ""}`}
               onClick={() => {
                 setPage(1);
                 setFavoritesOnly((v) => !v);
               }}
             >
-              ★ Favoritos
-            </Button>
-            <Button
-              tone={conflictsOnly ? "accent" : "default"}
-              onClick={() => setConflictsOnly((v) => !v)}
-            >
-              △ Com conflitos
-            </Button>
+              Favoritos
+            </button>
             {livePlatforms.map((plat) => (
-              <Button
+              <button
                 key={plat}
-                tone={platform === plat ? "accent" : "default"}
+                type="button"
+                className={`${styles.pill} ${platform === plat ? styles.pillActive : ""}`}
                 onClick={() => {
                   setPage(1);
                   setPlatform((cur) => (cur === plat ? "" : plat));
                 }}
               >
                 {formatPlatformLabel(plat)}
-              </Button>
+              </button>
             ))}
+            <button
+              type="button"
+              className={`${styles.pill} ${conflictsOnly ? styles.pillActive : ""}`}
+              onClick={() => setConflictsOnly((v) => !v)}
+            >
+              Com conflitos
+            </button>
           </div>
-        </Panel>
 
-        {data ? (
-          <p className={styles.summary}>
-            Página {data.page} de {Math.max(1, data.numPages)} · {data.total} jogo(s) catalogado(s)
-          </p>
-        ) : null}
+          <div className={styles.viewSwitch} role="group" aria-label="Modo de exibição">
+            <button
+              type="button"
+              className={`${styles.viewBtn} ${viewMode === "cards" ? styles.viewBtnActive : ""}`}
+              aria-pressed={viewMode === "cards"}
+              onClick={() => setViewMode("cards")}
+            >
+              Grade
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className={`${styles.viewBtn} ${viewMode === "table" ? styles.viewBtnActive : ""}`}
+              aria-pressed={viewMode === "table"}
+              onClick={() => setViewMode("table")}
+            >
+              Lista
+            </button>
+          </div>
+        </div>
 
-        {viewMode === "table" ? (
+        {!loading && !errorMsg && data && displayedLiveGames.length === 0 ? (
           <Panel>
-            <div role="table" aria-label="Tabela de jogos" style={{ display: "flex", flexDirection: "column" }}>
-              <div
-                role="row"
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "2.2fr 1fr 0.8fr 1.2fr 1fr",
-                  gap: 12,
-                  padding: "8px 6px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: "var(--text-secondary)",
-                  borderBottom: "1px solid var(--border-default)",
-                }}
-              >
-                <span role="columnheader">JOGO</span>
-                <span role="columnheader">PLATAFORMA</span>
-                <span role="columnheader">VERSÕES</span>
-                <span role="columnheader">ÚLTIMA ATIVIDADE</span>
-                <span role="columnheader">STATUS</span>
-              </div>
-              {displayedLiveGames.map((game) => (
-                <Fragment key={game.id}>
-                  <Link
-                    to={`/games/${game.id}`}
-                    role="row"
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "2.2fr 1fr 0.8fr 1.2fr 1fr",
-                      gap: 12,
-                      padding: "10px 6px",
-                      alignItems: "center",
-                      borderBottom: "1px solid var(--border-default)",
-                      fontSize: 13,
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <span role="cell" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                      <span className={styles.liveThumb}>
-                        <GameCover
-                          gameId={game.id}
-                          name={game.name}
-                          platform={game.platform}
-                          fit="contain"
-                          hasMedia={game.hasCover ?? true}
-                        />
-                      </span>
-                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {game.isFavorite ? "★ " : ""}
-                        {game.name}
-                      </span>
-                    </span>
-                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                      {formatPlatformLabel(game.platform)}
-                      {game.core ? ` · ${game.core}` : ""}
-                    </span>
-                    <span role="cell">{game.versionCount}</span>
-                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                      {formatShortTimestamp(game.lastModified) || "—"}
-                    </span>
-                    <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                      {(() => {
-                        const prof = getSwitchProfileBadge(game.name, game.platform);
-                        return prof ? <Tag tone="neutral">{`Perfil: ${prof}`}</Tag> : null;
-                      })()}
-                      {game.openConflicts > 0 ? (
-                        <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
-                      ) : (
-                        <Tag tone="success">Sincronizado</Tag>
-                      )}
-                    </span>
-                  </Link>
-                </Fragment>
-              ))}
-            </div>
+            <h2 className={styles.emptyTitle}>Nenhum jogo encontrado</h2>
+            <p className={styles.emptyBody}>
+              Tente ajustar a busca ou limpar os filtros ativos.
+            </p>
           </Panel>
-        ) : (
-          <div className={styles.liveCards}>
+        ) : viewMode === "table" ? (
+          <div className={styles.listTable} role="table" aria-label="Tabela de jogos">
+            <div className={styles.listHeader} role="row">
+              <span role="columnheader">JOGO</span>
+              <span role="columnheader">PLATAFORMA</span>
+              <span role="columnheader">VERSÕES</span>
+              <span role="columnheader">MODIFICADO</span>
+              <span role="columnheader">ESTADO</span>
+            </div>
             {displayedLiveGames.map((game) => (
-              <Link
-                key={game.id}
-                to={`/games/${game.id}`}
-                className={styles.liveCard}
-              >
-                <div className={styles.liveCoverFrame}>
-                  <GameCover
-                    gameId={game.id}
-                    name={game.name}
-                    platform={game.platform}
-                    fit="contain"
-                    hasMedia={game.hasCover ?? true}
-                  />
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                  <h2
-                    style={{
-                      fontSize: 15,
-                      fontWeight: 600,
-                      lineHeight: "20px",
-                      color: "var(--text-primary)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {game.isFavorite ? "★ " : ""}
-                    {game.name}
-                  </h2>
-                  <p style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              <Fragment key={game.id}>
+                <Link to={`/games/${game.id}`} role="row" className={styles.listRow}>
+                  <span role="cell" style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                    <span className={styles.liveThumb}>
+                      <GameCover
+                        gameId={game.id}
+                        name={game.name}
+                        platform={game.platform}
+                        fit="cover"
+                        hasMedia={game.hasCover ?? true}
+                      />
+                    </span>
+                    <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {game.isFavorite ? "★ " : ""}
+                      {game.name}
+                    </span>
+                  </span>
+                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
                     {formatPlatformLabel(game.platform)}
-                    {game.core ? ` · ${game.core}` : ""}
-                  </p>
-                  <p style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                    {game.versionCount} versão(ões)
-                    {game.lastModified ? ` · ${formatShortTimestamp(game.lastModified)}` : ""}
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", marginTop: "auto" }}>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {game.openConflicts > 0 ? (
-                      <Tag tone="warning">{game.openConflicts} conflito(s)</Tag>
-                    ) : (
-                      <Tag tone="success">OK</Tag>
-                    )}
+                  </span>
+                  <span role="cell">{game.versionCount}</span>
+                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                    {formatShortTimestamp(game.lastModified) || "—"}
+                  </span>
+                  <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <span className={styles.statusDotRow}>
+                      <span className={game.openConflicts > 0 ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
+                      <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        {game.openConflicts > 0 ? `Conflito (${game.openConflicts})` : "Sincronizado"}
+                      </span>
+                    </span>
                     {(() => {
                       const prof = getSwitchProfileBadge(game.name, game.platform);
-                      return prof ? <Tag tone="neutral">{`Perfil: ${prof}`}</Tag> : null;
+                      return prof ? <Tag tone="neutral">{prof}</Tag> : null;
                     })()}
-                  </div>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-primary)" }}>
-                    Abrir →
                   </span>
-                </div>
-              </Link>
+                </Link>
+              </Fragment>
             ))}
+          </div>
+        ) : (
+          <div className={styles.liveCards}>
+            {displayedLiveGames.map((game) => {
+              const hasConflict = game.openConflicts > 0;
+              const prof = getSwitchProfileBadge(game.name, game.platform);
+              return (
+                <Link
+                  key={game.id}
+                  to={`/games/${game.id}`}
+                  className={[styles.liveCard, hasConflict ? styles.liveCardConflict : ""]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <div className={styles.liveCoverFrame}>
+                    <GameCover
+                      gameId={game.id}
+                      name={game.name}
+                      platform={game.platform}
+                      fit="cover"
+                      hasMedia={game.hasCover ?? true}
+                    />
+                    <div className={styles.liveCoverScrim}>
+                      <h2 className={styles.liveCoverTitle}>
+                        {game.isFavorite ? "★ " : ""}
+                        {game.name}
+                      </h2>
+                    </div>
+                  </div>
+                  <div className={styles.liveStatusLine}>
+                    <span className={styles.statusDotRow}>
+                      <span className={hasConflict ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
+                      <span>{hasConflict ? "Conflito" : "Sincronizado"}</span>
+                    </span>
+                    {prof ? <span style={{ fontSize: 11.5, color: "var(--text-muted-soft)" }}>{prof}</span> : null}
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
 
         {data && data.numPages > 1 ? (
-          <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end" }}>
-            <Button
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              ← Anterior
-            </Button>
-            <Button
-              disabled={page >= data.numPages || loading}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Próxima →
-            </Button>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+            <span className={styles.summary}>
+              Página {data.page} de {Math.max(1, data.numPages)}
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                ← Anterior
+              </Button>
+              <Button
+                disabled={page >= data.numPages || loading}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Próxima →
+              </Button>
+            </div>
           </div>
         ) : null}
 

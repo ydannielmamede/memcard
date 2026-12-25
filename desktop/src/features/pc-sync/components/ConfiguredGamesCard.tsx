@@ -12,7 +12,7 @@ export function ConfiguredGamesCard() {
       <h2 className={styles.sectionTitle}>Jogos configurados</h2>
 
       <div className={styles.table} role="table" aria-label="Jogos configurados">
-        <div className={styles.tableHeader} role="row">
+        <div className={styles.tableHeaderSimple} role="row">
           <span role="columnheader">JOGO</span>
           <span role="columnheader">CAMINHO LOCAL</span>
           <span role="columnheader">ESTADO E PRÓXIMO PASSO</span>
@@ -21,7 +21,7 @@ export function ConfiguredGamesCard() {
         {CONFIGURED_GAMES.map((row) => (
           <Fragment key={row.id}>
             <div className={styles.divider} aria-hidden="true" />
-            <div className={styles.tableRow} role="row">
+            <div className={styles.tableRowSimple} role="row">
               <span className={styles.cellPrimary} role="cell">
                 {row.game}
               </span>

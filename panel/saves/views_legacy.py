@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 import mimetypes
+import shutil
 from datetime import timedelta
 from functools import wraps
 from pathlib import Path
@@ -466,6 +467,7 @@ def dashboard(request):
     only_conflicts = request.GET.get("conflicts") == "1"
     only_favorites = request.GET.get("favorites") == "1"
     sort_by = request.GET.get("sort", "recent")
+    view_mode = "list" if request.GET.get("view") == "list" else "grid"
 
     latest_version_qs = SaveVersion.objects.filter(game=OuterRef("pk")).order_by(
         "-modified_at", "-detected_at"
@@ -564,6 +566,7 @@ def dashboard(request):
             "only_conflicts": only_conflicts,
             "only_favorites": only_favorites,
             "sort_by": sort_by,
+            "view_mode": view_mode,
             "connected_clients": connected_clients,
             "outdated_clients": [c for c in connected_clients if c.get("agent_outdated")],
             "last_scan": ScanRun.objects.order_by("-started_at").first(),
@@ -2618,6 +2621,18 @@ def settings_hub(request):
     ctx["conversion_specs"] = CONVERSION_SPECS
     ctx["title_serial_count"] = TitleSerial.objects.count()
     ctx["plaintext_secrets_count"] = count_plaintext_secrets()
+    saves_path = Path(settings.SAVES_ROOT)
+    disk_target = saves_path if saves_path.exists() else Path(settings.BASE_DIR)
+    try:
+        disk_free_bytes = shutil.disk_usage(disk_target).free
+    except OSError:
+        disk_free_bytes = None
+    ctx["settings_kpis"] = {
+        "server_status": "Online",
+        "last_scan": ScanRun.objects.order_by("-started_at").first(),
+        "disk_free_bytes": disk_free_bytes,
+        "open_conflicts": Conflict.objects.filter(resolved_at__isnull=True).count(),
+    }
     return render(request, "saves/settings.html", ctx)
 
 

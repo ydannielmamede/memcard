@@ -1,15 +1,37 @@
 {% extends "base.html" %}
 {% load saves_extras %}
 
-{% block title %}Jogos — MemCard{% endblock %}
+{% block title %}Catálogo — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Jogos</h1>
+    <h1 class="page-title">Seus jogos</h1>
+    <div class="page-subtitle">
+      {{ stats.total_games }} jogo{% if stats.total_games != 1 %}s{% endif %}
+      · {% if last_scan %}última atualização {{ last_scan.finished_at|default:last_scan.started_at|date:"d/m H:i" }}{% else %}nenhuma varredura ainda{% endif %}
+      {% if stats.open_conflicts %}
+        · <a href="{% url 'saves:conflict_list' %}" style="color:var(--danger);font-weight:600;">{{ stats.open_conflicts }} conflito{% if stats.open_conflicts != 1 %}s{% endif %}</a>
+      {% endif %}
+    </div>
   </div>
-  <div class="page-actions">
-    {% if games %}
+  <div class="page-actions" style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+    <form method="get" style="margin:0;">
+      {% if view_mode == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
+      {% if platform_filter %}<input type="hidden" name="platform" value="{{ platform_filter }}">{% endif %}
+      {% if only_favorites %}<input type="hidden" name="favorites" value="1">{% endif %}
+      {% if only_conflicts %}<input type="hidden" name="conflicts" value="1">{% endif %}
+      <input
+        class="input"
+        type="search"
+        name="q"
+        value="{{ query }}"
+        placeholder="Buscar jogo ou plataforma"
+        aria-label="Buscar jogo ou plataforma"
+        style="min-width:220px;"
+      >
+    </form>
+    {% if games and view_mode != 'list' %}
     <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-select-mode">Selecionar</button>
     {% endif %}
     {% if stats.total_versions %}
@@ -24,87 +46,54 @@
   </div>
 </header>
 
-<!-- Faixa compacta de resumo + agentes -->
-<section class="metrics-strip" aria-label="Resumo do catálogo">
-  <span class="metric-item"><strong>{{ stats.total_games }}</strong> jogos</span>
-  <span class="metric-divider" aria-hidden="true"></span>
-  <span class="metric-item"><strong>{{ stats.total_versions }}</strong> versões</span>
-  <span class="metric-divider" aria-hidden="true"></span>
-  <a href="{% url 'saves:conflict_list' %}" class="metric-item metric-item-link {% if stats.open_conflicts %}is-alert{% endif %}">
-    {% if stats.open_conflicts %}
-      <span class="badge badge-danger">{{ stats.open_conflicts }} {% if stats.open_conflicts == 1 %}conflito{% else %}conflitos{% endif %}</span>
-    {% else %}
-      <span class="badge badge-ok">✓ Sem conflitos</span>
-    {% endif %}
-  </a>
-  <span class="metric-divider" aria-hidden="true"></span>
-  <a href="{% url 'saves:scan_history' %}" class="metric-item metric-item-link">
-    <span>Atualizado:</span>
-    <strong>
-      {% if last_scan %}
-        {{ last_scan.finished_at|default:last_scan.started_at|date:"d/m H:i" }}
-      {% else %}
-        Nunca
-      {% endif %}
-    </strong>
-  </a>
-
-  {% if connected_clients %}
-  <div class="metrics-agents" aria-label="Agentes conectados">
-    {% for cli in connected_clients %}
-    <a class="agent-chip" href="{% url 'saves:connect_hub' %}#switch-pc" title="{{ cli.hostname }} ({{ cli.os }}) · {{ cli.last_seen_label }}">
-      <span class="status-dot {% if cli.is_online %}online{% else %}offline{% endif %}"></span>
-      <span class="mono">{{ cli.hostname }}</span>
-      {% if cli.agent_outdated %}
-        <span class="badge badge-warn">atualizar</span>
-      {% endif %}
-    </a>
-    {% endfor %}
-  </div>
-  {% endif %}
-</section>
-
-<!-- Busca limpa + Filtros recolhíveis -->
 <form method="get" id="dashboard-filter-form">
-  <div class="search-bar-row">
-    <div class="search-box">
-      <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input
-        class="input"
-        type="search"
-        name="q"
-        value="{{ query }}"
-        placeholder="Buscar jogo ou plataforma..."
-      >
+  {% if view_mode == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
+  {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+
+  <div class="catalog-toolbar">
+    <div class="filter-pills">
+      <a
+        class="filter-pill {% if not only_favorites and not platform_filter and not only_conflicts and not device_filter and not kind_filter %}is-active{% endif %}"
+        href="{% url 'saves:dashboard' %}{% if view_mode == 'list' %}?view=list{% endif %}"
+      >Todos</a>
+      <a
+        class="filter-pill {% if only_favorites %}is-active{% endif %}"
+        href="?favorites=1{% if view_mode == 'list' %}&amp;view=list{% endif %}"
+      >Favoritos{% if stats.favorites_count %} ({{ stats.favorites_count }}){% endif %}</a>
+      {% for plat in platforms|slice:":5" %}
+      <a
+        class="filter-pill {% if plat == platform_filter %}is-active{% endif %}"
+        href="?platform={{ plat|urlencode }}{% if view_mode == 'list' %}&amp;view=list{% endif %}"
+      >{{ plat|display_platform }}</a>
+      {% endfor %}
+      <button
+        type="button"
+        class="filter-pill {% if device_filter or kind_filter or only_conflicts or sort_by != 'recent' %}is-active{% endif %}"
+        id="btn-toggle-filters"
+        aria-expanded="{% if device_filter or kind_filter or only_conflicts %}true{% else %}false{% endif %}"
+      >Filtros</button>
+      {% if query or platform_filter or device_filter or kind_filter or only_conflicts or only_favorites %}
+        <a class="btn btn-ghost btn-sm" href="{% url 'saves:dashboard' %}{% if view_mode == 'list' %}?view=list{% endif %}">Limpar</a>
+      {% endif %}
     </div>
 
-    <a
-      class="btn btn-sm {% if only_favorites %}btn-primary{% endif %}"
-      href="{% if only_favorites %}{% url 'saves:dashboard' %}{% else %}?favorites=1{% endif %}"
-      title="Mostrar apenas jogos favoritos"
-    >
-      ★ Favoritos{% if stats.favorites_count %} ({{ stats.favorites_count }}){% endif %}
-    </a>
-
-    <button
-      type="button"
-      class="btn btn-sm {% if platform_filter or device_filter or kind_filter or only_conflicts or sort_by != 'recent' %}btn-primary{% endif %}"
-      id="btn-toggle-filters"
-      aria-expanded="{% if platform_filter or device_filter or kind_filter or only_conflicts %}true{% else %}false{% endif %}"
-    >
-      <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-      <span>Filtros</span>
-    </button>
-
-    {% if query or platform_filter or device_filter or kind_filter or only_conflicts or only_favorites %}
-      <a class="btn btn-ghost btn-sm" href="{% url 'saves:dashboard' %}">Limpar</a>
-    {% endif %}
+    <div class="view-toggle" aria-label="Modo de exibição">
+      <a
+        href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}{% if platform_filter %}platform={{ platform_filter|urlencode }}&amp;{% endif %}{% if only_favorites %}favorites=1&amp;{% endif %}{% if only_conflicts %}conflicts=1&amp;{% endif %}view=grid"
+        class="{% if view_mode != 'list' %}is-active{% endif %}"
+      >Grade</a>
+      <span aria-hidden="true">·</span>
+      <a
+        href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}{% if platform_filter %}platform={{ platform_filter|urlencode }}&amp;{% endif %}{% if only_favorites %}favorites=1&amp;{% endif %}{% if only_conflicts %}conflicts=1&amp;{% endif %}view=list"
+        class="{% if view_mode == 'list' %}is-active{% endif %}"
+      >Lista</a>
+    </div>
   </div>
 
   <div
     class="filters-drawer"
     id="filters-drawer"
-    {% if not platform_filter and not device_filter and not kind_filter and not only_conflicts %}hidden{% endif %}
+    {% if not device_filter and not kind_filter and not only_conflicts %}hidden{% endif %}
   >
     <select class="select" name="platform" onchange="this.form.submit()" aria-label="Filtrar por plataforma">
       <option value="">Todas as plataformas</option>
@@ -148,6 +137,48 @@
 </form>
 
 {% if games %}
+{% if view_mode == 'list' %}
+<section style="overflow-x:auto;">
+  <table class="games-list-table">
+    <thead>
+      <tr>
+        <th>Jogo</th>
+        <th>Plataforma</th>
+        <th>Versões</th>
+        <th>Última modificação</th>
+        <th>Estado</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for game in games %}
+      <tr>
+        <td>
+          <a href="{% url 'saves:game_detail' game.pk %}" style="display:flex;align-items:center;gap:12px;color:var(--text);font-weight:600;">
+            <span class="list-thumb">
+              {% if game.cover %}
+                <img src="{% url 'saves:game_cover' game.pk %}" alt="" loading="lazy">
+              {% else %}
+                {{ game.name|slice:":2"|upper }}
+              {% endif %}
+            </span>
+            <span>{% if game.is_favorite %}★ {% endif %}{{ game.name }}</span>
+          </a>
+        </td>
+        <td class="muted">{{ game.platform|display_platform }}</td>
+        <td>{{ game.version_count }}</td>
+        <td class="muted">{% if game.last_modified %}{{ game.last_modified|date:"d/m/Y H:i" }}{% else %}—{% endif %}</td>
+        <td>
+          <span class="game-status-line">
+            <span class="game-status-dot {% if game.open_conflicts %}is-conflict{% endif %}" aria-hidden="true"></span>
+            <span>{% if game.open_conflicts %}Conflito ({{ game.open_conflicts }}){% else %}Sincronizado{% endif %}</span>
+          </span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
 <form method="post" action="{% url 'saves:games_bulk_action' %}" id="games-bulk-form">
   {% csrf_token %}
   <input type="hidden" name="bulk_action" id="games-bulk-action-input" value="">
@@ -167,7 +198,7 @@
 
 <section class="games-grid" id="games-grid">
   {% for game in games %}
-  <article class="game-card">
+  <article class="game-card {% if game.open_conflicts %}has-conflict{% endif %}">
     <div class="game-card-overlay-top">
       <input
         type="checkbox"
@@ -197,32 +228,18 @@
             <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
           </div>
         {% endif %}
-        {% if game.open_conflicts %}
-          <span class="badge badge-danger game-card-conflict">
-            {{ game.open_conflicts }} conflito{% if game.open_conflicts > 1 %}s{% endif %}
-          </span>
-        {% endif %}
+        <div class="game-cover-scrim">{{ game.name }}</div>
       </div>
 
-      <div class="game-body">
-        <div class="game-title" title="{{ game.name }}">{{ game.name }}</div>
-        <div class="game-meta-line">
-          <span class="game-platform-label">{{ game.platform|display_platform }}</span>
-          {% if game.steam_cloud %}
-            {% if game.steam_cloud.has_wrapped %}
-              <span class="game-sync-tag" title="Steam Cloud (--wrap) ativo">☁ Steam Cloud</span>
-            {% else %}
-              <span class="game-sync-tag" title="Sincronizado pelo agente">☁ Sync</span>
-            {% endif %}
-          {% elif game.last_modified %}
-            <span>{{ game.last_modified|date:"d/m H:i" }}</span>
-          {% endif %}
-        </div>
+      <div class="game-status-line" style="margin-top:8px;">
+        <span class="game-status-dot {% if game.open_conflicts %}is-conflict{% endif %}" aria-hidden="true"></span>
+        <span>{% if game.open_conflicts %}Conflito{% else %}Sincronizado{% endif %}</span>
       </div>
     </a>
   </article>
   {% endfor %}
 </section>
+{% endif %}
 
 {% if page_obj.paginator.num_pages > 1 %}
 <nav class="pagination" aria-label="Paginação de jogos">
@@ -245,7 +262,7 @@
     {% if query or platform_filter or only_conflicts or only_favorites %}
       Tente ajustar os filtros ou limpar a busca.
     {% else %}
-      Ainda não há saves indexados. Conecte um dispositivo ou clique em <strong>Varrer agora</strong>.
+      Ainda não há saves indexados. Conecte um dispositivo ou clique em <strong>Atualizar saves</strong>.
     {% endif %}
   </p>
   {% if not query and not platform_filter and not only_conflicts and not only_favorites %}
@@ -258,7 +275,6 @@
 {% block extra_scripts %}
 <script>
 (function () {
-  // Collapsible filters drawer
   const filterBtn = document.getElementById("btn-toggle-filters");
   const filterDrawer = document.getElementById("filters-drawer");
   if (filterBtn && filterDrawer) {
@@ -268,7 +284,6 @@
     });
   }
 
-  // Select mode toggle
   const selectModeBtn = document.getElementById("btn-toggle-select-mode");
   const grid = document.getElementById("games-grid");
   if (selectModeBtn && grid) {
@@ -279,7 +294,6 @@
     });
   }
 
-  // Bulk actions
   const bulkForm = document.getElementById("games-bulk-form");
   const bulkBar = document.getElementById("games-bulk-bar");
   const bulkCount = document.getElementById("games-selected-count");
@@ -316,7 +330,6 @@
     });
   });
 
-  // Instant favorite toggle
   document.querySelectorAll(".js-fav-form").forEach(function (form) {
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();

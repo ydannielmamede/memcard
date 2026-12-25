@@ -4,17 +4,13 @@ import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
-import { DataStateBanner } from "../../components/ui/DataStateBanner";
+import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
+import { MetricCard } from "../../components/ui/MetricCard";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { ConnectionStatesRow } from "./components/ConnectionStatesRow";
-import { DevicesAndStorageRow } from "./components/DevicesAndStorageRow";
-import { OperationsRow } from "./components/OperationsRow";
-import { ScannerAlertBanner } from "./components/ScannerAlertBanner";
-import { ServerHeroCard } from "./components/ServerHeroCard";
 import {
   OVERVIEW_HEADER,
   getOverviewVariantConfig,
@@ -29,13 +25,20 @@ function formatBytes(bytes: number | null | undefined): string {
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   const mb = kb / 1024;
   if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
+  return `${(mb / 1024).toFixed(1)} GB`;
 }
 
-/**
- * Visão geral. Frames Figma: 2:75 (default), 2:1761 (offline), 2:1943 (expired),
- * 2:2633 (compact via UiPrefs), 2:3358 (light via UiPrefs).
- */
+function formatCount(value: number): string {
+  return value.toLocaleString("pt-BR");
+}
+
+const MOCK_RECENT_ACTIVITY = [
+  { id: "a1", title: "Hades II", desc: "Recompilados enviou uma nova versão", time: "há 8 min" },
+  { id: "a2", title: "Stardew Valley", desc: "PC sincronizou", time: "há 1 h" },
+  { id: "a3", title: "Metroid Dread", desc: "Nativos / Recompilados enviou uma nova versão", time: "ontem" },
+] as const;
+
+/** Visão geral — Figma frame `3:2` (Obsidian + Electric Lime). */
 export function OverviewPage({ variant }: { variant?: string }) {
   const backend = useBackend();
   const { openDialog } = useDialog();
@@ -50,20 +53,48 @@ export function OverviewPage({ variant }: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow={OVERVIEW_HEADER.eyebrow}
           title={OVERVIEW_HEADER.title}
-          subtitle={OVERVIEW_HEADER.subtitle}
+          actions={
+            <Button onClick={() => openDialog(config.scanDialogId)}>
+              Verificar agora
+            </Button>
+          }
         />
         <div className={styles.content}>
           {config.banner ? <ConnectionBanner config={config.banner} /> : null}
-          <ServerHeroCard
-            statusLabel={config.heroStatusLabel}
-            forceCompact={resolved === "compact"}
-            forceLight={resolved === "light"}
-          />
-          <ScannerAlertBanner dialogId={config.scanDialogId} />
-          <OperationsRow />
-          <DevicesAndStorageRow />
+
+          <div className={styles.kpiGrid}>
+            <MetricCard label="Jogos" value="128" />
+            <MetricCard label="Versões guardadas" value="1.904" />
+            <MetricCard label="Conflitos" value="2" tone="danger" />
+            <MetricCard label="Armazenamento" value="62 GB" />
+          </div>
+
+          <section className={styles.conflictBanner} role="region" aria-label="Conflitos abertos">
+            <div className={styles.conflictBannerCopy}>
+              <h2 className={styles.conflictBannerTitle}>2 jogos precisam da sua decisão</h2>
+              <p className={styles.conflictBannerBody}>
+                Celeste e Hyper Light Drifter têm saves diferentes em dois aparelhos.
+              </p>
+            </div>
+            <LinkButton to="/conflicts" tone="accent">
+              Resolver
+            </LinkButton>
+          </section>
+
+          <section className={styles.activitySection}>
+            <h2 className={styles.sectionTitle}>Atividade recente</h2>
+            <div className={styles.activityList}>
+              {MOCK_RECENT_ACTIVITY.map((item) => (
+                <div key={item.id} className={styles.activityRow}>
+                  <span className={styles.activityTitle}>{item.title}</span>
+                  <span className={styles.activityDesc}>{item.desc}</span>
+                  <span className={styles.activityTime}>{item.time}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
           <ConnectionStatesRow
             offlineLinkActive={config.offlineLinkActive}
             expiredLinkActive={config.expiredLinkActive}
@@ -100,15 +131,18 @@ export function OverviewPage({ variant }: { variant?: string }) {
     }
   };
 
+  const recentItems = backend.operations.slice(0, 6);
+
   return (
     <>
       <PageHeader
-        eyebrow={OVERVIEW_HEADER.eyebrow}
         title={OVERVIEW_HEADER.title}
-        subtitle={
-          backend.serverProfile
-            ? `Dados em tempo real de ${backend.serverProfile.baseUrl}.`
-            : "Conecte um servidor MemCard para visualizar jogos, conflitos e tarefas."
+        actions={
+          ov ? (
+            <Button tone="default" onClick={() => void handleTriggerScan()}>
+              Atualizar saves
+            </Button>
+          ) : undefined
         }
       />
       <div className={styles.content}>
@@ -122,7 +156,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
               </LinkButton>
             }
           >
-            Informe o endereço e a chave de acesso para começar a sincronizar seus saves.
+            Informe o endereço do painel para começar a sincronizar seus saves.
           </Callout>
         ) : (
           <DataStateBanner
@@ -144,7 +178,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
               </LinkButton>
             }
           >
-            Atualize sua chave de acesso na tela Conectar para retomar a sincronização.
+            Atualize sua conexão na tela Conectar para retomar a sincronização.
           </Callout>
         ) : null}
 
@@ -156,92 +190,94 @@ export function OverviewPage({ variant }: { variant?: string }) {
 
         {ov ? (
           <>
-            <Panel>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-                <div>
-                  <h2>{ov.serverUrl ?? backend.serverProfile?.baseUrl ?? "Servidor MemCard"}</h2>
-                  <p>
-                    API {ov.apiVersion ?? "—"} · Banco {ov.dbOk ? "OK" : "Degradado"} · Scanner{" "}
-                    {ov.scannerAlive ? "ativo" : "inativo"}
-                    {ov.scannerVersion ? ` (v${ov.scannerVersion})` : ""}
-                    {ov.webdavHealth ? ` · WebDAV: ${ov.webdavHealth}` : ""}
-                    {ov.lastBackupStatus ? ` · Backup: ${ov.lastBackupStatus}` : ""}
+            <div className={styles.kpiGrid}>
+              <MetricCard label="Jogos" value={formatCount(ov.gamesCount)} />
+              <MetricCard label="Versões guardadas" value={formatCount(ov.versionsCount)} />
+              <MetricCard
+                label="Conflitos"
+                value={formatCount(ov.openConflicts)}
+                tone={ov.openConflicts > 0 ? "danger" : "success"}
+              />
+              <MetricCard label="Armazenamento" value={formatBytes(ov.savesBytes)} />
+            </div>
+
+            {ov.openConflicts > 0 ? (
+              <section className={styles.conflictBanner} role="region" aria-label="Conflitos abertos">
+                <div className={styles.conflictBannerCopy}>
+                  <h2 className={styles.conflictBannerTitle}>
+                    {ov.openConflicts === 1
+                      ? "1 jogo precisa da sua decisão"
+                      : `${ov.openConflicts} jogos precisam da sua decisão`}
+                  </h2>
+                  <p className={styles.conflictBannerBody}>
+                    Compare as versões salvas e escolha qual deve permanecer ativa.
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Tag tone={ov.fromCache ? "warning" : ov.dbOk ? "success" : "warning"}>
-                    {ov.fromCache ? "Cache offline" : ov.dbOk ? "✓ Online" : "Degradado"}
-                  </Tag>
-                  <Button tone="accent" onClick={() => void handleTriggerScan()}>
-                    Atualizar saves
-                  </Button>
-                </div>
-              </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                  gap: 12,
-                  marginTop: 16,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Jogos</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{ov.gamesCount}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Versões</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{ov.versionsCount}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Conflitos abertos</div>
-                  <div
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 700,
-                      color: ov.openConflicts > 0 ? "var(--text-warning)" : "var(--text-success)",
-                    }}
-                  >
-                    {ov.openConflicts}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Jobs pendentes</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{ov.pendingJobs}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Agentes online</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>
-                    {ov.agentsOnline}/{ov.agentsTotal}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Saves</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{formatBytes(ov.savesBytes)}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Espaço livre</div>
-                  <div style={{ fontSize: 22, fontWeight: 700 }}>{formatBytes(ov.diskFreeBytes)}</div>
-                </div>
-              </div>
-              <p style={{ marginTop: 12, fontSize: 12, color: "var(--text-muted)" }}>
-                Windows (Proton): {backend.pcAgent?.lastSyncAt ?? "sem sync recente"}
-                {backend.pcAgent?.lastError ? ` · erro: ${backend.pcAgent.lastError}` : ""}
-                {backend.pcAgent?.pendingCount ? ` · pendentes: ${backend.pcAgent.pendingCount}` : ""}
-                {" · "}Nativos / Recompilados: {backend.switchAgent?.games.length ?? 0} jogo(s)
-              </p>
-            </Panel>
+                <LinkButton to="/conflicts" tone="accent">
+                  Resolver
+                </LinkButton>
+              </section>
+            ) : null}
 
-            <Panel>
-              <h3>Atalhos</h3>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                <LinkButton to="/games">Ver jogos</LinkButton>
-                <LinkButton to="/conflicts">Abrir conflitos ({ov.openConflicts})</LinkButton>
-                <LinkButton to="/pc-sync">Sincronização de PC</LinkButton>
-                <LinkButton to="/storage">Armazenamento e tarefas</LinkButton>
-                <LinkButton to="/settings">Configurações e segurança</LinkButton>
+            <section className={styles.activitySection}>
+              <h2 className={styles.sectionTitle}>Atividade recente</h2>
+              <div className={styles.activityList}>
+                {recentItems.length > 0 ? (
+                  recentItems.map((op) => (
+                    <div key={op.operationId} className={styles.activityRow}>
+                      <span className={styles.activityTitle}>{op.kind.replace(/_/g, " ")}</span>
+                      <span className={styles.activityDesc}>{op.message ?? op.stage}</span>
+                      <span className={styles.activityTime}>
+                        {formatShortTimestamp(op.finishedAt ?? op.createdAt)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <>
+                    <div className={styles.activityRow}>
+                      <span className={styles.activityTitle}>Windows (Proton)</span>
+                      <span className={styles.activityDesc}>
+                        {backend.pcAgent?.lastSyncAt
+                          ? `Última sincronização em ${formatShortTimestamp(backend.pcAgent.lastSyncAt)}`
+                          : "Sem sincronização recente"}
+                        {backend.pcAgent?.pendingCount ? ` · ${backend.pcAgent.pendingCount} pendente(s)` : ""}
+                      </span>
+                      <span className={styles.activityTime}>
+                        {backend.pcAgent?.lastError ? "com alerta" : "ok"}
+                      </span>
+                    </div>
+                    <div className={styles.activityRow}>
+                      <span className={styles.activityTitle}>Nativos / Recompilados</span>
+                      <span className={styles.activityDesc}>
+                        {backend.switchAgent?.games.length ?? 0} jogo(s) detectado(s) neste PC
+                      </span>
+                      <span className={styles.activityTime}>local</span>
+                    </div>
+                  </>
+                )}
               </div>
-            </Panel>
+            </section>
+
+            <div className={styles.metaBar}>
+              <Tag tone={ov.fromCache ? "warning" : ov.dbOk ? "success" : "warning"} dot>
+                {ov.fromCache ? "Cache offline" : ov.dbOk ? "Banco OK" : "Degradado"}
+              </Tag>
+              <span>API {ov.apiVersion ?? "—"}</span>
+              <span>·</span>
+              <span>Scanner {ov.scannerAlive ? "ativo" : "inativo"}</span>
+              <span>·</span>
+              <span>Agentes {ov.agentsOnline}/{ov.agentsTotal}</span>
+              <span>·</span>
+              <span>Jobs {ov.pendingJobs}</span>
+              <span>·</span>
+              <span>Livre: {formatBytes(ov.diskFreeBytes)}</span>
+              {ov.webdavHealth ? (
+                <>
+                  <span>·</span>
+                  <span>WebDAV: {ov.webdavHealth}</span>
+                </>
+              ) : null}
+            </div>
           </>
         ) : null}
       </div>

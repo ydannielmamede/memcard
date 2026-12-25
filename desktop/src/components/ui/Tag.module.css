@@ -1,15 +1,23 @@
 .tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
+  gap: 6px;
+  padding: 4px 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  font-size: 11.5px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background: currentColor;
 }
 
 .neutral {
@@ -24,6 +32,10 @@
   color: var(--text-success);
 }
 
+.success .dot {
+  background: var(--status-ok);
+}
+
 .warning {
   background: var(--surface-warning);
   border-color: var(--border-warning);
@@ -36,20 +48,30 @@
   color: var(--text-error);
 }
 
+.error .dot {
+  background: var(--status-danger);
+}
+
 .info {
   background: var(--surface-info);
   border-color: var(--border-info);
   color: var(--text-info);
 }
 
+.pinned {
+  background: var(--surface-pinned);
+  border-color: var(--border-pinned);
+  color: var(--text-pinned);
+}
+
 .panel {
   background: var(--surface-panel);
   border-color: var(--border-default);
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 .selection {
   background: var(--surface-selection);
   border-color: var(--border-selection);
-  color: var(--text-accent);
+  color: var(--text-primary);
 }

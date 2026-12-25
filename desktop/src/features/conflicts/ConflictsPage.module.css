@@ -1,8 +1,60 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   width: 100%;
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.conflictCards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.conflictCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 24px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  flex-wrap: wrap;
+}
+
+.conflictCardInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.conflictCardTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.conflictCardTitle {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.conflictCardMeta {
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .blockedBanner {
@@ -10,41 +62,44 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 12px 16px;
-  background: var(--surface-alert);
+  padding: 16px 20px;
+  background: var(--surface-warning);
+  border: 1px solid var(--border-warning);
   border-radius: var(--radius-lg);
 }
 
 .blockedBannerTitle {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
-  line-height: 20px;
   color: var(--text-warning);
 }
 
 .blockedBannerText {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
   color: var(--text-primary);
 }
 
 .layout {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
   width: 100%;
 }
 
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 .inboxPanel {
-  width: 232px;
-  flex-shrink: 0;
   gap: 10px;
 }
 
 .inboxTitle {
   font-size: 15px;
-  font-weight: 600;
-  line-height: 21px;
+  font-weight: 700;
   color: var(--text-primary);
 }
 
@@ -53,27 +108,31 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 10px;
-  background: var(--surface-tag);
+  padding: 12px 14px;
+  background: var(--surface-panel-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   text-align: left;
+  transition: border-color 140ms ease-out;
+}
+
+.inboxItem:hover {
+  border-color: var(--border-hover);
 }
 
 .inboxItemActive {
-  background: var(--surface-selection);
+  border-color: var(--status-danger);
+  background: var(--surface-error);
 }
 
 .inboxItemTitle {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 18px;
   color: var(--text-primary);
 }
 
 .inboxItemSummary {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 12.5px;
   color: var(--text-secondary);
 }
 
@@ -81,7 +140,7 @@
   display: flex;
   flex: 1 0 0;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -90,55 +149,61 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 16px;
-  background: var(--surface-alert);
-  border: 1px solid var(--border-default);
+  padding: 18px 22px;
+  background: var(--surface-error);
+  border: 1px solid var(--border-error);
   border-radius: var(--radius-lg);
 }
 
 .alertTitle {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 23px;
-  color: var(--text-warning);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .alertText {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
 .candidatesGrid {
-  display: flex;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
   align-items: stretch;
   width: 100%;
 }
 
+@media (max-width: 820px) {
+  .candidatesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .candidateCard {
-  flex: 1 0 0;
-  gap: 8px;
+  gap: 10px;
+}
+
+.candidateSelected {
+  border-color: var(--surface-accent);
 }
 
 .candidateEyebrow {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-accent);
-  white-space: pre-wrap;
 }
 
 .candidateOrigin {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 23px;
+  font-size: 18px;
+  font-weight: 700;
   color: var(--text-primary);
 }
 
 .candidateMeta {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
@@ -146,71 +211,73 @@
 .divider {
   width: 100%;
   height: 1px;
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 
 .hashLabel {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted-soft);
 }
 
 .hashValue {
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 
 .decisionPanel {
   width: 100%;
-  gap: 8px;
+  gap: 12px;
 }
 
 .decisionRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
   width: 100%;
 }
 
 .decisionDescription {
   flex: 1 0 0;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 17px;
+  min-width: 220px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
 .decisionActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .blockedRestoreButton {
   display: inline-flex;
   align-items: center;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-tag);
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel-elevated);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 15px;
   white-space: nowrap;
 }
 
 .toggleRow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .tagRow {
   display: flex;
   align-items: center;
+  gap: 8px;
 }

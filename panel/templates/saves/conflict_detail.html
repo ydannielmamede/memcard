@@ -9,35 +9,25 @@
   <span>Conflitos</span>
 </a>
 
-<section class="card">
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
-    <div>
-      <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.4rem;">
-        {% if conflict.is_open %}
-          <span class="badge badge-danger">Conflito aberto</span>
-        {% else %}
-          <span class="badge badge-ok">Resolvido em {{ conflict.resolved_at|date:"d/m/Y H:i" }}</span>
-        {% endif %}
-        <span class="badge badge-accent">{{ conflict.game.platform|display_platform }}</span>
-      </div>
-      <h1 style="margin:0 0 0.35rem;font-size:1.45rem;">
-        <a href="{% url 'saves:game_detail' conflict.game_id %}" style="color:var(--text);">
-          {{ conflict.game.name }}
-        </a>
-      </h1>
-      <div class="mono muted">{{ conflict.relative_path }}</div>
-    </div>
-    <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:0.45rem;">
-      <div>
-        <div class="muted" style="font-size:0.82rem;">Motivo</div>
-        <div><strong>{{ conflict.get_reason_display }}</strong></div>
-      </div>
-      <a class="btn btn-sm" href="{% url 'saves:conflict_download_bundle' conflict.pk %}">
-        Baixar todas (.zip)
-      </a>
+<header class="page-header" style="margin-bottom:1.25rem;">
+  <div>
+    <div class="conflict-eyebrow">Conflito · {{ conflict.game.name }} ({{ conflict.game.platform|display_platform }})</div>
+    <h1 class="page-title">Dois aparelhos, dois saves.</h1>
+    <div class="page-subtitle">
+      Escolha qual versão continua. A outra fica guardada no histórico. · <span class="mono">{{ conflict.relative_path }}</span>
     </div>
   </div>
-</section>
+  <div class="page-actions" style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+    {% if conflict.is_open %}
+      <span class="badge badge-danger">Conflito aberto</span>
+    {% else %}
+      <span class="badge badge-ok">Resolvido em {{ conflict.resolved_at|date:"d/m/Y H:i" }}</span>
+    {% endif %}
+    <a class="btn btn-sm" href="{% url 'saves:conflict_download_bundle' conflict.pk %}">
+      Baixar todas (.zip)
+    </a>
+  </div>
+</header>
 
 <section class="card" style="margin-bottom:1rem;">
   <h2 style="margin:0 0 0.55rem;font-size:1.05rem;">Linha do tempo da decisão</h2>
@@ -119,10 +109,13 @@
 
 <section class="conflict-grid">
   {% for ver in candidates %}
-  <article class="candidate-card {% if conflict.chosen_id == ver.pk %}chosen{% endif %}">
+  <article class="candidate-card {% if forloop.first and conflict.is_open %}is-latest{% endif %} {% if conflict.chosen_id == ver.pk %}chosen{% endif %}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
       <strong class="mono">{{ ver.short_hash }}</strong>
-      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
+        {% if forloop.first and conflict.is_open %}
+          <span class="candidate-latest-tag">Mais recente</span>
+        {% endif %}
         {% if ver.is_active_on_disk %}
           <span class="badge badge-ok">Ativo no disco agora</span>
         {% endif %}

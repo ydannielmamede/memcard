@@ -705,7 +705,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("ConnectPage tests real server connection via IPC", async () => {
     const user = userEvent.setup();
     renderLive("/connect");
-    await waitFor(() => expect(screen.getByText(/✓ Conectado/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Conectado")).toBeInTheDocument());
 
     await user.click(screen.getByText("Configuração manual (avançado)"));
     await user.type(screen.getByLabelText("Chave de acesso"), "mc_live_123456");
@@ -718,7 +718,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         allowInsecureLocalHttp: false,
       });
     });
-    expect(screen.getByText("✓ Conexão segura")).toBeInTheDocument();
+    expect(screen.getByText("Conexão segura")).toBeInTheDocument();
   });
 
   it("ConnectPage supports URL-only pairing start and cancel", async () => {
@@ -748,7 +748,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await waitFor(() => expect(screen.getByLabelText("Endereço do painel")).toBeInTheDocument());
     await user.clear(screen.getByLabelText("Nome deste dispositivo"));
     await user.type(screen.getByLabelText("Nome deste dispositivo"), "Linux Lab");
-    await user.click(screen.getByRole("button", { name: "Iniciar pareamento" }));
+    await user.click(
+      screen.getByRole("button", { name: /Iniciar (novo )?pareamento/ }),
+    );
 
     await waitFor(() => expect(screen.getByText("PAIR2345")).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
@@ -781,7 +783,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/connect");
-    await waitFor(() => expect(screen.getByText("× Acesso revogado")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Acesso revogado")).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Remover credencial local" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_disconnect", undefined));
     if (prevImpl) invokeMock.mockImplementation(prevImpl);
@@ -869,7 +871,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   });
 
   it("ConflictsPage loads real candidates from server", async () => {
+    const user = userEvent.setup();
     renderLive("/conflicts");
+    const compareBtn = await screen.findByRole("button", { name: "Comparar e resolver" });
+    await user.click(compareBtn);
     await waitFor(() => expect(screen.getByText("chrono_alpha.srm")).toBeInTheDocument());
   });
 
@@ -880,18 +885,21 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   });
 
   it("StoragePage displays live storage snapshot", async () => {
+    const user = userEvent.setup();
     renderLive("/storage");
+    await user.click(await screen.findByRole("tab", { name: "Tarefas e limpeza" }));
     await waitFor(() => expect(screen.getByText("Uso por categoria")).toBeInTheDocument());
     expect(screen.getByText("Simular limpeza")).toBeInTheDocument();
   });
 
   it("SettingsPage separates local desktop preferences from server settings", async () => {
+    const user = userEvent.setup();
     renderLive("/settings");
-    await waitFor(() => expect(screen.getByText("Aparência deste computador")).toBeInTheDocument());
-    expect(screen.getByText("Neste PC")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Tema")).toBeInTheDocument());
+    expect(screen.getByText("Layout compacto")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Administração" }));
     await waitFor(() => expect(screen.getByText(/Steam Deck/)).toBeInTheDocument());
     expect(screen.getByText("Desktop")).toBeInTheDocument();
-    expect(screen.getByText(/Segue automaticamente o sistema/)).toBeInTheDocument();
   });
 
   it("SteamSrmPage starts with a simple Steam task flow and keeps saves separate", async () => {
@@ -1034,7 +1042,6 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     try {
       renderLive("/shell");
       await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
-      expect(screen.getByText("Tema do sistema · Claro")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Tema claro|Tema escuro/ })).not.toBeInTheDocument();
     } finally {
       window.matchMedia = originalMatchMedia;
@@ -1086,7 +1093,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("PcSyncPage toggles wrapper per game and keeps continuous watcher opt-in", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    const wrapperButton = await screen.findByRole("button", {
+    const wrapperButton = await screen.findByRole("switch", {
       name: "Ativar automação de Hollow Knight ao abrir e fechar",
     });
     await user.click(wrapperButton);
@@ -1116,7 +1123,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/pc-sync");
-    const wrapperButton = await screen.findByRole("button", {
+    const wrapperButton = await screen.findByRole("switch", {
       name: "Ativar automação de Hollow Knight ao abrir e fechar",
     });
     expect(wrapperButton).toBeDisabled();

@@ -1,7 +1,7 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   width: 100%;
 }
 
@@ -10,38 +10,84 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 12px 16px;
-  background: var(--surface-alert);
+  padding: 16px 20px;
+  background: var(--surface-warning);
+  border: 1px solid var(--border-warning);
   border-radius: var(--radius-lg);
 }
 
 .alertTitle {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
-  line-height: 20px;
   color: var(--text-warning);
 }
 
 .alertText {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
+  font-size: 13px;
   color: var(--text-primary);
 }
 
+.prefList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.prefRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.prefCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+  flex: 1 1 280px;
+}
+
+.prefTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.prefDesc {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.adminGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .adminGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .sessionPanel {
-  background: var(--surface-server);
+  gap: 10px;
 }
 
 .tokensPanel {
-  gap: 8px;
+  gap: 10px;
 }
 
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
+  flex-wrap: wrap;
 }
 
 .rowInfo {
@@ -49,7 +95,7 @@
   flex: 1 0 0;
   flex-direction: column;
   gap: 3px;
-  min-width: 0;
+  min-width: 200px;
 }
 
 .sectionHeader {
@@ -60,23 +106,20 @@
 }
 
 .sectionTitle {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
   color: var(--text-primary);
 }
 
 .sectionSubtitle {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--text-secondary);
 }
 
 .tokenMetadata {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
+  font-size: 12.5px;
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
@@ -84,37 +127,42 @@
 .divider {
   width: 100%;
   height: 1px;
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 
 .actionGroup {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .compactAction {
-  padding: 6px 9px;
+  padding: 6px 12px;
 }
 
 .restrictedAction {
-  background: var(--surface-tag);
+  background: var(--surface-panel-elevated);
+  border-color: var(--border-default);
   color: var(--text-secondary);
-  padding: 6px 9px;
+  padding: 6px 12px;
 }
 
 .splitRow {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   width: 100%;
 }
 
+@media (max-width: 900px) {
+  .splitRow {
+    grid-template-columns: 1fr;
+  }
+}
+
 .splitCard {
-  flex: 1 0 0;
-  min-width: 0;
-  gap: 6px;
+  gap: 8px;
 }
 
 .table {
@@ -129,11 +177,12 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 3px 0;
-  font-size: 10px;
+  padding: 8px 0;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 14px;
-  color: var(--text-secondary);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted-soft);
 }
 
 .tableRow {
@@ -141,10 +190,8 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 3px 0;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
+  padding: 10px 0;
+  font-size: 13px;
   color: var(--text-primary);
 }
 

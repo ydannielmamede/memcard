@@ -22,6 +22,8 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 24px;
   padding: var(--page-padding);
+  max-width: 1240px;
+  width: 100%;
 }

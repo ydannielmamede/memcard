@@ -1,35 +1,35 @@
 .taskTabs {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px;
+  gap: 4px;
+  padding: 4px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: var(--surface-window);
+  background: var(--surface-panel);
+  width: fit-content;
 }
 
 .taskTab,
 .taskTabActive {
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
-  padding: 9px 13px;
+  padding: 7px 14px;
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .taskTab:hover {
   color: var(--text-primary);
-  background: var(--surface-selection);
 }
 
 .taskTabActive {
-  color: var(--text-accent);
-  border-color: var(--text-accent);
-  background: var(--surface-selection);
+  color: var(--text-primary);
+  background: var(--surface-button-hover);
+  font-weight: 600;
 }
 
 .summaryPanel,

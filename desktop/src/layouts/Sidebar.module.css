@@ -1,12 +1,12 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex: 0 0 var(--sidebar-width);
   width: var(--sidebar-width);
   height: 100%;
   background: var(--surface-sidebar);
-  border-right: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-subtle);
   overflow: hidden;
 }
 
@@ -14,66 +14,59 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  height: 100%;
   overflow-y: auto;
+  padding-bottom: 20px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 24px 20px;
+  gap: 10px;
+  padding: 20px 20px 18px;
 }
 
 .brandMark {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--surface-selection);
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   flex-shrink: 0;
 }
 
-.identity {
-  display: flex;
-  flex-direction: column;
-  white-space: nowrap;
-}
-
 .brandName {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
-  line-height: 21px;
+  line-height: 22px;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
-}
-
-.brandSub {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 13px;
-  color: var(--text-accent);
+  white-space: nowrap;
 }
 
 .destinations {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
+  gap: 14px;
+  padding: 4px 12px;
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .groupLabel {
-  padding: 8px 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  padding: 4px 12px 6px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   line-height: 14px;
-  color: var(--text-secondary);
+  color: var(--text-muted-soft);
   white-space: nowrap;
 }
 
@@ -81,34 +74,32 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid transparent;
+  padding: 9px 12px;
+  border: 0;
   border-radius: var(--radius-md);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.3;
   color: var(--text-secondary);
   white-space: nowrap;
-  transition-property: background-color, border-color, color;
-  transition-duration: 140ms;
-  transition-timing-function: ease-out;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
 .itemLabel {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 :global(:root[data-compact="true"]) .item {
-  gap: 8px;
-  padding: 10px 8px;
-  font-size: 11px;
+  padding: 8px 10px;
+  font-size: 13px;
 }
 
 .navIcon {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
   background-color: currentColor;
   -webkit-mask-repeat: no-repeat;
@@ -120,53 +111,22 @@
 }
 
 .item:hover {
-  background: var(--surface-tag);
+  background: var(--surface-nav-active);
+  color: var(--text-primary);
 }
 
 .active,
 .active:hover {
-  background: var(--surface-selection);
-  border-color: var(--border-selection);
+  background: var(--surface-nav-active);
   font-weight: 600;
-  color: var(--text-accent);
+  color: var(--text-primary);
 }
 
 .badge {
-  padding: 2px 7px;
-  border: 1px solid var(--border-warning);
-  border-radius: var(--radius-sm);
-  background: var(--surface-warning);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 15px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-warning);
-}
-
-.footer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 20px;
-}
-
-.footerAction {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
+  margin-left: auto;
   font-size: 12px;
-  font-weight: 500;
-  line-height: 17px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.version {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 13px;
-  color: var(--text-secondary);
-  white-space: pre;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--status-danger);
 }

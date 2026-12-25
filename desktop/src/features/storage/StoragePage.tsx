@@ -7,6 +7,7 @@ import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { StoragePruneResultDto, StorageSnapshotDto } from "../../services/types";
@@ -25,13 +26,14 @@ function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-/**
- * Armazenamento e tarefas. Frame Figma: 2:628.
- */
+type StorageTab = "disks" | "tasks";
+
+/** Armazenamento — Figma frames `3:353` (Discos locais) e `11:58` (Tarefas e limpeza). */
 export function StoragePage(_props: { variant?: string }) {
   const backend = useBackend();
   const { openDialog } = useDialog();
   const toast = useOptionalToast();
+  const [activeTab, setActiveTab] = useState<StorageTab>("disks");
   const [data, setData] = useState<StorageSnapshotDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -107,181 +109,190 @@ export function StoragePage(_props: { variant?: string }) {
         subtitle="Veja quanto espaço seus saves ocupam, acompanhe tarefas e limpe versões antigas."
       />
       <div className={styles.content}>
-        <LocalLibrariesPanel isTauri />
-        <DataStateBanner
-          loading={loading}
-          error={errorMsg}
-          fromCache={Boolean(data?.fromCache)}
-          fetchedAt={data?.fetchedAt ?? null}
-          onRefresh={() => void loadStorage()}
+        <SegmentedControl<StorageTab>
+          ariaLabel="Seções de armazenamento"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: "disks", label: "Discos locais" },
+            { value: "tasks", label: "Tarefas e limpeza" },
+          ]}
         />
 
-        {data ? (
+        {activeTab === "disks" ? (
+          <LocalLibrariesPanel isTauri />
+        ) : (
           <>
-            <Panel>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.sectionTitle}>Fila de tarefas</h2>
-                <p className={styles.sectionSubtitle}>
-                  Scanner worker: {data.scannerAlive ? "ativo" : "inativo"} · {data.jobs.length}{" "}
-                  tarefa(s) recente(s)
-                </p>
-              </div>
-              {data.jobs.length === 0 ? (
-                <p className={styles.sectionSubtitle}>Nenhuma tarefa registrada recentemente.</p>
-              ) : (
-                <div className={styles.table} role="table" aria-label="Fila de tarefas">
-                  <div className={styles.tableHeader} role="row">
-                    <span className={styles.cell} role="columnheader">TAREFA</span>
-                    <span className={styles.cell} role="columnheader">ESTADO</span>
-                    <span className={styles.cell} role="columnheader">DETALHE</span>
-                  </div>
-                  {data.jobs.map((job) => (
-                    <Fragment key={job.id}>
-                      <div className={styles.divider} aria-hidden="true" />
-                      <div className={styles.tableRow} role="row">
-                        <span className={styles.cell} role="cell">{job.label}</span>
-                        <span className={styles.cell} role="cell">
-                          {job.status}
-                          {job.progressPct !== null ? ` (${job.progressPct}%)` : ""}
-                        </span>
-                        <span className={styles.cell} role="cell">
-                          {job.errorMessage || job.resultSummary || job.progressMessage || "—"}
-                        </span>
+            <DataStateBanner
+              loading={loading}
+              error={errorMsg}
+              fromCache={Boolean(data?.fromCache)}
+              fetchedAt={data?.fetchedAt ?? null}
+              onRefresh={() => void loadStorage()}
+            />
+
+            {data ? (
+              <>
+                <div className={styles.twoColGrid}>
+                  <Panel>
+                    <h2 className={styles.sectionTitle}>Uso por categoria</h2>
+                    <div className={styles.categoryGrid}>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Saves ativos</div>
+                        <strong>
+                          {formatBytes(data.saves.bytes)} ({data.saves.files} arq.)
+                        </strong>
                       </div>
-                    </Fragment>
-                  ))}
-                </div>
-              )}
-            </Panel>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Snapshots</div>
+                        <strong>
+                          {formatBytes(data.snapshots.bytes)} ({data.snapshots.files} arq.)
+                        </strong>
+                      </div>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Mídia</div>
+                        <strong>
+                          {formatBytes(data.media.bytes)} ({data.media.files} arq.)
+                        </strong>
+                      </div>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Banco SQLite</div>
+                        <strong>{formatBytes(data.dbBytes)}</strong>
+                      </div>
+                    </div>
+                  </Panel>
 
-            <Panel>
-              <h2 className={styles.sectionTitle}>Retenção e limpeza</h2>
-              <p className={styles.sectionSubtitle}>
-                Simule antes de aplicar; versões fixadas e conflitos abertos nunca são removidos.
-              </p>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-                <Button disabled={!canWrite} onClick={() => void handlePrune(true)}>
-                  Simular limpeza
-                </Button>
-                <Button
-                  tone="accent"
-                  disabled={!canWrite}
-                  onClick={() => setShowApply((v) => !v)}
-                >
-                  Limpar versões antigas…
-                </Button>
-              </div>
-              {showApply ? (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-                  <input
-                    type="text"
-                    placeholder="CONFIRMAR"
-                    value={confirmText}
-                    onChange={(e) => setConfirmText(e.target.value)}
-                  />
-                  <Button
-                    tone="accent"
-                    disabled={confirmText.trim().toUpperCase() !== "CONFIRMAR"}
-                    onClick={() => void handlePrune(false)}
-                  >
-                    Confirmar limpeza
-                  </Button>
+                  <Panel>
+                    <h2 className={styles.sectionTitle}>Saúde de backup e integridade</h2>
+                    <div className={styles.categoryGrid}>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Último backup externo</div>
+                        <div>
+                          <Tag
+                            dot
+                            tone={
+                              String(data.backupStatus?.status ?? "") === "ok" ? "success" : "neutral"
+                            }
+                          >
+                            {String(data.backupStatus?.status ?? "não configurado")}
+                          </Tag>
+                        </div>
+                        {data.backupStatus?.finished_at ? (
+                          <div className={styles.sectionSubtitle}>
+                            {String(data.backupStatus.finished_at)}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className={styles.categoryItem}>
+                        <div className={styles.sectionSubtitle}>Verificação de snapshots</div>
+                        <div>
+                          <Tag
+                            dot
+                            tone={
+                              String(data.snapshotVerifyStatus?.status ?? "") === "ok"
+                                ? "success"
+                                : "neutral"
+                            }
+                          >
+                            {String(data.snapshotVerifyStatus?.status ?? "pendente")}
+                          </Tag>
+                        </div>
+                        {data.snapshotVerifyStatus?.finished_at ? (
+                          <div className={styles.sectionSubtitle}>
+                            {String(data.snapshotVerifyStatus.finished_at)}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </Panel>
                 </div>
-              ) : null}
-              {pruneResult ? (
-                <div style={{ marginTop: 10 }}>
-                  <Callout tone={pruneResult.dryRun ? "info" : "success"}>
-                    <Tag tone={pruneResult.dryRun ? "info" : "success"}>
-                      {pruneResult.dryRun ? "Simulação" : "Aplicado"}
-                    </Tag>{" "}
-                    {pruneResult.versionsPruned} versão(ões) · {pruneResult.snapshotsRemoved}{" "}
-                    snapshot(s) · {formatBytes(pruneResult.bytesReclaimed)} liberados.
-                  </Callout>
-                </div>
-              ) : null}
-            </Panel>
 
-            <Panel>
-              <h2 className={styles.sectionTitle}>Uso por categoria</h2>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-                  gap: 12,
-                  marginTop: 12,
-                }}
-              >
-                <div>
-                  <div className={styles.sectionSubtitle}>Saves ativos</div>
-                  <strong>
-                    {formatBytes(data.saves.bytes)} ({data.saves.files} arq.)
-                  </strong>
-                </div>
-                <div>
-                  <div className={styles.sectionSubtitle}>Snapshots</div>
-                  <strong>
-                    {formatBytes(data.snapshots.bytes)} ({data.snapshots.files} arq.)
-                  </strong>
-                </div>
-                <div>
-                  <div className={styles.sectionSubtitle}>Mídia</div>
-                  <strong>
-                    {formatBytes(data.media.bytes)} ({data.media.files} arq.)
-                  </strong>
-                </div>
-                <div>
-                  <div className={styles.sectionSubtitle}>Banco SQLite</div>
-                  <strong>{formatBytes(data.dbBytes)}</strong>
-                </div>
-              </div>
-            </Panel>
+                <Panel>
+                  <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>Fila de tarefas</h2>
+                    <p className={styles.sectionSubtitle}>
+                      Scanner worker: {data.scannerAlive ? "ativo" : "inativo"} · {data.jobs.length}{" "}
+                      tarefa(s) recente(s)
+                    </p>
+                  </div>
+                  {data.jobs.length === 0 ? (
+                    <p className={styles.sectionSubtitle}>Nenhuma tarefa registrada recentemente.</p>
+                  ) : (
+                    <div className={styles.table} role="table" aria-label="Fila de tarefas">
+                      <div className={styles.tableHeader} role="row">
+                        <span className={styles.cell} role="columnheader">TAREFA</span>
+                        <span className={styles.cell} role="columnheader">ESTADO</span>
+                        <span className={styles.cell} role="columnheader">DETALHE</span>
+                      </div>
+                      {data.jobs.map((job) => (
+                        <Fragment key={job.id}>
+                          <div className={styles.divider} aria-hidden="true" />
+                          <div className={styles.tableRow} role="row">
+                            <span className={styles.cell} role="cell">{job.label}</span>
+                            <span className={styles.cell} role="cell">
+                              {job.status}
+                              {job.progressPct !== null ? ` (${job.progressPct}%)` : ""}
+                            </span>
+                            <span className={styles.cell} role="cell">
+                              {job.errorMessage || job.resultSummary || job.progressMessage || "—"}
+                            </span>
+                          </div>
+                        </Fragment>
+                      ))}
+                    </div>
+                  )}
+                </Panel>
 
-            <Panel>
-              <h2 className={styles.sectionTitle}>Saúde de backup e integridade</h2>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: 12,
-                  marginTop: 12,
-                }}
-              >
-                <div>
-                  <div className={styles.sectionSubtitle}>Último backup externo</div>
-                  <Tag
-                    tone={
-                      String(data.backupStatus?.status ?? "") === "ok" ? "success" : "neutral"
-                    }
-                  >
-                    {String(data.backupStatus?.status ?? "não configurado")}
-                  </Tag>
-                  {data.backupStatus?.finished_at ? (
-                    <div className={styles.sectionSubtitle}>
-                      {String(data.backupStatus.finished_at)}
+                <Panel>
+                  <h2 className={styles.sectionTitle}>Limpar versões antigas</h2>
+                  <p className={styles.sectionSubtitle}>
+                    Simule antes de aplicar; versões fixadas e conflitos abertos nunca são removidos.
+                  </p>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                    <Button disabled={!canWrite} onClick={() => void handlePrune(true)}>
+                      Simular limpeza
+                    </Button>
+                    <Button
+                      tone="accent"
+                      disabled={!canWrite}
+                      onClick={() => setShowApply((v) => !v)}
+                    >
+                      Limpar versões antigas…
+                    </Button>
+                  </div>
+                  {showApply ? (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                      <input
+                        type="text"
+                        placeholder="CONFIRMAR"
+                        value={confirmText}
+                        onChange={(e) => setConfirmText(e.target.value)}
+                      />
+                      <Button
+                        tone="accent"
+                        disabled={confirmText.trim().toUpperCase() !== "CONFIRMAR"}
+                        onClick={() => void handlePrune(false)}
+                      >
+                        Confirmar limpeza
+                      </Button>
                     </div>
                   ) : null}
-                </div>
-                <div>
-                  <div className={styles.sectionSubtitle}>Verificação de snapshots</div>
-                  <Tag
-                    tone={
-                      String(data.snapshotVerifyStatus?.status ?? "") === "ok"
-                        ? "success"
-                        : "neutral"
-                    }
-                  >
-                    {String(data.snapshotVerifyStatus?.status ?? "pendente")}
-                  </Tag>
-                  {data.snapshotVerifyStatus?.finished_at ? (
-                    <div className={styles.sectionSubtitle}>
-                      {String(data.snapshotVerifyStatus.finished_at)}
+                  {pruneResult ? (
+                    <div style={{ marginTop: 6 }}>
+                      <Callout tone={pruneResult.dryRun ? "info" : "success"}>
+                        <Tag tone={pruneResult.dryRun ? "info" : "success"}>
+                          {pruneResult.dryRun ? "Simulação" : "Aplicado"}
+                        </Tag>{" "}
+                        {pruneResult.versionsPruned} versão(ões) · {pruneResult.snapshotsRemoved}{" "}
+                        snapshot(s) · {formatBytes(pruneResult.bytesReclaimed)} liberados.
+                      </Callout>
                     </div>
                   ) : null}
-                </div>
-              </div>
-            </Panel>
+                </Panel>
+              </>
+            ) : null}
           </>
-        ) : null}
+        )}
       </div>
     </>
   );

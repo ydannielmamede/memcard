@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load saves_extras %}
 
 {% block title %}Configurações — MemCard{% endblock %}
 
@@ -23,6 +24,35 @@
     {% endif %}
   </div>
 </header>
+
+{% include "saves/_settings_tabs.html" %}
+
+{% if settings_kpis %}
+<section class="kpi-grid" aria-label="Resumo do servidor">
+  <div class="kpi-card">
+    <span class="kpi-label">Servidor</span>
+    <span class="kpi-value is-ok">{{ settings_kpis.server_status }}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Scanner</span>
+    <span class="kpi-value {% if settings_kpis.last_scan %}is-ok{% endif %}">
+      {% if settings_kpis.last_scan %}{{ settings_kpis.last_scan.finished_at|default:settings_kpis.last_scan.started_at|date:"d/m H:i" }}{% else %}Aguardando{% endif %}
+    </span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Armazenamento</span>
+    <span class="kpi-value">
+      {% if settings_kpis.disk_free_bytes %}{{ settings_kpis.disk_free_bytes|human_bytes }} livres{% else %}—{% endif %}
+    </span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Conflitos</span>
+    <span class="kpi-value {% if settings_kpis.open_conflicts %}is-danger{% else %}is-ok{% endif %}">
+      {% if settings_kpis.open_conflicts %}{{ settings_kpis.open_conflicts }} aberto{% if settings_kpis.open_conflicts != 1 %}s{% endif %}{% else %}Nenhum{% endif %}
+    </span>
+  </div>
+</section>
+{% endif %}
 
 <form method="post" action="{% url 'saves:settings_hub' %}" id="runtime-settings-form">
   {% csrf_token %}
@@ -72,7 +102,7 @@
         </div>
 
         {% if field.spec.value_type == "bool" %}
-          <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.88rem;cursor:pointer;">
+          <label class="switch-toggle">
             <input
               id="id-{{ field.spec.key }}"
               type="checkbox"
@@ -80,7 +110,7 @@
               value="1"
               {% if field.value %}checked{% endif %}
             >
-            Ativado
+            <span>Ativado</span>
           </label>
         {% elif field.spec.secret %}
           <div class="input-row">

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Captura screenshots do frontend sob tamanho controlado. Sobe o Vite internamente (mesma rede/sandbox).
-// Uso: node scripts/shot.mjs [--size 1440x900] [--theme dark|light] [--compact] [--click "<nome do botão>"] [--wait-ms <ms>] <rota>=<saida.png> ...
-// Ex.: node scripts/shot.mjs --size 1440x900 /overview=/tmp/shots/overview.png /games=/tmp/shots/games.png
-import { chromium } from "playwright";
+// Uso: node scripts/shot.mjs [--browser firefox|chromium|webkit] [--size 1440x900] [--theme dark|light] [--compact] [--click "<nome do botão>"] [--wait-ms <ms>] <rota>=<saida.png> ...
+// Ex.: node scripts/shot.mjs --browser firefox --size 1440x900 /overview=/tmp/shots/overview.png /games=/tmp/shots/games.png
+import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 
 const args = process.argv.slice(2);
+let browserName = process.env.PLAYWRIGHT_BROWSER || "firefox";
 let width = 1440;
 let height = 900;
 let theme = "dark";
@@ -15,7 +16,8 @@ let waitMs = 0;
 const jobs = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === "--size") [width, height] = args[++i].split("x").map(Number);
+  if (a === "--browser") browserName = args[++i];
+  else if (a === "--size") [width, height] = args[++i].split("x").map(Number);
   else if (a === "--theme") theme = args[++i];
   else if (a === "--compact") compact = true;
   else if (a === "--click") clicks.push(args[++i]);
@@ -26,11 +28,17 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
+const engines = { chromium, firefox, webkit };
+if (!engines[browserName]) {
+  console.error(`Browser não suportado: ${browserName} (use firefox, chromium ou webkit)`);
+  process.exit(1);
+}
+
 const root = new URL("..", import.meta.url).pathname;
 const server = await createServer({ root, server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-const browser = await chromium.launch();
+const browser = await engines[browserName].launch();
 let failed = false;
 try {
   for (const [route, out] of jobs) {
@@ -38,9 +46,14 @@ try {
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
-    await page.addInitScript((t) => localStorage.setItem("memcard.theme", t), theme);
+    await page.addInitScript(
+      ({ t, c }) => {
+        localStorage.setItem("memcard.theme", t);
+        localStorage.setItem("memcard.compact", String(c));
+      },
+      { t: theme, c: compact },
+    );
     await page.goto(base + route, { waitUntil: "networkidle" });
-    if (compact) await page.getByRole("button", { name: /Janela de 1100/ }).click();
     for (const label of clicks) {
       await page.getByRole("button", { name: label }).first().click();
     }

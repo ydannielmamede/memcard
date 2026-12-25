@@ -15,6 +15,8 @@
   </div>
 </header>
 
+{% include "saves/_settings_tabs.html" %}
+
 <section class="card" style="margin-bottom:1rem;">
   <h2 style="margin-top:0;">Estado geral
     <span class="badge {% if report.status == 'error' %}badge-danger{% elif report.status == 'warning' %}badge-warn{% elif report.status == 'ok' %}badge-ok{% endif %}">
