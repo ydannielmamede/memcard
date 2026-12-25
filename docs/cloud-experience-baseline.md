@@ -7,8 +7,8 @@
 
 | Componente | Arquivo / Fonte | Versão atual | Canal / Protocolo | Modo padrão |
 | --- | --- | --- | --- | --- |
-| Agente PC | `panel/saves/client_scripts/pc_save_sync.py` (symlink `scripts/pc-save-sync.py`) | `1.2.12` | Ludusavi + rclone WebDAV (`/pc/`) | Manual / wrapper por jogo (watcher opt-in) |
-| Agente Switch / Recomps | `panel/saves/client_scripts/switch_pc_sync.py` (symlink `scripts/switch-pc-sync.py`) | `2.5.1` | JKSV WebDAV (`/jksv/`) ↔ Recomps / emuladores | Manual / wrapper por jogo (watcher opt-in) |
+| Agente Windows (Proton) | `panel/saves/client_scripts/pc_save_sync.py` (symlink `scripts/pc-save-sync.py`) | `1.2.12` | Ludusavi + rclone WebDAV (`/pc/`) | Manual / wrapper por jogo (watcher opt-in) |
+| Agente Nativos / Recompilados | `panel/saves/client_scripts/switch_pc_sync.py` (symlink `scripts/switch-pc-sync.py`) | `2.5.1` | WebDAV (`/jksv/` legado) ↔ jogos Linux nativos / recompilados (sem Proton) | Manual / wrapper por jogo (watcher opt-in) |
 | RetroArch | `desktop/src-tauri/src/infrastructure/local/retroarch.rs` | Scan local RO | Cloud Sync WebDAV nativo (`/retroarch/`) | Manual (sem agente paralelo) |
 | Clientes WebDAV genéricos | Android / iOS / emuladores standalone | Externo | WebDAV compatível | Manual |
 | Painel MemCard | `panel/` (Django REST API v1 + web) | API v1 | HTTP/HTTPS + WebDAV (`rclone serve webdav`) | Serviço de servidor |
@@ -50,7 +50,7 @@ A auditoria estática do código atual e o harness `scripts/benchmark-watcher.py
    - `_is_steam_running()` executa `pgrep` a cada 15s e `stat_root_file()` executa `rclone` a cada 60s sem backoff.
    - `_save_state()` (L2405) escreve diretamente com `write_text()`, sem escrita atômica (`mkstemp` + `os.replace`).
 
-### 3.2 Agente Switch / Recomps (`panel/saves/client_scripts/switch_pc_sync.py` v2.5.1)
+### 3.2 Agente Nativos / Recompilados (`panel/saves/client_scripts/switch_pc_sync.py` v2.5.1)
 
 1. **Loop de fallback mtime apertado (`run_watch_loop`, L5274–5277):**
    - Quando `inotify` está indisponível, executa `os.walk` em todos os diretórios de saves a cada `sleep_budget` de `0.25s–1.0s`.
@@ -69,7 +69,7 @@ A auditoria estática do código atual e o harness `scripts/benchmark-watcher.py
 | --- | --- | --- |
 | Steam / Proton | `reaper`, `wine*`, `proton`, executáveis dentro de `steamapps/common/` | **Não ler nem compactar imediatamente.** Exigir janela de estabilidade (tamanho + mtime inalterados) ou adiar para sync manual/wrapper |
 | Heroic / Lutris / Desktop | Comando filho do wrapper ou executável configurado em `process_names` | Idem: na dúvida, adiar upload até confirmação de encerramento ou ação manual |
-| Switch Recomps | `game.process_names` (via `/proc` no Linux, `tasklist` no Windows, `ps` no macOS) | Se `process_names` estiver vazio ou `/proc` inacessível, tratar como **indeterminado** e aplicar janela de estabilidade / adiar |
+| Nativos / Recompilados | `game.process_names` (via `/proc` no Linux, `tasklist` no Windows, `ps` no macOS) | Se `process_names` estiver vazio ou `/proc` inacessível, tratar como **indeterminado** e aplicar janela de estabilidade / adiar |
 | Emuladores standalone | `eden`, `ryujinx`, `sudachi`, `citron`, `yuzu` | Nunca tocar em saves enquanto processo estiver ativo; RetroArch usa Cloud Sync próprio |
 
 **Regra invariante:** se a detecção de processo falhar ou retornar estado desconhecido, o watcher **não** pode assumir que o jogo fechou.

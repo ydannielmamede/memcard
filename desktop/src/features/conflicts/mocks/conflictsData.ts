@@ -37,13 +37,13 @@ export const CONFLICT_INBOX_ITEMS: readonly ConflictInboxItem[] = [
   {
     id: "hollow-knight",
     game: "Hollow Knight",
-    summary: "PC × Switch · 14:16",
+    summary: "Windows (Proton) × Recompilados · 14:16",
     active: true,
   },
   {
     id: "celeste",
     game: "Celeste",
-    summary: "PC × Switch · 12:54",
+    summary: "Windows (Proton) × Recompilados · 12:54",
     dialogId: CONFLICTS_DIALOG_IDS.celeste,
   },
 ];
@@ -68,8 +68,8 @@ export const ACTIVE_CONFLICT_CANDIDATES: readonly ConflictCandidate[] = [
   },
   {
     id: "switch",
-    eyebrow: "B  /  VERSÃO DO SWITCH",
-    origin: "Switch da sala",
+    eyebrow: "B  /  VERSÃO RECOMPILADOS",
+    origin: "PC Nativo / Recomp",
     meta: "19 dez 2026 · 14:16  ·  388 KB",
     sha256Lines: [
       "d8b7c3a9f0e152647d61e45f489bbd19",

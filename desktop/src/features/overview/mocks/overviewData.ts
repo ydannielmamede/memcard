@@ -96,7 +96,7 @@ export const DEVICES_CARD = {
   scopeLabel: "No PC local",
   items: [
     { id: "aurora", glyph: "▣", name: "Aurora · PC Linux", status: "✓ há 2 min" },
-    { id: "switch", glyph: "◫", name: "Switch da sala", status: "✓ há 18 min" },
+    { id: "switch", glyph: "◫", name: "PC Nativo / Recomp", status: "✓ há 18 min" },
     { id: "pixel7", glyph: "▯", name: "Pixel 7 · Android", status: "✓ há 1 h" },
   ] satisfies readonly DeviceStatusItem[],
 } as const;

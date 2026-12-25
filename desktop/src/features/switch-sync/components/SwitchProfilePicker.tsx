@@ -115,7 +115,7 @@ export function SwitchProfilePicker({
       data-testid="switch-profile-picker"
     >
       <div className={styles.inlineRow} style={{ justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 13 }}>Perfil do Nintendo Switch neste PC</strong>
+        <strong style={{ fontSize: 13 }}>Perfil de save neste PC</strong>
         <Tag tone="neutral">{jksvFolder}</Tag>
       </div>
 
@@ -142,7 +142,7 @@ export function SwitchProfilePicker({
         })}
         <input
           type="text"
-          aria-label="Outro perfil do Switch"
+          aria-label="Outro perfil de save"
           className={styles.input}
           style={{ maxWidth: 160 }}
           placeholder="Outro perfil..."
@@ -158,11 +158,11 @@ export function SwitchProfilePicker({
       {!canSyncNow ? (
         <div className={styles.inlineRow}>
           <span className={styles.sectionDescription}>
-            A sincronização do Switch ainda não está conectada — a escolha ficará salva para
-            quando conectar.
+            A sincronização de Nativos / Recompilados ainda não está conectada — a escolha ficará
+            salva para quando conectar.
           </span>
           <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
-            Ir para Switch Recomps
+            Ir para Nativos / Recompilados
           </LinkButton>
         </div>
       ) : null}
@@ -179,7 +179,7 @@ export function SwitchProfilePicker({
           actions={
             statusTone === "warning" ? (
               <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
-                Configurar Switch Recomps
+                Configurar Nativos / Recompilados
               </LinkButton>
             ) : undefined
           }

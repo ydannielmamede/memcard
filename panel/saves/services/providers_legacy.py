@@ -19,7 +19,7 @@ DEFAULT_EMULATOR_FOLDER = "PPSSPP-Ext"
 
 PROVIDER_FOLDERS: tuple[tuple[str, str], ...] = (
     ("retroarch", "RetroArch (Cloud Sync)"),
-    ("jksv", "Nintendo Switch (JKSV)"),
+    ("jksv", "Nativos / Recompilados"),
     ("pc", "PC moderno (Ludusavi + rclone)"),
     ("standalone", "Emuladores standalone"),
 )

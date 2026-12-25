@@ -33,7 +33,7 @@ import {
 } from "./mocks/steamSrmData";
 import styles from "./SteamSrmPage.module.css";
 
-const DEFAULT_PARSER_TITLE = "MemCard — Jogos Windows";
+const DEFAULT_PARSER_TITLE = "MemCard — Windows (Proton)";
 
 function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraft[] {
   if (entries.length === 0) {
@@ -266,7 +266,9 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           kindChanged &&
           !item.saved &&
           (item.configTitle.startsWith("MemCard — Jogos") ||
-            item.configTitle.startsWith("MemCard — Switch Recomps"));
+            item.configTitle.startsWith("MemCard — Windows") ||
+            item.configTitle.startsWith("MemCard — Switch Recomps") ||
+            item.configTitle.startsWith("MemCard — Nativos / Recompilados"));
         const otherTitles = prev.filter((d) => d.key !== key).map((d) => d.configTitle);
         return {
           ...item,
@@ -368,7 +370,9 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             !item.saved &&
             (item.configTitle.trim() === "" ||
               item.configTitle.startsWith("MemCard — Jogos Adicionais") ||
-              item.configTitle === "MemCard — Switch Recomps");
+              item.configTitle === "MemCard — Windows (Proton)" ||
+              item.configTitle === "MemCard — Switch Recomps" ||
+              item.configTitle === "MemCard — Nativos / Recompilados");
           return {
             ...item,
             romDirectory: selected,
@@ -616,8 +620,8 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
             </p>
             <div className={styles.destinationCards}>
               <div><strong>Bibliotecas locais</strong><span>Gerencie discos, pastas PC e bibliotecas MemCard.</span><LinkButton to="/storage">Gerenciar bibliotecas</LinkButton></div>
-              <div><strong>Sincronização no PC</strong><span>Configure jogos PC, Ludusavi e monitoramento opcional.</span><LinkButton to="/pc-sync">Abrir sincronização PC</LinkButton></div>
-              <div><strong>Switch Recomps</strong><span>Configure pastas locais JKSV e sincronização de saves.</span><LinkButton to="/pc-sync?tab=recomps">Abrir Switch Recomps</LinkButton></div>
+              <div><strong>Windows (Proton)</strong><span>Configure jogos Windows (.exe), prefixos Proton e sincronização via Ludusavi.</span><LinkButton to="/pc-sync">Abrir Windows (Proton)</LinkButton></div>
+              <div><strong>Nativos / Recompilados</strong><span>Configure jogos Linux nativos e recompilados (sem Proton) e sincronização de saves.</span><LinkButton to="/pc-sync?tab=recomps">Abrir Nativos / Recompilados</LinkButton></div>
             </div>
             <Callout tone="info">Monitoramento em segundo plano continua opcional. Se perceber lentidão no jogo, desligue o watcher e use sincronização manual.</Callout>
           </Panel>

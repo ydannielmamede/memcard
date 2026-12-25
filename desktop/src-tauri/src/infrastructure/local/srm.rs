@@ -249,9 +249,11 @@ pub(crate) fn parse_preset_template() -> AppResult<Map<String, Value>> {
 }
 
 pub(crate) fn parse_preset_template_for_kind(kind: &str) -> AppResult<Map<String, Value>> {
-    if kind == "switch_recomp" {
+    if matches!(kind, "switch_recomp" | "recomp" | "native") {
         let parsed: Value = serde_json::from_str(SRM_RECOMP_PRESET_RAW).map_err(|err| {
-            DomainError::Unexpected(format!("Preset SRM Switch Recomp embutido inválido: {err}"))
+            DomainError::Unexpected(format!(
+                "Preset SRM Nativos / Recompilados embutido inválido: {err}"
+            ))
         })?;
         let mut template = parsed
             .as_array()
@@ -260,7 +262,8 @@ pub(crate) fn parse_preset_template_for_kind(kind: &str) -> AppResult<Map<String
             .cloned()
             .ok_or_else(|| {
                 DomainError::Unexpected(
-                    "Preset SRM Switch Recomp embutido não contém um objeto de parser.".into(),
+                    "Preset SRM Nativos / Recompilados embutido não contém um objeto de parser."
+                        .into(),
                 )
             })?;
         let switch_bin =

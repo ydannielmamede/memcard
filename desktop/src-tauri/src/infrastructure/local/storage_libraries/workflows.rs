@@ -87,7 +87,7 @@ pub fn build_srm_library_suggestions(
             suggestions.push(SrmLibrarySuggestionDto {
                 library_id: lib.id.clone(),
                 library_label: lib.label.clone(),
-                config_title: format!("MemCard — {} (PC Games)", lib.label),
+                config_title: format!("MemCard — {} (Windows · Proton)", lib.label),
                 rom_directory: root.join(SUBDIR_PC_GAMES).to_string_lossy().into_owned(),
                 parser_kind: "windows".to_string(),
             });
@@ -96,7 +96,7 @@ pub fn build_srm_library_suggestions(
             suggestions.push(SrmLibrarySuggestionDto {
                 library_id: lib.id.clone(),
                 library_label: lib.label.clone(),
-                config_title: format!("MemCard — {} (Recomps)", lib.label),
+                config_title: format!("MemCard — {} (Nativos / Recompilados)", lib.label),
                 rom_directory: root.join(SUBDIR_RECOMPS).to_string_lossy().into_owned(),
                 parser_kind: "switch_recomp".to_string(),
             });

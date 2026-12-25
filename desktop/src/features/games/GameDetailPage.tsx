@@ -12,6 +12,7 @@ import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameDetailDto } from "../../services/types";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
+import { formatPlatformLabel } from "../../services/platformLabels";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
   extractJksvFolderFromVersions,
@@ -658,7 +659,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               <div className={styles.steamHeroMeta}>
                 {detail ? (
                   <>
-                    <Tag tone="selection">{detail.platform}</Tag>
+                    <Tag tone="selection">{formatPlatformLabel(detail.platform)}</Tag>
                     {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
                     <Tag tone="neutral">{`ID #${detail.id}`}</Tag>
                     <Tag tone="neutral">{`${detail.versions.length} versão(ões)`}</Tag>

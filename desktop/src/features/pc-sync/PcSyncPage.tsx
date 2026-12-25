@@ -19,7 +19,7 @@ import styles from "./PcSyncPage.module.css";
 
 export type PcSyncTab = "pc" | "recomps";
 
-/** Central unificada de sincronização: Jogos Windows/Steam + Switch Recomps (`/pc-sync`). */
+/** Central unificada de sincronização: Windows (Proton) + Nativos / Recompilados (`/pc-sync`). */
 export function PcSyncPage({
   defaultTab = "pc",
 }: {
@@ -70,7 +70,7 @@ export function PcSyncPage({
         onClick={() => selectTab("pc")}
       >
         <ActionIcon name="monitor" size={15} />
-        <span>Jogos Windows / Steam</span>
+        <span>Windows (Proton)</span>
         {backend.isTauri ? <span className={styles.tabCount}>{pcCount}</span> : null}
       </button>
       <button
@@ -86,7 +86,7 @@ export function PcSyncPage({
         onClick={() => selectTab("recomps")}
       >
         <ActionIcon name="gamepad" size={15} />
-        <span>Switch Recomps</span>
+        <span>Nativos / Recompilados</span>
         {backend.isTauri ? <span className={styles.tabCount}>{recompCount}</span> : null}
       </button>
     </div>
@@ -98,7 +98,7 @@ export function PcSyncPage({
         <PageHeader
           eyebrow="SINCRONIZAÇÃO"
           title="Jogos no PC"
-          subtitle="Sincronize jogos Windows/Steam e Switch Recomps nativos em um só lugar."
+          subtitle="Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux."
         />
         <div className={styles.content}>
           {tabBar}
@@ -168,7 +168,7 @@ export function PcSyncPage({
       <PageHeader
         eyebrow="SINCRONIZAÇÃO"
         title="Jogos no PC"
-        subtitle="Sincronize jogos Windows/Steam e Switch Recomps nativos em um só lugar."
+        subtitle="Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux."
       />
       <div className={styles.content}>
         {tabBar}
@@ -180,7 +180,7 @@ export function PcSyncPage({
             <Panel className={styles.agentPanel}>
               <div className={styles.agentHeader}>
                 <div className={styles.agentIdentity}>
-                  <h2 className={styles.sectionTitle}>Sincronização neste computador</h2>
+                  <h2 className={styles.sectionTitle}>Windows (Proton) neste computador</h2>
                   <p className={styles.sectionDescription}>
                     {pc?.message ?? "Verificando jogos neste PC…"}
                   </p>
@@ -304,7 +304,7 @@ export function PcSyncPage({
             </Panel>
 
             <Panel className={styles.listPanel}>
-              <h2 className={styles.sectionTitle}>Seus jogos ({pc?.games.length ?? 0})</h2>
+              <h2 className={styles.sectionTitle}>Seus jogos Windows / Proton ({pc?.games.length ?? 0})</h2>
               {!pc || pc.games.length === 0 ? (
                 <p className={styles.sectionDescription}>
                   Nenhum jogo encontrado ainda. Clique em <strong>Procurar jogos no PC</strong>{" "}

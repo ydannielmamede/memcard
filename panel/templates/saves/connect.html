@@ -17,7 +17,7 @@
   data-switch-agent-path="{% url 'saves:connect_switch_sync_agent' %}"
 >
   <div class="alert" style="margin-bottom:1rem;font-size:0.86rem;">
-    <strong>Dica:</strong> no PC Linux, você pode configurar jogos de PC, Nintendo Switch e atalhos da Steam diretamente pelo aplicativo <strong>MemCard Desktop</strong> — sem precisar usar comandos. Use esta página principalmente para conectar o <strong>Switch (JKSV)</strong>, <strong>Android</strong> ou <strong>RetroArch</strong>.
+    <strong>Dica:</strong> no PC Linux, você pode configurar jogos <strong>Windows (Proton)</strong>, <strong>Nativos / Recompilados</strong> e atalhos da Steam diretamente pelo aplicativo <strong>MemCard Desktop</strong> — sem precisar usar comandos. Use esta página principalmente para configurar clientes WebDAV, <strong>Android</strong> ou <strong>RetroArch</strong>.
   </div>
   <header class="page-header">
     <div>
@@ -102,19 +102,8 @@
             <span class="badge badge-warn">pasta ausente</span>
           {% endif %}
         </div>
-        <div class="wizard-choice-title">Switch ↔ PC</div>
-        <div class="wizard-choice-desc">Sincronize manualmente ou via wrapper os saves do Switch (JKSV) com recomps e emuladores no PC.</div>
-      </button>
-
-      <button type="button" class="wizard-choice" data-wizard-target="switch-console">
-        <div class="wizard-choice-top">
-          <span class="wizard-choice-icon">
-            <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M7 6v12M17 6v12"/><circle cx="4.5" cy="10" r="0.8"/><circle cx="19.5" cy="14" r="0.8"/></svg>
-          </span>
-          <span class="badge mono">/jksv/</span>
-        </div>
-        <div class="wizard-choice-title">Nintendo Switch (JKSV)</div>
-        <div class="wizard-choice-desc">Baixe o <span class="mono">webdav.json</span> pronto para colocar no cartão SD do Switch.</div>
+        <div class="wizard-choice-title">Nativos / Recompilados (Linux)</div>
+        <div class="wizard-choice-desc">Sincronize saves de jogos Linux nativos e recompilados (sem Proton) via wrapper.</div>
       </button>
 
       <button type="button" class="wizard-choice" data-wizard-target="retroarch">
@@ -129,7 +118,7 @@
           {% endif %}
         </div>
         <div class="wizard-choice-title">RetroArch</div>
-        <div class="wizard-choice-desc">Cloud Sync nativo (1.22+) para PC, portáteis (RG35XX / muOS), Android, iPhone e Switch.</div>
+        <div class="wizard-choice-desc">Cloud Sync nativo (1.22+) para PC, portáteis (RG35XX / muOS), Android e iPhone.</div>
       </button>
 
       <button type="button" class="wizard-choice" data-wizard-target="pc-ludusavi">
@@ -143,8 +132,8 @@
             <span class="badge badge-warn">pasta ausente</span>
           {% endif %}
         </div>
-        <div class="wizard-choice-title">PC (Jogos nativos / Steam)</div>
-        <div class="wizard-choice-desc">Auto-descoberta de jogos de PC (Steam, Proton, Heroic, Lutris) via Ludusavi + agente.</div>
+        <div class="wizard-choice-title">Windows (Proton / Steam)</div>
+        <div class="wizard-choice-desc">Auto-descoberta de jogos Windows (Steam, Proton, Heroic, Lutris) via Ludusavi + agente.</div>
       </button>
 
       <button type="button" class="wizard-choice" data-wizard-target="standalone">
@@ -161,23 +150,43 @@
         <div class="wizard-choice-title">Emulador Standalone</div>
         <div class="wizard-choice-desc">PPSSPP, Dolphin, PCSX2, DuckStation, DraStic ou Azahar via rclone ou FolderSync.</div>
       </button>
-
-      <button type="button" class="wizard-choice" data-wizard-target="switch-android">
-        <div class="wizard-choice-top">
-          <span class="wizard-choice-icon">
-            <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>
-          </span>
-          <span class="badge">Termux</span>
-        </div>
-        <div class="wizard-choice-title">Celular Android (Switch)</div>
-        <div class="wizard-choice-desc">Sync 3 vias Switch ↔ PC ↔ emuladores de Switch no Android (Eden, Sudachi, Yuzu).</div>
-      </button>
     </div>
+
+    <details class="disclosure" style="margin-top:0.75rem;">
+      <summary>
+        <span>Compatibilidade legada (<span class="mono">JKSV / WebDAV /jksv/</span>)</span>
+      </summary>
+      <div class="disclosure-body">
+        <div class="wizard-choice-grid">
+          <button type="button" class="wizard-choice" data-wizard-target="switch-console">
+            <div class="wizard-choice-top">
+              <span class="wizard-choice-icon">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M7 6v12M17 6v12"/><circle cx="4.5" cy="10" r="0.8"/><circle cx="19.5" cy="14" r="0.8"/></svg>
+              </span>
+              <span class="badge mono">/jksv/</span>
+            </div>
+            <div class="wizard-choice-title">Cliente JKSV (WebDAV)</div>
+            <div class="wizard-choice-desc">Baixe o <span class="mono">webdav.json</span> compatível com a pasta <span class="mono">/jksv/</span>.</div>
+          </button>
+
+          <button type="button" class="wizard-choice" data-wizard-target="switch-android">
+            <div class="wizard-choice-top">
+              <span class="wizard-choice-icon">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              </span>
+              <span class="badge">Termux</span>
+            </div>
+            <div class="wizard-choice-title">Android (WebDAV / Termux)</div>
+            <div class="wizard-choice-desc">Sincronização compatível com o perfil <span class="mono">/jksv/</span> no Android via Termux.</div>
+          </button>
+        </div>
+      </div>
+    </details>
   </section>
 
   <!-- ==================== PASSO 2: OPÇÕES MÍNIMAS ==================== -->
   <section id="wizard-step-2" hidden>
-    <!-- 2A. Switch ↔ PC -->
+    <!-- 2A. Nativos / Recompilados (PC) -->
     <div class="card" data-wizard-step2="switch-pc" hidden>
       <div class="wizard-panel-head">
         <div>
@@ -196,8 +205,8 @@
       <div class="manage-box" style="margin-bottom:1rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.55rem;">
           <div>
-            <strong style="font-size:0.86rem;">Usa emulador de Switch no PC? <span class="muted">(opcional)</span></strong>
-            <div class="muted" style="font-size:0.78rem;">Adicione a pasta raiz 1 vez para sincronizar todos os jogos do emulador pelo Title ID.</div>
+            <strong style="font-size:0.86rem;">Usa pastas extras de emulador ou recomp? <span class="muted">(opcional)</span></strong>
+            <div class="muted" style="font-size:0.78rem;">Adicione a pasta raiz 1 vez para sincronizar todos os jogos pelo Title ID.</div>
           </div>
           <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
             <button type="button" class="btn btn-sm" id="btn-add-emu-eden">+ Eden</button>
@@ -324,7 +333,7 @@
     <div class="card" data-wizard-step3="switch-pc" hidden>
       <div class="wizard-panel-head">
         <div>
-          <h2 class="card-title">Instalar sincronização Switch ↔ PC <span class="badge badge-ok" style="margin-left:0.35rem;">Agente v{{ switch_agent_info.version }}</span></h2>
+          <h2 class="card-title">Instalar sincronização Nativos / Recompilados <span class="badge badge-ok" style="margin-left:0.35rem;">Agente v{{ switch_agent_info.version }}</span></h2>
           <div class="card-desc">Instala 1 vez — configura <span class="mono">rclone</span>, ativa sync automático e descobre jogos sozinho.</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-wizard-goto="2">← Alterar opções</button>
@@ -415,7 +424,7 @@
         </div>
       </details>
 
-      <!-- Opções avançadas do agente Switch ↔ PC -->
+      <!-- Opções avançadas do agente Nativos / Recompilados -->
       <details class="disclosure">
         <summary>
           <span>Opções avançadas (descoberta, regras manuais, Launch Options, JSON e systemd)</span>
@@ -626,7 +635,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
     <div class="card" data-wizard-step3="switch-console" hidden>
       <div class="wizard-panel-head">
         <div>
-          <h2 class="card-title">Nintendo Switch — JKSV</h2>
+          <h2 class="card-title">Cliente JKSV — Compatibilidade legada</h2>
           <div class="card-desc">Salve o arquivo <span class="mono">webdav.json</span> no cartão SD do console.</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-wizard-goto="1">← Escolher outro</button>
@@ -770,7 +779,7 @@ memcard-switch-sync --self-update --update-url {{ switch_agent_url }}</textarea>
           <ol class="steps-list">
             <li>Feche o Steam ROM Manager e baixe o script. Ele cria um backup automático da configuração existente e só altera o parser MemCard.</li>
             <li>Execute <code class="mono">bash ~/Downloads/memcard-srm.sh</code>. Se os dados do SRM estiverem em um caminho personalizado, informe esse caminho como argumento.</li>
-            <li>Abra o SRM, escolha o diretório de jogos no parser <strong>MemCard — Jogos Windows</strong>, clique em <strong>Parse</strong> e revise o resultado.</li>
+            <li>Abra o SRM, escolha o diretório de jogos no parser <strong>MemCard — Windows (Proton)</strong>, clique em <strong>Parse</strong> e revise o resultado.</li>
           </ol>
           <div class="alert alert-info" style="margin-top:0.75rem;">
             O script não instala software nem adiciona jogos à Steam. Mantenha o SRM fechado ao executá-lo. Se preferir, baixe a <form method="post" action="{% url 'saves:connect_download' 'steam-rom-manager-preset' %}" class="download-config-form" style="display:inline;">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm">referência JSON (.json)</button></form>.

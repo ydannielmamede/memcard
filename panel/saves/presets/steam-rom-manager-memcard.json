@@ -1,7 +1,7 @@
 [
   {
     "parserType": "Glob-regex",
-    "configTitle": "MemCard — Jogos Windows",
+    "configTitle": "MemCard — Windows (Proton)",
     "group": "",
     "steamDirectory": "${steamdirglobal}",
     "romDirectory": "",

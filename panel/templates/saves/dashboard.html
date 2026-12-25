@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load saves_extras %}
 
 {% block title %}Jogos — MemCard{% endblock %}
 
@@ -17,7 +18,7 @@
       href="{% url 'saves:export_saves_zip' %}{% if platform_filter %}?platform={{ platform_filter|urlencode }}{% endif %}"
       title="Baixar o save mais recente de cada jogo em um único .zip"
     >
-      {% if platform_filter %}Backup ZIP ({{ platform_filter }}){% else %}Backup ZIP{% endif %}
+      {% if platform_filter %}Backup ZIP ({{ platform_filter|display_platform }}){% else %}Backup ZIP{% endif %}
     </a>
     {% endif %}
   </div>
@@ -108,7 +109,7 @@
     <select class="select" name="platform" onchange="this.form.submit()" aria-label="Filtrar por plataforma">
       <option value="">Todas as plataformas</option>
       {% for plat in platforms %}
-        <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat }}</option>
+        <option value="{{ plat }}" {% if plat == platform_filter %}selected{% endif %}>{{ plat|display_platform }}</option>
       {% endfor %}
     </select>
 
@@ -192,7 +193,7 @@
           <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}" loading="lazy">
         {% else %}
           <div class="cover-placeholder">
-            <div class="cover-placeholder-platform">{{ game.platform }}</div>
+            <div class="cover-placeholder-platform">{{ game.platform|display_platform }}</div>
             <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
           </div>
         {% endif %}
@@ -206,7 +207,7 @@
       <div class="game-body">
         <div class="game-title" title="{{ game.name }}">{{ game.name }}</div>
         <div class="game-meta-line">
-          <span class="game-platform-label">{{ game.platform }}</span>
+          <span class="game-platform-label">{{ game.platform|display_platform }}</span>
           {% if game.steam_cloud %}
             {% if game.steam_cloud.has_wrapped %}
               <span class="game-sync-tag" title="Steam Cloud (--wrap) ativo">☁ Steam Cloud</span>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load saves_extras %}
 
 {% block title %}Conflitos — MemCard{% endblock %}
 
@@ -80,7 +81,7 @@
             <a href="{% url 'saves:game_detail' conflict.game_id %}" style="font-weight:600;">
               {{ conflict.game.name }}
             </a>
-            <div class="muted" style="font-size:0.78rem;">{{ conflict.game.platform }}</div>
+            <div class="muted" style="font-size:0.78rem;">{{ conflict.game.platform|display_platform }}</div>
           </td>
           <td class="mono">{{ conflict.relative_path }}</td>
           <td>{{ conflict.get_reason_display }}</td>

@@ -99,10 +99,10 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     <Panel className={styles.agentPanel}>
       <div className={styles.agentHeader}>
         <div className={styles.agentIdentity}>
-          <h2 className={styles.sectionTitle}>Preferências de Switch Recomps</h2>
+          <h2 className={styles.sectionTitle}>Preferências de Nativos / Recompilados</h2>
           <p className={styles.sectionDescription}>
-            Os saves do Nintendo Switch são sincronizados exclusivamente com versões nativas
-            recompiladas neste PC.
+            Jogos nativos e recompilados rodam diretamente no Linux, sem Proton nem prefixo Wine.
+            Os saves são sincronizados com o servidor preservando perfis existentes.
           </p>
         </div>
         <Tag tone={status?.rcloneRemoteConfigured ? "success" : "warning"}>
@@ -116,12 +116,12 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
           checked={autoDiscoverRecomps}
           onChange={(e) => setAutoDiscoverRecomps(e.target.checked)}
         />
-        Detectar Switch Recomps automaticamente nas pastas configuradas
+        Detectar jogos nativos e recompilados automaticamente nas pastas configuradas
       </label>
 
       <div className={styles.formGrid}>
         <label className={styles.field}>
-          <span>Perfil padrão do Switch (opcional)</span>
+          <span>Perfil padrão de saves (opcional)</span>
           <input
             type="text"
             className={styles.input}
@@ -138,7 +138,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
             onChange={(e) => setPolicy(e.target.value)}
           >
             <option value="ask">Perguntar antes (recomendado)</option>
-            <option value="switch">Priorizar o Switch</option>
+            <option value="switch">Priorizar a nuvem</option>
             <option value="pc">Priorizar este PC</option>
             <option value="newest">Mais recente por relógio (cuidado com relógio incorreto)</option>
           </select>
@@ -148,11 +148,11 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
       <div className={styles.subSection}>
         <div className={styles.inlineRow}>
           <h3 className={styles.subTitle}>
-            Recomps adicionados manualmente ({manualGames.length})
+            Nativos / Recompilados adicionados manualmente ({manualGames.length})
           </h3>
           <Button disabled={busy} onClick={addManualGame}>
             <ActionIcon name="plus" />
-            Adicionar recomp
+            Adicionar jogo nativo / recomp
           </Button>
         </div>
         {manualGames.length === 0 ? (
@@ -173,9 +173,9 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
                 />
                 <input
                   type="text"
-                  aria-label={`Pasta no Switch do jogo manual ${idx + 1}`}
+                  aria-label={`Pasta na nuvem do jogo manual ${idx + 1}`}
                   className={styles.input}
-                  placeholder="Nome da pasta no servidor (/jksv/)"
+                  placeholder="Nome da pasta na nuvem (/jksv/)"
                   value={game.jksvFolder}
                   onChange={(e) => updateManualGame(idx, { jksvFolder: e.target.value })}
                 />

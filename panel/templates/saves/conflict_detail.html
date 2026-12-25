@@ -18,7 +18,7 @@
         {% else %}
           <span class="badge badge-ok">Resolvido em {{ conflict.resolved_at|date:"d/m/Y H:i" }}</span>
         {% endif %}
-        <span class="badge badge-accent">{{ conflict.game.platform }}</span>
+        <span class="badge badge-accent">{{ conflict.game.platform|display_platform }}</span>
       </div>
       <h1 style="margin:0 0 0.35rem;font-size:1.45rem;">
         <a href="{% url 'saves:game_detail' conflict.game_id %}" style="color:var(--text);">
@@ -74,12 +74,12 @@
     {% endif %}
     {% if conflict.reason == "switch_conflict" %}
       <div style="margin-top:0.35rem;">
-        <strong>Switch ↔ PC Sync:</strong> ao escolher uma versão aqui, o painel publica automaticamente a diretiva de resolução para o agente <span class="mono">switch-pc-sync</span> aplicar no PC no próximo ciclo.
+        <strong>Nativos / Recompilados Sync:</strong> ao escolher uma versão aqui, o painel publica automaticamente a diretiva de resolução para o agente <span class="mono">switch-pc-sync</span> aplicar no PC no próximo ciclo.
       </div>
     {% endif %}
     {% if conflict.reason == "pc_conflict" %}
       <div style="margin-top:0.35rem;">
-        <strong>PC Steam Cloud (Ludusavi):</strong> ao escolher uma versão aqui, o painel publica a diretiva em <span class="mono">/pc/.memcard-conflicts/</span> para o agente <span class="mono">memcard-pc-sync</span> aplicar automaticamente.
+        <strong>Windows (Proton / Ludusavi):</strong> ao escolher uma versão aqui, o painel publica a diretiva em <span class="mono">/pc/.memcard-conflicts/</span> para o agente <span class="mono">memcard-pc-sync</span> aplicar automaticamente.
       </div>
     {% endif %}
   {% endif %}

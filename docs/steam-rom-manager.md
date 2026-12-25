@@ -25,8 +25,11 @@ compartilhe.
    ```
 
    O script detecta a pasta de configuração padrão do SRM e cria ou atualiza o
-   parser `MemCard — Jogos Windows`. Para uma instalação em caminho
-   personalizado, passe a pasta `userData` como primeiro argumento.
+   parser `MemCard — Windows (Proton)` (executáveis `.exe` com Proton). Para
+   jogos Linux nativos e recompilados (sem Proton), o MemCard Desktop oferece o
+   preset separado `MemCard — Nativos / Recompilados` (categoria
+   `${Nativos / Recompilados}`). Para uma instalação em caminho personalizado,
+   passe a pasta `userData` como primeiro argumento.
 3. Abra o SRM, selecione a pasta de jogos no campo **ROMs directory**, clique
    em **Parse** e revise o resultado. Quando estiver pronto, clique em
    **Save to Steam**.
@@ -42,7 +45,8 @@ bash ~/Downloads/memcard-srm.sh "/caminho/para/steam-rom-manager/userData"
 O caminho também pode ser definido por `SRM_USER_DATA_DIR`. Antes de modificar
 um arquivo existente, o script cria uma cópia com o sufixo
 `.memcard-backup-<data-hora>`. Ele atualiza somente o parser com o nome
-`MemCard — Jogos Windows`, preserva o ID e uma pasta de jogos já configurada,
+`MemCard — Windows (Proton)` (e atualiza parsers legados `MemCard — Jogos Windows`
+com o mesmo `parserId`), preserva o ID e uma pasta de jogos já configurada,
 e mantém os demais parsers intactos.
 
 ## Configuração manual (opcional)

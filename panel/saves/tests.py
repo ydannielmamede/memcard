@@ -793,7 +793,7 @@ class WebViewsTests(TestCase):
         self.assertEqual(len(configs), 1)
         parser = configs[0]
         self.assertEqual(parser["parserType"], "Glob-regex")
-        self.assertEqual(parser["configTitle"], "MemCard — Jogos Windows")
+        self.assertEqual(parser["configTitle"], "MemCard — Windows (Proton)")
         self.assertEqual(parser["romDirectory"], "")
         self.assertEqual(parser["compatToolName"], "proton_experimental")
         self.assertEqual(parser["imageProviders"], ["sgdb", "steamCDN"])

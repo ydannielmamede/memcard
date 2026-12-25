@@ -143,7 +143,7 @@ export const actionDialogs: Record<string, DialogSpec> = {
     tone: "accent",
     title: "Restaurar save ativo",
     blocks: previewSections(
-      "Hollow Knight · Slot 1 · Switch da sala",
+      "Hollow Knight · Slot 1 · PC Nativo / Recomp",
       "Substituir o save ativo pela candidata B de 19 dez 2026 às 14:16.",
       "Snapshot recuperável do save ativo e metadados da versão anterior."
     ),

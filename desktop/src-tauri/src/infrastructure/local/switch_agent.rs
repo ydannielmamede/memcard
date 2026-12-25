@@ -719,10 +719,10 @@ pub fn inspect_switch_agent_with_resources(
 
     let message = if !installed {
         if source == "bundled" && !python3_available {
-            "A sincronização do Nintendo Switch precisa do Python 3 instalado neste PC."
+            "A sincronização de Nativos / Recompilados precisa do Python 3 instalado neste PC."
                 .to_string()
         } else {
-            "Sincronização do Nintendo Switch indisponível neste pacote.".to_string()
+            "Sincronização de Nativos / Recompilados indisponível neste pacote.".to_string()
         }
     } else if !rclone_available {
         "Para sincronizar com o servidor de arquivos, instale o programa rclone neste PC."
@@ -731,15 +731,15 @@ pub fn inspect_switch_agent_with_resources(
         "Conexão de arquivos pendente. Conecte o servidor de arquivos em 'Conectar' para começar."
             .to_string()
     } else if !config_exists {
-        "Conexão pronta! Clique em 'Procurar Recomps' para detectar seus jogos automaticamente."
+        "Conexão pronta! Clique em 'Procurar Nativos / Recompilados' para detectar seus jogos automaticamente."
             .to_string()
     } else if games.is_empty() {
-        "Tudo conectado. Clique em 'Procurar Recomps' para encontrar seus jogos nativos neste PC."
+        "Tudo conectado. Clique em 'Procurar Nativos / Recompilados' para encontrar seus jogos nativos neste PC."
             .to_string()
     } else {
         let accessible = games.iter().filter(|g| g.exists).count();
         format!(
-            "Pronto para sincronizar ({accessible} de {} recomp(s) encontrados neste PC).",
+            "Pronto para sincronizar ({accessible} de {} jogo(s) nativo(s)/recompilado(s) encontrado(s) neste PC).",
             games.len()
         )
     };
@@ -1113,7 +1113,7 @@ pub async fn run_switch_agent_command(
         &os_args,
         timeout,
         cancel,
-        "Sincronização do Nintendo Switch",
+        "Sincronização de Nativos / Recompilados",
     )
     .await
 }
@@ -1254,7 +1254,7 @@ pub async fn run_switch_agent_resolved(
         &full_args,
         timeout,
         cancel,
-        "Sincronização do Nintendo Switch",
+        "Sincronização de Nativos / Recompilados",
     )
     .await
 }
@@ -1649,7 +1649,7 @@ mod tests {
             "NO_LOCAL_MAPPING: Jogo 'Mario Kart 8 Deluxe' não possui pasta local".to_string(),
         )));
         assert!(is_switch_missing_local_mapping_error(&DomainError::Unexpected(
-            "Sincronização do Nintendo Switch falhou (código 2): [ERROR] Jogo 'Mario Kart 8 Deluxe' não encontrado em /home/u/.config/memcard/switch-sync.json.".to_string(),
+            "Sincronização de Nativos / Recompilados falhou (código 2): [ERROR] Jogo 'Mario Kart 8 Deluxe' não encontrado em /home/u/.config/memcard/switch-sync.json.".to_string(),
         )));
         assert!(!is_switch_missing_local_mapping_error(&DomainError::Unexpected(
             "Não foi possível acessar /jksv/ no servidor: connection refused".to_string(),

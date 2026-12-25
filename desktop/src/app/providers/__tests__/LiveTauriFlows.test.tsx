@@ -417,7 +417,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             parsers: [
               {
                 parserId: "179768919582479927",
-                configTitle: "MemCard — Jogos Windows",
+                configTitle: "MemCard — Windows (Proton)",
                 romDirectory: "/home/dannielmamede/hydra-games",
                 compatToolName: "proton_experimental",
                 disabled: false,
@@ -443,12 +443,12 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             lines: [
               {
                 op: "=",
-                field: "[MemCard — Jogos Windows]",
+                field: "[MemCard — Windows (Proton)]",
                 detail: "sem alterações (/home/dannielmamede/hydra-games)",
               },
               {
                 op: "+",
-                field: "[MemCard — Jogos (Jogos)] romDirectory",
+                field: "[MemCard — Windows (Proton · Jogos)] romDirectory",
                 detail: "/mnt/hd2/Jogos",
               },
             ],
@@ -905,7 +905,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await userEvent.setup().click(screen.getByRole("tab", { name: "Sincronização de saves" }));
     expect(screen.getByText("Pastas de saves e sincronização")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Gerenciar bibliotecas" })).toHaveAttribute("href", "/storage");
-    expect(screen.getByRole("link", { name: "Abrir sincronização PC" })).toHaveAttribute("href", "/pc-sync");
+    expect(screen.getByRole("link", { name: "Abrir Windows (Proton)" })).toHaveAttribute("href", "/pc-sync");
+    expect(screen.getByRole("link", { name: "Abrir Nativos / Recompilados" })).toHaveAttribute("href", "/pc-sync?tab=recomps");
   });
 
   it("SteamSrmPage exposes the existing parser editor under Avançado", async () => {
@@ -945,11 +946,11 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
     await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
     await waitFor(() => expect(screen.getByDisplayValue("/mnt/hd2/Jogos")).toBeInTheDocument());
-    expect(screen.getByDisplayValue("MemCard — Jogos (Jogos)")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("MemCard — Windows (Proton · Jogos)")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Revisar diff dos parsers" }));
     await waitFor(() =>
-      expect(screen.getByText(/\+ \[MemCard — Jogos \(Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/)).toBeInTheDocument(),
+      expect(screen.getByText(/\+ \[MemCard — Windows \(Proton · Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/)).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("button", { name: "Aplicar parsers com backup" }));
@@ -962,14 +963,14 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       parsers: [
         {
           parserId: "179768919582479927",
-          configTitle: "MemCard — Jogos Windows",
+          configTitle: "MemCard — Windows (Proton)",
           romDirectory: "/home/dannielmamede/hydra-games",
           parserKind: "windows",
           disabled: false,
         },
         {
           parserId: null,
-          configTitle: "MemCard — Jogos (Jogos)",
+          configTitle: "MemCard — Windows (Proton · Jogos)",
           romDirectory: "/mnt/hd2/Jogos",
           parserKind: "windows",
           disabled: false,
@@ -1295,7 +1296,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       );
     });
 
-    await user.click(screen.getByRole("button", { name: "Procurar Recomps" }));
+    await user.click(screen.getByRole("button", { name: "Procurar Nativos / Recompilados" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_scan", undefined);
     });
@@ -1308,7 +1309,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
 
-    await user.click(screen.getByRole("button", { name: "Puxar do Switch" }));
+    await user.click(screen.getByRole("button", { name: "Baixar da nuvem" }));
     await user.click(await screen.findByRole("button", { name: "Confirmar" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_force_pull", {
@@ -1473,7 +1474,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(
       await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Configurar Switch Recomps" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Configurar Nativos / Recompilados" })).toHaveAttribute(
       "href",
       "/pc-sync?tab=recomps",
     );

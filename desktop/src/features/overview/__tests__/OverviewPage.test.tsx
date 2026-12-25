@@ -40,7 +40,7 @@ describe("OverviewPage & Shell", () => {
     expect(progressBars[1]).toHaveAttribute("aria-valuenow", "37");
 
     expect(screen.getByText("Aurora · PC Linux")).toBeInTheDocument();
-    expect(screen.getByText("Switch da sala")).toBeInTheDocument();
+    expect(screen.getByText("PC Nativo / Recomp")).toBeInTheDocument();
     expect(screen.getByText("Pixel 7 · Android")).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: "Detalhes da conexão ↗" })).toHaveAttribute("href", "/connect");

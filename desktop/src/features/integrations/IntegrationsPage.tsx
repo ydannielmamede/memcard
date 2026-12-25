@@ -226,11 +226,11 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Nintendo Switch</h3>
+              <h3 className={styles.rowTitle}>Nativos / Recompilados</h3>
               <p className={styles.rowDescription}>
                 {backend.switchAgent?.installed
-                  ? `${backend.switchAgent.games.length} recomp(s) encontrados neste PC`
-                  : "Sincronize saves e troque de perfil entre Switch e Recomps nativos no PC."}
+                  ? `${backend.switchAgent.games.length} jogo(s) nativo(s)/recompilado(s) encontrados neste PC (sem Proton)`
+                  : "Sincronize saves e troque de perfil em jogos Linux nativos e recompilados (sem Proton)."}
               </p>
             </div>
             <Tag
@@ -249,7 +249,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
                   : "Pendente"}
             </Tag>
             <LinkButton to="/pc-sync?tab=recomps" className={styles.selectionAction}>
-              Abrir Switch Recomps
+              Abrir Nativos / Recompilados
             </LinkButton>
             <Tag tone="neutral">No PC local</Tag>
           </div>
@@ -274,7 +274,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Jogos de PC</h3>
+              <h3 className={styles.rowTitle}>Windows (Proton)</h3>
               <p className={styles.rowDescription}>{backend.pcAgent?.message ?? "Verificando…"}</p>
             </div>
             <Tag tone={backend.pcAgent?.installed ? "success" : "warning"}>

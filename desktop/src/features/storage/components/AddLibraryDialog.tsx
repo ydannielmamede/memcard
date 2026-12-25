@@ -257,7 +257,7 @@ export function AddLibraryDialog({
                   checked={subdirs.pcGames}
                   onChange={(e) => setSubdirs((p) => ({ ...p, pcGames: e.target.checked }))}
                 />
-                <span>pc-games/ (Jogos PC)</span>
+                <span>pc-games/ (Windows · Proton)</span>
               </label>
               <label className={styles.checkboxLabel}>
                 <input
@@ -265,7 +265,7 @@ export function AddLibraryDialog({
                   checked={subdirs.recomps}
                   onChange={(e) => setSubdirs((p) => ({ ...p, recomps: e.target.checked }))}
                 />
-                <span>recomps/ (Switch/N64)</span>
+                <span>recomps/ (Nativos / Recompilados — sem Proton)</span>
               </label>
               <label className={styles.checkboxLabel}>
                 <input
@@ -273,7 +273,7 @@ export function AddLibraryDialog({
                   checked={subdirs.prefixes}
                   onChange={(e) => setSubdirs((p) => ({ ...p, prefixes: e.target.checked }))}
                 />
-                <span>prefixes/ (Prefixos Wine/Proton)</span>
+                <span>prefixes/ (Prefixos Wine/Proton — só Windows)</span>
               </label>
               <label className={styles.checkboxLabel}>
                 <input

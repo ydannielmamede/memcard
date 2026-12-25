@@ -24,3 +24,11 @@ def get_item(mapping, key):
     if isinstance(mapping, dict):
         return mapping.get(key, 0)
     return 0
+
+
+@register.filter
+def display_platform(value) -> str:
+    text = (value or "").strip()
+    if text.lower() in {"nintendo switch", "switch"}:
+        return "Recompilados"
+    return text

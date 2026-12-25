@@ -225,10 +225,10 @@ export function OverviewPage({ variant }: { variant?: string }) {
                 </div>
               </div>
               <p style={{ marginTop: 12, fontSize: 12, color: "var(--text-muted)" }}>
-                PC Sync: {backend.pcAgent?.lastSyncAt ?? "sem sync recente"}
+                Windows (Proton): {backend.pcAgent?.lastSyncAt ?? "sem sync recente"}
                 {backend.pcAgent?.lastError ? ` · erro: ${backend.pcAgent.lastError}` : ""}
                 {backend.pcAgent?.pendingCount ? ` · pendentes: ${backend.pcAgent.pendingCount}` : ""}
-                {" · "}Switch Recomps: {backend.switchAgent?.games.length ?? 0} jogo(s)
+                {" · "}Nativos / Recompilados: {backend.switchAgent?.games.length ?? 0} jogo(s)
               </p>
             </Panel>
 

@@ -24,11 +24,11 @@ describe("PcSyncPage", () => {
 
     expect(screen.getByText("SINCRONIZAÇÃO")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Jogos no PC" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Jogos Windows \/ Steam/ })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /Windows \(Proton\)/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("tab", { name: /Switch Recomps/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Nativos \/ Recompilados/ })).toBeInTheDocument();
     expect(screen.getByText("Aurora · agente local")).toBeInTheDocument();
     expect(screen.getByText("△ Atualização disponível · v1.7.2")).toBeInTheDocument();
 

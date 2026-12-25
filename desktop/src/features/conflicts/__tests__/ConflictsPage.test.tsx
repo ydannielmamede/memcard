@@ -30,7 +30,7 @@ describe("ConflictsPage", () => {
     expect(screen.getByText("△ 2 aguardando revisão")).toBeInTheDocument();
     expect(screen.getByText("Hollow Knight")).toBeInTheDocument();
     expect(screen.getByText("Aurora · PC Linux")).toBeInTheDocument();
-    expect(screen.getByText("Switch da sala")).toBeInTheDocument();
+    expect(screen.getByText("PC Nativo / Recomp")).toBeInTheDocument();
     expect(screen.getByText("49bed3268a2f71c039d44bfa7e10cc06")).toBeInTheDocument();
     expect(screen.getByText("d8b7c3a9f0e152647d61e45f489bbd19")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

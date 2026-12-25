@@ -137,7 +137,7 @@ describe("StoragePage", () => {
     const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
     await user.click(within(card).getByRole("button", { name: "Escanear biblioteca" }));
     expect(within(card).getByText(/Scan rápido \(\d+ ms\)/i)).toBeInTheDocument();
-    expect(within(card).getByText(/2 jogo\(s\) PC/i)).toBeInTheDocument();
+    expect(within(card).getByText(/2 Windows \(Proton\)/i)).toBeInTheDocument();
   });
 
   it("provisiona prefixo isolado em biblioteca POSIX online", async () => {
@@ -147,7 +147,7 @@ describe("StoragePage", () => {
     const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
     await user.click(within(card).getByRole("button", { name: "Criar prefixo" }));
     await user.type(
-      within(card).getByLabelText("Nome do jogo para o prefixo isolado"),
+      within(card).getByLabelText("Nome do jogo Windows (Proton) para o prefixo isolado"),
       "Hades II",
     );
     await user.click(within(card).getByRole("button", { name: "Provisionar prefixo" }));

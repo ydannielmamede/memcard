@@ -52,9 +52,9 @@ function statusMeta(status: LibraryStatus): {
 }
 
 const SUBDIR_LABELS: Array<{ key: keyof StorageLibrarySubdirsDto; label: string }> = [
-  { key: "pcGames", label: "PC Games" },
-  { key: "recomps", label: "Recomps" },
-  { key: "prefixes", label: "Prefixos" },
+  { key: "pcGames", label: "Windows (Proton)" },
+  { key: "recomps", label: "Nativos / Recompilados" },
+  { key: "prefixes", label: "Prefixos Proton" },
   { key: "roms", label: "ROMs" },
   { key: "staging", label: "Staging" },
 ];
@@ -229,8 +229,8 @@ export function DiskLibraryCard({
 
       {library.diskKind === "hdd" && library.status === "online" ? (
         <p className={styles.sectionSubtitle}>
-          Dica: HDD mecânico é ótimo para arquivo, ROMs e recomps leves; priorize jogos com
-          streaming pesado em SSD.
+          Dica: HDD mecânico é ótimo para arquivo, ROMs e nativos/recompilados leves; priorize jogos
+          Windows (Proton) com streaming pesado em SSD.
         </p>
       ) : null}
 
@@ -258,8 +258,8 @@ export function DiskLibraryCard({
 
       {scanResult ? (
         <Callout tone="info">
-          Scan rápido ({scanResult.durationMs} ms): {scanResult.pcGamesFound.length} jogo(s) PC ·{" "}
-          {scanResult.recompsFound.length} recomp(s) · {scanResult.prefixesFound.length}{" "}
+          Scan rápido ({scanResult.durationMs} ms): {scanResult.pcGamesFound.length} Windows (Proton) ·{" "}
+          {scanResult.recompsFound.length} nativo(s)/recompilado(s) · {scanResult.prefixesFound.length}{" "}
           prefixo(s) · {scanResult.romFoldersFound.length} pasta(s) ROM.
         </Callout>
       ) : null}
@@ -285,7 +285,7 @@ export function DiskLibraryCard({
           }}
         >
           <label className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>Nome do jogo para o prefixo isolado</span>
+            <span className={styles.fieldLabel}>Nome do jogo Windows (Proton) para o prefixo isolado</span>
             <input
               type="text"
               className={styles.textInput}

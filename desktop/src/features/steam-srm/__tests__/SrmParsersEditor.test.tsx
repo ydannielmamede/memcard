@@ -10,12 +10,12 @@ import {
 const SAVED_HYDRA: SrmParserDraft = {
   key: "saved-1",
   parserId: "179768919582479927",
-  configTitle: "MemCard — Jogos Windows",
+  configTitle: "MemCard — Windows (Proton)",
   romDirectory: "/home/dannielmamede/hydra-games",
   disabled: false,
   saved: {
     parserId: "179768919582479927",
-    configTitle: "MemCard — Jogos Windows",
+    configTitle: "MemCard — Windows (Proton)",
     romDirectory: "/home/dannielmamede/hydra-games",
     compatToolName: "proton_experimental",
     disabled: false,
@@ -25,17 +25,17 @@ const SAVED_HYDRA: SrmParserDraft = {
 
 describe("suggestParserTitle", () => {
   it("builds a title from folder basename and disambiguates collisions", () => {
-    expect(suggestParserTitle("/mnt/hd2/Jogos/", [])).toBe("MemCard — Jogos (Jogos)");
-    expect(suggestParserTitle("/mnt/hd2/Jogos", ["MemCard — Jogos (Jogos)"])).toBe(
-      "MemCard — Jogos (Jogos) (2)",
+    expect(suggestParserTitle("/mnt/hd2/Jogos/", [])).toBe("MemCard — Windows (Proton · Jogos)");
+    expect(suggestParserTitle("/mnt/hd2/Jogos", ["MemCard — Windows (Proton · Jogos)"])).toBe(
+      "MemCard — Windows (Proton · Jogos) (2)",
     );
     expect(
       suggestParserTitle("/mnt/hd2/Jogos", [
-        "MemCard — Jogos (Jogos)",
-        "memcard — jogos (jogos) (2)",
+        "MemCard — Windows (Proton · Jogos)",
+        "memcard — windows (proton · jogos) (2)",
       ]),
-    ).toBe("MemCard — Jogos (Jogos) (3)");
-    expect(suggestParserTitle("", [])).toBe("MemCard — Jogos Adicionais");
+    ).toBe("MemCard — Windows (Proton · Jogos) (3)");
+    expect(suggestParserTitle("", [])).toBe("MemCard — Windows (Proton)");
   });
 });
 
@@ -74,14 +74,14 @@ describe("SrmParsersEditor", () => {
       />,
     );
 
-    expect(screen.getByDisplayValue("MemCard — Jogos Windows")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("MemCard — Windows (Proton)")).toBeInTheDocument();
     expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument();
     expect(screen.getByText("Salvo")).toBeInTheDocument();
     expect(screen.getByText("Pasta acessível")).toBeInTheDocument();
     expect(screen.getByText("Novo")).toBeInTheDocument();
     expect(screen.getByText("2 parser(s) externo(s) serão preservados.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+ Adicionar outra pasta" }));
+    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta Windows (Proton)" }));
     expect(onAddEmpty).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "Escolher e adicionar pasta…" }));
@@ -232,7 +232,7 @@ describe("SrmParsersEditor", () => {
           {
             key: "win",
             parserId: null,
-            configTitle: "MemCard — Jogos Windows",
+            configTitle: "MemCard — Windows (Proton)",
             romDirectory: "/mnt/hd500",
             parserKind: "windows",
             disabled: false,
@@ -240,7 +240,7 @@ describe("SrmParsersEditor", () => {
           {
             key: "recomp",
             parserId: null,
-            configTitle: "MemCard — Switch Recomps",
+            configTitle: "MemCard — Nativos / Recompilados",
             romDirectory: "/mnt/hd500",
             parserKind: "switch_recomp",
             disabled: false,
@@ -267,10 +267,10 @@ describe("SrmParsersEditor", () => {
     );
     expect(onChange).toHaveBeenCalledWith("win", { parserKind: "switch_recomp" });
 
-    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta de Recomps" }));
+    await user.click(screen.getByRole("button", { name: "+ Adicionar pasta Nativos / Recompilados" }));
     expect(onAddRecomp).toHaveBeenCalledTimes(1);
     expect(suggestParserTitle("/mnt/hd500", [], "switch_recomp")).toBe(
-      "MemCard — Switch Recomps (hd500)",
+      "MemCard — Nativos / Recompilados (hd500)",
     );
   });
 });

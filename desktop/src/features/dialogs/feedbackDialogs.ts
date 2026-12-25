@@ -218,7 +218,7 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
     scope: "No servidor",
     tone: "default",
     title: "Filtrar por plataforma",
-    description: "Plataformas disponíveis: PC, Switch, N64, RetroArch e Android.",
+    description: "Plataformas disponíveis: Windows (Proton), Recompilados, N64, RetroArch e Android.",
     actions: [
       closeAction,
       navigateAction(
@@ -293,7 +293,7 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
         tone: "secondary",
         lines: [
           "Aurora · 19 dez, 12:30 · 28 KB",
-          "Switch da sala · 19 dez, 12:54 · 29 KB",
+          "PC Nativo / Recomp · 19 dez, 12:54 · 29 KB",
           "Use a comparação para decidir; nenhum save será modificado automaticamente.",
         ],
       },

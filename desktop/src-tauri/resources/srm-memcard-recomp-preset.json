@@ -1,12 +1,12 @@
 [
   {
     "parserType": "Glob-regex",
-    "configTitle": "MemCard — Switch Recomps",
+    "configTitle": "MemCard — Nativos / Recompilados",
     "group": "",
     "steamDirectory": "${steamdirglobal}",
     "romDirectory": "",
     "steamCategories": [
-      "${Switch Recomps}"
+      "${Nativos / Recompilados}"
     ],
     "executableArgs": "--wrap-auto -- \"${filePath}\"",
     "executableModifier": "",

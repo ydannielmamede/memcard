@@ -363,7 +363,7 @@ def pwa_manifest(request):
     payload = {
         "name": "MemCard — Servidor de Sync de Saves",
         "short_name": "MemCard",
-        "description": "Sincronize, versione e proteja seus saves entre PC, Steam Deck, Android, iPhone e Nintendo Switch.",
+        "description": "Sincronize, versione e proteja seus saves entre Windows (Proton), jogos nativos/recompilados, Steam Deck e dispositivos móveis.",
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
@@ -1387,7 +1387,7 @@ def conflict_detail(request, conflict_id: int):
     post_resolution_hint = ""
     if conflict.reason == Conflict.Reason.SWITCH_CONFLICT or conflict.relative_path.startswith("jksv/"):
         post_resolution_hint = (
-            "Nintendo Switch/JKSV: feche os jogos nos dispositivos, aguarde o agente publicar a resolução "
+            "Nativos / Recompilados: feche o jogo, aguarde o agente publicar a resolução "
             "e sincronize novamente antes de abrir o jogo."
         )
     elif conflict.reason == Conflict.Reason.PC_CONFLICT or conflict.relative_path.startswith("pc/"):

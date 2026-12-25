@@ -325,7 +325,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                           >
                             <option value="ask">Perguntar sempre (recomendado)</option>
                             <option value="prefer_pc">Preferir PC</option>
-                            <option value="prefer_switch">Preferir Switch</option>
+                            <option value="prefer_switch">Preferir nuvem (Recompilados)</option>
                             <option value="prefer_newest">Mais recente (manual)</option>
                           </select>
                         </label>

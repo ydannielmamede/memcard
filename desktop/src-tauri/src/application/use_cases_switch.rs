@@ -98,7 +98,7 @@ pub async fn switch_agent_configure(
 
     state
         .logger
-        .info(None, "Configuração Switch/JKSV (switch-sync.json) atualizada.");
+        .info(None, "Configuração de Nativos / Recompilados (switch-sync.json) atualizada.");
     Ok(switch_agent_status(state))
 }
 
@@ -108,7 +108,7 @@ pub async fn switch_agent_run_scan(state: &AppState) -> AppResult<OperationRecor
         ops.begin(
             "switch_agent_scan",
             Some("switch-agent"),
-            "Detectando Switch Recomps neste PC",
+            "Detectando Nativos / Recompilados neste PC",
         )
     })
     .await?;
@@ -151,7 +151,7 @@ pub async fn switch_agent_run_sync(
         ops.begin(
             "switch_agent_sync",
             Some("switch-agent"),
-            "Sincronizando saves Switch/JKSV",
+            "Sincronizando saves de Nativos / Recompilados",
         )
     })
     .await?;
@@ -190,7 +190,7 @@ pub async fn switch_agent_force_pull(
     let trimmed = game_name.trim();
     if trimmed.is_empty() {
         return Err(DomainError::Validation(
-            "Informe o nome do jogo para puxar do Switch.".to_string(),
+            "Informe o nome do jogo para baixar da nuvem.".to_string(),
         ));
     }
     let ops = state.operations.clone();
@@ -198,7 +198,7 @@ pub async fn switch_agent_force_pull(
         ops.begin(
             "switch_agent_sync",
             Some("switch-agent"),
-            "Forçando download do Switch (JKSV)",
+            "Forçando download da nuvem (Nativos / Recompilados)",
         )
     })
     .await?;
@@ -228,7 +228,7 @@ pub async fn switch_agent_force_push(
     let trimmed = game_name.trim();
     if trimmed.is_empty() {
         return Err(DomainError::Validation(
-            "Informe o nome do jogo para enviar do PC para /jksv/.".to_string(),
+            "Informe o nome do jogo para enviar deste PC para a nuvem.".to_string(),
         ));
     }
     let ops = state.operations.clone();
@@ -236,7 +236,7 @@ pub async fn switch_agent_force_push(
         ops.begin(
             "switch_agent_sync",
             Some("switch-agent"),
-            "Forçando envio do PC para /jksv/",
+            "Forçando envio deste PC para a nuvem",
         )
     })
     .await?;
@@ -268,7 +268,7 @@ pub async fn switch_agent_install_wrappers(
         ops.begin(
             "switch_agent_wrappers",
             Some("switch-agent"),
-            "Ativando wrappers (Menu + Steam) para Switch Recomps",
+            "Ativando wrappers (Menu + Steam) para Nativos / Recompilados",
         )
     })
     .await?;
@@ -310,7 +310,7 @@ pub async fn switch_agent_remove_wrappers(state: &AppState) -> AppResult<Operati
         ops.begin(
             "switch_agent_wrappers",
             Some("switch-agent"),
-            "Removendo wrappers .desktop (Switch/JKSV)",
+            "Removendo wrappers .desktop (Nativos / Recompilados)",
         )
     })
     .await?;
@@ -481,7 +481,7 @@ pub async fn switch_agent_set_game_profile(
         Err(err) => {
             if is_switch_missing_local_mapping_error(&err) {
                 let msg = format!(
-                    "Perfil '{label_prof}' salvo para '{clean_folder}'! Porém este jogo ainda não tem pasta de recomp detectada neste PC — abra Jogos no PC → Switch Recomps para procurar ou adicionar a pasta manualmente."
+                    "Perfil '{label_prof}' salvo para '{clean_folder}'! Porém este jogo ainda não tem pasta de recomp detectada neste PC — abra Jogos no PC → Nativos / Recompilados para procurar ou adicionar a pasta manualmente."
                 );
                 state.logger.info(None, &msg);
                 return Ok(guard.complete("Perfil salvo (sem pasta local)", Some(msg)));

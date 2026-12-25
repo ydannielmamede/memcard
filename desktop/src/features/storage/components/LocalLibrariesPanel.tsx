@@ -308,8 +308,8 @@ export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
       {syncResult ? (
         <Callout tone={syncResult.warnings.length > 0 ? "warning" : "success"}>
           Ludusavi: {syncResult.ludusaviUpdated ? `${syncResult.ludusaviRootsAdded} raiz(es) adicionada(s)` : "já sincronizado"} ·{" "}
-          Switch Sync: {syncResult.switchSyncUpdated ? "atualizado" : "sem mudanças"} ·{" "}
-          PC Sync staging: {syncResult.pcSyncStagingUpdated ? "atualizado" : "sem mudanças"}.
+          Nativos / Recompilados: {syncResult.switchSyncUpdated ? "atualizado" : "sem mudanças"} ·{" "}
+          Windows (Proton) staging: {syncResult.pcSyncStagingUpdated ? "atualizado" : "sem mudanças"}.
           {syncResult.warnings.length > 0 ? (
             <ul className={styles.issuesList}>
               {syncResult.warnings.map((w) => (

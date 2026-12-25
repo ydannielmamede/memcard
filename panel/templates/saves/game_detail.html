@@ -19,7 +19,7 @@
         <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}">
       {% else %}
         <div class="cover-placeholder">
-          <div class="cover-placeholder-platform">{{ game.platform }}</div>
+          <div class="cover-placeholder-platform">{{ game.platform|display_platform }}</div>
           <div class="cover-placeholder-initials">{{ game.name|slice:":2"|upper }}</div>
         </div>
       {% endif %}
@@ -71,7 +71,7 @@
       </div>
 
       <div class="game-meta" style="margin-top:0.5rem;">
-        <span class="badge badge-accent">{{ game.platform }}</span>
+        <span class="badge badge-accent">{{ game.platform|display_platform }}</span>
         {% if game.core %}
           <span class="badge">{{ game.core }}</span>
         {% endif %}

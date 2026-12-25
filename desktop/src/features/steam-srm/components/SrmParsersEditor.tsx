@@ -42,11 +42,11 @@ export function suggestParserTitle(
   const base =
     parserKind === "switch_recomp"
       ? baseName
-        ? `MemCard — Switch Recomps (${baseName})`
-        : "MemCard — Switch Recomps"
+        ? `MemCard — Nativos / Recompilados (${baseName})`
+        : "MemCard — Nativos / Recompilados"
       : baseName
-        ? `MemCard — Jogos (${baseName})`
-        : "MemCard — Jogos Adicionais";
+        ? `MemCard — Windows (Proton · ${baseName})`
+        : "MemCard — Windows (Proton)";
   const taken = new Set(existingTitles.map((t) => t.trim().toLowerCase()));
   if (!taken.has(base.toLowerCase())) {
     return base;
@@ -232,9 +232,9 @@ export function SrmParsersEditor({
                       })
                     }
                   >
-                    <option value="windows">Jogos Windows (.exe + Proton)</option>
+                    <option value="windows">Windows (Proton) — executáveis .exe com Proton</option>
                     <option value="switch_recomp">
-                      Switch Recomps (Linux nativo + Sync automático)
+                      Nativos / Recompilados — Linux nativo (sem Proton)
                     </option>
                   </select>
                 </label>
@@ -249,8 +249,8 @@ export function SrmParsersEditor({
                     disabled={disabled}
                     placeholder={
                       (draft.parserKind ?? "windows") === "switch_recomp"
-                        ? "MemCard — Switch Recomps"
-                        : "MemCard — Jogos HD2"
+                        ? "MemCard — Nativos / Recompilados"
+                        : "MemCard — Windows (Proton)"
                     }
                     onChange={(e) => onChange(draft.key, { configTitle: e.target.value })}
                   />
@@ -267,8 +267,8 @@ export function SrmParsersEditor({
                       disabled={disabled}
                       placeholder={
                         (draft.parserKind ?? "windows") === "switch_recomp"
-                          ? "/home/usuario/hd500 ou /mnt/hd2/recomps"
-                          : "/home/usuario/hydra-games ou /mnt/hd2/jogos"
+                          ? "/home/usuario/MemCardLibrary/recomps"
+                          : "/home/usuario/MemCardLibrary/pc-games"
                       }
                       onChange={(e) => onChange(draft.key, { romDirectory: e.target.value })}
                     />
@@ -295,11 +295,11 @@ export function SrmParsersEditor({
 
       <div className={styles.parserToolbar}>
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddEmpty}>
-          + Adicionar outra pasta
+          + Adicionar pasta Windows (Proton)
         </Button>
         {onAddRecomp ? (
           <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onAddRecomp}>
-            + Adicionar pasta de Recomps
+            + Adicionar pasta Nativos / Recompilados
           </Button>
         ) : null}
         <Button disabled={disabled || drafts.length >= MAX_MEMCARD_PARSERS} onClick={onPickAndAdd}>

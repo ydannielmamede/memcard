@@ -100,9 +100,9 @@ fn normalize_rom_directory(raw: &str, title: &str) -> AppResult<String> {
 fn normalize_parser_kind(raw: Option<&str>) -> AppResult<String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         None | Some("windows") => Ok("windows".to_string()),
-        Some("switch_recomp") => Ok("switch_recomp".to_string()),
+        Some("switch_recomp" | "recomp" | "native") => Ok("switch_recomp".to_string()),
         Some(other) => Err(DomainError::Validation(format!(
-            "Tipo de parser inválido: '{other}'. Use 'windows' ou 'switch_recomp'."
+            "Tipo de parser inválido: '{other}'. Use 'windows' ou 'switch_recomp' (Nativos / Recompilados)."
         ))),
     }
 }
@@ -132,6 +132,7 @@ fn infer_parser_kind(obj: &Map<String, Value>) -> String {
         if exec_args.contains("--wrap-auto")
             || exec_path.contains("memcard-switch-sync")
             || title_low.contains("recomp")
+            || title_low.contains("nativo")
         {
             return "switch_recomp".to_string();
         }
@@ -349,8 +350,11 @@ fn build_single_legacy_plan(existing: &[Value]) -> AppResult<MergedParsersPlan> 
         .iter()
         .enumerate()
         .filter_map(|(idx, item)| {
-            let item_title = item.get("configTitle").and_then(Value::as_str)?;
-            (item_title == title).then_some(idx)
+            let obj = item.as_object()?;
+            let item_title = obj.get("configTitle").and_then(Value::as_str).unwrap_or("");
+            let is_match = item_title == title
+                || json_parser_id(obj).as_deref() == Some(DEFAULT_MEMCARD_PARSER_ID);
+            is_match.then_some(idx)
         })
         .collect();
 
@@ -987,7 +991,7 @@ mod tests {
 
         let cfg = serde_json::json!([
             {
-                "configTitle": "MemCard — Jogos Windows",
+                "configTitle": "MemCard — Windows (Proton)",
                 "parserId": DEFAULT_MEMCARD_PARSER_ID,
                 "romDirectory": existing_games.to_string_lossy(),
                 "compatToolName": "proton_experimental",
@@ -1053,7 +1057,7 @@ mod tests {
         let specs = vec![
             SrmParserSpecDto {
                 parser_id: Some(DEFAULT_MEMCARD_PARSER_ID.into()),
-                config_title: "MemCard — Jogos Windows".into(),
+                config_title: "MemCard — Windows (Proton)".into(),
                 rom_directory: "/home/user/hydra-games/".into(),
                 parser_kind: None,
                 disabled: Some(false),
@@ -1396,14 +1400,14 @@ mod tests {
         let specs = vec![
             SrmParserSpecDto {
                 parser_id: None,
-                config_title: "MemCard — Jogos Windows".into(),
+                config_title: "MemCard — Windows (Proton)".into(),
                 rom_directory: "/mnt/hd500".into(),
                 parser_kind: Some("windows".into()),
                 disabled: Some(false),
             },
             SrmParserSpecDto {
                 parser_id: None,
-                config_title: "MemCard — Switch Recomps".into(),
+                config_title: "MemCard — Nativos / Recompilados".into(),
                 rom_directory: "/mnt/hd500".into(),
                 parser_kind: Some("switch_recomp".into()),
                 disabled: Some(false),
@@ -1428,5 +1432,36 @@ mod tests {
         assert_eq!(listed.parsers.len(), 2);
         assert_eq!(listed.parsers[0].parser_kind, "windows");
         assert_eq!(listed.parsers[1].parser_kind, "switch_recomp");
+    }
+
+    #[test]
+    fn parser_kind_aliases_and_legacy_default_id_upgrade_in_place() {
+        assert_eq!(normalize_parser_kind(Some("recomp")).unwrap(), "switch_recomp");
+        assert_eq!(normalize_parser_kind(Some("native")).unwrap(), "switch_recomp");
+        assert_eq!(normalize_parser_kind(Some("windows")).unwrap(), "windows");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let user_data = dir.path().to_string_lossy().into_owned();
+        let existing = serde_json::json!([
+            {
+                "configTitle": "MemCard — Jogos Windows",
+                "parserId": DEFAULT_MEMCARD_PARSER_ID,
+                "romDirectory": "/games/windows",
+                "compatToolName": "proton_experimental"
+            }
+        ]);
+        fs::write(
+            dir.path().join(SRM_CONFIG_FILENAME),
+            serde_json::to_string_pretty(&existing).unwrap(),
+        )
+        .unwrap();
+
+        let applied = apply_parser(Some(&user_data), None, true).expect("legacy upgrade");
+        assert_eq!(applied.action, "update");
+        let configs = read_configs(dir.path());
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0]["configTitle"], "MemCard — Windows (Proton)");
+        assert_eq!(configs[0]["parserId"], DEFAULT_MEMCARD_PARSER_ID);
+        assert_eq!(configs[0]["romDirectory"], "/games/windows");
     }
 }

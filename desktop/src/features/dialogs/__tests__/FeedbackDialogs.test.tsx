@@ -140,7 +140,7 @@ describe("feedbackDialogs registry", () => {
 
     renderDialog("2:3323");
     expect(screen.getByText("Aurora · 19 dez, 12:30 · 28 KB")).toBeInTheDocument();
-    expect(screen.getByText("Switch da sala · 19 dez, 12:54 · 29 KB")).toBeInTheDocument();
+    expect(screen.getByText("PC Nativo / Recomp · 19 dez, 12:54 · 29 KB")).toBeInTheDocument();
     expect(
       screen.getByText(
         "Use a comparação para decidir; nenhum save será modificado automaticamente."

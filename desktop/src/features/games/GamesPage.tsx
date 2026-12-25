@@ -13,6 +13,7 @@ import type { GamesPageDto } from "../../services/types";
 import { GameCard } from "./components/GameCard";
 import { GameCover } from "./components/GameCover";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
+import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
@@ -102,13 +103,13 @@ export function GamesPage({ variant }: { variant?: string }) {
     (gameName: string, platformName: string): string | null => {
       const sw = backend.switchAgent;
       if (!sw) return null;
-      const isSwitch = platformName.toLowerCase().includes("switch");
+      const isRecomp = isRecompPlatform(platformName);
       const matched = sw.games.find(
         (g) =>
           g.name.trim().toLowerCase() === gameName.trim().toLowerCase() ||
           g.jksvFolder.trim().toLowerCase() === gameName.trim().toLowerCase(),
       );
-      if (!isSwitch && !matched) return null;
+      if (!isRecomp && !matched) return null;
       const folder = matched?.jksvFolder ?? gameName;
       const selected = findSelectedJksvProfile(sw, folder);
       return selected || sw.jksvProfile || null;
@@ -258,7 +259,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                   setPlatform((cur) => (cur === plat ? "" : plat));
                 }}
               >
-                {plat}
+                {formatPlatformLabel(plat)}
               </Button>
             ))}
           </div>
@@ -324,7 +325,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                      {game.platform}
+                      {formatPlatformLabel(game.platform)}
                       {game.core ? ` · ${game.core}` : ""}
                     </span>
                     <span role="cell">{game.versionCount}</span>
@@ -380,7 +381,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                     {game.name}
                   </h2>
                   <p style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    {game.platform}
+                    {formatPlatformLabel(game.platform)}
                     {game.core ? ` · ${game.core}` : ""}
                   </p>
                   <p style={{ fontSize: 11, color: "var(--text-secondary)" }}>

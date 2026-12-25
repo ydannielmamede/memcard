@@ -43,8 +43,8 @@ class Game(models.Model):
         max_length=20,
         choices=[
             ("ask", "Perguntar sempre"),
-            ("prefer_pc", "Preferir PC"),
-            ("prefer_switch", "Preferir Switch"),
+            ("prefer_pc", "Preferir PC (Windows / Proton)"),
+            ("prefer_switch", "Preferir nuvem (Recompilados)"),
             ("prefer_newest", "Mais recente (manual)"),
         ],
         default="ask",
@@ -71,8 +71,8 @@ class SaveVersion(models.Model):
     class Kind(models.TextChoices):
         SRM = "srm", "Save de bateria / Memory Card"
         STATE = "state", "Save State"
-        JKSV = "jksv", "Nintendo Switch (JKSV)"
-        PC = "pc", "PC (Ludusavi)"
+        JKSV = "jksv", "Nativos / Recompilados"
+        PC = "pc", "Windows / PC (Ludusavi)"
         STANDALONE = "standalone", "Emulador Standalone"
         DELETED = "deleted", "Cópia preservada (deleted/)"
         OTHER = "other", "Outro"
@@ -171,7 +171,7 @@ class Conflict(models.Model):
         )
         DELETED_COPY = "copia_em_deleted", "Cópia preservada em deleted/"
         SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
-        SWITCH_CONFLICT = "switch_conflict", "Divergência Switch ↔ PC (JKSV)"
+        SWITCH_CONFLICT = "switch_conflict", "Divergência Nativos / Recompilados"
         PC_CONFLICT = "pc_conflict", "Divergência entre PCs (Ludusavi)"
 
     game = models.ForeignKey(

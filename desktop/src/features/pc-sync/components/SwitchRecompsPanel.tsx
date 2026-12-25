@@ -36,12 +36,11 @@ export function SwitchRecompsPanel() {
       <Panel className={styles.agentPanel}>
         <div className={styles.agentHeader}>
           <div className={styles.agentIdentity}>
-            <h2 className={styles.sectionTitle}>Switch Recomps (Nativos no PC)</h2>
+            <h2 className={styles.sectionTitle}>Nativos / Recompilados (Linux nativo)</h2>
             <p className={styles.sectionDescription}>
-              Disponível no aplicativo desktop: detecta automaticamente versões recompiladas
-              (Super Odyssey, SuperWonders, LAS Recomp, Metroid Dread, TOTK) nas pastas configuradas
-              e bibliotecas locais,
-              ativa wrappers no Menu e na Steam e permite trocar de perfil com um clique.
+              Disponível no aplicativo desktop: detecta automaticamente jogos Linux nativos e
+              recompilados (sem Proton nem prefixo Wine) nas pastas configuradas e bibliotecas
+              locais, ativa wrappers no Menu e na Steam e permite trocar de perfil com um clique.
             </p>
           </div>
           <Tag tone="neutral">Modo preview</Tag>
@@ -99,7 +98,7 @@ export function SwitchRecompsPanel() {
   const handleSaveConfig = async (cfg: SwitchAgentConfigInputDto) => {
     await runStatusOp(
       () => tauriClient.configureSwitchAgent(cfg),
-      "Preferências de Switch Recomps salvas!",
+      "Preferências de Nativos / Recompilados salvas!",
     );
   };
 
@@ -124,7 +123,7 @@ export function SwitchRecompsPanel() {
             })),
           provisionRcloneRemote: true,
         }),
-      "Conexão de arquivos atualizada! Clique em 'Procurar Recomps'.",
+      "Conexão de arquivos atualizada! Clique em 'Procurar Nativos / Recompilados'.",
     );
   };
 
@@ -153,7 +152,7 @@ export function SwitchRecompsPanel() {
           }
         >
           {urlMismatch
-            ? "O endereço usado pelos saves de Switch neste PC está diferente do endereço salvo em Conectar."
+            ? "O endereço usado pelos saves de Nativos / Recompilados neste PC está diferente do endereço salvo em Conectar."
             : backend.webdav
               ? "Clique ao lado para concluir a conexão automática usando os dados já salvos."
               : "Configure o Passo 2 em Conectar para habilitar o envio e download de saves."}
@@ -163,7 +162,7 @@ export function SwitchRecompsPanel() {
       <Panel className={styles.agentPanel}>
         <div className={styles.agentHeader}>
           <div className={styles.agentIdentity}>
-            <h2 className={styles.sectionTitle}>Switch Recomps neste PC</h2>
+            <h2 className={styles.sectionTitle}>Nativos / Recompilados neste PC</h2>
             <p className={styles.sectionDescription}>
               {sw?.message ?? "Verificando configuração…"}
             </p>
@@ -201,7 +200,7 @@ export function SwitchRecompsPanel() {
             onClick={() => void runOp(() => tauriClient.runSwitchAgentScan())}
           >
             <ActionIcon name="search" />
-            Procurar Recomps
+            Procurar Nativos / Recompilados
           </Button>
           <Button
             disabled={busy || !sw?.installed || !sw.configExists}
@@ -237,15 +236,16 @@ export function SwitchRecompsPanel() {
 
       <Panel className={styles.listPanel}>
         <h2 className={styles.sectionTitle}>
-          Seus Switch Recomps ({sw?.games.length ?? 0})
+          Seus Nativos / Recompilados ({sw?.games.length ?? 0})
         </h2>
         {!sw || sw.games.length === 0 ? (
           <p className={styles.sectionDescription}>
-            Nenhum recomp encontrado ainda. Clique em <strong>Procurar Recomps</strong> acima (ou
-            adicione uma pasta manualmente nas preferências abaixo).
+            Nenhum jogo nativo ou recompilado encontrado ainda. Clique em{" "}
+            <strong>Procurar Nativos / Recompilados</strong> acima (ou adicione uma pasta
+            manualmente nas preferências abaixo).
           </p>
         ) : (
-          <div className={styles.table} role="table" aria-label="Switch Recomps">
+          <div className={styles.table} role="table" aria-label="Nativos / Recompilados">
             <div className={styles.tableHeader} role="row">
               <span role="columnheader">JOGO</span>
               <span role="columnheader">PERFIL ATIVO</span>
@@ -307,7 +307,7 @@ export function SwitchRecompsPanel() {
                       }
                     >
                       <ActionIcon name="download" />
-                      Puxar do Switch
+                      Baixar da nuvem
                     </Button>
                     <Button
                       disabled={busy || !sw.installed || !sw.rcloneRemoteConfigured}
@@ -320,7 +320,7 @@ export function SwitchRecompsPanel() {
                       }
                     >
                       <ActionIcon name="upload" />
-                      Enviar do PC
+                      Enviar deste PC
                     </Button>
                   </span>
                 </div>
@@ -335,7 +335,7 @@ export function SwitchRecompsPanel() {
                   <div className={styles.confirmBar}>
                     <span>
                       {confirmAction.kind === "pull"
-                        ? `Substituir o save local de "${row.name}" pelo backup mais recente do Switch? (Um backup local será feito antes.)`
+                        ? `Substituir o save local de "${row.name}" pelo backup mais recente da nuvem? (Um backup local será feito antes.)`
                         : `Substituir o backup na nuvem de "${row.name}" pelo save atual deste PC?`}
                     </span>
                     <Button
@@ -399,9 +399,10 @@ export function SwitchRecompsPanel() {
           Configuração: <code>{sw?.configPath ?? "—"}</code> · Versão:{" "}
           {sw?.agentVersion ? `v${sw.agentVersion}` : "—"}
         </p>
-        <Callout tone="info" title="Limites manuais do JKSV no console">
-          O MemCard nunca acessa saves protegidos nem o Nintendo Switch Online. No console Switch,
-          a exportação e importação continuam manuais pelo app JKSV em caminhos suportados.
+        <Callout tone="info" title="Execução nativa (sem Proton)">
+          Jogos nativos e recompilados rodam diretamente no Linux, sem Proton nem prefixo Wine.
+          Por compatibilidade com saves e perfis existentes no servidor, a sincronização usa a
+          pasta <code>/jksv/</code> do WebDAV nos bastidores.
         </Callout>
         <div className={styles.agentActions}>
           {sw?.watcherStatus ? (

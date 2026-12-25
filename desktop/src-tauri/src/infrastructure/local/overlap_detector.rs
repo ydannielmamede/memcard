@@ -72,7 +72,7 @@ pub fn detect_local_sync_overlaps(resource_dir: Option<&Path>) -> Vec<SyncOverla
         if let Some(p) = g.path {
             if !p.trim().is_empty() {
                 entries.push(ConfiguredFolderEntry {
-                    client: "PC (Ludusavi)".to_string(),
+                    client: "Windows / PC (Ludusavi)".to_string(),
                     label: g.name,
                     path: PathBuf::from(p),
                 });
@@ -88,7 +88,7 @@ pub fn detect_local_sync_overlaps(resource_dir: Option<&Path>) -> Vec<SyncOverla
     for g in sw.games {
         if !g.local_dir.trim().is_empty() {
             entries.push(ConfiguredFolderEntry {
-                client: "Switch / Recomps".to_string(),
+                client: "Nativos / Recompilados".to_string(),
                 label: g.name,
                 path: PathBuf::from(g.local_dir),
             });
@@ -97,7 +97,7 @@ pub fn detect_local_sync_overlaps(resource_dir: Option<&Path>) -> Vec<SyncOverla
     for root in sw.emulator_save_roots {
         if root.enabled && !root.root_dir.trim().is_empty() {
             entries.push(ConfiguredFolderEntry {
-                client: "Emulador Switch".to_string(),
+                client: "Raiz de saves (Nativos / Recompilados)".to_string(),
                 label: root.name,
                 path: PathBuf::from(root.root_dir),
             });
@@ -121,7 +121,7 @@ mod tests {
     fn detects_exact_and_nested_overlaps_but_ignores_disjoint() {
         let entries = vec![
             ConfiguredFolderEntry {
-                client: "PC (Ludusavi)".to_string(),
+                client: "Windows / PC (Ludusavi)".to_string(),
                 label: "GameA".to_string(),
                 path: PathBuf::from("/tmp/memcard-overlap-test/shared"),
             },
@@ -131,14 +131,14 @@ mod tests {
                 path: PathBuf::from("/tmp/memcard-overlap-test/shared/sub"),
             },
             ConfiguredFolderEntry {
-                client: "Switch / Recomps".to_string(),
+                client: "Nativos / Recompilados".to_string(),
                 label: "GameB".to_string(),
                 path: PathBuf::from("/tmp/memcard-overlap-test/other"),
             },
         ];
         let warnings = find_overlaps(&entries);
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].client_a, "PC (Ludusavi)");
+        assert_eq!(warnings[0].client_a, "Windows / PC (Ludusavi)");
         assert_eq!(warnings[0].client_b, "RetroArch");
     }
 }
