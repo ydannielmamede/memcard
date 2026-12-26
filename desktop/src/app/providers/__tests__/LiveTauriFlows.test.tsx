@@ -482,6 +482,16 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             managedCount: 1,
             preservedExternalCount: 0,
           };
+        case "srm_inspect_proton_health":
+          return {
+            healthy: true,
+            steamRunning: false,
+            srmRunning: false,
+            brokenTools: [],
+            corruptedPrefixes: [],
+            brokenToolMappings: [],
+            preferredHealthyTool: "proton_experimental",
+          };
         case "server_get_game_media":
           return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         case "server_fetch_game_media_sgdb":

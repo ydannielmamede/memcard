@@ -167,6 +167,67 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                         }
                     }
                 }
+
+                // Auto-reparo seguro de ferramentas/prefixos Proton corrompidos ao fechar a Steam
+                let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+                let steam_roots: Vec<std::path::PathBuf> = det
+                    .steam_roots
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .collect();
+                let srm_dir = det.srm_user_data_dirs.first().map(std::path::PathBuf::from);
+                if !steam_roots.is_empty() {
+                    let safety_root = default_pc_agent_state_dir().join("safety");
+                    let report = crate::infrastructure::local::proton_health::inspect_steam_proton_health(
+                        &steam_roots,
+                        srm_dir.as_deref(),
+                    );
+                    if !report.healthy {
+                        if let Ok(repaired) =
+                            crate::infrastructure::local::proton_health::repair_steam_proton_health(
+                                &steam_roots,
+                                srm_dir.as_deref(),
+                                &safety_root,
+                                false,
+                            )
+                        {
+                            let fixed_count = repaired.quarantined_tools.len()
+                                + repaired.repaired_prefixes.len()
+                                + repaired.remapped_steam_entries;
+                            if fixed_count > 0 {
+                                state.logger.info(
+                                    Some("proton-health"),
+                                    &format!(
+                                        "Auto-reparo Proton concluído: {} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} mapeamento(s) corrigido(s).",
+                                        repaired.quarantined_tools.len(),
+                                        repaired.repaired_prefixes.len(),
+                                        repaired.remapped_steam_entries + repaired.remapped_srm_parsers
+                                    ),
+                                );
+                                let notify = state
+                                    .repo
+                                    .get_settings()
+                                    .map(|s| s.notify_on_game_sync)
+                                    .unwrap_or(true);
+                                if notify {
+                                    send_native_notification(
+                                        "Proton reparado automaticamente",
+                                        &format!(
+                                            "{} prefixo(s) e {} ferramenta(s) corrompida(s) corrigido(s) (saves preservados).",
+                                            repaired.repaired_prefixes.len(),
+                                            repaired.quarantined_tools.len()
+                                        ),
+                                        false,
+                                    );
+                                }
+                                let _ = app.emit(
+                                    AUTOSYNC_EVENT_NAME,
+                                    serde_json::json!({ "repairedProton": fixed_count }),
+                                );
+                            }
+                        }
+                    }
+                }
             }
             was_steam_running = steam_now;
 

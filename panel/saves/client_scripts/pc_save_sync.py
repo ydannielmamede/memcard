@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.3"
+AGENT_VERSION = "1.3.4"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -3498,6 +3498,242 @@ def _atomic_copy_file(src: Path, dest: Path, allowed_root: Path) -> None:
         raise
 
 
+def _discover_steam_library_roots(steam_roots: list[Path] | None = None) -> list[Path]:
+    """Localiza raízes Steam e bibliotecas adicionais declaradas em `libraryfolders.vdf`."""
+    if steam_roots is None:
+        home = Path.home()
+        candidates = [
+            home / ".local" / "share" / "Steam",
+            home / ".steam" / "steam",
+            home / ".steam" / "root",
+            home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
+        ]
+        steam_roots = [c for c in candidates if c.is_dir()]
+
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(path: Path) -> None:
+        if not path.is_dir():
+            return
+        try:
+            key = str(path.resolve()).casefold()
+        except OSError:
+            key = str(path).casefold()
+        if key not in seen:
+            seen.add(key)
+            found.append(path)
+
+    for sr in steam_roots:
+        _add(sr)
+        vdf = sr / "steamapps" / "libraryfolders.vdf"
+        if not vdf.is_file():
+            continue
+        try:
+            text = vdf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+            lib_path = Path(match.group(1).replace("\\\\", "/"))
+            _add(lib_path)
+    return found
+
+
+def _check_proton_dll_dir(dll_dir: Path, required_dlls: tuple[str, ...]) -> tuple[bool, str]:
+    """Valida DLLs essenciais do Proton/Wine em `system32/` ou `syswow64/`."""
+    for dll_name in required_dlls:
+        dll_path = dll_dir / dll_name
+        if dll_path.is_symlink():
+            if not dll_path.exists():
+                return False, f"symlink quebrado em {dll_dir.name}/{dll_name}"
+            try:
+                if dll_path.stat().st_size == 0:
+                    return False, f"destino com 0 bytes em {dll_dir.name}/{dll_name}"
+            except OSError as exc:
+                return False, f"erro ao acessar {dll_dir.name}/{dll_name}: {exc}"
+        elif dll_path.is_file():
+            try:
+                if dll_path.stat().st_size == 0:
+                    return False, f"{dll_dir.name}/{dll_name} tem 0 bytes"
+            except OSError as exc:
+                return False, f"erro ao ler {dll_dir.name}/{dll_name}: {exc}"
+        else:
+            return False, f"{dll_dir.name}/{dll_name} ausente"
+    return True, "ok"
+
+
+def inspect_proton_prefix_health(compat_dir: Path) -> tuple[bool, str]:
+    """Inspeciona integridade básica de um prefixo Proton (`compatdata/<id>`).
+
+    Prefixos ainda não inicializados (`pfx/drive_c/windows/system32` ausente) retornam saudável.
+    """
+    windows_dir = compat_dir / "pfx" / "drive_c" / "windows"
+    system32 = windows_dir / "system32"
+    if not system32.is_dir():
+        return True, "uninitialized"
+    ok, reason = _check_proton_dll_dir(system32, ("kernel32.dll", "ntdll.dll"))
+    if not ok:
+        return False, reason
+    syswow64 = windows_dir / "syswow64"
+    if syswow64.is_dir():
+        ok, reason = _check_proton_dll_dir(syswow64, ("kernel32.dll",))
+        if not ok:
+            return False, reason
+    return True, "ok"
+
+
+def inspect_proton_tool_health(tool_dir: Path) -> tuple[bool, str]:
+    """Inspeciona o `default_pfx` de uma instalação Proton para detectar DLLs 0-byte ou links quebrados."""
+    windows_dir = tool_dir / "files" / "share" / "default_pfx" / "drive_c" / "windows"
+    system32 = windows_dir / "system32"
+    if not system32.is_dir():
+        return True, "no_default_pfx"
+    ok, reason = _check_proton_dll_dir(system32, ("kernel32.dll", "ntdll.dll"))
+    if not ok:
+        return False, f"default_pfx corrompido ({reason})"
+    syswow64 = windows_dir / "syswow64"
+    if syswow64.is_dir():
+        ok, reason = _check_proton_dll_dir(syswow64, ("kernel32.dll",))
+        if not ok:
+            return False, f"default_pfx corrompido ({reason})"
+    return True, "ok"
+
+
+def _collect_prefix_user_files(compat_dir: Path) -> list[tuple[Path, Path]]:
+    """Lista arquivos reais do usuário em `pfx/drive_c/users` ignorando Temp/Microsoft padrão."""
+    users_dir = compat_dir / "pfx" / "drive_c" / "users"
+    if not users_dir.is_dir():
+        return []
+    kept: list[tuple[Path, Path]] = []
+    for item in sorted(users_dir.rglob("*")):
+        if item.is_symlink() or not item.is_file():
+            continue
+        rel = item.relative_to(users_dir)
+        parts_low = [p.lower() for p in rel.parts]
+        if "temp" in parts_low and "appdata" in parts_low:
+            continue
+        if "microsoft" in parts_low and "appdata" in parts_low:
+            continue
+        try:
+            if item.stat().st_size == 0:
+                continue
+        except OSError:
+            continue
+        kept.append((item, rel))
+    return kept
+
+
+def repair_corrupted_proton_prefix(
+    compat_dir: Path,
+    *,
+    safety_root: Path,
+    dry_run: bool = False,
+) -> tuple[bool, str]:
+    """Repara um prefixo Proton corrompido preservando todos os arquivos de usuário/saves."""
+    healthy, reason = inspect_proton_prefix_health(compat_dir)
+    if healthy:
+        return False, f"Prefixo saudável ({reason})."
+
+    user_files = _collect_prefix_user_files(compat_dir)
+    if dry_run:
+        return (
+            True,
+            f"[dry-run] Prefixo {compat_dir.name} seria reparado ({reason}; {len(user_files)} arquivo(s) de usuário preservado(s)).",
+        )
+
+    backup_dir: Path | None = None
+    if user_files:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        backup_dir = safety_root / f"pfx-repair-{compat_dir.name}-{stamp}"
+        for src, rel in user_files:
+            dest = backup_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+
+    # Move para nome temporário no mesmo filesystem antes de remover (evita estado meio-apagado)
+    parent = compat_dir.parent
+    trash_dir = parent / f".{compat_dir.name}.memcard-corrupt-{int(time.time())}"
+    os.rename(compat_dir, trash_dir)
+    shutil.rmtree(trash_dir, ignore_errors=False)
+
+    if backup_dir is not None and user_files:
+        users_dest = compat_dir / "pfx" / "drive_c" / "users"
+        for _, rel in user_files:
+            src_bak = backup_dir / rel
+            dst_user = users_dest / rel
+            dst_user.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_bak, dst_user)
+
+    detail = (
+        f"Prefixo Proton {compat_dir.name} reparado automaticamente ({reason}). "
+        f"{len(user_files)} arquivo(s) de usuário preservado(s)."
+    )
+    if backup_dir is not None:
+        detail += f" Backup em {backup_dir}."
+    return True, detail
+
+
+def _resolve_compat_dir_for_wrap(game: PcGameEntry) -> Path | None:
+    """Resolve `compatdata/<id>` para o jogo atual durante `--wrap`."""
+    env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
+    if env_compat:
+        return Path(env_compat)
+    if game.launcher != "steam":
+        return None
+    app_ids = [aid for aid in dict.fromkeys([game.app_id, *game.app_ids]) if aid and aid.isdigit()]
+    if not app_ids:
+        return None
+    for sr in _discover_steam_library_roots():
+        for aid in app_ids:
+            candidate = sr / "steamapps" / "compatdata" / aid
+            if candidate.is_dir():
+                return candidate
+    return None
+
+
+def _extract_proton_tool_dir_from_command(command: list[str]) -> Path | None:
+    """Extrai o diretório da ferramenta Proton a partir do comando do Steam (`.../proton`)."""
+    for arg in command:
+        cleaned = str(arg or "").strip().strip("'\"")
+        if cleaned.endswith("/proton") or cleaned.endswith("\\proton"):
+            tool_dir = Path(cleaned).parent
+            if tool_dir.is_dir():
+                return tool_dir
+    return None
+
+
+def repair_all_steam_proton_prefixes(
+    *,
+    safety_root: Path,
+    steam_roots: list[Path] | None = None,
+    dry_run: bool = False,
+) -> list[tuple[Path, bool, str]]:
+    """Inspeciona e repara todos os prefixos `compatdata/*` corrompidos nas bibliotecas Steam."""
+    results: list[tuple[Path, bool, str]] = []
+    seen: set[str] = set()
+    for sr in _discover_steam_library_roots(steam_roots):
+        compat_root = sr / "steamapps" / "compatdata"
+        if not compat_root.is_dir():
+            continue
+        for entry in sorted(compat_root.iterdir()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            try:
+                key = str(entry.resolve()).casefold()
+            except OSError:
+                key = str(entry).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            healthy, reason = inspect_proton_prefix_health(entry)
+            if not healthy:
+                repaired, msg = repair_corrupted_proton_prefix(
+                    entry, safety_root=safety_root, dry_run=dry_run
+                )
+                results.append((entry, repaired, f"{msg} [causa: {reason}]"))
+    return results
+
+
 def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
     """Localiza raízes `compatdata/<app_id>/pfx/drive_c/users/steamuser` existentes para o jogo Steam."""
     if game.launcher != "steam":
@@ -4432,6 +4668,62 @@ def run_wrapped_game(
     )
     _save_state(config.state_dir, state)
 
+    # Verifica e auto-repara prefixo/ferramenta Proton corrompida (ex.: kernel32.dll 0 bytes)
+    safety_root = config.state_dir / "safety"
+    compat_dir = _resolve_compat_dir_for_wrap(game)
+    if compat_dir is not None:
+        pfx_ok, pfx_reason = inspect_proton_prefix_health(compat_dir)
+        if not pfx_ok:
+            try:
+                repaired, repair_msg = repair_corrupted_proton_prefix(
+                    compat_dir, safety_root=safety_root, dry_run=dry_run
+                )
+            except OSError as exc:
+                repaired, repair_msg = False, f"Falha ao reparar prefixo {compat_dir.name}: {exc}"
+            _write_status_and_event(
+                config.state_dir,
+                game=game.name,
+                phase="pre_launch",
+                status="ok" if repaired else "error",
+                message=repair_msg,
+                origin="wrapper",
+                last_error="" if repaired else pfx_reason,
+                active_game=game.name,
+            )
+            send_desktop_notification(
+                f"Prefixo Proton reparado · {game.name}" if repaired else f"Prefixo Proton corrompido · {game.name}",
+                repair_msg,
+                enabled=config.notify_on_sync,
+                icon="dialog-information" if repaired else "dialog-error",
+                urgency="normal" if repaired else "critical",
+            )
+
+    tool_dir = _extract_proton_tool_dir_from_command(command)
+    if tool_dir is not None:
+        tool_ok, tool_reason = inspect_proton_tool_health(tool_dir)
+        if not tool_ok:
+            warn_msg = (
+                f"Ferramenta Proton '{tool_dir.name}' está corrompida ({tool_reason}). "
+                "Troque para Proton Experimental ou Proton 11 nas Propriedades do jogo na Steam."
+            )
+            _write_status_and_event(
+                config.state_dir,
+                game=game.name,
+                phase="pre_launch",
+                status="error",
+                message=warn_msg,
+                origin="wrapper",
+                last_error=tool_reason,
+                active_game=game.name,
+            )
+            send_desktop_notification(
+                f"Proton corrompido · {tool_dir.name}",
+                warn_msg,
+                enabled=config.notify_on_sync,
+                icon="dialog-error",
+                urgency="critical",
+            )
+
     proc = runner(command, check=False)
     exit_code = int(getattr(proc, "returncode", 0))
 
@@ -4962,6 +5254,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Remove os wrappers do MemCard dos launchers configurados.",
     )
     parser.add_argument(
+        "--repair-proton",
+        action="store_true",
+        help="Inspeciona prefixos compatdata Steam e repara automaticamente prefixos corrompidos.",
+    )
+    parser.add_argument(
         "--status",
         action="store_true",
         help="Exibe tabela resumida de jogos, launchers, último sync e versão do agente.",
@@ -5098,6 +5395,25 @@ def main(argv: list[str] | None = None) -> int:
             wrap_tag = "wrapped" if g.wrapped else "manual"
             print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · último sync: {ts}")
         return 0
+
+    if args.repair_proton:
+        if not args.dry_run and _is_steam_running():
+            print(
+                "Steam está em execução; feche a Steam antes de reparar prefixos compatdata.",
+                file=sys.stderr,
+            )
+            return 2
+        repaired_items = repair_all_steam_proton_prefixes(
+            safety_root=config.state_dir / "safety",
+            dry_run=args.dry_run,
+        )
+        if not repaired_items:
+            print("Nenhum prefixo Proton corrompido encontrado.")
+            return 0
+        for pfx_path, ok, msg in repaired_items:
+            status_tag = "OK" if ok else "FALHA"
+            print(f"[{status_tag}] {pfx_path}: {msg}")
+        return 0 if all(ok for _, ok, _ in repaired_items) else 1
 
     if args.purge_local or args.clear_sync_state:
         if not args.game:

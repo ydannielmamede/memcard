@@ -108,34 +108,34 @@ fn normalize_parser_kind(raw: Option<&str>) -> AppResult<String> {
 }
 
 fn infer_parser_kind(obj: &Map<String, Value>) -> String {
-    let compat = obj
-        .get("compatToolName")
+    let exec_args = obj
+        .get("executableArgs")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let exec_path = obj
+        .get("executable")
+        .and_then(Value::as_object)
+        .and_then(|e| e.get("path"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let title_low = obj
+        .get("configTitle")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim();
-    if compat.is_empty() {
-        let exec_args = obj
-            .get("executableArgs")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let exec_path = obj
-            .get("executable")
-            .and_then(Value::as_object)
-            .and_then(|e| e.get("path"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let title_low = obj
-            .get("configTitle")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
-        if exec_args.contains("--wrap-auto")
-            || exec_path.contains("memcard-switch-sync")
-            || title_low.contains("recomp")
-            || title_low.contains("nativo")
-        {
-            return "switch_recomp".to_string();
-        }
+        .to_lowercase();
+    let rom_dir_low = obj
+        .get("romDirectory")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_lowercase();
+    if exec_args.contains("--wrap-auto")
+        || exec_path.contains("memcard-switch-sync")
+        || title_low.contains("recomp")
+        || title_low.contains("nativo")
+        || rom_dir_low.ends_with("/recomps")
+    {
+        return "switch_recomp".to_string();
     }
     "windows".to_string()
 }
@@ -1528,5 +1528,41 @@ mod tests {
         assert_eq!(configs[0]["configTitle"], "MemCard — Windows (Proton)");
         assert_eq!(configs[0]["parserId"], DEFAULT_MEMCARD_PARSER_ID);
         assert_eq!(configs[0]["romDirectory"], "/games/windows");
+    }
+
+    #[test]
+    fn infer_recomp_parser_even_when_compat_tool_was_set_and_clears_on_apply() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let user_data = dir.path().to_string_lossy().into_owned();
+        let existing = serde_json::json!([
+            {
+                "configTitle": "MemCard — hd500 (Recomps)",
+                "parserId": "999888777666555444",
+                "romDirectory": "/home/u/hd500/MemCardLibrary/recomps",
+                "compatToolName": "proton_experimental",
+                "disabled": false
+            }
+        ]);
+        fs::write(
+            dir.path().join(SRM_CONFIG_FILENAME),
+            serde_json::to_string_pretty(&existing).unwrap(),
+        )
+        .unwrap();
+
+        let listed = list_memcard_parsers(Some(&user_data)).expect("list");
+        assert_eq!(listed.parsers.len(), 1);
+        assert_eq!(listed.parsers[0].parser_kind, "switch_recomp");
+
+        let specs = vec![SrmParserSpecDto {
+            parser_id: Some("999888777666555444".into()),
+            config_title: "MemCard — hd500 (Recomps)".into(),
+            rom_directory: "/home/u/hd500/MemCardLibrary/recomps".into(),
+            parser_kind: Some("switch_recomp".into()),
+            disabled: Some(false),
+        }];
+        apply_parser(Some(&user_data), Some(&specs), true).expect("apply");
+        let configs = read_configs(dir.path());
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0]["compatToolName"], "");
     }
 }

@@ -556,6 +556,49 @@ export type SrmDetectionDto = {
   shortcutsFiles: string[];
 };
 
+export type BrokenProtonToolDto = {
+  name: string;
+  path: string;
+  reason: string;
+  zeroByteCount: number;
+  brokenSymlinkCount: number;
+};
+
+export type CorruptedProtonPrefixDto = {
+  appId: string;
+  gameName: string;
+  compatPath: string;
+  reason: string;
+  hasUserFiles: boolean;
+};
+
+export type BrokenCompatMappingDto = {
+  source: "steam_config" | "srm_parser" | string;
+  targetId: string;
+  toolName: string;
+  configPath: string;
+};
+
+export type ProtonHealthReportDto = {
+  healthy: boolean;
+  steamRunning: boolean;
+  srmRunning: boolean;
+  brokenTools: BrokenProtonToolDto[];
+  corruptedPrefixes: CorruptedProtonPrefixDto[];
+  brokenToolMappings: BrokenCompatMappingDto[];
+  preferredHealthyTool: string;
+};
+
+export type ProtonHealthRepairResultDto = {
+  quarantinedTools: string[];
+  remappedSteamEntries: number;
+  remappedSrmParsers: number;
+  repairedPrefixes: string[];
+  preservedUserFiles: number;
+  warnings: string[];
+  reportAfter: ProtonHealthReportDto;
+};
+
 export type SrmParserKind = "windows" | "switch_recomp";
 
 export type SrmParserEntryDto = {

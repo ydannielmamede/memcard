@@ -187,6 +187,8 @@ pub fn run() {
             commands::srm::srm_apply_parser,
             commands::srm::srm_preview_desktop_launchers,
             commands::srm::srm_apply_desktop_launchers,
+            commands::srm::srm_inspect_proton_health,
+            commands::srm::srm_repair_proton_health,
             // webdav
             commands::webdav::webdav_get_profile,
             commands::webdav::webdav_save_and_test,

@@ -12,6 +12,7 @@ import type {
   DesktopLauncherPreviewDto,
   ParserApplyResultDto,
   ParserDiffDto,
+  ProtonHealthReportDto,
   SrmDetectionDto,
   SrmLibrarySuggestionDto,
   SrmParserEntryDto,
@@ -135,6 +136,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const [parserResult, setParserResult] = useState<ParserApplyResultDto | null>(null);
   const [launchersPreview, setLaunchersPreview] = useState<DesktopLauncherPreviewDto | null>(null);
   const [launchersResult, setLaunchersResult] = useState<DesktopLauncherApplyResultDto | null>(null);
+  const [protonHealth, setProtonHealth] = useState<ProtonHealthReportDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -195,6 +197,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           }
         } else {
           setLaunchersPreview(null);
+        }
+
+        try {
+          const health = await tauriClient.inspectProtonHealth(undefined, targetDir ?? undefined);
+          setProtonHealth(health);
+        } catch {
+          setProtonHealth(null);
         }
       } catch (err) {
         setErrorMsg(normalizeCommandError(err).message);
@@ -511,6 +520,31 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     }
   };
 
+  const handleRepairProton = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.repairProtonHealth(undefined, selectedSrmDir ?? undefined);
+      setProtonHealth(res.reportAfter);
+      const text =
+        `Proton reparado: ${res.quarantinedTools.length} ferramenta(s) quarentenada(s), ` +
+        `${res.repairedPrefixes.length} prefixo(s) reconstruído(s), ` +
+        `${res.remappedSteamEntries + res.remappedSrmParsers} mapeamento(s) atualizado(s), ` +
+        `${res.preservedUserFiles} save(s) preservado(s).` +
+        (res.warnings.length > 0 ? ` Avisos: ${res.warnings.join(" · ")}` : "");
+      setFeedback(text);
+      toast.success("Ferramentas e prefixos Proton reparados com segurança.");
+      await loadEnvironment(selectedSrmDir ?? undefined);
+    } catch (err) {
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const hasSteam = (detection?.steamRoots.length ?? 0) > 0;
   const hasSrmDir = (detection?.srmUserDataDirs.length ?? 0) > 0;
   const srmRunning = Boolean(detection?.srmRunning);
@@ -534,6 +568,42 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         {feedback ? (
           <Callout tone="success" onDismiss={() => setFeedback(null)}>
             {feedback}
+          </Callout>
+        ) : null}
+
+        {protonHealth && !protonHealth.healthy ? (
+          <Callout tone="warning">
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <strong>Problema detectado no Proton/compatdata</strong>
+              <span>
+                {protonHealth.brokenTools.length > 0
+                  ? `Ferramenta(s) corrompida(s): ${protonHealth.brokenTools.map((t) => `${t.name} (${t.zeroByteCount} arquivo(s) 0-byte, ${t.brokenSymlinkCount} link(s) quebrado(s))`).join(", ")}. `
+                  : null}
+                {protonHealth.corruptedPrefixes.length > 0
+                  ? `Prefixo(s) corrompido(s): ${protonHealth.corruptedPrefixes.map((p) => `${p.gameName} [${p.appId}]`).join(", ")}. `
+                  : null}
+                {protonHealth.brokenToolMappings.length > 0
+                  ? `${protonHealth.brokenToolMappings.length} mapeamento(s) apontam para ferramenta corrompida.`
+                  : null}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <Button
+                  className={styles.compactBtn}
+                  disabled={busy || protonHealth.steamRunning}
+                  onClick={() => void handleRepairProton()}
+                >
+                  Reparar Proton e prefixos
+                </Button>
+                {protonHealth.steamRunning ? (
+                  <span>Feche a Steam para aplicar o reparo automaticamente (saves preservados).</span>
+                ) : (
+                  <span>
+                    Move ferramentas quebradas para quarentena, remapeia para{" "}
+                    <code>{protonHealth.preferredHealthyTool}</code> e preserva todos os saves.
+                  </span>
+                )}
+              </div>
+            </div>
           </Callout>
         ) : null}
 

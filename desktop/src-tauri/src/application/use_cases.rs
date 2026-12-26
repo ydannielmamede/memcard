@@ -1563,6 +1563,87 @@ pub fn srm_apply_desktop_launchers(
     }
 }
 
+pub fn srm_inspect_proton_health(
+    state: &AppState,
+    extra_steam_roots: &[String],
+    extra_srm_dir: Option<&str>,
+) -> AppResult<crate::domain::models::ProtonHealthReportDto> {
+    let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
+    let safe_srm = validate_srm_user_data_dir(state, extra_srm_dir)?;
+    let detection = detect_steam_and_srm(&safe_extra, safe_srm.as_deref());
+    let roots: Vec<PathBuf> = detection
+        .steam_roots
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let srm_dir = safe_srm
+        .map(PathBuf::from)
+        .or_else(|| detection.srm_user_data_dirs.first().map(PathBuf::from));
+    Ok(
+        crate::infrastructure::local::proton_health::inspect_steam_proton_health(
+            &roots,
+            srm_dir.as_deref(),
+        ),
+    )
+}
+
+pub fn srm_repair_proton_health(
+    state: &AppState,
+    extra_steam_roots: &[String],
+    extra_srm_dir: Option<&str>,
+) -> AppResult<crate::domain::models::ProtonHealthRepairResultDto> {
+    let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
+    let safe_srm = validate_srm_user_data_dir(state, extra_srm_dir)?;
+    let guard = state.operations.begin(
+        "srm_repair_proton_health",
+        Some("proton-health"),
+        "Reparando ferramentas e prefixos Proton corrompidos",
+    )?;
+    let detection = detect_steam_and_srm(&safe_extra, safe_srm.as_deref());
+    let roots: Vec<PathBuf> = detection
+        .steam_roots
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let srm_dir = safe_srm
+        .map(PathBuf::from)
+        .or_else(|| detection.srm_user_data_dirs.first().map(PathBuf::from));
+    let safety_root = default_pc_agent_state_dir().join("safety");
+    match crate::infrastructure::local::proton_health::repair_steam_proton_health(
+        &roots,
+        srm_dir.as_deref(),
+        &safety_root,
+        false,
+    ) {
+        Ok(res) => {
+            guard.complete(
+                "Concluído",
+                Some(format!(
+                    "{} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} save(s) preservado(s)",
+                    res.quarantined_tools.len(),
+                    res.repaired_prefixes.len(),
+                    res.preserved_user_files
+                )),
+            );
+            state.logger.info(
+                Some("proton-health"),
+                &format!(
+                    "Reparo manual Proton: {} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} mapeamento(s) Steam / {} SRM.",
+                    res.quarantined_tools.len(),
+                    res.repaired_prefixes.len(),
+                    res.remapped_steam_entries,
+                    res.remapped_srm_parsers
+                ),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            guard.fail(&err);
+            Err(err)
+        }
+    }
+}
+
 pub fn webdav_get_profile(state: &AppState) -> AppResult<Option<WebDavProfileDto>> {
     state.repo.get_webdav_profile()
 }

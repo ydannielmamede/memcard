@@ -865,6 +865,59 @@ pub struct SrmDetectionDto {
     pub shortcuts_files: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenProtonToolDto {
+    pub name: String,
+    pub path: String,
+    pub reason: String,
+    pub zero_byte_count: usize,
+    pub broken_symlink_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CorruptedProtonPrefixDto {
+    pub app_id: String,
+    pub game_name: String,
+    pub compat_path: String,
+    pub reason: String,
+    pub has_user_files: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenCompatMappingDto {
+    pub source: String, // "steam_config" | "srm_parser"
+    pub target_id: String,
+    pub tool_name: String,
+    pub config_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtonHealthReportDto {
+    pub healthy: bool,
+    pub steam_running: bool,
+    pub srm_running: bool,
+    pub broken_tools: Vec<BrokenProtonToolDto>,
+    pub corrupted_prefixes: Vec<CorruptedProtonPrefixDto>,
+    pub broken_tool_mappings: Vec<BrokenCompatMappingDto>,
+    pub preferred_healthy_tool: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtonHealthRepairResultDto {
+    pub quarantined_tools: Vec<String>,
+    pub remapped_steam_entries: usize,
+    pub remapped_srm_parsers: usize,
+    pub repaired_prefixes: Vec<String>,
+    pub preserved_user_files: usize,
+    pub warnings: Vec<String>,
+    pub report_after: ProtonHealthReportDto,
+}
+
 fn default_srm_parser_kind() -> String {
     "windows".to_string()
 }

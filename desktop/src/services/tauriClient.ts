@@ -32,6 +32,8 @@ import type {
   ParserDiffDto,
   PcAgentStatusDto,
   PinUpdateResultDto,
+  ProtonHealthRepairResultDto,
+  ProtonHealthReportDto,
   RetentionUpdateResultDto,
   RetroArchScanResultDto,
   SaveUploadResultDto,
@@ -378,6 +380,10 @@ export const tauriClient = {
     call<DesktopLauncherPreviewDto>("srm_preview_desktop_launchers", { extraSteamRoots }),
   applySrmDesktopLaunchers: (extraSteamRoots?: string[]) =>
     call<DesktopLauncherApplyResultDto>("srm_apply_desktop_launchers", { extraSteamRoots }),
+  inspectProtonHealth: (extraSteamRoots?: string[], extraSrmDir?: string) =>
+    call<ProtonHealthReportDto>("srm_inspect_proton_health", { extraSteamRoots, extraSrmDir }),
+  repairProtonHealth: (extraSteamRoots?: string[], extraSrmDir?: string) =>
+    call<ProtonHealthRepairResultDto>("srm_repair_proton_health", { extraSteamRoots, extraSrmDir }),
 
   // WebDAV
   getWebDavProfile: () => call<WebDavProfileDto | null>("webdav_get_profile"),

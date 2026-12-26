@@ -7,7 +7,8 @@ use crate::application::use_cases;
 use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
     DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, ParserApplyResultDto, ParserDiffDto,
-    SrmDetectionDto, SrmParserSpecDto, SrmParsersListDto,
+    ProtonHealthRepairResultDto, ProtonHealthReportDto, SrmDetectionDto, SrmParserSpecDto,
+    SrmParsersListDto,
 };
 
 #[tauri::command]
@@ -100,6 +101,38 @@ pub async fn srm_apply_desktop_launchers(
     let roots = extra_steam_roots.unwrap_or_default();
     tokio::task::spawn_blocking(move || {
         use_cases::srm_apply_desktop_launchers(&state, &roots).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn srm_inspect_proton_health(
+    state: State<'_, Arc<AppState>>,
+    extra_steam_roots: Option<Vec<String>>,
+    extra_srm_dir: Option<String>,
+) -> Result<ProtonHealthReportDto, CommandErrorDto> {
+    let state = Arc::clone(&state);
+    let roots = extra_steam_roots.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        use_cases::srm_inspect_proton_health(&state, &roots, extra_srm_dir.as_deref())
+            .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn srm_repair_proton_health(
+    state: State<'_, Arc<AppState>>,
+    extra_steam_roots: Option<Vec<String>>,
+    extra_srm_dir: Option<String>,
+) -> Result<ProtonHealthRepairResultDto, CommandErrorDto> {
+    let state = Arc::clone(&state);
+    let roots = extra_steam_roots.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        use_cases::srm_repair_proton_health(&state, &roots, extra_srm_dir.as_deref())
+            .map_err(Into::into)
     })
     .await
     .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
