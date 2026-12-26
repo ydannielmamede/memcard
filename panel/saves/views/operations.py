@@ -12,6 +12,7 @@ from saves.views_legacy import (
     scan_history,
     scan_status,
     trigger_scan,
+    updates_hub,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "scan_history",
     "scan_status",
     "trigger_scan",
+    "updates_hub",
 ]

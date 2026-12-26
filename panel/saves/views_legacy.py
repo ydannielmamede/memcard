@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 import mimetypes
+import os
 import shutil
 from datetime import timedelta
 from functools import wraps
@@ -18,7 +19,7 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.core.paginator import Paginator
 from django.db.models import Count, Max, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
-from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotFound, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -247,9 +248,14 @@ def healthz(request):
         pass
 
     from saves.services.observability import SCANNER_VERSION, _webdav_check
+    from saves.version import get_version_info
 
+    ver_info = get_version_info()
     payload = {
         "status": "ok" if db_ok else "degraded",
+        "panel_version": ver_info["panel_version"],
+        "panel_git_sha": ver_info["panel_git_sha"],
+        "pwa_cache_name": ver_info["pwa_cache_name"],
         "db_ok": db_ok,
         "scanner_alive": is_scanner_worker_alive(),
         "scanner_version": SCANNER_VERSION,
@@ -401,11 +407,13 @@ def pwa_manifest(request):
 
 @require_GET
 def pwa_service_worker(request):
-    """Service worker básico para instalação PWA e cache de assets estáticos."""
+    """Service worker básico para instalação PWA e cache versionado de assets estáticos."""
+    from saves.version import PWA_CACHE_NAME
+
     css_url = static("css/app.css")
     icon_192 = static("icons/icon-192.png")
     icon_svg = static("icons/icon.svg")
-    js = f"""const CACHE_NAME = "memcard-pwa-v1";
+    js = f"""const CACHE_NAME = {json.dumps(PWA_CACHE_NAME)};
 const STATIC_ASSETS = [{json.dumps(css_url)}, {json.dumps(icon_192)}, {json.dumps(icon_svg)}];
 
 self.addEventListener("install", (event) => {{
@@ -1795,8 +1803,12 @@ def connect_hub(request):
         name for name, info in folder_status.items() if not info["exists"]
     ]
 
+    from saves.services.app_releases import get_app_releases
+    from saves.version import get_version_info
+
     jksv_folders = list_jksv_game_folders()
     jksv_profiles = list_jksv_profiles()
+    app_releases = get_app_releases()
     context = {
         "presets": presets,
         "default_origin": default_origin,
@@ -1813,6 +1825,9 @@ def connect_hub(request):
         "saves_root": str(settings.SAVES_ROOT),
         "jksv_folders": jksv_folders,
         "jksv_profiles": jksv_profiles,
+        "app_releases": app_releases,
+        "version_info": get_version_info(),
+        "deep_link_url": reverse("saves:connect_desktop_deep_link"),
         "switch_agent_url": request.build_absolute_uri(
             reverse("saves:connect_switch_sync_agent")
         ),
@@ -1865,6 +1880,75 @@ def connect_hub(request):
         c for c in context["connected_clients"] if c.get("agent_outdated")
     ]
     return render(request, "saves/connect.html", context)
+
+
+@login_required
+@require_GET
+def connect_download_app(request, platform: str):
+    """Serve o binário local de fallback ou redireciona para a release oficial no GitHub."""
+    from saves.services.app_releases import get_app_releases, resolve_local_release_file
+
+    if platform not in {"pc-appimage", "mobile-apk"}:
+        return HttpResponseNotFound("Plataforma não suportada.")
+
+    releases = get_app_releases()
+    entry = releases.get("pc_appimage" if platform == "pc-appimage" else "mobile_apk") or {}
+    if entry.get("source") == "github" and str(entry.get("download_url") or "").startswith("https://"):
+        return redirect(entry["download_url"])
+
+    local_path = resolve_local_release_file(platform)
+    if local_path is None or not local_path.is_file():
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": "release_unavailable",
+                "status": entry.get("status", "unavailable"),
+            },
+            status=404,
+        )
+    return FileResponse(
+        local_path.open("rb"),
+        as_attachment=True,
+        filename=local_path.name,
+        content_type="application/octet-stream",
+    )
+
+
+@login_required
+@require_GET
+def updates_hub(request):
+    """Sub-aba Configurações › Atualizações (Painel Web, releases oficiais e dispositivos)."""
+    from saves.services.app_releases import get_app_releases
+    from saves.services.observability import SCANNER_VERSION
+    from saves.version import get_version_info
+
+    force_refresh = request.GET.get("refresh") == "1"
+    releases = get_app_releases(force_refresh=force_refresh)
+    ver_info = get_version_info()
+    presets = build_webdav_presets(request_host=request.get_host())
+    default_origin = presets[0]["url"]
+    connected_clients = read_all_client_statuses(
+        origin=default_origin,
+        username=settings.WEBDAV_USER or DEFAULT_WEBDAV_USER,
+        password=settings.WEBDAV_PASS or None,
+    )
+    devices = list(Device.objects.order_by("name"))
+    return render(
+        request,
+        "saves/updates.html",
+        {
+            "version_info": ver_info,
+            "scanner_version": SCANNER_VERSION,
+            "app_releases": releases,
+            "devices": devices,
+            "connected_clients": connected_clients,
+            "panel_image": os.environ.get(
+                "MEMCARD_PANEL_IMAGE",
+                f"ghcr.io/{ver_info['github_repo']}/memcard-panel:latest",
+            ),
+            "watchtower_enabled": os.environ.get("AUTO_UPDATE_ENABLED", "0") == "1",
+        },
+    )
 
 
 @require_GET

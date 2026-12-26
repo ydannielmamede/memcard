@@ -4,7 +4,8 @@
   <a class="settings-tab {% if 'device' in current %}is-active{% endif %}" href="{% url 'saves:device_list' %}">Dispositivos</a>
   <a class="settings-tab {% if 'storage' in current %}is-active{% endif %}" href="{% url 'saves:storage_dashboard' %}">Armazenamento</a>
   <a class="settings-tab {% if current == 'backup_hub' %}is-active{% endif %}" href="{% url 'saves:backup_hub' %}">Backup</a>
-  <a class="settings-tab {% if current == 'scan_history' %}is-active{% endif %}" href="{% url 'saves:scan_history' %}">Atualizações</a>
+  <a class="settings-tab {% if current == 'updates_hub' %}is-active{% endif %}" href="{% url 'saves:updates_hub' %}">Atualizações</a>
+  <a class="settings-tab {% if current == 'scan_history' %}is-active{% endif %}" href="{% url 'saves:scan_history' %}">Varreduras</a>
   {% if not user_is_readonly %}
   <a class="settings-tab {% if current == 'operations_dashboard' %}is-active{% endif %}" href="{% url 'saves:operations_dashboard' %}">Saúde</a>
   {% endif %}

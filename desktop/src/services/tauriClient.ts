@@ -3,13 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettingsDto,
   AppStatusDto,
+  AppUpdateStatusDto,
   AuditEventDto,
+  AutoSyncTestResultDto,
   BackendErrorCode,
   CommandErrorDto,
   ConflictDetailDto,
   ConflictResolveResultDto,
   ConflictsListDto,
   ConnectionTestResultDto,
+  DeepLinkPairPayloadDto,
   DeleteSaveResultDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
@@ -407,6 +410,30 @@ export const tauriClient = {
   detectLegacyGameDirs: () =>
     call<LegacyGameDirDto[]>("storage_detect_legacy_dirs"),
 
+  // Auto Sync confiança, Deep Link e Atualizações automáticas
+  steamCloseAndApplyWrappers: () =>
+    call<OperationRecordDto>("steam_close_and_apply_wrappers"),
+  testPcGameAutosync: (gameName: string) =>
+    call<AutoSyncTestResultDto>("pc_agent_test_game_autosync", { gameName }),
+  claimDeepLinkPairing: (
+    serverUrl: string,
+    code: string,
+    deviceName: string,
+    allowInsecureLocalHttp = false,
+  ) =>
+    call<ServerPairingPollResultDto>("server_claim_deep_link_pairing", {
+      serverUrl,
+      code,
+      deviceName,
+      allowInsecureLocalHttp,
+    }),
+  consumePendingDeepLink: () =>
+    call<DeepLinkPairPayloadDto | null>("app_consume_pending_deep_link"),
+  checkAppUpdate: (repo?: string) =>
+    call<AppUpdateStatusDto>("app_check_update", { repo }),
+  applyAppUpdate: (assetUrl: string, expectedSha256: string) =>
+    call<AppUpdateStatusDto>("app_apply_update", { assetUrl, expectedSha256 }),
+
   // Eventos em segundo plano
   subscribeOperationProgress: async (
     handler: (event: OperationProgressEventDto) => void,
@@ -415,6 +442,26 @@ export const tauriClient = {
       return () => {};
     }
     return listen<OperationProgressEventDto>(OPERATION_EVENT_NAME, (event) => {
+      handler(event.payload);
+    });
+  },
+  subscribeAutosyncEvents: async (
+    handler: (payload: Record<string, unknown>) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) {
+      return () => {};
+    }
+    return listen<Record<string, unknown>>("memcard://autosync-event", (event) => {
+      handler(event.payload);
+    });
+  },
+  subscribeDeepLinkPair: async (
+    handler: (payload: DeepLinkPairPayloadDto) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) {
+      return () => {};
+    }
+    return listen<DeepLinkPairPayloadDto>("memcard://deep-link-pair", (event) => {
       handler(event.payload);
     });
   },

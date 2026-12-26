@@ -432,22 +432,6 @@ export function SwitchRecompsPanel() {
               </Button>
             </>
           ) : null}
-          {sw?.needsInstallOrUpdate ? (
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void runStatusOp(
-                  () => tauriClient.installSwitchAgentPersistent(),
-                  "Agente atualizado em ~/.local/bin.",
-                )
-              }
-            >
-              <ActionIcon name="download" />
-              {sw.persistentInstalled
-                ? "Atualizar agente em ~/.local/bin"
-                : "Instalar agente em ~/.local/bin"}
-            </Button>
-          ) : null}
           {sw?.watchServiceActive ? (
             <Button
               disabled={busy}

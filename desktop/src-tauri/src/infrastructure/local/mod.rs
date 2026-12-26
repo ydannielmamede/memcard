@@ -1,3 +1,6 @@
+pub mod activity_monitor;
+pub mod app_updater;
+pub mod desktop_integration;
 pub mod overlap_detector;
 pub mod pc_agent;
 pub mod retroarch;
@@ -7,4 +10,5 @@ pub mod srm_parsers;
 pub mod storage_libraries;
 pub mod switch_agent;
 pub mod tools_manager;
+pub mod tray;
 pub mod vdf;

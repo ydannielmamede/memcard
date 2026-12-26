@@ -40,6 +40,53 @@ export type AppSettingsDto = {
   compact: boolean;
   allowInsecureLocalHttp: boolean;
   telemetryOptIn?: boolean;
+  minimizeToTray?: boolean;
+  notifyOnGameSync?: boolean;
+  detectGamesOutsideWrapper?: boolean;
+  autoCheckUpdates?: boolean;
+};
+
+export type AutoSyncEventDto = {
+  ts: string;
+  game: string;
+  phase: string;
+  status: string;
+  origin: string;
+  message: string;
+  durationMs: number;
+  bytesTransferred: number;
+  lastError: string;
+};
+
+export type AutoSyncTestResultDto = {
+  ok: boolean;
+  gameName: string;
+  wrapperOk: boolean;
+  wrapperTarget: string;
+  toolsOk: boolean;
+  webdavOk: boolean;
+  notificationOk: boolean;
+  details: string[];
+  checkedAt: string;
+};
+
+export type DeepLinkPairPayloadDto = {
+  server: string;
+  code: string;
+};
+
+export type AppUpdateStatusDto = {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  assetName: string | null;
+  assetUrl: string | null;
+  sha256: string | null;
+  sizeBytes: number;
+  publishedAt: string | null;
+  canSelfUpdate: boolean;
+  status: "up_to_date" | "available" | "downloaded" | "error" | "unavailable" | string;
+  message: string;
 };
 
 export type WatcherControlStatusDto = {
@@ -449,6 +496,10 @@ export type PcConfiguredGameDto = {
   path: string | null;
   accessible: boolean;
   conflictPolicy?: string;
+  wrapperState?: "active" | "pending_steam_close" | "inactive" | "error" | string;
+  isNonSteam?: boolean;
+  lastSyncAt?: string | null;
+  lastError?: string | null;
 };
 
 export type ToolDiagnosticDto = {
@@ -474,6 +525,8 @@ export type PcAgentStatusDto = {
   lastSyncAt?: string | null;
   pendingCount?: number;
   lastError?: string | null;
+  activeGame?: string | null;
+  recentEvents?: AutoSyncEventDto[];
   python3Available?: boolean;
   ludusaviAvailable?: boolean;
   rcloneAvailable?: boolean;

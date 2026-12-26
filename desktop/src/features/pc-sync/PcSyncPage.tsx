@@ -40,6 +40,13 @@ export function PcSyncPage({
   const [confirmPullGame, setConfirmPullGame] = useState<string | null>(null);
   const [expandedGamePath, setExpandedGamePath] = useState<string | null>(null);
   const [confirmEnableWatcher, setConfirmEnableWatcher] = useState(false);
+  const [testingGame, setTestingGame] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    wrapperOk: boolean;
+    gameName: string;
+    details: string[];
+  } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -144,6 +151,36 @@ export function PcSyncPage({
   const handleGameWrapper = (gameName: string, enabled: boolean) =>
     runAction(() => tauriClient.setPcGameWrapper(gameName, enabled));
 
+  const handleTestAutosync = async (gameName: string) => {
+    setTestingGame(gameName);
+    setErrorMsg(null);
+    setTestResult(null);
+    try {
+      const res = await tauriClient.testPcGameAutosync(gameName);
+      setTestResult({
+        ok: res.ok,
+        wrapperOk: res.wrapperOk,
+        gameName: res.gameName,
+        details: res.details,
+      });
+      if (res.ok) {
+        toast.success(`Auto sync de ${gameName} verificado e pronto!`);
+      } else {
+        toast.warning(`Teste de ${gameName} encontrou avisos.`);
+      }
+      await backend.refreshPcAgent();
+    } catch (err) {
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
+    } finally {
+      setTestingGame(null);
+    }
+  };
+
+  const handleCloseSteamAndApply = () =>
+    runAction(() => tauriClient.steamCloseAndApplyWrappers());
+
   const runStatusAction = async (
     fn: () => Promise<unknown>,
     successMsg: string,
@@ -179,6 +216,33 @@ export function PcSyncPage({
           <SwitchRecompsPanel />
         ) : (
           <>
+            {/* Health Banner (Frame 2) */}
+            {pc?.installed && !missingEssential ? (
+              <Callout tone="success" title="Motor pronto">
+                {`${pc.wrappedCount ?? 0} jogo(s) protegido(s) · Ferramentas persistentes em ~/.local/share/memcard-desktop/ · 0% I/O durante gameplay`}
+              </Callout>
+            ) : null}
+
+            {testResult ? (
+              <Callout
+                tone={testResult.ok ? "success" : "warning"}
+                title={`Teste de auto sync — ${testResult.gameName}`}
+                onDismiss={() => setTestResult(null)}
+                actions={
+                  !testResult.ok && !testResult.wrapperOk ? (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void handleGameWrapper(testResult.gameName, true)}
+                    >
+                      Ativar auto sync
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {testResult.details.join(" · ")}
+              </Callout>
+            ) : null}
+
             <Panel className={styles.agentPanel}>
               <div className={styles.agentHeader}>
                 <div className={styles.agentIdentity}>
@@ -281,6 +345,33 @@ export function PcSyncPage({
               </div>
             </Panel>
 
+            {/* Health Banner (Frame 2) */}
+            {pc?.installed && !missingEssential ? (
+              <Callout tone="success" title="Motor pronto">
+                {`${pc.wrappedCount ?? 0} jogo(s) protegido(s) · Ferramentas persistentes em ~/.local/share/memcard-desktop/ · 0% I/O durante gameplay`}
+              </Callout>
+            ) : null}
+
+            {testResult ? (
+              <Callout
+                tone={testResult.ok ? "success" : "warning"}
+                title={`Teste de auto sync — ${testResult.gameName}`}
+                onDismiss={() => setTestResult(null)}
+                actions={
+                  !testResult.ok && !testResult.wrapperOk ? (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void handleGameWrapper(testResult.gameName, true)}
+                    >
+                      Ativar auto sync
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {testResult.details.join(" · ")}
+              </Callout>
+            ) : null}
+
             <Panel className={styles.agentPanel}>
               <div className={styles.agentHeader}>
                 <div className={styles.agentIdentity}>
@@ -295,12 +386,25 @@ export function PcSyncPage({
               </div>
 
               {pc?.steamRunning ? (
-                <Callout tone="warning">
-                  Feche a Steam antes de alterar wrappers. Para evitar impacto, ative apenas nos jogos em que você quer sync automático.
+                <Callout
+                  tone="warning"
+                  title="Steam está aberta"
+                  actions={
+                    (pc.pendingCount ?? 0) > 0 ? (
+                      <Button
+                        disabled={busy}
+                        onClick={() => void handleCloseSteamAndApply()}
+                      >
+                        Fechar Steam e aplicar agora
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  Alterações de Auto sync ficam salvas como <strong>Pendente — feche o Steam</strong> e são aplicadas automaticamente assim que o Steam encerrar.
                 </Callout>
               ) : (
                 <Callout tone="info">
-                  Esta opção não fica monitorando saves enquanto você joga. Ela executa sync ao iniciar e encerrar o jogo; se isso causar atraso perceptível, desative na própria linha.
+                  O wrapper sincroniza ao abrir e fechar o jogo, com zero leitura, hash ou envio durante a partida.
                 </Callout>
               )}
             </Panel>
@@ -327,6 +431,13 @@ export function PcSyncPage({
                       <div className={styles.tableRow} role="row">
                         <span className={styles.cellPrimary} role="cell">
                           {row.name}
+                          <div style={{ fontSize: 11, color: "var(--text-muted-soft)", fontFamily: "var(--font-mono)", fontWeight: 400, marginTop: 2 }}>
+                            {row.isNonSteam
+                              ? "Non-Steam / SRM · shortcuts.vdf"
+                              : row.launcher === "steam"
+                                ? "Steam nativo · localconfig.vdf"
+                                : row.launcher}
+                          </div>
                         </span>
                         <span className={styles.pathCell} role="cell">
                           {row.path ? (
@@ -344,11 +455,24 @@ export function PcSyncPage({
                           ) : "Sem pasta configurada"}
                         </span>
                         <span role="cell" className={styles.statusDotRow}>
-                          <span
-                            className={row.accessible ? styles.dotOk : styles.dotWarning}
-                            aria-hidden="true"
-                          />
-                          <span>{!row.accessible ? "Pasta ausente" : row.wrapped ? "Automático" : "Manual"}</span>
+                          {row.wrapperState === "pending_steam_close" ? (
+                            <Tag tone="warning">◷ Pendente — feche o Steam</Tag>
+                          ) : row.wrapperState === "error" ? (
+                            <div>
+                              <Tag tone="warning">⚠ Falha no último sync</Tag>
+                              {row.lastError ? (
+                                <div style={{ fontSize: 11, color: "var(--status-danger)", marginTop: 3 }}>
+                                  {row.lastError}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : !row.accessible ? (
+                            <Tag tone="warning">⚠ Pasta ausente</Tag>
+                          ) : row.wrapped ? (
+                            <Tag tone="success">✓ Ativo</Tag>
+                          ) : (
+                            <Tag tone="neutral">Manual</Tag>
+                          )}
                         </span>
                         <span role="cell">
                           <ToggleSwitch
@@ -359,12 +483,27 @@ export function PcSyncPage({
                                 ? `Desativar automação de ${row.name}`
                                 : `Ativar automação de ${row.name} ao abrir e fechar`
                             }
-                            checked={row.wrapped}
-                            disabled={busy || !pc.installed || !row.accessible || Boolean(pc.steamRunning)}
+                            checked={row.wrapped || row.wrapperState === "pending_steam_close"}
+                            disabled={busy || !pc.installed || !row.accessible}
                             onChange={(next) => void handleGameWrapper(row.name, next)}
                           />
                         </span>
                         <span role="cell" className={styles.gameTableActions}>
+                          {row.wrapperState === "pending_steam_close" ? (
+                            <Button
+                              disabled={busy}
+                              onClick={() => void handleCloseSteamAndApply()}
+                            >
+                              Fechar Steam e aplicar
+                            </Button>
+                          ) : null}
+                          <Button
+                            disabled={busy || testingGame === row.name}
+                            onClick={() => void handleTestAutosync(row.name)}
+                          >
+                            <ActionIcon name="check" />
+                            {testingGame === row.name ? "Testando…" : "Testar auto sync"}
+                          </Button>
                           <Button
                             disabled={busy || !pc.installed}
                             onClick={() =>
@@ -431,6 +570,53 @@ export function PcSyncPage({
                   Ver conflitos
                 </LinkButton>
               </div>
+            </Panel>
+
+            {/* Atividade de jogos ao vivo (Frame 2) */}
+            <Panel className={styles.listPanel}>
+              <div className={styles.agentHeader}>
+                <div className={styles.agentIdentity}>
+                  <h2 className={styles.sectionTitle}>Atividade de jogos ao vivo</h2>
+                  <p className={styles.sectionDescription}>
+                    Eventos reais gravados em <code>status.json</code> e <code>events.jsonl</code>.
+                  </p>
+                </div>
+                <Tag tone={pc?.activeGame ? "success" : "neutral"}>
+                  {pc?.activeGame ? `▶ Jogando: ${pc.activeGame}` : "Monitor leve ativo"}
+                </Tag>
+              </div>
+              {!pc?.recentEvents || pc.recentEvents.length === 0 ? (
+                <p className={styles.sectionDescription}>
+                  Nenhum evento recente ainda. Clique em <strong>Testar auto sync</strong> em um jogo acima para validar ponta a ponta.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {pc.recentEvents.slice(0, 8).map((ev, idx) => (
+                    <div
+                      key={`${ev.ts}-${ev.game}-${idx}`}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "145px 150px 100px 1fr auto",
+                        gap: 12,
+                        alignItems: "center",
+                        padding: "8px 0",
+                        borderTop: idx > 0 ? "1px solid var(--border-subtle)" : "none",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <code style={{ color: "var(--text-muted-soft)", fontSize: 11.5 }}>
+                        {ev.ts.replace("T", " ").slice(0, 19)}
+                      </code>
+                      <strong>{ev.game || "—"}</strong>
+                      <Tag tone="neutral">{ev.origin}</Tag>
+                      <span style={{ color: "var(--text-secondary)" }}>{ev.message}</span>
+                      <Tag tone={ev.status === "error" ? "warning" : "success"}>
+                        {ev.status === "error" ? "⚠ Falha" : "✓ OK"}
+                      </Tag>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Panel>
 
             <AdvancedDetails title="Detalhes técnicos e opções avançadas">
@@ -530,20 +716,6 @@ export function PcSyncPage({
                   <Callout tone="warning" title="Watcher contínuo ativo">
                     Este modo monitora mudanças enquanto o sistema está ligado e pode usar CPU/I/O. Se notar stutter, desative-o; a automação por jogo acima é diferente e não mantém watcher contínuo.
                   </Callout>
-                ) : null}
-                {pc?.needsInstallOrUpdate ? (
-                  <Button
-                    disabled={busy}
-                    onClick={() =>
-                      void runStatusAction(
-                        () => tauriClient.installPcAgentPersistent(),
-                        "Atualização concluída com sucesso.",
-                      )
-                    }
-                  >
-                    <ActionIcon name="download" />
-                    {pc.persistentInstalled ? "Atualizar aplicativo" : "Instalar sincronizador"}
-                  </Button>
                 ) : null}
                 {pc?.watchServiceActive ? (
                   <Button

@@ -5,14 +5,28 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DESKTOP_RESOURCES = ROOT / "desktop/src-tauri/resources"
 AGENTS = (
-    ("switch", ROOT / "panel/saves/client_scripts/switch_pc_sync.py", ROOT / "scripts/switch-pc-sync.py", r"^AGENT_VERSION\s*=\s*[\"']([^\"']+)"),
-    ("pc", ROOT / "panel/saves/client_scripts/pc_save_sync.py", ROOT / "scripts/pc-save-sync.py", r"^AGENT_VERSION\s*=\s*[\"']([^\"']+)"),
+    (
+        "switch",
+        ROOT / "panel/saves/client_scripts/switch_pc_sync.py",
+        ROOT / "scripts/switch-pc-sync.py",
+        DESKTOP_RESOURCES / "switch-pc-sync.py",
+        r"^AGENT_VERSION\s*=\s*[\"']([^\"']+)",
+    ),
+    (
+        "pc",
+        ROOT / "panel/saves/client_scripts/pc_save_sync.py",
+        ROOT / "scripts/pc-save-sync.py",
+        DESKTOP_RESOURCES / "pc-save-sync.py",
+        r"^AGENT_VERSION\s*=\s*[\"']([^\"']+)",
+    ),
 )
 
 
@@ -47,7 +61,7 @@ def agent_metadata(name: str, source: Path, link: Path, version_pattern: str) ->
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Valida e gera o manifesto de release dos agentes MemCard.")
-    parser.add_argument("--check", action="store_true", help="Falha se fontes e artefatos raiz divergirem.")
+    parser.add_argument("--check", action="store_true", help="Falha se fontes, artefatos raiz ou recursos desktop divergirem.")
     args = parser.parse_args()
 
     manifest = {
@@ -56,7 +70,7 @@ def main() -> int:
         "agents": [],
     }
     failed = False
-    for name, source, link, pattern in AGENTS:
+    for name, source, link, desktop_copy, pattern in AGENTS:
         if not source.is_file():
             print(f"Erro: fonte ausente: {source}", file=sys.stderr)
             failed = True
@@ -78,13 +92,40 @@ def main() -> int:
         if link.exists() and source.read_bytes() != link.read_bytes():
             print(f"Erro: paridade divergente: {source} != {link}", file=sys.stderr)
             failed = True
+
+        if args.check:
+            if not desktop_copy.is_file():
+                print(f"Erro: recurso desktop ausente: {desktop_copy}", file=sys.stderr)
+                failed = True
+            elif source.read_bytes() != desktop_copy.read_bytes():
+                print(f"Erro: paridade desktop divergente: {source} != {desktop_copy}", file=sys.stderr)
+                failed = True
+        else:
+            desktop_copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, desktop_copy)
+
         manifest["agents"].append(agent_metadata(name, source, link, pattern))
 
+    manifest_text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     manifest_path = ROOT / "panel/saves/client_scripts/agent_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    desktop_manifest_path = DESKTOP_RESOURCES / "agent-manifest.json"
+    if args.check:
+        if not desktop_manifest_path.is_file():
+            print(f"Erro: manifesto desktop ausente: {desktop_manifest_path}", file=sys.stderr)
+            failed = True
+        elif manifest_path.is_file():
+            src_m = json.loads(manifest_path.read_text(encoding="utf-8"))
+            dst_m = json.loads(desktop_manifest_path.read_text(encoding="utf-8"))
+            if src_m.get("agents") != dst_m.get("agents"):
+                print("Erro: agentes em agent-manifest.json desktop divergem do canônico.", file=sys.stderr)
+                failed = True
+    else:
+        manifest_path.write_text(manifest_text, encoding="utf-8")
+        desktop_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        desktop_manifest_path.write_text(manifest_text, encoding="utf-8")
     if failed:
         return 1
-    print(f"Manifesto de agentes gerado em {manifest_path.relative_to(ROOT)}")
+    print(f"Manifesto de agentes sincronizado em {manifest_path.relative_to(ROOT)} e {desktop_manifest_path.relative_to(ROOT)}")
     return 0
 
 

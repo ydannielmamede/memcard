@@ -1127,20 +1127,44 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     );
   });
 
-  it("PcSyncPage disables per-game wrapper activation while Steam is running", async () => {
+  it("PcSyncPage allows queueing per-game wrapper activation while Steam is running", async () => {
+    const user = userEvent.setup();
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "pc_agent_status") {
         const base = await prevImpl?.(cmd, args);
-        return { ...(base as Record<string, unknown>), steamRunning: true };
+        return { ...(base as Record<string, unknown>), steamRunning: true, pendingCount: 1 };
+      }
+      if (cmd === "pc_agent_set_game_wrapper") {
+        return {
+          operationId: "op-pend",
+          kind: "pc_agent_wrappers",
+          status: "completed",
+          progressPct: 100,
+          stage: "Pendente — feche o Steam",
+          message: "Auto sync de Hollow Knight salvo como pendente.",
+          errorCode: null,
+          createdAt: "2026-12-25T21:00:00Z",
+          startedAt: "2026-12-25T21:00:00Z",
+          finishedAt: "2026-12-25T21:00:00Z",
+        };
       }
       return prevImpl?.(cmd, args);
     });
     renderLive("/pc-sync");
+    expect(await screen.findByText("Steam está aberta")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fechar Steam e aplicar agora" })).toBeInTheDocument();
     const wrapperButton = await screen.findByRole("switch", {
       name: "Ativar automação de Hollow Knight ao abrir e fechar",
     });
-    expect(wrapperButton).toBeDisabled();
+    expect(wrapperButton).not.toBeDisabled();
+    await user.click(wrapperButton);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_game_wrapper", {
+        gameName: "Hollow Knight",
+        enabled: true,
+      }),
+    );
   });
 
   it("PcSyncPage hides long save paths until expanded", async () => {

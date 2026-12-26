@@ -31,6 +31,7 @@ urlpatterns = [
     path("api/v1/device-pairings/approve/", pairing_views.device_pairing_approve, name="device_pairing_approve"),
     path("api/v1/device-pairings/cancel/", pairing_views.device_pairing_cancel, name="device_pairing_cancel"),
     path("api/v1/device-pairings/poll/", pairing_views.device_pairing_poll, name="device_pairing_poll"),
+    path("api/v1/device-pairings/claim/", pairing_views.device_pairing_claim, name="device_pairing_claim"),
     path("api/v1/device-pairings/webdav/", pairing_views.device_pairing_webdav, name="device_pairing_webdav"),
     path("device-pairing/", pairing_views.device_pairing_page, name="device_pairing_page"),
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
@@ -280,6 +281,7 @@ urlpatterns = [
         name="conflict_resolve",
     ),
     path("scans/", operations_views.scan_history, name="scan_history"),
+    path("settings/updates/", operations_views.updates_hub, name="updates_hub"),
     path("settings/", settings_views.settings_hub, name="settings_hub"),
     path("settings/ignore-rules/add/", settings_views.ignore_rule_add, name="ignore_rule_add"),
     path(
@@ -397,6 +399,16 @@ urlpatterns = [
         name="storage_run_backup",
     ),
     path("connect/", connect_views.connect_hub, name="connect_hub"),
+    path(
+        "connect/desktop-deep-link/",
+        pairing_views.connect_desktop_deep_link,
+        name="connect_desktop_deep_link",
+    ),
+    path(
+        "connect/download-app/<str:platform>/",
+        connect_views.connect_download_app,
+        name="connect_download_app",
+    ),
     path(
         "connect/agent/switch-pc-sync.py",
         connect_views.connect_switch_sync_agent,

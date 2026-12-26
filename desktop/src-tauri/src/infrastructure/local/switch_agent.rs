@@ -44,7 +44,7 @@ pub fn default_switch_agent_state_dir() -> PathBuf {
 }
 
 pub fn default_switch_agent_binary_path() -> PathBuf {
-    home_dir().join(".local/bin/memcard-switch-sync")
+    crate::infrastructure::local::pc_agent::managed_agents_dir().join("memcard-switch-sync")
 }
 
 pub fn switch_watch_unit_path() -> PathBuf {

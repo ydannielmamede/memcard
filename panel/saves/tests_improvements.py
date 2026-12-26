@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import struct
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase
+from django.urls import reverse
+
+from saves.models import DevicePairing
+from saves.services import app_releases
+from saves.version import PWA_CACHE_NAME
+
+
+def _load_pc_sync_module():
+    path = Path(__file__).resolve().parent / "client_scripts" / "pc_save_sync.py"
+    spec = importlib.util.spec_from_file_location("pc_save_sync_test_mod", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_sample_shortcuts_vdf(app_id: int, app_name: str, launch_options: str = "") -> bytes:
+    buf = bytearray()
+    buf.append(0)
+    buf.extend(b"shortcuts\x00")
+    buf.append(0)
+    buf.extend(b"0\x00")
+    buf.append(2)
+    buf.extend(b"appid\x00")
+    buf.extend(struct.pack("<I", app_id))
+    buf.append(1)
+    buf.extend(b"appname\x00")
+    buf.extend(app_name.encode("utf-8") + b"\x00")
+    buf.append(1)
+    buf.extend(b"Exe\x00")
+    buf.extend(b'"/usr/bin/game"\x00')
+    buf.append(1)
+    buf.extend(b"LaunchOptions\x00")
+    buf.extend(launch_options.encode("utf-8") + b"\x00")
+    buf.append(8)
+    buf.append(8)
+    buf.append(8)
+    return bytes(buf)
+
+
+def _make_multi_shortcuts_vdf_with_tags(entries: list[tuple[int, str, str]]) -> bytes:
+    buf = bytearray()
+    buf.append(0)
+    buf.extend(b"shortcuts\x00")
+    for idx, (app_id, app_name, launch_options) in enumerate(entries):
+        buf.append(0)
+        buf.extend(f"{idx}\x00".encode("utf-8"))
+        buf.append(2)
+        buf.extend(b"appid\x00")
+        buf.extend(struct.pack("<I", app_id))
+        buf.append(1)
+        buf.extend(b"AppName\x00")
+        buf.extend(app_name.encode("utf-8") + b"\x00")
+        buf.append(1)
+        buf.extend(b"Exe\x00")
+        buf.extend(b'"/usr/bin/game"\x00')
+        buf.append(1)
+        buf.extend(b"LaunchOptions\x00")
+        buf.extend(launch_options.encode("utf-8") + b"\x00")
+        buf.append(0)
+        buf.extend(b"tags\x00")
+        buf.append(8)
+        buf.append(8)
+    buf.append(8)
+    buf.append(8)
+    return bytes(buf)
+
+
+class ImprovementsPanelTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        User = get_user_model()
+        self.user = User.objects.create_superuser("admin", "admin@example.com", "pw123456!")
+        self.client.force_login(self.user)
+
+    def test_connect_page_renders_three_cards_without_self_update_banner(self):
+        with mock.patch.dict(os.environ, {"MEMCARD_DISABLE_RELEASE_FETCH": "1"}):
+            resp = self.client.get(reverse("saves:connect_hub"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn('data-connect-tab="pc"', html)
+        self.assertIn('data-connect-tab="mobile"', html)
+        self.assertIn('data-connect-tab="webdav"', html)
+        self.assertIn("Em breve", html)
+        self.assertIn("Nintendo Switch (JKSV)", html)
+        self.assertIn("RetroArch", html)
+        self.assertNotIn("--self-update", html)
+        self.assertNotIn("Agente desatualizado detectado", html)
+        self.assertNotIn("memcard-srm.sh", html)
+
+    def test_deep_link_pairing_has_no_secret_and_is_single_use(self):
+        resp = self.client.post(reverse("saves:connect_desktop_deep_link"))
+        self.assertEqual(resp.status_code, 201)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        uri = data["deep_link"]
+        self.assertTrue(uri.startswith("memcard://pair?"))
+        self.assertNotIn("token", uri.lower())
+        self.assertNotIn("secret", uri.lower())
+        code = data["code"]
+        self.assertEqual(len(code), 8)
+        self.assertEqual(DevicePairing.objects.count(), 1)
+
+        claim = self.client.post(
+            reverse("saves:device_pairing_claim"),
+            data=json.dumps({"code": code, "device_name": "Test-PC"}),
+            content_type="application/json",
+        )
+        self.assertEqual(claim.status_code, 200)
+        cdata = claim.json()
+        self.assertTrue(cdata["ok"])
+        self.assertEqual(cdata["status"], "paired")
+        self.assertTrue(cdata["api_token"]["token"])
+
+        # Reusing the same code must fail
+        reuse = self.client.post(
+            reverse("saves:device_pairing_claim"),
+            data=json.dumps({"code": code, "device_name": "Test-PC"}),
+            content_type="application/json",
+        )
+        self.assertEqual(reuse.status_code, 400)
+
+    def test_updates_hub_and_dynamic_pwa_service_worker(self):
+        with mock.patch.dict(os.environ, {"MEMCARD_DISABLE_RELEASE_FETCH": "1"}):
+            resp = self.client.get(reverse("saves:updates_hub"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn("Painel Web", html)
+        self.assertIn("Aplicativos oficiais", html)
+        self.assertIn(PWA_CACHE_NAME, html)
+        self.assertNotIn("--self-update", html)
+
+        sw = self.client.get(reverse("saves:pwa_service_worker"))
+        self.assertEqual(sw.status_code, 200)
+        sw_js = sw.content.decode("utf-8")
+        self.assertIn(PWA_CACHE_NAME, sw_js)
+        self.assertNotIn('"memcard-pwa-v1"', sw_js)
+
+    def test_app_releases_github_and_local_fallback_and_mobile_coming_soon(self):
+        cache.clear()
+        fake_gh = {
+            "tag_name": "v2.8.0",
+            "published_at": "2026-12-25T20:00:00Z",
+            "assets": [
+                {
+                    "name": "MemCard_2.8.0_amd64.AppImage",
+                    "size": 70_000_000,
+                    "digest": "sha256:" + "a" * 64,
+                    "browser_download_url": "https://github.com/example/memcard/releases/download/v2.8.0/MemCard_2.8.0_amd64.AppImage",
+                }
+            ],
+        }
+        with mock.patch.object(app_releases, "_fetch_github_latest_release", return_value=fake_gh):
+            res = app_releases.get_app_releases(force_refresh=True)
+        self.assertEqual(res["pc_appimage"]["source"], "github")
+        self.assertEqual(res["pc_appimage"]["version"], "2.8.0")
+        self.assertEqual(res["pc_appimage"]["sha256"], "a" * 64)
+        self.assertEqual(res["mobile_apk"]["status"], "coming_soon")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rel_dir = Path(tmp)
+            app_file = rel_dir / "MemCard_2.7.5_amd64.AppImage"
+            app_file.write_bytes(b"fake-appimage")
+            with (
+                mock.patch.dict(os.environ, {"PANEL_RELEASES_DIR": str(rel_dir)}),
+                mock.patch.object(app_releases, "_fetch_github_latest_release", return_value=None),
+            ):
+                res_local = app_releases.get_app_releases(force_refresh=True)
+            self.assertEqual(res_local["pc_appimage"]["source"], "local")
+            self.assertEqual(res_local["pc_appimage"]["filename"], app_file.name)
+
+
+class PcSaveSyncFixesTests(TestCase):
+    def setUp(self):
+        self.mod = _load_pc_sync_module()
+
+    def test_ephemeral_mount_paths_rejected_and_not_persisted(self):
+        self.assertTrue(self.mod._is_ephemeral_mount_path("/tmp/.mount_MemCarXYZ/usr/bin/rclone"))
+        self.assertFalse(self.mod._is_ephemeral_mount_path("/home/user/.local/share/memcard-desktop/tools/rclone"))
+        cfg = self.mod.PcSyncConfig(
+            rclone_bin="/tmp/.mount_MemCarXYZ/usr/bin/rclone",
+            ludusavi_bin="/tmp/.mount_MemCarXYZ/usr/bin/ludusavi",
+        )
+        d = cfg.to_dict()
+        self.assertEqual(d["rclone_bin"], "rclone")
+        self.assertEqual(d["ludusavi_bin"], "ludusavi")
+        resolved = self.mod.resolve_memcard_tool("rclone", "/tmp/.mount_MemCarXYZ/usr/bin/rclone", "MEMCARD_RCLONE_BIN")
+        self.assertNotIn("/.mount_", resolved)
+
+    def test_shortcuts_vdf_roundtrip_backup_and_orphan_localconfig_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sc_path = root / "shortcuts.vdf"
+            raw = _make_sample_shortcuts_vdf(3123456789, "LEGO Batman", "")
+            sc_path.write_bytes(raw)
+            parsed = self.mod._parse_steam_binary_vdf_typed(raw)
+            self.assertEqual(self.mod._serialize_steam_binary_vdf(parsed), raw)
+
+            fake_bin = root / "memcard-pc-sync"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+
+            changed = self.mod.wrap_steam_shortcut_launch_options(
+                sc_path,
+                app_id="3123456789",
+                game_name="LEGO Batman",
+                sync_bin=fake_bin,
+            )
+            self.assertTrue(changed)
+            self.assertTrue(sc_path.with_name("shortcuts.vdf.memcard.bak").is_file())
+            self.assertTrue(self.mod._steam_shortcut_has_memcard_wrapper(sc_path, "3123456789"))
+
+            removed = self.mod.unwrap_steam_shortcut_launch_options(sc_path, app_id="3123456789")
+            self.assertTrue(removed)
+            self.assertFalse(self.mod._steam_shortcut_has_memcard_wrapper(sc_path, "3123456789"))
+
+    def test_clean_desktop_env_strips_steam_preload_vars(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "LD_PRELOAD": "/fake/gameoverlayrenderer.so",
+                "LD_LIBRARY_PATH": "/fake/steam-runtime",
+                "APPIMAGE": "/tmp/fake.AppImage",
+                "WAYLAND_DISPLAY": "wayland-1",
+            },
+        ):
+            clean = self.mod._clean_desktop_env()
+        self.assertNotIn("LD_PRELOAD", clean)
+        self.assertNotIn("LD_LIBRARY_PATH", clean)
+        self.assertNotIn("APPIMAGE", clean)
+        self.assertEqual(clean.get("WAYLAND_DISPLAY"), "wayland-1")
+
+    def test_status_json_and_events_jsonl_written_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            self.mod._write_status_and_event(
+                state_dir,
+                game="LEGO Batman",
+                phase="post_exit",
+                status="ok",
+                message="Save enviado.",
+                origin="wrapper",
+                duration_ms=1400,
+            )
+            st = json.loads((state_dir / "status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["status"], "ok")
+            self.assertEqual(st["last_event"]["game"], "LEGO Batman")
+            lines = (state_dir / "events.jsonl").read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0])["duration_ms"], 1400)
+
+    def test_shortcuts_vdf_preserves_steam_root_terminator_and_upgrades_legacy_wrapper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sc_path = root / "shortcuts.vdf"
+            raw = _make_multi_shortcuts_vdf_with_tags(
+                [
+                    (4222491526, "REANIMAL", ""),
+                    (
+                        3631224242,
+                        "LEGO Batman: Legacy of the Dark Knight",
+                        '/home/u/.local/bin/memcard-pc-sync --game "LEGO Batman: Legacy of the Dark Knight" --wrap -- %command%',
+                    ),
+                ]
+            )
+            self.assertTrue(raw.endswith(b"tags\x00\x08\x08\x08\x08"))
+            sc_path.write_bytes(raw)
+            parsed = self.mod._parse_steam_binary_vdf_typed(raw)
+            self.assertEqual(self.mod._serialize_steam_binary_vdf(parsed), raw)
+
+            persistent_bin = root / "agents" / "memcard-pc-sync"
+            persistent_bin.parent.mkdir(parents=True, exist_ok=True)
+            persistent_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            persistent_bin.chmod(0o755)
+
+            # Should upgrade legacy ~/.local/bin wrapper to persistent_bin and keep 4x 0x08 tail
+            changed = self.mod.wrap_steam_shortcut_launch_options(
+                sc_path,
+                app_id="3631224242",
+                game_name="LEGO Batman: Legacy of the Dark Knight",
+                sync_bin=persistent_bin,
+            )
+            self.assertTrue(changed)
+            after = sc_path.read_bytes()
+            self.assertTrue(after.endswith(b"tags\x00\x08\x08\x08\x08"))
+            self.assertTrue(
+                self.mod._steam_shortcut_has_memcard_wrapper(
+                    sc_path, "3631224242", expected_sync_bin=persistent_bin
+                )
+            )
+            self.assertFalse(self.mod._steam_shortcut_has_memcard_wrapper(sc_path, "4222491526"))
+
+            # Idempotent once already pointing to persistent_bin
+            self.assertFalse(
+                self.mod.wrap_steam_shortcut_launch_options(
+                    sc_path,
+                    app_id="3631224242",
+                    game_name="LEGO Batman: Legacy of the Dark Knight",
+                    sync_bin=persistent_bin,
+                )
+            )
+
+    def test_localconfig_upgrades_legacy_and_ephemeral_mount_wrapper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lc_path = root / "localconfig.vdf"
+            lc_path.write_text(
+                '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+                '\t\t\t\t\t"250760"\n\t\t\t\t\t{\n'
+                '\t\t\t\t\t\t"LaunchOptions"\t\t"/tmp/.mount_old/memcard-pc-sync --game \\"Shovel Knight\\" --wrap -- %command% -novid"\n'
+                '\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+                encoding="utf-8",
+            )
+            persistent_bin = root / "agents" / "memcard-pc-sync"
+            persistent_bin.parent.mkdir(parents=True, exist_ok=True)
+            persistent_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            persistent_bin.chmod(0o755)
+
+            self.assertFalse(self.mod._steam_app_has_memcard_wrapper(lc_path, "250760"))
+            self.assertTrue(
+                self.mod.wrap_steam_launch_options(
+                    lc_path,
+                    app_id="250760",
+                    game_name="Shovel Knight",
+                    sync_bin=persistent_bin,
+                )
+            )
+            text = lc_path.read_text(encoding="utf-8")
+            self.assertIn(str(persistent_bin), text)
+            self.assertIn("-novid", text)
+            self.assertNotIn("/.mount_old", text)
+            self.assertTrue(
+                self.mod._steam_app_has_memcard_wrapper(
+                    lc_path, "250760", expected_sync_bin=persistent_bin
+                )
+            )
+
+    def test_cli_install_wrappers_exits_2_when_steam_is_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "games": [
+                            {
+                                "name": "LEGO Batman: Legacy of the Dark Knight",
+                                "launcher": "steam",
+                                "app_id": "3631224242",
+                                "app_ids": ["3631224242"],
+                                "is_non_steam": True,
+                                "wrapped": True,
+                                "enabled": True,
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            fake_bin = root / "memcard-pc-sync"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            with (
+                mock.patch.object(sys, "argv", [str(fake_bin), "--config", str(cfg_path), "--game", "LEGO Batman: Legacy of the Dark Knight", "--install-wrappers"]),
+                mock.patch.object(self.mod, "_is_steam_running", return_value=True),
+                mock.patch.object(self.mod, "discover_steam_shortcuts_files", return_value=[]),
+                mock.patch.object(self.mod, "discover_steam_localconfigs", return_value=[]),
+            ):
+                rc = self.mod.main()
+            self.assertEqual(rc, 2)

@@ -325,6 +325,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     if (!isTauri) return;
     void refresh();
     let unlisten: (() => void) | undefined;
+    let unlistenAutoSync: (() => void) | undefined;
     void tauriClient
       .subscribeOperationProgress((event) => {
         setActiveProgress(event);
@@ -349,8 +350,16 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       .then((fn) => {
         unlisten = fn;
       });
+    void tauriClient
+      .subscribeAutosyncEvents(() => {
+        void refreshPcAgent();
+      })
+      .then((fn) => {
+        unlistenAutoSync = fn;
+      });
     return () => {
       if (unlisten) unlisten();
+      if (unlistenAutoSync) unlistenAutoSync();
     };
   }, [isTauri, refresh, refreshPcAgent, refreshSwitchAgent]);
 

@@ -85,6 +85,9 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   const [davMsg, setDavMsg] = useState<string | null>(null);
   const [davErr, setDavErr] = useState<string | null>(null);
   const [connectedDevices, setConnectedDevices] = useState<ServerDeviceDto[]>([]);
+  const [deepLinkPair, setDeepLinkPair] = useState<{ server: string; code: string } | null>(null);
+  const [deepLinkBusy, setDeepLinkBusy] = useState(false);
+  const [deepLinkErr, setDeepLinkErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!backend.isTauri) return;
@@ -127,6 +130,28 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
       active = false;
     };
   }, [backend.isTauri, backend.connectionState]);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    let unlisten: (() => void) | undefined;
+    void tauriClient
+      .consumePendingDeepLink()
+      .then((pending) => {
+        if (pending) setDeepLinkPair(pending);
+      })
+      .catch(() => {});
+    void tauriClient
+      .subscribeDeepLinkPair((payload) => {
+        setDeepLinkErr(null);
+        setDeepLinkPair(payload);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [backend.isTauri]);
 
   useEffect(() => {
     return () => {
@@ -262,6 +287,36 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
       toast.error(normalized.message);
     } finally {
       setDavBusy(false);
+    }
+  };
+
+  const handleConfirmDeepLink = async () => {
+    if (!deepLinkPair) return;
+    setDeepLinkBusy(true);
+    setDeepLinkErr(null);
+    try {
+      const allowHttp = deepLinkPair.server.startsWith("http://");
+      const res = await tauriClient.claimDeepLinkPairing(
+        deepLinkPair.server,
+        deepLinkPair.code,
+        deviceName.trim() || "MemCard Desktop",
+        allowHttp,
+      );
+      if (res.paired) {
+        await backend.refresh();
+        if (res.webdavAvailable) {
+          await handlePairWebDavStep();
+        }
+        setDeepLinkPair(null);
+        setPairingPhase("connected");
+        toast.success("PC conectado via memcard://pair!");
+      }
+    } catch (err) {
+      const msg = normalizeCommandError(err).message;
+      setDeepLinkErr(msg);
+      toast.error(msg);
+    } finally {
+      setDeepLinkBusy(false);
     }
   };
 
@@ -984,6 +1039,65 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
         </div>
 
         {manualAdvancedBlock}
+
+        {deepLinkPair ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="deeplink-modal-title"
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0,0,0,0.68)",
+              display: "grid",
+              placeItems: "center",
+              zIndex: 1000,
+              padding: 24,
+            }}
+          >
+            <div style={{ maxWidth: 520, width: "100%" }}>
+            <Panel>
+              <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h2 id="deeplink-modal-title" className={styles.sectionTitle} style={{ fontSize: 20 }}>
+                  Conectar este PC ao MemCard?
+                </h2>
+                <Tag tone="neutral">Via navegador</Tag>
+              </div>
+              <p className={styles.vaultDescription}>
+                Confirme o servidor abaixo para configurar API e WebDAV automaticamente.
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 14, borderRadius: 10, border: "1px solid var(--border-default)", background: "var(--surface-panel-elevated)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span className={styles.deviceMeta}>Servidor</span>
+                  <code className={styles.diagnosticValue}>{deepLinkPair.server}</code>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span className={styles.deviceMeta}>Código de uso único</span>
+                  <code className={styles.diagnosticValue}>{deepLinkPair.code.slice(0, 4)}-{deepLinkPair.code.slice(4)}</code>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span className={styles.deviceMeta}>Armazenamento seguro</span>
+                  <code className={styles.diagnosticValue}>br.memcard.desktop</code>
+                </div>
+              </div>
+              <p className={styles.deviceMeta}>
+                Nenhum segredo ou token trafegou pela URL <code>memcard://</code>.
+              </p>
+              {deepLinkErr ? <Callout tone="error">{deepLinkErr}</Callout> : null}
+              <div className={styles.actionRow} style={{ justifyContent: "flex-end" }}>
+                <Button disabled={deepLinkBusy} onClick={() => setDeepLinkPair(null)}>
+                  Cancelar
+                </Button>
+                <Button tone="accent" disabled={deepLinkBusy} onClick={() => void handleConfirmDeepLink()}>
+                  {deepLinkBusy ? "Conectando…" : "Conectar agora"}
+                </Button>
+              </div>
+              </div>
+            </Panel>
+            </div>
+          </div>
+        ) : null}
       </div>
     </>
   );

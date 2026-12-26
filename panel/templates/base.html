@@ -20,6 +20,10 @@
 </head>
 <body>
   <div id="top-activity-bar" class="top-activity-bar" hidden aria-hidden="true"></div>
+  <div id="pwa-update-banner" class="pwa-update-banner" hidden role="status" aria-live="polite">
+    <span>Nova versão da interface web disponível — o cache antigo será substituído automaticamente.</span>
+    <button type="button" class="btn btn-sm" id="btn-pwa-reload">Recarregar interface</button>
+  </div>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-label="Notificações"></div>
   {% if user.is_authenticated and request.resolver_match.url_name != 'totp_verify' %}
   {% with current=request.resolver_match.url_name|default:"" %}
@@ -292,7 +296,34 @@
   <script>
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("{% url 'saves:pwa_service_worker' %}").catch(function () {});
+      const banner = document.getElementById("pwa-update-banner");
+      const reloadBtn = document.getElementById("btn-pwa-reload");
+      let formDirty = false;
+      document.addEventListener("input", function (ev) {
+        if (ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) formDirty = true;
+      }, { once: true });
+      if (reloadBtn) reloadBtn.addEventListener("click", () => window.location.reload());
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", function () {
+        if (refreshing) return;
+        refreshing = true;
+        if (formDirty && banner) {
+          banner.hidden = false;
+        } else {
+          window.location.reload();
+        }
+      });
+      navigator.serviceWorker.register("{% url 'saves:pwa_service_worker' %}").then(function (reg) {
+        reg.addEventListener("updatefound", function () {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", function () {
+            if (worker.state === "installed" && navigator.serviceWorker.controller && banner) {
+              banner.hidden = false;
+            }
+          });
+        });
+      }).catch(function () {});
     });
   }
   </script>

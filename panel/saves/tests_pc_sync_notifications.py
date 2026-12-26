@@ -55,8 +55,8 @@ class PcSyncNotificationsAndPathSafetyTests(SimpleTestCase):
                 )
             self.assertEqual(rc, 0)
             self.assertEqual(len(notifs), 2)
-            self.assertIn("MemCard ativo", notifs[0][0])
-            self.assertIn("Save enviado para o servidor", notifs[1][1])
+            self.assertIn("Save atualizado", notifs[0][0])
+            self.assertIn("Save de Hollow Knight enviado ao servidor", notifs[1][0])
 
             # Caso 2: launch pulled + exit noop
             notifs.clear()
@@ -79,8 +79,8 @@ class PcSyncNotificationsAndPathSafetyTests(SimpleTestCase):
                     runner=lambda cmd, check=False: fake_proc,
                 )
             self.assertEqual(len(notifs), 2)
-            self.assertIn("baixado da nuvem", notifs[0][1])
-            self.assertIn("já está atualizado no servidor", notifs[1][1])
+            self.assertIn("Versão mais recente baixada", notifs[0][1])
+            self.assertIn("em dia", notifs[1][0])
 
             # Caso 3: exit up_to_date (save inalterado após push)
             notifs.clear()
@@ -103,7 +103,7 @@ class PcSyncNotificationsAndPathSafetyTests(SimpleTestCase):
                     runner=lambda cmd, check=False: fake_proc,
                 )
             self.assertEqual(len(notifs), 2)
-            self.assertIn("já está atualizado no servidor", notifs[1][1])
+            self.assertIn("em dia", notifs[1][0])
             self.assertEqual(notifs[1][2], "normal")
 
             # Caso 4: exit skipped_empty (nenhum save local encontrado)

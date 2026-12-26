@@ -478,24 +478,62 @@ def get_client_device_id(config: "SyncConfig | None" = None) -> str:
     return slugify_name(f"{host}-{os_tag}")
 
 
+def _clean_desktop_env() -> dict[str, str]:
+    strip_keys = {
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "STEAM_RUNTIME",
+        "STEAM_RUNTIME_LIBRARY_PATH",
+        "STEAM_ZENITY",
+        "APPIMAGE",
+        "APPDIR",
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONUSERBASE",
+        "VIRTUAL_ENV",
+    }
+    return {k: v for k, v in os.environ.items() if k not in strip_keys}
+
+
+def _is_ephemeral_mount_path(path: str | Path) -> bool:
+    raw = str(path or "").strip()
+    if not raw:
+        return False
+    if "/.mount_" in raw or "/tmp/appimage" in raw.lower():
+        return True
+    appdir = os.environ.get("APPDIR", "").strip().rstrip("/")
+    if appdir and (raw == appdir or raw.startswith(f"{appdir}/")):
+        return True
+    return False
+
+
+def _is_usable_rclone_path(raw: str) -> bool:
+    return (
+        bool(raw)
+        and not _is_ephemeral_mount_path(raw)
+        and os.path.isfile(raw)
+        and os.access(raw, os.X_OK)
+    )
+
+
 def notify_desktop(
     title: str,
     body: str,
     *,
     urgency: str = "normal",
     enabled: bool = True,
-) -> None:
-    """Envia notificação desktop (Linux notify-send, macOS osascript, Windows toast) em melhor esforço."""
+) -> bool:
+    """Envia notificação desktop (Linux gdbus/notify-send sanitizado, macOS osascript, Windows toast)."""
     if not enabled:
-        return
+        return False
     if sys.platform == "darwin":
         osascript = shutil.which("osascript")
         if not osascript:
-            return
+            return False
         safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
         safe_body = body.replace("\\", "\\\\").replace('"', '\\"')
         try:
-            subprocess.run(
+            proc = subprocess.run(
                 [
                     osascript,
                     "-e",
@@ -506,14 +544,15 @@ def notify_desktop(
                 stderr=subprocess.DEVNULL,
                 timeout=5,
             )
-        except Exception:
-            pass
-        return
+            return proc.returncode == 0
+        except Exception as exc:
+            logger.debug("Falha ao notificar no macOS: %s", exc)
+        return False
 
     if sys.platform == "win32":
         ps = shutil.which("powershell") or shutil.which("pwsh")
         if not ps:
-            return
+            return False
         safe_title = title.replace("'", "''")
         safe_body = body.replace("'", "''")
         script = (
@@ -532,23 +571,67 @@ def notify_desktop(
                 stderr=subprocess.DEVNULL,
                 creationflags=creationflags,
             )
-        except Exception:
-            pass
-        return
+            return True
+        except Exception as exc:
+            logger.debug("Falha ao notificar no Windows: %s", exc)
+        return False
 
-    binary = shutil.which("notify-send")
+    clean_env = _clean_desktop_env()
+    urg_byte = {"low": "0", "normal": "1", "critical": "2"}.get(urgency, "1")
+    gdbus_bin = shutil.which("gdbus", path=clean_env.get("PATH"))
+    if gdbus_bin:
+        try:
+            hints = f"{{'urgency': <byte {urg_byte}>}}"
+            proc = subprocess.run(
+                [
+                    gdbus_bin,
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.Notifications",
+                    "--object-path",
+                    "/org/freedesktop/Notifications",
+                    "--method",
+                    "org.freedesktop.Notifications.Notify",
+                    "MemCard",
+                    "0",
+                    "emblem-synchronizing",
+                    title,
+                    body,
+                    "[]",
+                    hints,
+                    "5000",
+                ],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=clean_env,
+                timeout=3,
+            )
+            if proc.returncode == 0:
+                return True
+            logger.warning("gdbus falhou ao notificar (rc=%s)", proc.returncode)
+        except Exception as exc:
+            logger.warning("Falha ao chamar gdbus: %s", exc)
+
+    binary = shutil.which("notify-send", path=clean_env.get("PATH"))
     if not binary:
-        return
+        return False
     try:
-        subprocess.run(
-            [binary, "-u", urgency, "-a", "MemCard", title, body],
+        proc = subprocess.run(
+            [binary, "-u", urgency, "-a", "MemCard", "--", title, body],
             check=False,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=clean_env,
             timeout=5,
         )
-    except Exception:
-        pass
+        if proc.returncode == 0:
+            return True
+        logger.warning("notify-send falhou ao notificar (rc=%s)", proc.returncode)
+    except Exception as exc:
+        logger.warning("Falha ao chamar notify-send: %s", exc)
+    return False
 
 
 def _find_running_processes_linux(targets: list[str], proc_root: Path = Path("/proc")) -> list[str]:
@@ -951,19 +1034,22 @@ class RemoteZipEntry:
 
 
 def resolve_memcard_rclone_bin(configured: str = "rclone") -> str:
-    """Resolve bundled/managed rclone before bare PATH without overriding custom paths."""
+    """Resolve persistent managed rclone before env/PATH and reject ephemeral AppImage mounts."""
     clean_cfg = (configured or "").strip()
-    if clean_cfg and clean_cfg != "rclone":
+    if clean_cfg and clean_cfg != "rclone" and _is_usable_rclone_path(clean_cfg):
         return clean_cfg
-    env_path = (os.environ.get("MEMCARD_RCLONE_BIN") or "").strip()
-    if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
-        return env_path
     xdg_data = os.environ.get("XDG_DATA_HOME")
     data_base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
     managed = data_base / "memcard-desktop" / "tools" / "rclone"
-    if managed.is_file() and os.access(managed, os.X_OK):
+    if _is_usable_rclone_path(str(managed)):
         return str(managed)
-    return clean_cfg or "rclone"
+    env_path = (os.environ.get("MEMCARD_RCLONE_BIN") or "").strip()
+    if _is_usable_rclone_path(env_path):
+        return env_path
+    found = shutil.which("rclone")
+    if found and _is_usable_rclone_path(found):
+        return found
+    return "rclone"
 
 
 class RcloneBackend:

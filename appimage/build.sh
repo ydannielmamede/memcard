@@ -87,6 +87,10 @@ for t in data["tools"]:
     print("\t".join([t["name"], t["url"], t["archive_type"], t["archive_member"], t["archive_sha256"], t["binary_sha256"]]))
 ' "$MANIFEST")
 
+echo "[agents] Sincronizando e verificando scripts canônicos em desktop/src-tauri/resources/..."
+python3 "$ROOT/scripts/agents-release.py"
+python3 "$ROOT/scripts/agents-release.py" --check
+
 cd "$DESKTOP"
 [[ -d node_modules ]] || npm ci
 

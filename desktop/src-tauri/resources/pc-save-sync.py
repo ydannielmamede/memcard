@@ -72,21 +72,149 @@ def slugify_name(name: str) -> str:
     return slug or "game"
 
 
-def resolve_memcard_tool(bin_name: str, configured: str = "", env_var: str = "") -> str:
-    """Resolve bundled/managed helper tools before bare PATH without overriding custom paths."""
-    clean_cfg = (configured or "").strip()
-    if clean_cfg and clean_cfg != bin_name:
-        return clean_cfg
-    if env_var:
-        env_path = (os.environ.get(env_var) or "").strip()
-        if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
-            return env_path
+def _is_ephemeral_mount_path(path: str | Path) -> bool:
+    raw = str(path or "").strip()
+    if not raw:
+        return False
+    if "/.mount_" in raw or "/tmp/appimage" in raw.lower():
+        return True
+    appdir = os.environ.get("APPDIR", "").strip().rstrip("/")
+    if appdir and (raw == appdir or raw.startswith(f"{appdir}/")):
+        return True
+    return False
+
+
+def _managed_tools_dir() -> Path:
     xdg_data = os.environ.get("XDG_DATA_HOME")
     data_base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
-    managed = data_base / "memcard-desktop" / "tools" / bin_name
-    if managed.is_file() and os.access(managed, os.X_OK):
+    return data_base / "memcard-desktop" / "tools"
+
+
+def _managed_agents_dir() -> Path:
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    data_base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
+    return data_base / "memcard-desktop" / "agents"
+
+
+def _is_usable_tool_path(raw: str) -> bool:
+    return (
+        bool(raw)
+        and not _is_ephemeral_mount_path(raw)
+        and os.path.isfile(raw)
+        and os.access(raw, os.X_OK)
+    )
+
+
+def resolve_memcard_tool(bin_name: str, configured: str = "", env_var: str = "") -> str:
+    """Resolve persistent managed helper tools before env/PATH and reject ephemeral AppImage mounts."""
+    clean_cfg = (configured or "").strip()
+    if clean_cfg and clean_cfg != bin_name and _is_usable_tool_path(clean_cfg):
+        return clean_cfg
+    managed = _managed_tools_dir() / bin_name
+    if _is_usable_tool_path(str(managed)):
         return str(managed)
-    return clean_cfg or bin_name
+    if env_var:
+        env_path = (os.environ.get(env_var) or "").strip()
+        if _is_usable_tool_path(env_path):
+            return env_path
+    found = shutil.which(bin_name)
+    if found and _is_usable_tool_path(found):
+        return found
+    return bin_name
+
+
+def _clean_desktop_env() -> dict[str, str]:
+    """Strip Steam runtime / AppImage env vars so D-Bus/notify-send work reliably."""
+    strip_keys = {
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "STEAM_RUNTIME",
+        "STEAM_RUNTIME_LIBRARY_PATH",
+        "STEAM_ZENITY",
+        "APPIMAGE",
+        "APPDIR",
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONUSERBASE",
+        "VIRTUAL_ENV",
+    }
+    return {k: v for k, v in os.environ.items() if k not in strip_keys}
+
+
+def _write_status_and_event(
+    state_dir: Path,
+    *,
+    game: str = "",
+    phase: str = "manual",
+    status: str = "ok",
+    message: str = "",
+    origin: str = "wrapper",
+    duration_ms: int = 0,
+    bytes_transferred: int = 0,
+    last_error: str = "",
+    active_game: str | None = None,
+    pending_count: int = 0,
+) -> None:
+    """Atomically persist `status.json` and append to rotated `events.jsonl` (last 100 events)."""
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        event = {
+            "ts": now_iso,
+            "game": game,
+            "phase": phase,
+            "status": status,
+            "origin": origin,
+            "message": message,
+            "duration_ms": max(0, int(duration_ms)),
+            "bytes_transferred": max(0, int(bytes_transferred)),
+            "last_error": last_error,
+            "pid": os.getpid(),
+        }
+        status_payload = {
+            "updated_at": now_iso,
+            "last_sync_at": now_iso if status in {"ok", "up_to_date", "pushed", "pulled"} else None,
+            "active_game": active_game,
+            "phase": phase,
+            "status": status,
+            "pending_count": max(0, int(pending_count)),
+            "last_error": last_error,
+            "last_event": event,
+            "pid": os.getpid(),
+        }
+        status_path = state_dir / "status.json"
+        if status_payload["last_sync_at"] is None and status_path.is_file():
+            try:
+                prev = json.loads(status_path.read_text(encoding="utf-8"))
+                if isinstance(prev, dict) and prev.get("last_sync_at"):
+                    status_payload["last_sync_at"] = prev["last_sync_at"]
+            except (OSError, ValueError):
+                pass
+        tmp_status = state_dir / f".status.{os.getpid()}.tmp"
+        tmp_status.write_text(
+            json.dumps(status_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp_status, status_path)
+
+        events_path = state_dir / "events.jsonl"
+        lines: list[str] = []
+        if events_path.is_file():
+            try:
+                lines = [
+                    ln
+                    for ln in events_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    if ln.strip()
+                ]
+            except OSError:
+                lines = []
+        lines.append(json.dumps(event, ensure_ascii=False))
+        lines = lines[-100:]
+        tmp_events = state_dir / f".events.{os.getpid()}.tmp"
+        tmp_events.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp_events, events_path)
+    except OSError as exc:
+        logger.warning("Não foi possível gravar status.json/events.jsonl em %s: %s", state_dir, exc)
 
 
 def _expand_path(raw: str) -> Path:
@@ -125,36 +253,19 @@ def send_desktop_notification(
     enabled: bool = True,
     icon: str = "emblem-synchronizing",
     urgency: str = "normal",
-) -> None:
+) -> bool:
     if not enabled:
-        return
+        return False
+    clean_env = _clean_desktop_env()
     try:
         if sys.platform.startswith("linux"):
-            if shutil.which("notify-send"):
-                subprocess.run(
+            urg_byte = {"low": "0", "normal": "1", "critical": "2"}.get(urgency, "1")
+            gdbus_bin = shutil.which("gdbus", path=clean_env.get("PATH"))
+            if gdbus_bin:
+                hints = f"{{'urgency': <byte {urg_byte}>}}"
+                proc = subprocess.run(
                     [
-                        "notify-send",
-                        "-a",
-                        "MemCard",
-                        "-i",
-                        icon,
-                        "-u",
-                        urgency,
-                        "-t",
-                        "5000",
-                        "--",
-                        title,
-                        body,
-                    ],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=3,
-                )
-            elif shutil.which("gdbus"):
-                subprocess.run(
-                    [
-                        "gdbus",
+                        gdbus_bin,
                         "call",
                         "--session",
                         "--dest",
@@ -169,40 +280,82 @@ def send_desktop_notification(
                         title,
                         body,
                         "[]",
-                        "{}",
+                        hints,
                         "5000",
                     ],
                     check=False,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    env=clean_env,
                     timeout=3,
                 )
+                if proc.returncode == 0:
+                    return True
+                logger.warning(
+                    "gdbus falhou ao notificar (rc=%s): %s",
+                    proc.returncode,
+                    (proc.stderr or b"").decode("utf-8", errors="ignore").strip(),
+                )
+            notify_bin = shutil.which("notify-send", path=clean_env.get("PATH"))
+            if notify_bin:
+                proc = subprocess.run(
+                    [
+                        notify_bin,
+                        "-a",
+                        "MemCard",
+                        "-i",
+                        icon,
+                        "-u",
+                        urgency,
+                        "-t",
+                        "5000",
+                        "--",
+                        title,
+                        body,
+                    ],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    env=clean_env,
+                    timeout=3,
+                )
+                if proc.returncode == 0:
+                    return True
+                logger.warning(
+                    "notify-send falhou ao notificar (rc=%s): %s",
+                    proc.returncode,
+                    (proc.stderr or b"").decode("utf-8", errors="ignore").strip(),
+                )
+            return False
         elif sys.platform == "darwin" and shutil.which("osascript"):
             t = title.replace('"', "'")
             b = body.replace('"', "'")
-            subprocess.run(
+            proc = subprocess.run(
                 ["osascript", "-e", f'display notification "{b}" with title "{t}"'],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=3,
             )
-    except Exception:
-        pass
-
-
-def _is_ephemeral_mount_path(path: Path) -> bool:
-    raw = str(path)
-    if "/.mount_" in raw:
-        return True
-    appdir = os.environ.get("APPDIR", "").strip().rstrip("/")
-    if appdir and (raw == appdir or raw.startswith(f"{appdir}/")):
-        return True
+            return proc.returncode == 0
+    except Exception as exc:
+        logger.warning("Falha ao enviar notificação desktop: %s", exc)
     return False
 
 
 def resolve_persistent_sync_bin(current: Path) -> Path | None:
-    """Retorna um caminho permanente do agente (rejeita montagens temporárias de AppImage)."""
+    """Retorna um caminho permanente do agente (prefere diretório gerenciado; rejeita AppImage efêmero)."""
+    managed = _managed_agents_dir() / "memcard-pc-sync"
+    try:
+        if (
+            managed.is_file()
+            and not managed.is_symlink()
+            and os.access(managed, os.X_OK)
+            and not _is_ephemeral_mount_path(managed)
+        ):
+            return managed
+    except OSError:
+        pass
     if not _is_ephemeral_mount_path(current):
         return current
     fallback = Path.home() / ".local" / "bin" / "memcard-pc-sync"
@@ -273,6 +426,8 @@ class PcGameEntry:
     app_ids: list[str] = field(default_factory=list)
     process_names: list[str] = field(default_factory=list)
     conflict_policy: str = ""  # "" (inherit) | ask | remote | local
+    is_non_steam: bool = False
+    shortcuts_vdf_path: str = ""
 
     @property
     def slug(self) -> str:
@@ -290,6 +445,8 @@ class PcGameEntry:
             "app_ids": list(self.app_ids),
             "process_names": list(self.process_names),
             "conflict_policy": self.conflict_policy,
+            "is_non_steam": self.is_non_steam,
+            "shortcuts_vdf_path": self.shortcuts_vdf_path,
         }
 
     @classmethod
@@ -318,6 +475,8 @@ class PcGameEntry:
                 if str(p).strip()
             ],
             conflict_policy=policy,
+            is_non_steam=bool(raw.get("is_non_steam", False)),
+            shortcuts_vdf_path=str(raw.get("shortcuts_vdf_path") or "").strip(),
         )
 
 
@@ -343,13 +502,23 @@ class PcSyncConfig:
         return self.staging_dir or (self.state_dir / "staging")
 
     def to_dict(self) -> dict:
+        safe_ludusavi = (
+            "ludusavi"
+            if _is_ephemeral_mount_path(self.ludusavi_bin)
+            else self.ludusavi_bin
+        )
+        safe_rclone = (
+            "rclone"
+            if _is_ephemeral_mount_path(self.rclone_bin)
+            else self.rclone_bin
+        )
         return {
             "config_version": PC_CONFIG_VERSION,
             "remote": self.remote,
             "state_dir": str(self.state_dir),
             "staging_dir": str(self.effective_staging_dir),
-            "ludusavi_bin": self.ludusavi_bin,
-            "rclone_bin": self.rclone_bin,
+            "ludusavi_bin": safe_ludusavi,
+            "rclone_bin": safe_rclone,
             "device_id": self.device_id,
             "agent_url": self.agent_url,
             "auto_update": self.auto_update,
@@ -657,8 +826,93 @@ def _parse_steam_binary_vdf(data: bytes) -> dict:
     return {root_key: root}
 
 
-def discover_steam_shortcuts(steam_roots: list[Path] | None = None) -> list[dict]:
-    """Descobre atalhos não-Steam, incluindo os criados pelo Steam ROM Manager."""
+def _parse_steam_binary_vdf_typed(data: bytes) -> list[tuple[str, int, object]]:
+    """Lê `shortcuts.vdf` preservando ordem e tipo binário exato de cada campo para round-trip seguro."""
+
+    def parse_entries(offset: int, depth: int) -> tuple[list[tuple[str, int, object]], int]:
+        if depth > 32:
+            raise ValueError("Profundidade excessiva em shortcuts.vdf.")
+        entries: list[tuple[str, int, object]] = []
+        while offset < len(data):
+            kind = data[offset]
+            offset += 1
+            if kind == 8:
+                return entries, offset
+            key, offset = _read_vdf_cstring(data, offset)
+            if kind == 0:
+                val, offset = parse_entries(offset, depth + 1)
+            elif kind == 1:
+                val, offset = _read_vdf_cstring(data, offset)
+            elif kind in {2, 3, 4, 6}:
+                if offset + 4 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                val = data[offset : offset + 4]
+                offset += 4
+            elif kind == 5:
+                end = offset
+                while end + 1 < len(data) and data[end : end + 2] != b"\0\0":
+                    end += 2
+                if end + 1 >= len(data):
+                    raise ValueError("String UTF-16 VDF binária sem terminador.")
+                val = data[offset : end + 2]
+                offset = end + 2
+            elif kind == 7:
+                if offset + 8 > len(data):
+                    raise ValueError("Valor VDF binário truncado.")
+                val = data[offset : offset + 8]
+                offset += 8
+            else:
+                raise ValueError(f"Tipo VDF binário desconhecido: {kind}.")
+            entries.append((key, kind, val))
+        raise ValueError("Objeto VDF binário sem terminador.")
+
+    if not data or data[0] != 0:
+        raise ValueError("Cabeçalho shortcuts.vdf inválido.")
+    root_key, offset = _read_vdf_cstring(data, 1)
+    root_entries, _offset = parse_entries(offset, 0)
+    return [(root_key, 0, root_entries)]
+
+
+def _serialize_steam_binary_vdf(root_entries: list[tuple[str, int, object]]) -> bytes:
+    """Serializa `shortcuts.vdf` preservando exatamente tipos, ordem e valores originais."""
+
+    def write_entries(entries: list[tuple[str, int, object]], buf: bytearray) -> None:
+        for key, kind, val in entries:
+            buf.append(kind)
+            buf.extend(key.encode("utf-8"))
+            buf.append(0)
+            if kind == 0:
+                write_entries(val, buf)  # type: ignore[arg-type]
+                buf.append(8)
+            elif kind == 1:
+                buf.extend(str(val).encode("utf-8"))
+                buf.append(0)
+            elif kind in {2, 3, 4, 6}:
+                if isinstance(val, (bytes, bytearray)) and len(val) == 4:
+                    buf.extend(val)
+                else:
+                    buf.extend(struct.pack("<i", int(val)))  # type: ignore[arg-type]
+            elif kind == 5:
+                if isinstance(val, (bytes, bytearray)):
+                    buf.extend(val)
+                else:
+                    buf.extend(str(val).encode("utf-16-le") + b"\0\0")
+            elif kind == 7:
+                if isinstance(val, (bytes, bytearray)) and len(val) == 8:
+                    buf.extend(val)
+                else:
+                    buf.extend(struct.pack("<Q", int(val)))  # type: ignore[arg-type]
+            else:
+                raise ValueError(f"Tipo VDF binário não suportado na escrita: {kind}.")
+
+    out = bytearray()
+    write_entries(root_entries, out)
+    # Steam binary VDF files terminate the root object with an extra 0x08 byte.
+    out.append(8)
+    return bytes(out)
+
+
+def discover_steam_shortcuts_files(steam_roots: list[Path] | None = None) -> list[Path]:
     if steam_roots is None:
         steam_roots = [
             path
@@ -675,38 +929,197 @@ def discover_steam_shortcuts(steam_roots: list[Path] | None = None) -> list[dict
             )
             if path.is_dir()
         ]
-
-    shortcuts: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    paths: list[Path] = []
+    seen: set[str] = set()
     for root in steam_roots:
         for path in sorted((root / "userdata").glob("*/config/shortcuts.vdf")):
-            try:
-                payload = _parse_steam_binary_vdf(path.read_bytes())
-            except (OSError, ValueError) as exc:
-                logger.warning("Não foi possível ler atalhos Steam em %s: %s", path, exc)
-                continue
-            rows = payload.get("shortcuts", payload)
-            if not isinstance(rows, dict):
-                continue
-            for shortcut in rows.values():
-                if not isinstance(shortcut, dict):
-                    continue
-                name = str(shortcut.get("appname") or "").strip()
-                raw_app_id = shortcut.get("appid")
-                if not name or not isinstance(raw_app_id, int):
-                    continue
-                app_id = str(raw_app_id & 0xFFFFFFFF)
-                key = (slugify_name(name), app_id)
-                if not app_id.isdigit() or app_id == "0" or key in seen:
-                    continue
+            key = str(path.resolve())
+            if key not in seen and path.is_file():
                 seen.add(key)
-                shortcuts.append(
-                    {
-                        "name": name,
-                        "launcher": "steam",
-                        "app_id": app_id,
-                    }
+                paths.append(path)
+    return paths
+
+
+def _shortcut_entry_app_id(entries: list[tuple[str, int, object]]) -> str:
+    for key, kind, val in entries:
+        if key.lower() == "appid" and kind == 2:
+            if isinstance(val, (bytes, bytearray)) and len(val) == 4:
+                raw_id = struct.unpack("<I", val)[0]
+                return str(raw_id)
+            return str(int(val) & 0xFFFFFFFF)  # type: ignore[arg-type]
+    return ""
+
+
+def _steam_shortcut_has_memcard_wrapper(
+    shortcuts_vdf: Path,
+    app_id: str,
+    *,
+    expected_sync_bin: Path | None = None,
+) -> bool:
+    if not shortcuts_vdf.is_file() or not app_id.isdigit():
+        return False
+    try:
+        root = _parse_steam_binary_vdf_typed(shortcuts_vdf.read_bytes())
+    except (OSError, ValueError):
+        return False
+    if not root or root[0][1] != 0:
+        return False
+    for _idx, kind, val in root[0][2]:  # type: ignore[index,union-attr]
+        if kind != 0 or not isinstance(val, list):
+            continue
+        if _shortcut_entry_app_id(val) == app_id:
+            for k, tk, tv in val:
+                if k.lower() == "launchoptions" and tk == 1:
+                    lo = str(tv)
+                    if WRAPPER_MARKER not in lo or "/.mount_" in lo:
+                        return False
+                    if expected_sync_bin is not None and str(expected_sync_bin) not in lo:
+                        return False
+                    return True
+    return False
+
+
+def wrap_steam_shortcut_launch_options(
+    shortcuts_vdf: Path,
+    *,
+    app_id: str,
+    game_name: str,
+    sync_bin: Path,
+) -> bool:
+    """Injeta LaunchOptions em `shortcuts.vdf` (Non-Steam/SRM) com backup, escrita atômica e verificação pós-escrita."""
+    if not shortcuts_vdf.is_file() or not app_id.isdigit():
+        return False
+    try:
+        root = _parse_steam_binary_vdf_typed(shortcuts_vdf.read_bytes())
+    except (OSError, ValueError) as exc:
+        logger.warning("Falha ao ler shortcuts.vdf (%s): %s", shortcuts_vdf, exc)
+        return False
+    if not root or root[0][1] != 0:
+        return False
+
+    launch_opt = format_launch_option(game_name, sync_bin=sync_bin)
+    sync_bin_str = str(sync_bin)
+    changed = False
+    shortcut_rows: list[tuple[str, int, object]] = root[0][2]  # type: ignore[assignment]
+    for _idx, kind, val in shortcut_rows:
+        if kind != 0 or not isinstance(val, list):
+            continue
+        if _shortcut_entry_app_id(val) != app_id:
+            continue
+        lo_pos = next(
+            (i for i, (k, tk, _tv) in enumerate(val) if k.lower() == "launchoptions" and tk == 1),
+            None,
+        )
+        if lo_pos is not None:
+            k_orig, _tk, tv = val[lo_pos]
+            existing = str(tv).strip()
+            if WRAPPER_MARKER in existing:
+                if sync_bin_str in existing and "/.mount_" not in existing:
+                    return False
+                suffix = ""
+                if "%command%" in existing:
+                    tail = existing.split("%command%", 1)[1]
+                    if tail.strip():
+                        suffix = tail
+                new_val = f"{launch_opt}{suffix}"
+            else:
+                new_val = (
+                    f"{launch_opt} {existing}"
+                    if (existing and "%command%" not in existing)
+                    else (existing or launch_opt)
                 )
+            val[lo_pos] = (k_orig, 1, new_val)
+        else:
+            val.append(("LaunchOptions", 1, launch_opt))
+        changed = True
+        break
+
+    if not changed:
+        return False
+
+    _backup_once(shortcuts_vdf)
+    payload = _serialize_steam_binary_vdf(root)
+    tmp_path = shortcuts_vdf.with_name(f".{shortcuts_vdf.name}.{os.getpid()}.tmp")
+    tmp_path.write_bytes(payload)
+    os.replace(tmp_path, shortcuts_vdf)
+
+    if not _steam_shortcut_has_memcard_wrapper(
+        shortcuts_vdf, app_id, expected_sync_bin=sync_bin
+    ):
+        logger.error("Verificação pós-escrita falhou em %s para app_id=%s", shortcuts_vdf, app_id)
+        return False
+    return True
+
+
+def unwrap_steam_shortcut_launch_options(shortcuts_vdf: Path, *, app_id: str) -> bool:
+    """Remove o wrapper MemCard de `LaunchOptions` em `shortcuts.vdf` de forma atômica."""
+    if not shortcuts_vdf.is_file() or not app_id.isdigit():
+        return False
+    try:
+        root = _parse_steam_binary_vdf_typed(shortcuts_vdf.read_bytes())
+    except (OSError, ValueError):
+        return False
+    if not root or root[0][1] != 0:
+        return False
+
+    changed = False
+    shortcut_rows: list[tuple[str, int, object]] = root[0][2]  # type: ignore[assignment]
+    for _idx, kind, val in shortcut_rows:
+        if kind != 0 or not isinstance(val, list):
+            continue
+        if _shortcut_entry_app_id(val) != app_id:
+            continue
+        for i, (k, tk, tv) in enumerate(val):
+            if k.lower() == "launchoptions" and tk == 1 and WRAPPER_MARKER in str(tv):
+                val[i] = (k, 1, "")
+                changed = True
+        break
+
+    if not changed:
+        return False
+
+    _backup_once(shortcuts_vdf)
+    payload = _serialize_steam_binary_vdf(root)
+    tmp_path = shortcuts_vdf.with_name(f".{shortcuts_vdf.name}.{os.getpid()}.tmp")
+    tmp_path.write_bytes(payload)
+    os.replace(tmp_path, shortcuts_vdf)
+    return True
+
+
+def discover_steam_shortcuts(steam_roots: list[Path] | None = None) -> list[dict]:
+    """Descobre atalhos não-Steam, incluindo os criados pelo Steam ROM Manager."""
+    shortcuts: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for path in discover_steam_shortcuts_files(steam_roots=steam_roots):
+        try:
+            payload = _parse_steam_binary_vdf(path.read_bytes())
+        except (OSError, ValueError) as exc:
+            logger.warning("Não foi possível ler atalhos Steam em %s: %s", path, exc)
+            continue
+        rows = payload.get("shortcuts", payload)
+        if not isinstance(rows, dict):
+            continue
+        for shortcut in rows.values():
+            if not isinstance(shortcut, dict):
+                continue
+            name = str(shortcut.get("appname") or shortcut.get("AppName") or "").strip()
+            raw_app_id = shortcut.get("appid")
+            if not name or not isinstance(raw_app_id, int):
+                continue
+            app_id = str(raw_app_id & 0xFFFFFFFF)
+            key = (slugify_name(name), app_id)
+            if not app_id.isdigit() or app_id == "0" or key in seen:
+                continue
+            seen.add(key)
+            shortcuts.append(
+                {
+                    "name": name,
+                    "launcher": "steam",
+                    "app_id": app_id,
+                    "is_non_steam": True,
+                    "shortcuts_vdf_path": str(path),
+                }
+            )
     return shortcuts
 
 
@@ -1110,6 +1523,8 @@ def scan_installed_pc_games(
                 save_dirs=list(lg.get("save_dirs") or []),
                 config_path=meta.get("config_path", "") if meta else "",
                 app_ids=app_ids,
+                is_non_steam=bool(meta.get("is_non_steam", False)) if meta else False,
+                shortcuts_vdf_path=str(meta.get("shortcuts_vdf_path") or "") if meta else "",
             )
         )
     return entries
@@ -1227,7 +1642,12 @@ def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
     return None
 
 
-def _steam_app_has_memcard_wrapper(localconfig_vdf: Path, app_id: str) -> bool:
+def _steam_app_has_memcard_wrapper(
+    localconfig_vdf: Path,
+    app_id: str,
+    *,
+    expected_sync_bin: Path | None = None,
+) -> bool:
     if not localconfig_vdf.is_file():
         return False
     try:
@@ -1237,8 +1657,16 @@ def _steam_app_has_memcard_wrapper(localconfig_vdf: Path, app_id: str) -> bool:
     span = _find_vdf_app_block(text, app_id)
     if span is None:
         return False
-    body = text[span[0] : span[1]]
-    return WRAPPER_MARKER in body.split("{", 1)[0]
+    top_prefix = text[span[0] : span[1]].split("{", 1)[0]
+    m_lo = re.search(r'"LaunchOptions"[ \t]+"((?:\\.|[^"\\])*)"', top_prefix)
+    if not m_lo:
+        return False
+    lo = m_lo.group(1)
+    if WRAPPER_MARKER not in lo or "/.mount_" in lo:
+        return False
+    if expected_sync_bin is not None and str(expected_sync_bin) not in lo:
+        return False
+    return True
 
 
 def wrap_steam_launch_options(
@@ -1258,35 +1686,47 @@ def wrap_steam_launch_options(
     body_start, body_end = span
     body = text[body_start:body_end]
 
-    # Verifica se já existe LaunchOptions com memcard-pc-sync no nível raiz (antes de qualquer sub-bloco `{`)
+    # Verifica se já existe LaunchOptions com memcard-pc-sync atualizado no nível raiz
     top_prefix = body.split("{", 1)[0]
-    if WRAPPER_MARKER in top_prefix:
-        return False
+    sync_bin_str = str(sync_bin)
+    m_top_lo = re.search(r'"LaunchOptions"[ \t]+"((?:\\.|[^"\\])*)"', top_prefix)
+    trailing_after_cmd = ""
+    if m_top_lo:
+        top_lo_val = m_top_lo.group(1)
+        if WRAPPER_MARKER in top_lo_val:
+            if sync_bin_str in top_lo_val and "/.mount_" not in top_lo_val:
+                return False
+            if "%command%" in top_lo_val:
+                tail = top_lo_val.split("%command%", 1)[1]
+                if tail.strip():
+                    trailing_after_cmd = tail
 
-    # Limpa eventual LaunchOptions antigo injetado por versão anterior dentro de sub-blocos (ex.: "cloud")
+    # Limpa eventual LaunchOptions antigo (sub-bloco aninhado, legado ~/.local/bin ou efêmero /.mount_*)
     cleaned_body = re.sub(
-        r'\r?\n[ \t]*"LaunchOptions"[ \t]+"[^\r\n]*memcard-pc-sync[^\r\n]*"',
+        r'\r?\n[ \t]*"LaunchOptions"[ \t]+"(?:\\.|[^"\\])*memcard-pc-sync(?:\\.|[^"\\])*"',
         "",
         body,
     )
 
-    # Verifica se já existe LaunchOptions no nível raiz (fora de sub-blocos)
     launch_opt = format_launch_option(game_name, sync_bin=sync_bin).replace('"', '\\"')
-    # Descobre indentação das chaves filhas diretas
+    if trailing_after_cmd:
+        launch_opt = f"{launch_opt}{trailing_after_cmd}"
     m_indent = re.search(r"\r?\n([ \t]+)\"", cleaned_body)
     indent = m_indent.group(1) if m_indent else "\t\t\t\t\t\t"
 
-    # Procura LaunchOptions apenas no nível raiz (depth == 0 dentro do body)
-    lo_re = re.compile(r'("LaunchOptions"[ \t]+")([^"]*)(")')
+    lo_re = re.compile(r'("LaunchOptions"[ \t]+")((?:\\.|[^"\\])*)(")')
     m_lo = lo_re.search(cleaned_body)
     if m_lo:
         existing = m_lo.group(2).strip()
-        if WRAPPER_MARKER in existing:
+        if WRAPPER_MARKER in existing and sync_bin_str in existing and "/.mount_" not in existing:
             return False
-        new_val = f"{launch_opt} {existing}" if (existing and "%command%" not in existing) else (existing or launch_opt)
+        new_val = (
+            f"{launch_opt} {existing}"
+            if (existing and "%command%" not in existing)
+            else (existing or launch_opt)
+        )
         new_body = cleaned_body[: m_lo.start(2)] + new_val + cleaned_body[m_lo.end(2) :]
     else:
-        # Insere logo no topo do bloco do jogo (sempre no nível raiz, nunca dentro de "cloud" / "autocloud")
         new_body = f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"' + cleaned_body
 
     _backup_once(localconfig_vdf)
@@ -1943,15 +2383,38 @@ def apply_wrappers_to_games(
     check_steam_running: bool = True,
     dry_run: bool = False,
 ) -> tuple[int, bool]:
-    """Aplica automaticamente wrappers Steam Cloud em todos os jogos descobertos (Steam, Heroic/Epic, Lutris e .desktop).
+    """Aplica automaticamente wrappers Steam Cloud em todos os jogos descobertos (Steam nativo em localconfig.vdf, Non-Steam/SRM em shortcuts.vdf, Heroic/Epic, Lutris e .desktop).
 
     Retorna `(quantidade_aplicada, steam_pendente_porque_esta_aberta)`.
     """
+    persistent_sync_bin = resolve_persistent_sync_bin(sync_bin) or sync_bin
     changed = 0
     steam_pending = False
     steam_vdfs: list[Path] | None = None
+    shortcut_vdfs: list[Path] | None = None
+    shortcut_app_ids_map: dict[str, list[Path]] | None = None
     steam_running: bool | None = None
     standalone_candidates: list[PcGameEntry] = []
+
+    def _get_shortcut_map() -> dict[str, list[Path]]:
+        nonlocal shortcut_vdfs, shortcut_app_ids_map
+        if shortcut_app_ids_map is not None:
+            return shortcut_app_ids_map
+        shortcut_vdfs = discover_steam_shortcuts_files(steam_roots=steam_roots)
+        mapping: dict[str, list[Path]] = {}
+        for sp in shortcut_vdfs:
+            try:
+                root = _parse_steam_binary_vdf_typed(sp.read_bytes())
+                if root and root[0][1] == 0:
+                    for _idx, kind, val in root[0][2]:  # type: ignore[index,union-attr]
+                        if kind == 0 and isinstance(val, list):
+                            aid = _shortcut_entry_app_id(val)
+                            if aid:
+                                mapping.setdefault(aid, []).append(sp)
+            except (OSError, ValueError):
+                continue
+        shortcut_app_ids_map = mapping
+        return mapping
 
     for g in games:
         if not g.enabled:
@@ -1963,38 +2426,91 @@ def apply_wrappers_to_games(
                 continue
             if steam_running is None:
                 steam_running = _is_steam_running() if check_steam_running else False
-            if steam_running:
-                if not g.wrapped:
-                    steam_pending = True
-                continue
             if steam_vdfs is None:
                 steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
+            sc_map = _get_shortcut_map()
+            if steam_running:
+                all_verified = True
+                for app_id in app_ids:
+                    sc_targets = list(sc_map.get(app_id, []))
+                    if g.shortcuts_vdf_path:
+                        gp = Path(g.shortcuts_vdf_path)
+                        if gp.is_file() and gp not in sc_targets:
+                            sc_targets.append(gp)
+                    if g.is_non_steam or sc_targets:
+                        if not sc_targets or not any(
+                            _steam_shortcut_has_memcard_wrapper(
+                                sp, app_id, expected_sync_bin=persistent_sync_bin
+                            )
+                            for sp in sc_targets
+                        ):
+                            all_verified = False
+                            break
+                    elif not any(
+                        _steam_app_has_memcard_wrapper(
+                            vdf, app_id, expected_sync_bin=persistent_sync_bin
+                        )
+                        for vdf in steam_vdfs
+                    ):
+                        all_verified = False
+                        break
+                if not all_verified:
+                    steam_pending = True
+                continue
             applied_here = False
             wrapped_app_ids: set[str] = set()
             for app_id in app_ids:
-                for vdf in steam_vdfs:
-                    if dry_run:
-                        continue
-                    if wrap_steam_launch_options(
-                        vdf, app_id=app_id, game_name=g.name, sync_bin=sync_bin
-                    ):
-                        applied_here = True
-                        wrapped_app_ids.add(app_id)
-                    elif _steam_app_has_memcard_wrapper(vdf, app_id):
-                        wrapped_app_ids.add(app_id)
+                sc_targets = list(sc_map.get(app_id, []))
+                if g.shortcuts_vdf_path:
+                    gp = Path(g.shortcuts_vdf_path)
+                    if gp.is_file() and gp not in sc_targets:
+                        sc_targets.append(gp)
+                if g.is_non_steam or sc_targets:
+                    g.is_non_steam = True
+                    for sc_path in sc_targets:
+                        if dry_run:
+                            continue
+                        if wrap_steam_shortcut_launch_options(
+                            sc_path, app_id=app_id, game_name=g.name, sync_bin=persistent_sync_bin
+                        ):
+                            applied_here = True
+                            wrapped_app_ids.add(app_id)
+                            g.shortcuts_vdf_path = str(sc_path)
+                        elif _steam_shortcut_has_memcard_wrapper(
+                            sc_path, app_id, expected_sync_bin=persistent_sync_bin
+                        ):
+                            wrapped_app_ids.add(app_id)
+                            g.shortcuts_vdf_path = str(sc_path)
+                    # Limpa eventual LaunchOptions órfão gravado por versões antigas em localconfig.vdf
+                    if not dry_run:
+                        for vdf in steam_vdfs:
+                            unwrap_steam_launch_options(vdf, app_id=app_id)
+                else:
+                    for vdf in steam_vdfs:
+                        if dry_run:
+                            continue
+                        if wrap_steam_launch_options(
+                            vdf, app_id=app_id, game_name=g.name, sync_bin=persistent_sync_bin
+                        ):
+                            applied_here = True
+                            wrapped_app_ids.add(app_id)
+                        elif _steam_app_has_memcard_wrapper(
+                            vdf, app_id, expected_sync_bin=persistent_sync_bin
+                        ):
+                            wrapped_app_ids.add(app_id)
             if applied_here:
                 changed += 1
-            if len(wrapped_app_ids) == len(app_ids):
-                g.wrapped = True
+            if not dry_run:
+                g.wrapped = len(wrapped_app_ids) == len(app_ids)
         elif g.launcher == "heroic" and g.config_path:
             if not dry_run and wrap_heroic_game_config(
-                Path(g.config_path), game_name=g.name, sync_bin=sync_bin, app_id=g.app_id
+                Path(g.config_path), game_name=g.name, sync_bin=persistent_sync_bin, app_id=g.app_id
             ):
                 g.wrapped = True
                 changed += 1
         elif g.launcher == "lutris" and g.config_path:
             if not dry_run and wrap_lutris_game_config(
-                Path(g.config_path), game_name=g.name, sync_bin=sync_bin
+                Path(g.config_path), game_name=g.name, sync_bin=persistent_sync_bin
             ):
                 g.wrapped = True
                 changed += 1
@@ -2007,7 +2523,7 @@ def apply_wrappers_to_games(
         )
         for g in standalone_candidates:
             match = desktop_matches.get(g.name)
-            if match and _apply_wrap_to_desktop_file(match[0], match[1], g.name, sync_bin):
+            if match and _apply_wrap_to_desktop_file(match[0], match[1], g.name, persistent_sync_bin):
                 g.wrapped = True
                 changed += 1
     return changed, steam_pending
@@ -2020,22 +2536,32 @@ def remove_wrappers_from_games(
     desktop_dirs: tuple[Path, ...] | None = None,
     desktop_game_names: set[str] | None = None,
 ) -> int:
-    """Remove wrappers MemCard de Steam, Heroic (Epic/GOG), Lutris e atalhos `.desktop`."""
+    """Remove wrappers MemCard de Steam (`localconfig.vdf` e `shortcuts.vdf`), Heroic (Epic/GOG), Lutris e atalhos `.desktop`."""
     changed = 0
     steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
+    shortcut_vdfs = discover_steam_shortcuts_files(steam_roots=steam_roots)
     for g in games:
         if g.launcher == "steam" and (g.app_id or g.app_ids):
             removed_any = False
             app_ids = list(dict.fromkeys([g.app_id, *g.app_ids]))
+            sc_targets = list(shortcut_vdfs)
+            if g.shortcuts_vdf_path:
+                gp = Path(g.shortcuts_vdf_path)
+                if gp.is_file() and gp not in sc_targets:
+                    sc_targets.append(gp)
             for app_id in app_ids:
                 if not app_id.isdigit():
                     continue
                 for vdf in steam_vdfs:
                     if unwrap_steam_launch_options(vdf, app_id=app_id):
                         removed_any = True
-            if removed_any:
+                for sc_path in sc_targets:
+                    if unwrap_steam_shortcut_launch_options(sc_path, app_id=app_id):
+                        removed_any = True
+            if removed_any or g.wrapped:
                 g.wrapped = False
-                changed += 1
+                if removed_any:
+                    changed += 1
         elif g.launcher == "heroic" and g.config_path:
             if unwrap_heroic_game_config(Path(g.config_path)):
                 g.wrapped = False
@@ -3221,6 +3747,12 @@ def sync_pc_game(
                 ludusavi.backup(game.name, local_stage_root)
                 local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
                 local_hash = hash_ludusavi_game_dir(local_game_dir)
+            except (FileNotFoundError, PermissionError, OSError) as exc:
+                return PcSyncResult(
+                    game=game.name,
+                    action="error",
+                    detail=f"Ferramenta Ludusavi indisponível: {exc}",
+                )
             except Exception as exc:
                 if mode == "push":
                     return PcSyncResult(game=game.name, action="error", detail=str(exc))
@@ -3228,6 +3760,13 @@ def sync_pc_game(
             if safe_dir_name != game.name and hasattr(backend, "migrate_legacy_game_alias"):
                 try:
                     backend.migrate_legacy_game_alias(game.name, safe_dir_name)
+                except (FileNotFoundError, PermissionError) as exc:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="error",
+                        detail=f"Ferramenta rclone indisponível: {exc}",
+                        local_hash=local_hash,
+                    )
                 except Exception as exc:
                     return PcSyncResult(
                         game=game.name,
@@ -3255,6 +3794,13 @@ def sync_pc_game(
                             has_remote = backend.pull_game_dir(game.name, remote_game_dir)
                     if has_remote:
                         remote_hash = hash_ludusavi_game_dir(remote_game_dir)
+                except (FileNotFoundError, PermissionError) as exc:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="error",
+                        detail=f"Ferramenta rclone indisponível: {exc}",
+                        local_hash=local_hash,
+                    )
                 except Exception as exc:
                     return PcSyncResult(
                         game=game.name,
@@ -3377,6 +3923,13 @@ def sync_pc_game(
                             local_hash=local_hash,
                             remote_hash=local_hash,
                         )
+                    except (FileNotFoundError, PermissionError) as exc:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="error",
+                            detail=f"Ferramenta rclone indisponível no push: {exc}",
+                            local_hash=local_hash,
+                        )
                     except Exception as exc:
                         return PcSyncResult(
                             game=game.name,
@@ -3406,6 +3959,13 @@ def sync_pc_game(
                 if not dry_run:
                     try:
                         backend.push_game_dir(local_game_dir, safe_dir_name)
+                    except (FileNotFoundError, PermissionError) as exc:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="error",
+                            detail=f"Ferramenta rclone indisponível no push inicial: {exc}",
+                            local_hash=local_hash,
+                        )
                     except Exception as exc:
                         return PcSyncResult(
                             game=game.name,
@@ -3608,63 +4168,104 @@ def run_wrapped_game(
     runner=subprocess.run,
 ) -> int:
     """Modo Steam Cloud (`--wrap -- %command%`): pull pré-jogo -> executa jogo -> push pós-jogo."""
+    pre_t0 = time.monotonic()
+    _write_status_and_event(
+        config.state_dir,
+        game=game.name,
+        phase="pre_launch",
+        status="syncing",
+        message=f"Verificando save de {game.name} antes de abrir…",
+        origin="wrapper",
+        active_game=game.name,
+    )
     pre = sync_pc_game(
         game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync", dry_run=dry_run
     )
+    pre_ms = int((time.monotonic() - pre_t0) * 1000)
     if pre.action == "pulled":
         send_desktop_notification(
-            f"MemCard ativo — {game.name}",
-            "✓ Save mais recente baixado da nuvem. Abrindo o jogo...",
+            f"Save atualizado · {game.name}",
+            "Versão mais recente baixada. Bom jogo.",
             enabled=config.notify_on_sync,
             icon="document-save",
         )
     elif pre.action == "pushed":
         send_desktop_notification(
-            f"MemCard ativo — {game.name}",
-            "✓ Save local sincronizado com o servidor. Abrindo o jogo...",
+            f"Save sincronizado · {game.name}",
+            "Save local enviado antes de abrir. Bom jogo.",
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
     elif pre.action == "offline_local":
         send_desktop_notification(
-            f"MemCard ativo (offline) — {game.name}",
+            f"Modo offline · {game.name}",
             "Servidor indisponível; abrindo com o save local.",
             enabled=config.notify_on_sync,
             icon="network-offline",
         )
     elif pre.action == "conflict":
         send_desktop_notification(
-            f"MemCard — Conflito em {game.name}",
-            "Save divergiu entre máquinas. Resolva no painel MemCard.",
+            f"Conflito detectado em {game.name}",
+            "Save local e servidor diferem. Abra o aplicativo para decidir.",
             enabled=config.notify_on_sync,
             icon="dialog-warning",
             urgency="critical",
         )
+    elif pre.action == "error":
+        send_desktop_notification(
+            f"Falha no sync de {game.name}",
+            pre.detail or "Erro ao preparar o save antes de abrir o jogo.",
+            enabled=config.notify_on_sync,
+            icon="dialog-error",
+            urgency="critical",
+        )
     else:
         send_desktop_notification(
-            f"MemCard ativo — {game.name}",
-            "✓ Wrapper ativo · save sincronizado com o servidor. Bom jogo!",
+            f"Save atualizado · pronto para jogar",
+            f"{game.name} em dia. Bom jogo.",
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
+    _write_status_and_event(
+        config.state_dir,
+        game=game.name,
+        phase="running",
+        status="error" if pre.action == "error" else ("conflict" if pre.action == "conflict" else "ok"),
+        message=pre.detail or f"Pré-abertura: {pre.action}",
+        origin="wrapper",
+        duration_ms=pre_ms,
+        last_error=pre.detail if pre.action == "error" else "",
+        active_game=game.name,
+    )
     _save_state(config.state_dir, state)
 
     proc = runner(command, check=False)
     exit_code = int(getattr(proc, "returncode", 0))
 
+    post_t0 = time.monotonic()
+    _write_status_and_event(
+        config.state_dir,
+        game=game.name,
+        phase="post_exit",
+        status="syncing",
+        message=f"Enviando save de {game.name} ao servidor…",
+        origin="wrapper",
+        active_game=None,
+    )
     post = sync_pc_game(
         game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="push", dry_run=dry_run
     )
+    post_ms = int((time.monotonic() - post_t0) * 1000)
     if post.action == "pushed":
         send_desktop_notification(
-            f"MemCard — {game.name}",
-            "✓ Save enviado para o servidor com sucesso.",
+            f"Save de {game.name} enviado ao servidor",
+            f"Sincronizado em {post_ms / 1000:.1f} s.",
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
     elif post.action == "skipped_corrupt":
         send_desktop_notification(
-            f"MemCard — Envio bloqueado ({game.name})",
+            f"Envio bloqueado ({game.name})",
             post.detail,
             enabled=config.notify_on_sync,
             icon="dialog-error",
@@ -3672,42 +4273,57 @@ def run_wrapped_game(
         )
     elif post.action == "conflict":
         send_desktop_notification(
-            f"MemCard — Conflito ao salvar ({game.name})",
-            "Save divergiu entre máquinas. Resolva no painel MemCard.",
+            f"Conflito detectado em {game.name}",
+            "Save local e servidor diferem. Abra o aplicativo para decidir.",
             enabled=config.notify_on_sync,
             icon="dialog-warning",
             urgency="critical",
         )
     elif post.action == "offline_local":
         send_desktop_notification(
-            f"MemCard — {game.name} (offline)",
-            "Jogo encerrado sem conexão; save preservado localmente.",
+            f"Jogo encerrado (offline) · {game.name}",
+            "Servidor indisponível; save preservado localmente.",
             enabled=config.notify_on_sync,
             icon="network-offline",
         )
     elif post.action in {"up_to_date", "noop"}:
         send_desktop_notification(
-            f"MemCard — {game.name}",
-            "✓ Jogo encerrado · save já está atualizado no servidor.",
+            f"{game.name} em dia",
+            "Nenhuma alteração nova para enviar.",
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
     elif post.action == "skipped_empty":
         send_desktop_notification(
-            f"MemCard — {game.name}",
-            post.detail or "Jogo encerrado · nenhum save local encontrado.",
+            f"{game.name}",
+            post.detail or "Nenhum save local encontrado.",
             enabled=config.notify_on_sync,
             icon="dialog-information",
             urgency="normal",
         )
     else:
         send_desktop_notification(
-            f"MemCard — Falha ao enviar ({game.name})",
+            f"Falha ao enviar save de {game.name}",
             post.detail or "Não foi possível enviar o save ao servidor.",
             enabled=config.notify_on_sync,
             icon="dialog-error",
             urgency="critical",
         )
+    _write_status_and_event(
+        config.state_dir,
+        game=game.name,
+        phase="post_exit",
+        status=(
+            "error"
+            if post.action in {"error", "skipped_corrupt"}
+            else ("conflict" if post.action == "conflict" else "ok")
+        ),
+        message=post.detail or f"Pós-fechamento: {post.action}",
+        origin="wrapper",
+        duration_ms=post_ms,
+        last_error=post.detail if post.action in {"error", "skipped_corrupt"} else "",
+        active_game=None,
+    )
     _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, [post], dry_run=dry_run)
     return exit_code
@@ -4245,6 +4861,8 @@ def main(argv: list[str] | None = None) -> int:
                     existing_map[entry.slug].app_id = entry.app_id
                     existing_map[entry.slug].app_ids = entry.app_ids
                     existing_map[entry.slug].config_path = entry.config_path
+                    existing_map[entry.slug].is_non_steam = entry.is_non_steam
+                    existing_map[entry.slug].shortcuts_vdf_path = entry.shortcuts_vdf_path
             else:
                 config.games.append(entry)
                 existing_map[entry.slug] = entry
@@ -4317,6 +4935,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         else:
             targets = list(config.games)
+        before_state = [g.to_dict() for g in targets]
         if args.install_wrappers:
             persistent_bin = resolve_persistent_sync_bin(sync_bin)
             if persistent_bin is None:
@@ -4330,13 +4949,28 @@ def main(argv: list[str] | None = None) -> int:
                 targets, sync_bin=persistent_bin, dry_run=args.dry_run
             )
             if steam_pending:
-                print("[info] Feche a Steam para aplicar os wrappers pendentes em localconfig.vdf.")
+                if not args.dry_run and [g.to_dict() for g in targets] != before_state:
+                    config.save(cfg_path)
+                print(
+                    "Steam está em execução; feche a Steam completamente para aplicar os wrappers pendentes.",
+                    file=sys.stderr,
+                )
+                return 2
         else:
+            has_steam_target = any(
+                g.launcher == "steam" and (g.app_id or g.app_ids) for g in targets
+            )
+            if has_steam_target and _is_steam_running():
+                print(
+                    "Steam está em execução; feche a Steam para remover os wrappers.",
+                    file=sys.stderr,
+                )
+                return 2
             changed = remove_wrappers_from_games(
                 targets,
                 desktop_game_names={g.name for g in targets} if args.game else None,
             )
-        if changed and not args.dry_run:
+        if (changed or [g.to_dict() for g in targets] != before_state) and not args.dry_run:
             config.save(cfg_path)
         verb = "aplicado(s)" if args.install_wrappers else "removido(s)"
         scope = f" para {len(targets)} jogo(s) escolhido(s)" if args.game else " em todos os jogos"
@@ -4592,7 +5226,9 @@ def main(argv: list[str] | None = None) -> int:
         else list(config.games)
     )
     results: list[PcSyncResult] = []
+    has_error = False
     for g in targets:
+        t0 = time.monotonic()
         r = sync_pc_game(
             g,
             config=config,
@@ -4605,11 +5241,26 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
             archive_name=archive_arg or None,
         )
+        dur_ms = int((time.monotonic() - t0) * 1000)
         results.append(r)
         print(f"[{g.name}] {r.action}: {r.detail}")
+        if r.action == "error":
+            has_error = True
+        if not args.dry_run:
+            _write_status_and_event(
+                config.state_dir,
+                game=g.name,
+                phase="manual",
+                status="error" if r.action == "error" else ("conflict" if r.action == "conflict" else "ok"),
+                message=r.detail or r.action,
+                origin="manual",
+                duration_ms=dur_ms,
+                last_error=r.detail if r.action == "error" else "",
+                active_game=None,
+            )
     _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, results, dry_run=args.dry_run)
-    return 0
+    return 1 if has_error else 0
 
 
 if __name__ == "__main__":

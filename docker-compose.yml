@@ -34,10 +34,13 @@ services:
       retries: 3
 
   panel:
+    image: "${MEMCARD_PANEL_IMAGE:-ghcr.io/dannielmamede/memcard-panel:latest}"
     build:
       context: ./panel
     container_name: memcard-panel
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     user: "${PUID:-1000}:${PGID:-1000}"
     logging:
       driver: json-file
@@ -66,10 +69,13 @@ services:
       retries: 3
 
   scanner:
+    image: "${MEMCARD_PANEL_IMAGE:-ghcr.io/dannielmamede/memcard-panel:latest}"
     build:
       context: ./panel
     container_name: memcard-scanner
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     user: "${PUID:-1000}:${PGID:-1000}"
     logging:
       driver: json-file
@@ -105,3 +111,16 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  watchtower:
+    profiles: ["auto-update"]
+    image: containrrr/watchtower@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038
+    container_name: memcard-watchtower
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_ROLLING_RESTART: "true"
+      WATCHTOWER_POLL_INTERVAL: "${AUTO_UPDATE_INTERVAL:-21600}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro

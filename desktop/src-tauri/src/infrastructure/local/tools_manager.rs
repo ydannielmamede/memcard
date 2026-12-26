@@ -203,6 +203,38 @@ pub fn resolve_tool(bin_name: &str, resource_dir: Option<&Path>) -> ResolvedTool
     }
 }
 
+/// Resolve a tool strictly at a persistent path (never returning ephemeral `/tmp/.mount_*` paths).
+/// Used when spawning background agents whose config or subprocesses must outlive the AppImage mount.
+pub fn resolve_persistent_tool(bin_name: &str, resource_dir: Option<&Path>) -> ResolvedTool {
+    if let Some(p) = find_managed_tool(bin_name) {
+        return ResolvedTool {
+            origin: ToolOrigin::Managed,
+            path: Some(p),
+        };
+    }
+    if resource_dir.is_some() || std::env::var_os("MEMCARD_RESOURCE_DIR").is_some() {
+        let _ = sync_bundled_tools_to_managed(resource_dir);
+        if let Some(p) = find_managed_tool(bin_name) {
+            return ResolvedTool {
+                origin: ToolOrigin::Managed,
+                path: Some(p),
+            };
+        }
+    }
+    if let Some(p) = find_in_sanitized_host_path(bin_name) {
+        if !p.to_string_lossy().contains("/.mount_") {
+            return ResolvedTool {
+                origin: ToolOrigin::HostPath,
+                path: Some(p),
+            };
+        }
+    }
+    ResolvedTool {
+        origin: ToolOrigin::Missing,
+        path: None,
+    }
+}
+
 pub fn file_sha256_hex(path: &Path) -> AppResult<String> {
     let mut file = fs::File::open(path)
         .map_err(|e| DomainError::Unexpected(format!("Falha ao abrir {}: {e}", path.display())))?;

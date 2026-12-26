@@ -6,7 +6,7 @@ pub mod ports;
 
 use std::sync::Arc;
 
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WindowEvent};
 
 use application::state::AppState;
 
@@ -14,15 +14,40 @@ const OPERATION_EVENT_NAME: &str = "memcard://operation-progress";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Single-instance check + deep link forwarding (`memcard://pair?...`).
+    if let Some(uri) = infrastructure::local::desktop_integration::extract_pair_uri_from_args() {
+        if infrastructure::local::desktop_integration::try_forward_to_existing_instance(&uri) {
+            return;
+        }
+        if let Some(payload) = infrastructure::local::desktop_integration::parse_memcard_pair_uri(&uri) {
+            infrastructure::local::desktop_integration::set_pending_deep_link(payload);
+        }
+    }
+
     let app_state = Arc::new(
         AppState::init_production().expect("falha ao inicializar estado do MemCard Desktop"),
     );
 
+    let state_for_close = Arc::clone(&app_state);
     tauri::Builder::default()
         .manage(Arc::clone(&app_state))
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let minimize = state_for_close
+                    .repo
+                    .get_settings()
+                    .map(|s| s.minimize_to_tray)
+                    .unwrap_or(true);
+                if minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
-            if let Ok(res_dir) = app.path().resource_dir() {
+            let res_dir_opt = app.path().resource_dir().ok();
+            if let Some(res_dir) = res_dir_opt.clone() {
                 app_state.set_resource_dir(res_dir.clone());
                 // Internal path only; used to resolve AppImage-bundled helper tools.
                 std::env::set_var("MEMCARD_RESOURCE_DIR", res_dir);
@@ -30,6 +55,29 @@ pub fn run() {
             app_state.operations.set_emitter(Arc::new(move |event| {
                 let _ = handle.emit(OPERATION_EVENT_NAME, &event);
             }));
+
+            // Silent background reconciliation of managed agents/tools + x-scheme-handler/memcard.
+            let reconcile_res = res_dir_opt.clone();
+            std::thread::Builder::new()
+                .name("memcard-reconcile".to_string())
+                .spawn(move || {
+                    let _ = infrastructure::local::pc_agent::reconcile_managed_agents_and_tools(
+                        reconcile_res.as_deref(),
+                    );
+                    infrastructure::local::desktop_integration::ensure_linux_desktop_entry();
+                })
+                .ok();
+
+            // System Tray + single-instance socket + lightweight activity monitor.
+            let _ = infrastructure::local::tray::init_tray(app.handle(), Arc::clone(&app_state));
+            infrastructure::local::desktop_integration::start_single_instance_listener(
+                app.handle().clone(),
+            );
+            infrastructure::local::activity_monitor::spawn_activity_monitor(
+                app.handle().clone(),
+                Arc::clone(&app_state),
+            );
+
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.with_webview(|webview| {
@@ -52,6 +100,9 @@ pub fn run() {
             commands::app::operations_list,
             commands::app::operation_cancel,
             commands::app::app_export_diagnostics,
+            commands::app::app_consume_pending_deep_link,
+            commands::app::app_check_update,
+            commands::app::app_apply_update,
             // server
             commands::server::server_test_connection,
             commands::server::server_connect,
@@ -59,6 +110,7 @@ pub fn run() {
             commands::server::server_pairing_start,
             commands::server::server_pairing_poll,
             commands::server::server_pairing_cancel,
+            commands::server::server_claim_deep_link_pairing,
             commands::server::server_get_overview,
             commands::server::server_list_games,
             commands::server::server_get_game_detail,
@@ -109,6 +161,8 @@ pub fn run() {
             commands::local::sync_detect_overlaps,
             commands::local::game_local_sync_status,
             commands::local::games_local_sync_statuses,
+            commands::local::steam_close_and_apply_wrappers,
+            commands::local::pc_agent_test_game_autosync,
             // switch-jksv
             commands::switch_sync::switch_agent_status,
             commands::switch_sync::switch_agent_set_watcher_controls,

@@ -1,7 +1,7 @@
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
-    AppSettingsDto, LocalAutomationDto, OperationRecordDto, ServerProfileDto, StorageLibraryRecord,
-    WebDavProfileDto,
+    AppSettingsDto, LocalAutomationDto, OperationRecordDto, PendingWrapperOpDto, ServerProfileDto,
+    StorageLibraryRecord, WebDavProfileDto,
 };
 
 /// Repositório de persistência local (SQLite).
@@ -36,4 +36,8 @@ pub trait AppRepository: Send + Sync {
     fn delete_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord>;
     fn set_default_storage_library(&self, id: &str) -> AppResult<StorageLibraryRecord>;
     fn mark_storage_library_scanned(&self, id: &str, scanned_at: &str) -> AppResult<()>;
+
+    fn upsert_pending_wrapper_op(&self, game_name: &str, enabled: bool) -> AppResult<()>;
+    fn remove_pending_wrapper_op(&self, game_name: &str) -> AppResult<()>;
+    fn list_pending_wrapper_ops(&self) -> AppResult<Vec<PendingWrapperOpDto>>;
 }

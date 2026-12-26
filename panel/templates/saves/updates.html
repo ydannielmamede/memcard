@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+
+{% block title %}Atualizações — Configurações — MemCard{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Configurações</h1>
+    <div class="page-subtitle">
+      Atualizações automáticas do servidor, releases de aplicativos e saúde dos dispositivos.
+    </div>
+  </div>
+</header>
+
+{% include "saves/_settings_tabs.html" %}
+
+<div class="updates-grid">
+  <section class="card">
+    <div class="card-head-row">
+      <h2 class="card-title">Painel Web &amp; Scanner</h2>
+      <span class="badge badge-ok">✓ v{{ version_info.panel_version }} · Em dia</span>
+    </div>
+    <div class="updates-spec-list">
+      <div class="updates-spec-row">
+        <span class="muted">Imagem GHCR</span>
+        <code class="mono">{{ panel_image }}</code>
+      </div>
+      <div class="updates-spec-row">
+        <span class="muted">Auto-update</span>
+        <code class="mono">{% if watchtower_enabled %}Watchtower ativo · rolling restart{% else %}Perfil auto-update disponível no Compose{% endif %}</code>
+      </div>
+      <div class="updates-spec-row">
+        <span class="muted">Build / Commit</span>
+        <code class="mono">v{{ version_info.panel_version }} ({{ version_info.panel_git_sha }}) · scanner v{{ scanner_version }}</code>
+      </div>
+      <div class="updates-spec-row">
+        <span class="muted">Cache PWA</span>
+        <code class="mono">{{ version_info.pwa_cache_name }}</code>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head-row">
+      <h2 class="card-title">Aplicativos oficiais</h2>
+      <a class="btn btn-sm" href="{% url 'saves:updates_hub' %}?refresh=1">Verificar releases</a>
+    </div>
+
+    <div class="updates-app-card">
+      <div class="updates-app-head">
+        <strong>MemCard Desktop (Linux AppImage)</strong>
+        {% if app_releases.pc_appimage.available %}
+          <span class="badge badge-ok">
+            {% if app_releases.pc_appimage.local_fallback_ready %}✓ Fallback local ok{% else %}✓ GitHub Releases{% endif %}
+          </span>
+        {% else %}
+          <span class="badge">Indisponível</span>
+        {% endif %}
+      </div>
+      <code class="mono muted" style="font-size:0.78rem;">
+        {% if app_releases.pc_appimage.available %}
+          v{{ app_releases.pc_appimage.version }} · {{ app_releases.pc_appimage.size_label }}
+          {% if app_releases.pc_appimage.sha256 %}· sha256: {{ app_releases.pc_appimage.sha256|slice:":12" }}…{% endif %}
+        {% else %}
+          Nenhuma release .AppImage encontrada em {{ app_releases.repo }}.
+        {% endif %}
+      </code>
+    </div>
+
+    <div class="updates-app-card">
+      <div class="updates-app-head">
+        <strong>MemCard Mobile (Android APK)</strong>
+        {% if app_releases.mobile_apk.available %}
+          <span class="badge badge-ok">✓ v{{ app_releases.mobile_apk.version }}</span>
+        {% else %}
+          <span class="badge">Em breve</span>
+        {% endif %}
+      </div>
+      <code class="mono muted" style="font-size:0.78rem;">
+        Publicado automaticamente via GitHub Releases
+      </code>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:1.25rem;">
+  <h2 class="card-title">Dispositivos conectados</h2>
+  <p class="card-desc">Versões sincronizadas automaticamente pelo app — nenhum script manual necessário.</p>
+  <div class="updates-devices-list">
+    {% for cli in connected_clients %}
+      <div class="updates-device-row">
+        <div>
+          <strong>{{ cli.hostname }}</strong>
+          <div class="muted" style="font-size:0.8rem;">{{ cli.os|default:"Linux" }}</div>
+        </div>
+        <code class="mono">v{{ cli.agent_version }}</code>
+        <span class="badge {% if cli.is_stale %}badge{% else %}badge-ok{% endif %}">{{ cli.update_status_label }}</span>
+        <span class="muted" style="font-size:0.82rem;text-align:right;">{{ cli.last_seen_label }}</span>
+      </div>
+    {% empty %}
+      {% for dev in devices %}
+        <div class="updates-device-row">
+          <div>
+            <strong>{{ dev.name }}</strong>
+            <div class="muted" style="font-size:0.8rem;">{{ dev.notes|default:"Dispositivo pareado" }}</div>
+          </div>
+          <code class="mono">{{ dev.webdav_username|default:"API" }}</code>
+          <span class="badge badge-ok">✓ Em dia</span>
+          <span class="muted" style="font-size:0.82rem;text-align:right;">Pareado</span>
+        </div>
+      {% empty %}
+        <p class="muted" style="margin:0.5rem 0 0;">Nenhum dispositivo conectado ainda. Acesse <a href="{% url 'saves:connect_hub' %}">Conectar</a>.</p>
+      {% endfor %}
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -3,6 +3,7 @@
 from saves.views_legacy import (
     connect_create_folders,
     connect_download,
+    connect_download_app,
     connect_hub,
     connect_pc_save_sync_agent,
     connect_reveal_password,
@@ -15,6 +16,7 @@ from saves.views_legacy import (
 __all__ = [
     "connect_create_folders",
     "connect_download",
+    "connect_download_app",
     "connect_hub",
     "connect_pc_save_sync_agent",
     "connect_reveal_password",

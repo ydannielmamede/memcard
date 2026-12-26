@@ -78,10 +78,15 @@ def _api_v1_required(view_func):
 @_api_v1_required
 def api_v1_index(request):
     """Schema/índice documentado da API REST v1 do MemCard."""
+    from saves.version import get_version_info
+
+    ver_info = get_version_info()
     return JsonResponse(
         {
             "ok": True,
             "api": "memcard-v1",
+            "panel_version": ver_info["panel_version"],
+            "panel_git_sha": ver_info["panel_git_sha"],
             "auth": [
                 "Session cookie (Django login; CSRF obrigatório em POST)",
                 "Authorization: Bearer <ApiToken> (escopos: readonly, scan, agent, write, admin)",

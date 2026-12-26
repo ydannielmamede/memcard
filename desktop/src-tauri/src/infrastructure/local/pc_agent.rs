@@ -43,8 +43,116 @@ pub fn default_pc_agent_state_dir() -> PathBuf {
     base.join("memcard-pc-sync")
 }
 
+pub fn managed_agents_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".local/share"));
+    base.join("memcard-desktop/agents")
+}
+
 pub fn default_pc_agent_binary_path() -> PathBuf {
-    home_dir().join(".local/bin/memcard-pc-sync")
+    managed_agents_dir().join("memcard-pc-sync")
+}
+
+/// Silently reconciles bundled agent scripts and helper tools into `~/.local/share/memcard-desktop/`
+/// comparing SHA-256 (always aligning to this AppImage build). Never touches `~/.local/bin/` symlinks.
+pub fn reconcile_managed_agents_and_tools(resource_dir: Option<&Path>) -> Vec<String> {
+    let mut updated = Vec::new();
+    let agents_dir = managed_agents_dir();
+    let pairs: [(&str, Option<PathBuf>); 2] = [
+        ("memcard-pc-sync", find_bundled_pc_agent_script(resource_dir)),
+        (
+            "memcard-switch-sync",
+            crate::infrastructure::local::switch_agent::find_bundled_switch_agent_script(
+                resource_dir,
+            ),
+        ),
+    ];
+    for (bin_name, src_opt) in pairs {
+        let Some(src) = src_opt else { continue };
+        let Ok(bytes) = fs::read(&src) else { continue };
+        let dst = agents_dir.join(bin_name);
+        if let Ok(dst_meta) = fs::symlink_metadata(&dst) {
+            if dst_meta.file_type().is_symlink() {
+                continue;
+            }
+        }
+        let src_sha =
+            crate::infrastructure::local::tools_manager::file_sha256_hex(&src).ok();
+        let dst_sha = if dst.is_file() {
+            crate::infrastructure::local::tools_manager::file_sha256_hex(&dst).ok()
+        } else {
+            None
+        };
+        if src_sha.is_some() && src_sha == dst_sha && is_executable(&dst) {
+            continue;
+        }
+        if atomic_write_bytes(&dst, &bytes, false).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&dst, fs::Permissions::from_mode(0o755));
+            }
+            updated.push(bin_name.to_string());
+        }
+    }
+    let synced_tools =
+        crate::infrastructure::local::tools_manager::sync_bundled_tools_to_managed(resource_dir);
+    updated.extend(synced_tools);
+    updated
+}
+
+/// Sends a sanitized native desktop notification on Linux (`gdbus` -> `notify-send`).
+pub fn send_native_notification(title: &str, body: &str, critical: bool) -> bool {
+    let urgency_byte = if critical { "2" } else { "1" };
+    let urgency_str = if critical { "critical" } else { "normal" };
+    if let Some(gdbus) = find_in_path("gdbus") {
+        let mut cmd = std::process::Command::new(gdbus);
+        cmd.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.Notifications",
+            "--object-path",
+            "/org/freedesktop/Notifications",
+            "--method",
+            "org.freedesktop.Notifications.Notify",
+            "MemCard",
+            "0",
+            if critical { "dialog-warning" } else { "emblem-default" },
+            title,
+            body,
+            "[]",
+            &format!("{{'urgency': <byte {urgency_byte}>}}"),
+            "5000",
+        ])
+        .env_remove("LD_PRELOAD")
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        if cmd.status().map(|s| s.success()).unwrap_or(false) {
+            return true;
+        }
+    }
+    if let Some(ns) = find_in_path("notify-send") {
+        let mut cmd = std::process::Command::new(ns);
+        cmd.args(["-a", "MemCard", "-u", urgency_str, "-t", "5000", "--", title, body])
+            .env_remove("LD_PRELOAD")
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if cmd.status().map(|s| s.success()).unwrap_or(false) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
@@ -205,8 +313,13 @@ pub(crate) fn inject_resolved_tools_env(cmd: &mut Command, resource_dir: Option<
         ("rclone", "MEMCARD_RCLONE_BIN"),
         ("ludusavi", "MEMCARD_LUDUSAVI_BIN"),
     ] {
+        // Always inject persistent managed paths (~/.local/share/memcard-desktop/tools/*),
+        // never ephemeral /tmp/.mount_* paths from an AppImage mount.
         let resolved =
-            crate::infrastructure::local::tools_manager::resolve_tool(tool_name, resource_dir);
+            crate::infrastructure::local::tools_manager::resolve_persistent_tool(
+                tool_name,
+                resource_dir,
+            );
         if let Some(path) = resolved.path {
             cmd.env(env_var, &path);
             if let Some(parent) = path.parent() {
@@ -328,7 +441,7 @@ pub fn is_steam_running() -> bool {
         }
         if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
             let trimmed = comm.trim().to_ascii_lowercase();
-            if trimmed == "steam" {
+            if matches!(trimmed.as_str(), "steam" | "steamwebhelper") {
                 return true;
             }
         }
@@ -631,11 +744,20 @@ pub fn find_bundled_pc_agent_script(resource_dir: Option<&Path>) -> Option<PathB
     None
 }
 
-fn read_agent_state_summary(state_dir: &Path) -> (Option<String>, usize, Option<String>) {
+fn read_agent_state_summary(
+    state_dir: &Path,
+) -> (
+    Option<String>,
+    usize,
+    Option<String>,
+    Option<String>,
+    Vec<crate::domain::models::AutoSyncEventDto>,
+) {
     let status_file = state_dir.join("status.json");
     let mut last_sync_at: Option<String> = None;
     let mut pending_count: usize = 0;
     let mut last_error: Option<String> = None;
+    let mut active_game: Option<String> = None;
 
     if let Ok(meta) = fs::metadata(&status_file) {
         if meta.is_file() && meta.len() <= 256 * 1024 {
@@ -655,11 +777,84 @@ fn read_agent_state_summary(state_dir: &Path) -> (Option<String>, usize, Option<
                         .and_then(Value::as_str)
                         .filter(|s| !s.trim().is_empty())
                         .map(redact_secrets);
+                    active_game = val
+                        .get("active_game")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string);
                 }
             }
         }
     }
-    (last_sync_at, pending_count, last_error)
+
+    let mut recent_events: Vec<crate::domain::models::AutoSyncEventDto> = Vec::new();
+    let events_file = state_dir.join("events.jsonl");
+    if let Ok(meta) = fs::metadata(&events_file) {
+        if meta.is_file() && meta.len() <= 1024 * 1024 {
+            if let Ok(raw) = fs::read_to_string(&events_file) {
+                let parsed: Vec<crate::domain::models::AutoSyncEventDto> = raw
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .filter_map(|line| {
+                        let v: Value = serde_json::from_str(line).ok()?;
+                        Some(crate::domain::models::AutoSyncEventDto {
+                            ts: v.get("ts").and_then(Value::as_str).unwrap_or("").to_string(),
+                            game: v.get("game").and_then(Value::as_str).unwrap_or("").to_string(),
+                            phase: v.get("phase").and_then(Value::as_str).unwrap_or("").to_string(),
+                            status: v.get("status").and_then(Value::as_str).unwrap_or("ok").to_string(),
+                            origin: v.get("origin").and_then(Value::as_str).unwrap_or("wrapper").to_string(),
+                            message: redact_secrets(v.get("message").and_then(Value::as_str).unwrap_or("")),
+                            duration_ms: v.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
+                            bytes_transferred: v.get("bytes_transferred").and_then(Value::as_u64).unwrap_or(0),
+                            last_error: redact_secrets(v.get("last_error").and_then(Value::as_str).unwrap_or("")),
+                        })
+                    })
+                    .collect();
+                let start = parsed.len().saturating_sub(20);
+                recent_events = parsed.into_iter().skip(start).rev().collect();
+            }
+        }
+    }
+
+    (last_sync_at, pending_count, last_error, active_game, recent_events)
+}
+
+pub fn append_auto_sync_event(
+    state_dir: &Path,
+    game: &str,
+    phase: &str,
+    status: &str,
+    origin: &str,
+    message: &str,
+    duration_ms: u64,
+) {
+    let _ = fs::create_dir_all(state_dir);
+    let now = chrono::Utc::now().to_rfc3339();
+    let event = serde_json::json!({
+        "ts": now,
+        "game": game,
+        "phase": phase,
+        "status": status,
+        "origin": origin,
+        "message": message,
+        "duration_ms": duration_ms,
+        "bytes_transferred": 0,
+        "last_error": if status == "error" { message } else { "" },
+    });
+    let events_path = state_dir.join("events.jsonl");
+    let mut lines: Vec<String> = fs::read_to_string(&events_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    lines.push(event.to_string());
+    if lines.len() > 100 {
+        let drop_n = lines.len() - 100;
+        lines.drain(0..drop_n);
+    }
+    let body = format!("{}\n", lines.join("\n"));
+    let _ = atomic_write_bytes(&events_path, body.as_bytes(), false);
 }
 
 fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
@@ -688,6 +883,385 @@ fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamWrapperProbe {
+    pub is_non_steam: bool,
+    pub active: bool,
+    pub target_label: String,
+    pub stale_path: bool,
+}
+
+fn read_vdf_cstr(data: &[u8], offset: &mut usize) -> Option<String> {
+    let end = data[*offset..].iter().position(|&b| b == 0)?;
+    let s = String::from_utf8_lossy(&data[*offset..*offset + end]).into_owned();
+    *offset += end + 1;
+    Some(s)
+}
+
+fn skip_vdf_object(data: &[u8], offset: &mut usize, depth: usize) -> Option<()> {
+    if depth > 32 {
+        return None;
+    }
+    while *offset < data.len() {
+        let kind = data[*offset];
+        *offset += 1;
+        if kind == 8 {
+            return Some(());
+        }
+        let _key = read_vdf_cstr(data, offset)?;
+        match kind {
+            0 => skip_vdf_object(data, offset, depth + 1)?,
+            1 => {
+                let _val = read_vdf_cstr(data, offset)?;
+            }
+            2 | 3 | 4 | 6 => {
+                if *offset + 4 > data.len() {
+                    return None;
+                }
+                *offset += 4;
+            }
+            5 => {
+                let mut found = false;
+                while *offset + 1 < data.len() {
+                    if data[*offset] == 0 && data[*offset + 1] == 0 {
+                        *offset += 2;
+                        found = true;
+                        break;
+                    }
+                    *offset += 2;
+                }
+                if !found {
+                    return None;
+                }
+            }
+            7 => {
+                if *offset + 8 > data.len() {
+                    return None;
+                }
+                *offset += 8;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Lê `shortcuts.vdf` binário da Steam e retorna `app_id (u32) -> LaunchOptions` por entrada.
+pub fn parse_shortcuts_vdf_launch_options(bytes: &[u8]) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    if bytes.is_empty() || bytes[0] != 0 {
+        return map;
+    }
+    let mut offset = 1usize;
+    if read_vdf_cstr(bytes, &mut offset).is_none() {
+        return map;
+    }
+    while offset < bytes.len() {
+        let kind = bytes[offset];
+        offset += 1;
+        if kind == 8 {
+            break;
+        }
+        if read_vdf_cstr(bytes, &mut offset).is_none() {
+            break;
+        }
+        if kind != 0 {
+            // Unexpected non-object under root
+            break;
+        }
+        let mut app_id: Option<String> = None;
+        let mut launch_options = String::new();
+        let mut ok = true;
+        while offset < bytes.len() {
+            let ekind = bytes[offset];
+            offset += 1;
+            if ekind == 8 {
+                break;
+            }
+            let Some(ekey) = read_vdf_cstr(bytes, &mut offset) else {
+                ok = false;
+                break;
+            };
+            match ekind {
+                0 => {
+                    if skip_vdf_object(bytes, &mut offset, 1).is_none() {
+                        ok = false;
+                        break;
+                    }
+                }
+                1 => {
+                    let Some(val) = read_vdf_cstr(bytes, &mut offset) else {
+                        ok = false;
+                        break;
+                    };
+                    if ekey.eq_ignore_ascii_case("launchoptions") {
+                        launch_options = val;
+                    }
+                }
+                2 | 3 | 4 | 6 => {
+                    if offset + 4 > bytes.len() {
+                        ok = false;
+                        break;
+                    }
+                    if ekind == 2 && ekey.eq_ignore_ascii_case("appid") {
+                        let raw = u32::from_le_bytes([
+                            bytes[offset],
+                            bytes[offset + 1],
+                            bytes[offset + 2],
+                            bytes[offset + 3],
+                        ]);
+                        app_id = Some(raw.to_string());
+                    }
+                    offset += 4;
+                }
+                5 => {
+                    let mut found = false;
+                    while offset + 1 < bytes.len() {
+                        if bytes[offset] == 0 && bytes[offset + 1] == 0 {
+                            offset += 2;
+                            found = true;
+                            break;
+                        }
+                        offset += 2;
+                    }
+                    if !found {
+                        ok = false;
+                        break;
+                    }
+                }
+                7 => {
+                    if offset + 8 > bytes.len() {
+                        ok = false;
+                        break;
+                    }
+                    offset += 8;
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            break;
+        }
+        if let Some(id) = app_id {
+            map.insert(id, launch_options);
+        }
+    }
+    map
+}
+
+fn read_text_vdf_quoted(bytes: &[u8], i: &mut usize) -> Option<String> {
+    if *i >= bytes.len() || bytes[*i] != b'"' {
+        return None;
+    }
+    *i += 1;
+    let mut out = Vec::new();
+    while *i < bytes.len() {
+        let ch = bytes[*i];
+        *i += 1;
+        if ch == b'\\' && *i < bytes.len() {
+            out.push(bytes[*i]);
+            *i += 1;
+        } else if ch == b'"' {
+            return Some(String::from_utf8_lossy(&out).into_owned());
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+/// Extrai `LaunchOptions` no nível raiz do bloco `"<app_id>" { ... }` em `localconfig.vdf`.
+/// Retorna `None` se o bloco do jogo não existir, ou `Some("")` se existir sem `LaunchOptions` na raiz.
+pub fn extract_localconfig_launch_options(text: &str, app_id: &str) -> Option<String> {
+    let needle = format!("\"{app_id}\"");
+    let bytes = text.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = text[search_from..].find(&needle) {
+        let start = search_from + rel;
+        search_from = start + needle.len();
+        let mut i = start + needle.len();
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'{' {
+            continue;
+        }
+        i += 1;
+        let mut depth = 1usize;
+        let mut launch_options = String::new();
+        while i < bytes.len() && depth > 0 {
+            match bytes[i] {
+                b' ' | b'\t' | b'\r' | b'\n' => {
+                    i += 1;
+                }
+                b'{' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b'}' => {
+                    depth -= 1;
+                    i += 1;
+                }
+                b'"' => {
+                    let Some(key) = read_text_vdf_quoted(bytes, &mut i) else {
+                        break;
+                    };
+                    let mut j = i;
+                    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
+                    }
+                    if depth == 1 && j < bytes.len() && bytes[j] == b'"' {
+                        let Some(val) = read_text_vdf_quoted(bytes, &mut j) else {
+                            break;
+                        };
+                        if key.eq_ignore_ascii_case("launchoptions") {
+                            launch_options = val;
+                        }
+                        i = j;
+                    }
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+        return Some(launch_options);
+    }
+    None
+}
+
+fn discover_steam_vdf_files(file_name: &str, extra_path: Option<&str>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.is_file() {
+            return;
+        }
+        let key = fs::canonicalize(&p)
+            .unwrap_or_else(|_| p.clone())
+            .to_string_lossy()
+            .into_owned();
+        if seen.insert(key) {
+            out.push(p);
+        }
+    };
+    if let Some(raw) = extra_path.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(expand_tilde(raw));
+    }
+    let home = home_dir();
+    let steam_roots = [
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    for root in steam_roots {
+        let userdata = root.join("userdata");
+        let Ok(entries) = fs::read_dir(&userdata) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            push_unique(entry.path().join("config").join(file_name));
+        }
+    }
+    out
+}
+
+pub fn probe_steam_game_wrapper_in_files(
+    app_ids: &[String],
+    config_is_non_steam: bool,
+    shortcuts_files: &[PathBuf],
+    localconfig_files: &[PathBuf],
+) -> Option<SteamWrapperProbe> {
+    let clean_ids: Vec<&str> = app_ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
+    if clean_ids.is_empty() {
+        return None;
+    }
+
+    let mut sc_matched_any = false;
+    let mut sc_all_active = true;
+    let mut sc_stale = false;
+    for sc_path in shortcuts_files {
+        let Ok(bytes) = fs::read(sc_path) else {
+            continue;
+        };
+        let entries = parse_shortcuts_vdf_launch_options(&bytes);
+        for aid in &clean_ids {
+            if let Some(lo) = entries.get(*aid) {
+                sc_matched_any = true;
+                if lo.contains("/.mount_") {
+                    sc_stale = true;
+                    sc_all_active = false;
+                } else if !lo.contains("memcard-pc-sync") {
+                    sc_all_active = false;
+                }
+            }
+        }
+    }
+    if sc_matched_any {
+        return Some(SteamWrapperProbe {
+            is_non_steam: true,
+            active: sc_all_active,
+            target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
+            stale_path: sc_stale,
+        });
+    }
+    if config_is_non_steam && !shortcuts_files.is_empty() {
+        return Some(SteamWrapperProbe {
+            is_non_steam: true,
+            active: false,
+            target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
+            stale_path: false,
+        });
+    }
+
+    let mut lc_matched_any = false;
+    let mut lc_all_active = true;
+    let mut lc_stale = false;
+    for lc_path in localconfig_files {
+        let Ok(text) = fs::read_to_string(lc_path) else {
+            continue;
+        };
+        for aid in &clean_ids {
+            if let Some(lo) = extract_localconfig_launch_options(&text, aid) {
+                lc_matched_any = true;
+                if lo.contains("/.mount_") {
+                    lc_stale = true;
+                    lc_all_active = false;
+                } else if !lo.contains("memcard-pc-sync") {
+                    lc_all_active = false;
+                }
+            }
+        }
+    }
+    if lc_matched_any {
+        return Some(SteamWrapperProbe {
+            is_non_steam: false,
+            active: lc_all_active,
+            target_label: "localconfig.vdf (Steam nativo)".to_string(),
+            stale_path: lc_stale,
+        });
+    }
+
+    None
+}
+
+pub fn probe_steam_game_wrapper(
+    app_ids: &[String],
+    config_is_non_steam: bool,
+    shortcuts_vdf_path: &str,
+) -> Option<SteamWrapperProbe> {
+    let sc_files = discover_steam_vdf_files("shortcuts.vdf", Some(shortcuts_vdf_path));
+    let lc_files = discover_steam_vdf_files("localconfig.vdf", None);
+    probe_steam_game_wrapper_in_files(app_ids, config_is_non_steam, &sc_files, &lc_files)
+}
+
 fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>> {
     let parsed: Value = serde_json::from_str(raw_json)
         .map_err(|err| DomainError::Validation(format!("config.json do agente inválido: {err}")))?;
@@ -709,7 +1283,7 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             continue;
         };
         let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-        let wrapped = obj.get("wrapped").and_then(Value::as_bool).unwrap_or(false);
+        let mut wrapped = obj.get("wrapped").and_then(Value::as_bool).unwrap_or(false);
         let launcher = obj
             .get("launcher")
             .and_then(Value::as_str)
@@ -730,6 +1304,41 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             .trim()
             .to_string();
 
+        let mut is_non_steam = obj
+            .get("is_non_steam")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if launcher == "steam" {
+            let mut ids: Vec<String> = Vec::new();
+            if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
+                if !id.is_empty() {
+                    ids.push(id.to_string());
+                }
+            }
+            if let Some(arr) = obj.get("app_ids").and_then(Value::as_array) {
+                for item in arr {
+                    if let Some(s) = item.as_str().map(str::trim) {
+                        if !s.is_empty() && !ids.iter().any(|x| x == s) {
+                            ids.push(s.to_string());
+                        }
+                    }
+                }
+            }
+            let sc_path = obj
+                .get("shortcuts_vdf_path")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if let Some(probe) = probe_steam_game_wrapper(&ids, is_non_steam, sc_path) {
+                is_non_steam = probe.is_non_steam;
+                wrapped = probe.active;
+            }
+        }
+        let wrapper_state = if wrapped {
+            "active".to_string()
+        } else {
+            "inactive".to_string()
+        };
+
         out.push(PcConfiguredGameDto {
             name: name.to_string(),
             enabled,
@@ -738,6 +1347,10 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             path,
             accessible,
             conflict_policy,
+            wrapper_state,
+            is_non_steam,
+            last_sync_at: None,
+            last_error: None,
         });
     }
     Ok(out)
@@ -920,7 +1533,8 @@ pub fn inspect_pc_agent_with_resources(
     let steam_running = is_steam_running();
     let systemd_available = is_systemd_user_available();
     let watch_service_active = is_watch_service_active();
-    let (last_sync_at, pending_count, last_error) = read_agent_state_summary(state_dir);
+    let (last_sync_at, pending_count, last_error, active_game, recent_events) =
+        read_agent_state_summary(state_dir);
 
     let (installed, source, resolved_binary) = if user_installed {
         (
@@ -1020,6 +1634,8 @@ pub fn inspect_pc_agent_with_resources(
         last_sync_at,
         pending_count,
         last_error,
+        active_game,
+        recent_events,
         python3_available,
         ludusavi_available,
         rclone_available,
@@ -1810,5 +2426,119 @@ mod tests {
                 .unwrap();
         assert!(val["games"]["hades"].get("last_synced_hash").is_none());
         assert!(val["games"]["hades"].get("last_deleted_at").is_some());
+    }
+
+    fn build_sample_shortcuts_vdf(entries: &[(u32, &str, &str)]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.push(0);
+        buf.extend_from_slice(b"shortcuts\0");
+        for (idx, (app_id, app_name, launch_opts)) in entries.iter().enumerate() {
+            buf.push(0);
+            buf.extend_from_slice(idx.to_string().as_bytes());
+            buf.push(0);
+            buf.push(2);
+            buf.extend_from_slice(b"appid\0");
+            buf.extend_from_slice(&app_id.to_le_bytes());
+            buf.push(1);
+            buf.extend_from_slice(b"AppName\0");
+            buf.extend_from_slice(app_name.as_bytes());
+            buf.push(0);
+            buf.push(1);
+            buf.extend_from_slice(b"LaunchOptions\0");
+            buf.extend_from_slice(launch_opts.as_bytes());
+            buf.push(0);
+            buf.push(0);
+            buf.extend_from_slice(b"tags\0");
+            buf.push(8);
+            buf.push(8);
+        }
+        buf.push(8);
+        buf.push(8);
+        buf
+    }
+
+    #[test]
+    fn shortcuts_vdf_probe_isolates_per_game_and_rejects_ephemeral_mount() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sc_path = dir.path().join("shortcuts.vdf");
+        let raw = build_sample_shortcuts_vdf(&[
+            (
+                3631224242,
+                "LEGO Batman: Legacy of the Dark Knight",
+                "/home/u/.local/share/memcard-desktop/agents/memcard-pc-sync --game \"LEGO Batman\" --wrap -- %command%",
+            ),
+            (4222491526, "REANIMAL", ""),
+        ]);
+        fs::write(&sc_path, &raw).unwrap();
+
+        let map = parse_shortcuts_vdf_launch_options(&raw);
+        assert_eq!(map.len(), 2);
+        assert!(map["3631224242"].contains("memcard-pc-sync"));
+        assert!(map["4222491526"].is_empty());
+
+        let lego = probe_steam_game_wrapper_in_files(
+            &["3631224242".to_string()],
+            true,
+            &[sc_path.clone()],
+            &[],
+        )
+        .expect("lego probe");
+        assert!(lego.is_non_steam);
+        assert!(lego.active);
+        assert!(!lego.stale_path);
+
+        // Even if config had is_non_steam=false, finding app_id in shortcuts.vdf takes precedence
+        let reanimal = probe_steam_game_wrapper_in_files(
+            &["4222491526".to_string()],
+            false,
+            &[sc_path.clone()],
+            &[],
+        )
+        .expect("reanimal probe");
+        assert!(reanimal.is_non_steam);
+        assert!(!reanimal.active);
+
+        let eph_raw = build_sample_shortcuts_vdf(&[(
+            3631224242,
+            "LEGO Batman",
+            "/tmp/.mount_abc/memcard-pc-sync --game \"LEGO Batman\" --wrap -- %command%",
+        )]);
+        fs::write(&sc_path, &eph_raw).unwrap();
+        let eph = probe_steam_game_wrapper_in_files(
+            &["3631224242".to_string()],
+            true,
+            &[sc_path],
+            &[],
+        )
+        .expect("eph probe");
+        assert!(!eph.active);
+        assert!(eph.stale_path);
+    }
+
+    #[test]
+    fn extract_localconfig_launch_options_reads_root_only() {
+        let text = r#"
+"apps"
+{
+    "204120"
+    {
+        "LaunchOptions"		"/home/u/.local/share/memcard-desktop/agents/memcard-pc-sync --game \"Lego Harry Potter\" --wrap -- %command%"
+        "LastPlayed"		"1797900618"
+    }
+    "999"
+    {
+        "cloud"
+        {
+            "LaunchOptions"		"memcard-pc-sync nested-invalid"
+        }
+    }
+}
+"#;
+        let hp = extract_localconfig_launch_options(text, "204120").expect("204120 found");
+        assert!(hp.contains("memcard-pc-sync"));
+        assert!(hp.contains("Lego Harry Potter"));
+        let nested = extract_localconfig_launch_options(text, "999").expect("999 found");
+        assert!(nested.is_empty());
+        assert!(extract_localconfig_launch_options(text, "12345").is_none());
     }
 }

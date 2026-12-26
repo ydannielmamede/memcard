@@ -46,6 +46,16 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const [policy, setPolicy] = useState("gfs");
   const [msg, setMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<{
+    status: string;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    assetUrl: string | null;
+    sha256: string | null;
+    message: string;
+  } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
 
   const loadServerData = useCallback(async () => {
     if (!backend.isTauri || !backend.serverProfile) return;
@@ -323,6 +333,117 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 </Button>
               </div>
             </section>
+
+            <Panel>
+              <div className={styles.row}>
+                <div className={styles.rowInfo}>
+                  <h2 className={styles.sectionTitle}>Atualizações do aplicativo</h2>
+                  <p className={styles.sectionSubtitle}>
+                    MemCard Desktop v{backend.appStatus?.appVersion ?? "0.1.0"} (AppImage) · Motores internos de sync sincronizados automaticamente em{" "}
+                    <code>~/.local/share/memcard-desktop/</code>.
+                  </p>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <Tag tone={updateStatus?.updateAvailable ? "warning" : "success"}>
+                    {updateStatus?.updateAvailable ? "Nova versão disponível" : "✓ Atualizado automaticamente"}
+                  </Tag>
+                  <Button
+                    disabled={checkingUpdate}
+                    onClick={async () => {
+                      setCheckingUpdate(true);
+                      setErrMsg(null);
+                      try {
+                        const res = await tauriClient.checkAppUpdate();
+                        setUpdateStatus(res);
+                        setMsg(res.message);
+                      } catch (err) {
+                        setErrMsg(normalizeCommandError(err).message);
+                      } finally {
+                        setCheckingUpdate(false);
+                      }
+                    }}
+                  >
+                    {checkingUpdate ? "Verificando…" : "Verificar agora"}
+                  </Button>
+                </div>
+              </div>
+              {updateStatus?.updateAvailable && updateStatus.assetUrl && updateStatus.sha256 ? (
+                <div style={{ marginTop: 12, padding: 14, borderRadius: 10, border: "1px solid var(--border-success)", background: "var(--surface-panel-elevated)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <span>
+                    <strong>MemCard Desktop v{updateStatus.latestVersion}</strong> pronto para instalar (SHA-256 verificado).
+                  </span>
+                  <Button
+                    tone="accent"
+                    disabled={applyingUpdate}
+                    onClick={async () => {
+                      if (!updateStatus.assetUrl || !updateStatus.sha256) return;
+                      setApplyingUpdate(true);
+                      setErrMsg(null);
+                      try {
+                        const applied = await tauriClient.applyAppUpdate(
+                          updateStatus.assetUrl,
+                          updateStatus.sha256,
+                        );
+                        setUpdateStatus(applied);
+                        setMsg(applied.message);
+                      } catch (err) {
+                        setErrMsg(normalizeCommandError(err).message);
+                      } finally {
+                        setApplyingUpdate(false);
+                      }
+                    }}
+                  >
+                    {applyingUpdate ? "Baixando…" : "Reiniciar para atualizar"}
+                  </Button>
+                </div>
+              ) : null}
+              <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Verificar e instalar atualizações automaticamente</span>
+                    <span className={styles.prefDesc}>Atualizações assinadas via GitHub Releases ao abrir o aplicativo.</span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Verificar atualizações automaticamente"
+                    checked={backend.settings.autoCheckUpdates ?? true}
+                    onChange={(next) => void handleLocalChange({ autoCheckUpdates: next })}
+                  />
+                </div>
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Manter na bandeja ao fechar janela</span>
+                    <span className={styles.prefDesc}>Fechar (X) minimiza para o System Tray.</span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Manter na bandeja ao fechar janela"
+                    checked={backend.settings.minimizeToTray ?? true}
+                    onChange={(next) => void handleLocalChange({ minimizeToTray: next })}
+                  />
+                </div>
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Notificações nativas ao abrir e fechar jogos</span>
+                    <span className={styles.prefDesc}>Confirmação rápida e erros acionáveis via D-Bus.</span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Notificações nativas ao abrir e fechar jogos"
+                    checked={backend.settings.notifyOnGameSync ?? true}
+                    onChange={(next) => void handleLocalChange({ notifyOnGameSync: next })}
+                  />
+                </div>
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Detectar jogos encerrados fora do wrapper</span>
+                    <span className={styles.prefDesc}>Monitor leve sem leitura ou hash durante a partida.</span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Detectar jogos encerrados fora do wrapper"
+                    checked={backend.settings.detectGamesOutsideWrapper ?? true}
+                    onChange={(next) => void handleLocalChange({ detectGamesOutsideWrapper: next })}
+                  />
+                </div>
+              </div>
+            </Panel>
 
             <Panel>
               <div className={styles.row}>

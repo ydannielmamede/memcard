@@ -702,6 +702,61 @@ impl AppRepository for SqliteRepository {
         }
         Ok(())
     }
+
+    fn upsert_pending_wrapper_op(&self, game_name: &str, enabled: bool) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO pending_wrapper_ops (game_name, enabled, requested_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(game_name) DO UPDATE SET enabled = excluded.enabled, requested_at = excluded.requested_at",
+            params![game_name, i64::from(enabled), now],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao salvar wrapper pendente: {e}")))?;
+        Ok(())
+    }
+
+    fn remove_pending_wrapper_op(&self, game_name: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        conn.execute(
+            "DELETE FROM pending_wrapper_ops WHERE game_name = ?1",
+            params![game_name],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao remover wrapper pendente: {e}")))?;
+        Ok(())
+    }
+
+    fn list_pending_wrapper_ops(&self) -> AppResult<Vec<crate::domain::models::PendingWrapperOpDto>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT game_name, enabled, requested_at FROM pending_wrapper_ops ORDER BY requested_at ASC",
+            )
+            .map_err(|e| DomainError::Database(format!("Falha ao listar wrappers pendentes: {e}")))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(crate::domain::models::PendingWrapperOpDto {
+                    game_name: row.get(0)?,
+                    enabled: row.get::<_, i64>(1)? != 0,
+                    requested_at: row.get(2)?,
+                })
+            })
+            .map_err(|e| DomainError::Database(format!("Falha ao ler wrappers pendentes: {e}")))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| DomainError::Database(e.to_string()))?);
+        }
+        Ok(out)
+    }
 }
 
 fn row_to_storage_library(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageLibraryRecord> {
@@ -754,6 +809,7 @@ mod tests {
             compact: true,
             allow_insecure_local_http: true,
             telemetry_opt_in: false,
+            ..Default::default()
         };
         repo.save_settings(&settings).unwrap();
         assert_eq!(repo.get_settings().unwrap(), settings);
@@ -778,6 +834,15 @@ mod tests {
             .set_automation(AUTOMATION_SAVE_MONITORING, true)
             .unwrap();
         assert!(auto.enabled);
+
+        // pending_wrapper_ops CRUD
+        repo.upsert_pending_wrapper_op("REANIMAL", true).unwrap();
+        let pending = repo.list_pending_wrapper_ops().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].game_name, "REANIMAL");
+        assert!(pending[0].enabled);
+        repo.remove_pending_wrapper_op("REANIMAL").unwrap();
+        assert!(repo.list_pending_wrapper_ops().unwrap().is_empty());
         assert!(repo.set_automation("invalid_key", true).is_err());
 
         repo.put_cache("overview", r#"{"ok":true}"#, "2026-12-19T20:01:00Z")

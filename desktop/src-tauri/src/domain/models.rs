@@ -15,6 +15,14 @@ pub struct AppSettingsDto {
     pub allow_insecure_local_http: bool,
     #[serde(default)]
     pub telemetry_opt_in: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_game_sync: bool,
+    #[serde(default = "default_true")]
+    pub detect_games_outside_wrapper: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettingsDto {
@@ -24,8 +32,74 @@ impl Default for AppSettingsDto {
             compact: false,
             allow_insecure_local_http: false,
             telemetry_opt_in: false,
+            minimize_to_tray: true,
+            notify_on_game_sync: true,
+            detect_games_outside_wrapper: true,
+            auto_check_updates: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoSyncEventDto {
+    pub ts: String,
+    pub game: String,
+    pub phase: String,
+    pub status: String,
+    pub origin: String,
+    pub message: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub bytes_transferred: u64,
+    #[serde(default)]
+    pub last_error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingWrapperOpDto {
+    pub game_name: String,
+    pub enabled: bool,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoSyncTestResultDto {
+    pub ok: bool,
+    pub game_name: String,
+    pub wrapper_ok: bool,
+    pub wrapper_target: String,
+    pub tools_ok: bool,
+    pub webdav_ok: bool,
+    pub notification_ok: bool,
+    pub details: Vec<String>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeepLinkPairPayloadDto {
+    pub server: String,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateStatusDto {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub asset_name: Option<String>,
+    pub asset_url: Option<String>,
+    pub sha256: Option<String>,
+    pub size_bytes: u64,
+    pub published_at: Option<String>,
+    pub can_self_update: bool,
+    pub status: String, // "up_to_date" | "available" | "downloaded" | "error" | "unavailable"
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -552,6 +626,14 @@ pub struct PcConfiguredGameDto {
     pub accessible: bool,
     #[serde(default)]
     pub conflict_policy: String,
+    #[serde(default)]
+    pub wrapper_state: String, // "active" | "pending_steam_close" | "inactive" | "error"
+    #[serde(default)]
+    pub is_non_steam: bool,
+    #[serde(default)]
+    pub last_sync_at: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -586,6 +668,10 @@ pub struct PcAgentStatusDto {
     pub pending_count: usize,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub active_game: Option<String>,
+    #[serde(default)]
+    pub recent_events: Vec<AutoSyncEventDto>,
     #[serde(default)]
     pub python3_available: bool,
     #[serde(default)]

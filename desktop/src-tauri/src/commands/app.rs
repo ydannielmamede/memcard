@@ -6,7 +6,8 @@ use crate::application::state::AppState;
 use crate::application::use_cases;
 use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
-    AppSettingsDto, AppStatusDto, DiagnosticsExportResultDto, OperationRecordDto,
+    AppSettingsDto, AppStatusDto, AppUpdateStatusDto, DeepLinkPairPayloadDto,
+    DiagnosticsExportResultDto, OperationRecordDto,
 };
 
 #[tauri::command]
@@ -56,4 +57,31 @@ pub fn app_export_diagnostics(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DiagnosticsExportResultDto, CommandErrorDto> {
     use_cases::app_export_diagnostics(&state).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn app_consume_pending_deep_link() -> Option<DeepLinkPairPayloadDto> {
+    crate::infrastructure::local::desktop_integration::consume_pending_deep_link()
+}
+
+#[tauri::command]
+pub async fn app_check_update(
+    repo: Option<String>,
+) -> Result<AppUpdateStatusDto, CommandErrorDto> {
+    crate::infrastructure::local::app_updater::check_app_update(repo.as_deref())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn app_apply_update(
+    asset_url: String,
+    expected_sha256: String,
+) -> Result<AppUpdateStatusDto, CommandErrorDto> {
+    crate::infrastructure::local::app_updater::download_and_apply_app_update(
+        &asset_url,
+        &expected_sha256,
+    )
+    .await
+    .map_err(Into::into)
 }

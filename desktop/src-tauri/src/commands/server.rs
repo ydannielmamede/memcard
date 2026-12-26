@@ -136,6 +136,80 @@ pub async fn server_pairing_cancel(
 }
 
 #[tauri::command]
+pub async fn server_claim_deep_link_pairing(
+    state: State<'_, Arc<AppState>>,
+    server_url: String,
+    code: String,
+    device_name: String,
+    allow_insecure_local_http: Option<bool>,
+) -> Result<ServerPairingPollResultDto, CommandErrorDto> {
+    let allow_http = allow_insecure_local_http.unwrap_or(false);
+    let clean_url = server_url.trim().trim_end_matches('/').to_string();
+    if !(clean_url.starts_with("https://") || (allow_http && clean_url.starts_with("http://"))) {
+        return Err(CommandErrorDto::from(
+            crate::domain::errors::DomainError::TlsRequired(
+                "Servidor HTTP local requer permitir HTTP local nas configurações.".to_string(),
+            ),
+        ));
+    }
+    let claim_url = format!("{clean_url}/api/v1/device-pairings/claim/");
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(6))
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Unexpected(e.to_string())))?;
+
+    let resp = client
+        .post(&claim_url)
+        .json(&serde_json::json!({
+            "code": code.trim().to_ascii_uppercase().replace('-', ""),
+            "device_name": device_name.trim(),
+        }))
+        .send()
+        .await
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Network(format!("Falha ao conectar: {e}"))))?;
+
+    let status = resp.status();
+    let payload: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::ServerIncompatible(format!("Resposta inválida: {e}"))))?;
+
+    if !status.is_success() || !payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let msg = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Código inválido ou expirado.");
+        return Err(CommandErrorDto::from(crate::domain::errors::DomainError::Validation(format!(
+            "Não foi possível concluir o pareamento: {msg}"
+        ))));
+    }
+
+    let token = payload
+        .pointer("/api_token/token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            CommandErrorDto::from(crate::domain::errors::DomainError::ServerIncompatible(
+                "Token ausente na resposta de pareamento.".to_string(),
+            ))
+        })?
+        .to_string();
+    let webdav_available = payload
+        .get("webdav_available")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let profile = use_cases::server_connect(&state, &clean_url, &token, allow_http)
+        .await
+        .map_err(CommandErrorDto::from)?;
+    Ok(ServerPairingPollResultDto {
+        paired: true,
+        profile: Some(profile),
+        webdav_available,
+    })
+}
+
+#[tauri::command]
 pub async fn server_get_overview(
     state: State<'_, Arc<AppState>>,
     force_refresh: Option<bool>,

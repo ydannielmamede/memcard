@@ -4732,7 +4732,9 @@ class PanelUxCycle2Tests(TestCase):
         sw = self.client.get(reverse("saves:pwa_service_worker"))
         self.assertEqual(sw.status_code, 200)
         self.assertEqual(sw["Service-Worker-Allowed"], "/")
-        self.assertIn("memcard-pwa-v1", sw.content.decode("utf-8"))
+        from saves.version import PWA_CACHE_NAME
+
+        self.assertIn(PWA_CACHE_NAME, sw.content.decode("utf-8"))
 
         # Icon SVG has no "MC" text and adapts to light/dark device theme
         icon_svg = (

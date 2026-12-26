@@ -570,12 +570,37 @@ pub async fn server_trigger_scan(
 
 pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
     let res_dir = state.resource_dir();
-    inspect_pc_agent_with_resources(
+    let mut dto = inspect_pc_agent_with_resources(
         &default_pc_agent_config_path(),
         &default_pc_agent_state_dir(),
         &default_pc_agent_binary_path(),
         res_dir.as_deref(),
-    )
+    );
+    let pending_ops = state.repo.list_pending_wrapper_ops().unwrap_or_default();
+    let pending_map: std::collections::HashMap<String, bool> = pending_ops
+        .into_iter()
+        .map(|op| (op.game_name.to_lowercase(), op.enabled))
+        .collect();
+    for g in &mut dto.games {
+        if pending_map.contains_key(&g.name.to_lowercase()) {
+            g.wrapper_state = "pending_steam_close".to_string();
+        }
+        if let Some(ev) = dto
+            .recent_events
+            .iter()
+            .find(|ev| ev.game.eq_ignore_ascii_case(&g.name))
+        {
+            g.last_sync_at = Some(ev.ts.clone());
+            if ev.status == "error" && ev.phase != "test" && !ev.last_error.is_empty() {
+                g.last_error = Some(ev.last_error.clone());
+                if g.wrapper_state != "pending_steam_close" {
+                    g.wrapper_state = "error".to_string();
+                }
+            }
+        }
+    }
+    dto.pending_count = dto.pending_count.max(pending_map.len());
+    dto
 }
 
 pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto> {
@@ -658,12 +683,6 @@ pub async fn pc_agent_set_game_wrapper(
 ) -> AppResult<OperationRecordDto> {
     let clean_name = game_name.trim().to_string();
     crate::infrastructure::local::pc_agent::validate_game_name_arg(&clean_name)?;
-    if is_steam_running() {
-        return Err(DomainError::Validation(
-            "A Steam está aberta. Feche a Steam antes de alterar wrappers em localconfig.vdf."
-                .to_string(),
-        ));
-    }
     let ops = state.operations.clone();
     let operation_name = clean_name.clone();
     let verb = if enabled { "Ativando" } else { "Desativando" };
@@ -675,45 +694,338 @@ pub async fn pc_agent_set_game_wrapper(
         )
     })
     .await?;
+
+    // Honest queue when Steam is running: never claim wrapper is active while Steam holds shortcuts.vdf/localconfig.vdf.
+    if is_steam_running() {
+        state.repo.upsert_pending_wrapper_op(&clean_name, enabled)?;
+        crate::infrastructure::local::pc_agent::append_auto_sync_event(
+            &default_pc_agent_state_dir(),
+            &clean_name,
+            "wrapper",
+            "ok",
+            "monitor",
+            "Pendente — será aplicado automaticamente assim que o Steam fechar.",
+            0,
+        );
+        return Ok(guard.complete(
+            "Pendente — feche o Steam",
+            Some(format!(
+                "Auto sync de {clean_name} salvo como pendente. Feche o Steam ou clique em 'Fechar Steam e aplicar'."
+            )),
+        ));
+    }
+
     let binary = default_pc_agent_binary_path();
     let res_dir = state.resource_dir();
-    let status = inspect_pc_agent_with_resources(
-        &default_pc_agent_config_path(),
-        &default_pc_agent_state_dir(),
-        &binary,
-        res_dir.as_deref(),
-    );
-    if status.needs_install_or_update {
-        let bin_clone = binary.clone();
-        let res_clone = res_dir.clone();
-        if let Err(err) = blocking(move || {
-            install_persistent_pc_agent(&bin_clone, res_clone.as_deref()).map(|_| ())
-        })
-        .await
-        {
-            guard.fail(&err);
-            return Err(err);
+    let bin_clone = binary.clone();
+    let res_clone = res_dir.clone();
+    let _ = blocking(move || {
+        crate::infrastructure::local::pc_agent::reconcile_managed_agents_and_tools(
+            res_clone.as_deref(),
+        );
+        if !bin_clone.is_file() {
+            let _ = install_persistent_pc_agent(&bin_clone, res_clone.as_deref());
         }
-    }
+        Ok(())
+    })
+    .await;
+
     let args: Vec<&str> = if enabled {
         vec!["--game", &clean_name, "--install-wrappers"]
     } else {
         vec!["--game", &clean_name, "--unwrap"]
     };
-    match run_pc_agent_command(
+    match run_pc_agent_resolved(
         &binary,
+        res_dir.as_deref(),
         &args,
         Duration::from_secs(60),
         guard.cancel.clone(),
     )
     .await
     {
-        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Ok(output) => {
+            let _ = state.repo.remove_pending_wrapper_op(&clean_name);
+            Ok(guard.complete("Concluído", Some(output)))
+        }
         Err(err) => {
             guard.fail(&err);
             Err(err)
         }
     }
+}
+
+pub async fn steam_close_and_apply_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
+    let ops = state.operations.clone();
+    let guard = blocking(move || {
+        ops.begin(
+            "pc_agent_wrappers",
+            Some("pc-agent"),
+            "Fechando Steam e aplicando wrappers pendentes",
+        )
+    })
+    .await?;
+
+    // Request graceful Steam shutdown
+    let _ = blocking(|| {
+        let mut cmd = std::process::Command::new("steam");
+        cmd.arg("-shutdown")
+            .env_remove("LD_PRELOAD")
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = cmd.spawn();
+        Ok(())
+    })
+    .await;
+
+    let mut closed = false;
+    for _ in 0..60 {
+        if !is_steam_running() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if closed {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        if is_steam_running() {
+            closed = false;
+        }
+    }
+    if !closed {
+        let err = DomainError::Validation(
+            "A Steam ainda está em execução. Feche-a manualmente e tente novamente.".to_string(),
+        );
+        guard.fail(&err);
+        return Err(err);
+    }
+
+    let pending = state.repo.list_pending_wrapper_ops()?;
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let mut applied = 0usize;
+    let mut errors = Vec::new();
+    for op in pending {
+        let flag = if op.enabled { "--install-wrappers" } else { "--unwrap" };
+        match run_pc_agent_resolved(
+            &binary,
+            res_dir.as_deref(),
+            &["--game", &op.game_name, flag],
+            Duration::from_secs(45),
+            guard.cancel.clone(),
+        )
+        .await
+        {
+            Ok(_) => {
+                let _ = state.repo.remove_pending_wrapper_op(&op.game_name);
+                applied += 1;
+            }
+            Err(e) => errors.push(format!("{}: {}", op.game_name, e)),
+        }
+    }
+    if applied > 0 {
+        let _ = crate::infrastructure::local::pc_agent::send_native_notification(
+            "Auto sync ativado",
+            &format!("{applied} jogo(s) configurado(s) após o fechamento do Steam."),
+            false,
+        );
+    }
+    if !errors.is_empty() {
+        let err = DomainError::Unexpected(errors.join(" · "));
+        guard.fail(&err);
+        return Err(err);
+    }
+    Ok(guard.complete(
+        "Concluído",
+        Some(format!("{applied} wrapper(s) aplicado(s) com sucesso.")),
+    ))
+}
+
+pub async fn pc_agent_test_game_autosync(
+    state: &AppState,
+    game_name: &str,
+) -> AppResult<crate::domain::models::AutoSyncTestResultDto> {
+    let clean_name = game_name.trim().to_string();
+    crate::infrastructure::local::pc_agent::validate_game_name_arg(&clean_name)?;
+    let started = std::time::Instant::now();
+    let res_dir = state.resource_dir();
+    let state_dir = default_pc_agent_state_dir();
+    let binary = default_pc_agent_binary_path();
+    let config_path = default_pc_agent_config_path();
+
+    let mut details: Vec<String> = Vec::new();
+    let mut wrapper_ok = false;
+    let mut wrapper_target = "Não verificado".to_string();
+
+    // 1. Check wrapper presence in the right file (`shortcuts.vdf` vs `localconfig.vdf` vs config)
+    let raw_cfg = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_cfg) {
+        if let Some(game) = val
+            .get("games")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find(|g| {
+                    g.get("name")
+                        .and_then(|n| n.as_str())
+                        .map(|n| n.eq_ignore_ascii_case(&clean_name))
+                        .unwrap_or(false)
+                })
+            })
+        {
+            let launcher = game
+                .get("launcher")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let is_non_steam = game
+                .get("is_non_steam")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let wrapped = game.get("wrapped").and_then(|v| v.as_bool()).unwrap_or(false);
+            let sc_path = game
+                .get("shortcuts_vdf_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if launcher == "steam" {
+                let mut app_ids: Vec<String> = Vec::new();
+                if let Some(id) = game.get("app_id").and_then(|v| v.as_str()).map(str::trim) {
+                    if !id.is_empty() {
+                        app_ids.push(id.to_string());
+                    }
+                }
+                if let Some(arr) = game.get("app_ids").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(s) = item.as_str().map(str::trim) {
+                            if !s.is_empty() && !app_ids.iter().any(|x| x == s) {
+                                app_ids.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+                if let Some(probe) = crate::infrastructure::local::pc_agent::probe_steam_game_wrapper(
+                    &app_ids,
+                    is_non_steam,
+                    sc_path,
+                ) {
+                    wrapper_target = probe.target_label;
+                    wrapper_ok = probe.active;
+                } else {
+                    wrapper_target = if is_non_steam {
+                        "shortcuts.vdf (Non-Steam / SRM)".to_string()
+                    } else {
+                        "localconfig.vdf (Steam nativo)".to_string()
+                    };
+                    wrapper_ok = wrapped;
+                }
+            } else {
+                wrapper_target = "launcher / config.json".to_string();
+                wrapper_ok = wrapped;
+            }
+        }
+    }
+    if wrapper_ok {
+        details.push(format!("Wrapper confirmado em {wrapper_target}."));
+    } else {
+        details.push(format!(
+            "Wrapper ainda não está ativo em {wrapper_target} — ative o toggle Auto sync e feche a Steam para gravar."
+        ));
+    }
+
+    // 2. Check persistent managed tools & agent (never `/tmp/.mount_*`)
+    let rclone_res = crate::infrastructure::local::tools_manager::resolve_persistent_tool(
+        "rclone",
+        res_dir.as_deref(),
+    );
+    let ludusavi_res = crate::infrastructure::local::tools_manager::resolve_persistent_tool(
+        "ludusavi",
+        res_dir.as_deref(),
+    );
+    let rclone_ok = rclone_res
+        .path
+        .as_ref()
+        .map(|p| !p.to_string_lossy().contains("/.mount_"))
+        .unwrap_or(false);
+    let ludusavi_ok = ludusavi_res
+        .path
+        .as_ref()
+        .map(|p| !p.to_string_lossy().contains("/.mount_"))
+        .unwrap_or(false);
+    let agent_ok = binary.is_file() && !binary.to_string_lossy().contains("/.mount_");
+    let tools_ok = rclone_ok && ludusavi_ok && agent_ok;
+    if tools_ok {
+        details.push("Ferramentas persistentes (agente, rclone e ludusavi) prontas em ~/.local/share/memcard-desktop/.".to_string());
+    } else {
+        details.push(format!(
+            "Ferramentas incompletas (agente={agent_ok}, rclone={rclone_ok}, ludusavi={ludusavi_ok})."
+        ));
+    }
+
+    // 3. Quick WebDAV dry-run connectivity check via rclone lsd (8s timeout)
+    let mut webdav_ok = false;
+    if let Some(rclone_bin) = rclone_res.path {
+        let mut cmd = tokio::process::Command::new(rclone_bin);
+        cmd.args(["lsd", "memcard-pc:", "--max-depth", "1", "--contimeout", "5s", "--timeout", "7s"])
+            .env_remove("LD_PRELOAD")
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(8), cmd.status()).await {
+            webdav_ok = status.success();
+        }
+    }
+    if webdav_ok {
+        details.push("Conectividade WebDAV (memcard-pc:) verificada.".to_string());
+    } else {
+        details.push("WebDAV não respondeu no teste rápido.".to_string());
+    }
+
+    // 4. Send sanitized desktop notification test
+    let ok = wrapper_ok && tools_ok && webdav_ok;
+    let notif_body = if ok {
+        format!("Wrapper, rclone e WebDAV verificados para {clean_name}.")
+    } else {
+        format!("Verificação concluída com avisos para {clean_name}.")
+    };
+    let notification_ok = crate::infrastructure::local::pc_agent::send_native_notification(
+        &format!("Auto sync de {clean_name}"),
+        &notif_body,
+        !ok,
+    );
+    details.push(if notification_ok {
+        "Notificação nativa enviada no desktop.".to_string()
+    } else {
+        "Notificação nativa indisponível nesta sessão.".to_string()
+    });
+
+    crate::infrastructure::local::pc_agent::append_auto_sync_event(
+        &state_dir,
+        &clean_name,
+        "test",
+        if ok { "ok" } else { "error" },
+        "test",
+        &notif_body,
+        started.elapsed().as_millis() as u64,
+    );
+
+    Ok(crate::domain::models::AutoSyncTestResultDto {
+        ok,
+        game_name: clean_name,
+        wrapper_ok,
+        wrapper_target,
+        tools_ok,
+        webdav_ok,
+        notification_ok,
+        details,
+        checked_at: chrono::Utc::now().to_rfc3339(),
+    })
 }
 
 pub async fn pc_agent_install_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {

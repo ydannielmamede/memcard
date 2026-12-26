@@ -459,7 +459,6 @@ def _annotate_client_telemetry(client: dict, current_version: str) -> dict:
     agent_ver = str(item.get("agent_version") or "").strip()
     item["agent_version"] = agent_ver or "desconhecida"
     item["latest_agent_version"] = current_version
-    item["agent_outdated"] = bool(current_version) and (agent_ver != current_version)
     item.setdefault("device_id", str(item.get("hostname") or "pc"))
     item.setdefault("hostname", item["device_id"])
     item.setdefault("os", "linux")
@@ -478,8 +477,19 @@ def _annotate_client_telemetry(client: dict, current_version: str) -> dict:
         except ValueError:
             age_seconds = None
     item["age_seconds"] = age_seconds
+    item["is_stale"] = age_seconds is not None and age_seconds > (30 * 86400)
+    item["agent_outdated"] = (
+        bool(current_version)
+        and (agent_ver != current_version)
+        and not item["is_stale"]
+    )
     item["is_online"] = age_seconds is not None and age_seconds <= CLIENT_ONLINE_THRESHOLD_SECONDS
     item["last_seen_label"] = _format_age_label(age_seconds)
+    item["update_status_label"] = (
+        "Atualização gerenciada pelo app"
+        if item["agent_outdated"]
+        else ("Registro antigo" if item["is_stale"] else "Em dia")
+    )
     return item
 
 

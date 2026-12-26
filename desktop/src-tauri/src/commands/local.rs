@@ -6,9 +6,9 @@ use crate::application::state::AppState;
 use crate::application::use_cases;
 use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
-    GameDetailDto, GameSyncComparisonDto, GameSyncProbeInputDto, LocalAutomationDto,
-    OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto, SyncOverlapWarningDto,
-    WatcherControlStatusDto,
+    AutoSyncTestResultDto, GameDetailDto, GameSyncComparisonDto, GameSyncProbeInputDto,
+    LocalAutomationDto, OperationRecordDto, PcAgentStatusDto, RetroArchScanResultDto,
+    SyncOverlapWarningDto, WatcherControlStatusDto,
 };
 
 #[tauri::command]
@@ -245,4 +245,23 @@ pub async fn games_local_sync_statuses(
     })
     .await
     .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn steam_close_and_apply_wrappers(
+    state: State<'_, Arc<AppState>>,
+) -> Result<OperationRecordDto, CommandErrorDto> {
+    use_cases::steam_close_and_apply_wrappers(&state)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn pc_agent_test_game_autosync(
+    state: State<'_, Arc<AppState>>,
+    game_name: String,
+) -> Result<AutoSyncTestResultDto, CommandErrorDto> {
+    use_cases::pc_agent_test_game_autosync(&state, &game_name)
+        .await
+        .map_err(Into::into)
 }
