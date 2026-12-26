@@ -432,7 +432,15 @@ export function PcSyncPage({
                     <span role="columnheader">AUTO SYNC</span>
                     <span role="columnheader">AÇÕES</span>
                   </div>
-                  {pc.games.map((row) => (
+                  {pc.games.map((row) => {
+                    const autoSyncOn =
+                      row.wrapperState === "pending_disable" || row.autoSyncDisabled
+                        ? false
+                        : Boolean(row.wrapped || row.wrapperState === "pending_steam_close");
+                    const isPendingSteam =
+                      row.wrapperState === "pending_steam_close" ||
+                      row.wrapperState === "pending_disable";
+                    return (
                     <Fragment key={`${row.launcher}-${row.name}`}>
                       <div className={styles.divider} aria-hidden="true" />
                       <div className={styles.tableRow} role="row">
@@ -478,6 +486,8 @@ export function PcSyncPage({
                         <span role="cell" className={styles.statusDotRow}>
                           {row.wrapperState === "pending_steam_close" ? (
                             <Tag tone="warning">◷ Pendente</Tag>
+                          ) : row.wrapperState === "pending_disable" ? (
+                            <Tag tone="neutral">◷ Desativando</Tag>
                           ) : row.wrapperState === "error" ? (
                             <div className={styles.errorStateCell}>
                               <Tag tone="warning">⚠ Falha</Tag>
@@ -498,17 +508,17 @@ export function PcSyncPage({
                             variant="pill"
                             label="Auto sync"
                             ariaLabel={
-                              row.wrapped
+                              autoSyncOn
                                 ? `Desativar automação de ${row.name}`
                                 : `Ativar automação de ${row.name} ao abrir e fechar`
                             }
-                            checked={row.wrapped || row.wrapperState === "pending_steam_close"}
-                            disabled={busy || !pc.installed || !row.accessible}
+                            checked={autoSyncOn}
+                            disabled={busy || !pc.installed}
                             onChange={(next) => void handleGameWrapper(row.name, next)}
                           />
                         </span>
                         <span role="cell" className={styles.gameTableActions}>
-                          {row.wrapperState === "pending_steam_close" ? (
+                          {isPendingSteam ? (
                             <Button
                               disabled={busy}
                               onClick={() => void handleCloseSteamAndApply()}
@@ -569,7 +579,8 @@ export function PcSyncPage({
                         </div>
                       ) : null}
                     </Fragment>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Panel>

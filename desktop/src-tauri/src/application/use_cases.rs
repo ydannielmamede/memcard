@@ -620,8 +620,14 @@ pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
         .map(|op| (op.game_name.to_lowercase(), op.enabled))
         .collect();
     for g in &mut dto.games {
-        if pending_map.contains_key(&g.name.to_lowercase()) {
-            g.wrapper_state = "pending_steam_close".to_string();
+        if let Some(&pending_enabled) = pending_map.get(&g.name.to_lowercase()) {
+            if pending_enabled {
+                g.wrapper_state = "pending_steam_close".to_string();
+                g.auto_sync_disabled = false;
+            } else {
+                g.wrapper_state = "pending_disable".to_string();
+                g.auto_sync_disabled = true;
+            }
         }
         if let Some(ev) = dto
             .recent_events
@@ -631,7 +637,9 @@ pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
             g.last_sync_at = Some(ev.ts.clone());
             if ev.status == "error" && ev.phase != "test" && !ev.last_error.is_empty() {
                 g.last_error = Some(ev.last_error.clone());
-                if g.wrapper_state != "pending_steam_close" {
+                if g.wrapper_state != "pending_steam_close"
+                    && g.wrapper_state != "pending_disable"
+                {
                     g.wrapper_state = "error".to_string();
                 }
             }
@@ -662,7 +670,11 @@ pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto
     )
     .await
     {
-        Ok(output) => Ok(guard.complete("Concluído", Some(output))),
+        Ok(output) => {
+            // Keep Auto Sync enabled automatically for newly discovered games (or queue if Steam is open).
+            let _ = reconcile_autosync_wrappers(state, false).await;
+            Ok(guard.complete("Concluído", Some(output)))
+        }
         Err(err) => {
             guard.fail(&err);
             Err(err)
@@ -733,16 +745,56 @@ pub async fn pc_agent_set_game_wrapper(
     })
     .await?;
 
-    // Honest queue when Steam is running: never claim wrapper is active while Steam holds shortcuts.vdf/localconfig.vdf.
-    if is_steam_running() {
+    let config_path = default_pc_agent_config_path();
+    let cfg_clone = config_path.clone();
+    let name_for_cfg = clean_name.clone();
+    let launcher_opt = blocking(move || {
+        crate::infrastructure::local::pc_agent::set_pc_game_auto_sync_disabled(
+            &cfg_clone,
+            &name_for_cfg,
+            !enabled,
+        )
+    })
+    .await?;
+    let is_steam_game = launcher_opt
+        .as_deref()
+        .map(|l| l == "steam")
+        .unwrap_or(true);
+
+    // Honest queue when Steam is running for Steam games: never touch shortcuts.vdf/localconfig.vdf while Steam holds them.
+    if is_steam_running() && is_steam_game {
+        if let Some(probe) = crate::infrastructure::local::pc_agent::probe_configured_steam_game_wrapper(
+            &config_path,
+            &clean_name,
+        ) {
+            if enabled && probe.active {
+                let _ = state.repo.remove_pending_wrapper_op(&clean_name);
+                return Ok(guard.complete(
+                    "Concluído",
+                    Some(format!("Auto sync de {clean_name} já está ativo.")),
+                ));
+            }
+            if !enabled && !probe.active {
+                let _ = state.repo.remove_pending_wrapper_op(&clean_name);
+                return Ok(guard.complete(
+                    "Concluído",
+                    Some(format!("Auto sync de {clean_name} desativado.")),
+                ));
+            }
+        }
         state.repo.upsert_pending_wrapper_op(&clean_name, enabled)?;
+        let pending_msg = if enabled {
+            "Pendente — será ativado automaticamente assim que o Steam fechar."
+        } else {
+            "Pendente — será desativado automaticamente assim que o Steam fechar."
+        };
         crate::infrastructure::local::pc_agent::append_auto_sync_event(
             &default_pc_agent_state_dir(),
             &clean_name,
             "wrapper",
             "ok",
             "monitor",
-            "Pendente — será aplicado automaticamente assim que o Steam fechar.",
+            pending_msg,
             0,
         );
         return Ok(guard.complete(
@@ -791,6 +843,199 @@ pub async fn pc_agent_set_game_wrapper(
             Err(err)
         }
     }
+}
+
+/// Ensures Auto Sync remains enabled for every game not explicitly opted out (`auto_sync_disabled`),
+/// applies any queued `pending_wrapper_ops` when Steam is closed, and queues unwrapped Steam games
+/// while Steam is running. Returns `(applied_count, queued_count)`.
+pub async fn reconcile_autosync_wrappers(state: &AppState, notify: bool) -> (usize, usize) {
+    let config_path = default_pc_agent_config_path();
+    if !config_path.is_file() {
+        return (0, 0);
+    }
+    let binary = default_pc_agent_binary_path();
+    let res_dir = state.resource_dir();
+    let bin_clone = binary.clone();
+    let res_clone = res_dir.clone();
+    let _ = blocking(move || {
+        crate::infrastructure::local::pc_agent::reconcile_managed_agents_and_tools(
+            res_clone.as_deref(),
+        );
+        if !bin_clone.is_file() {
+            let _ = install_persistent_pc_agent(&bin_clone, res_clone.as_deref());
+        }
+        Ok(())
+    })
+    .await;
+
+    let mut applied = 0usize;
+    let mut queued = 0usize;
+
+    if !is_steam_running() {
+        // 1. Apply any pending wrapper operations first.
+        if let Ok(pending) = state.repo.list_pending_wrapper_ops() {
+            for op in pending {
+                // Re-check before invoking agent in case Steam just started.
+                if is_steam_running() {
+                    break;
+                }
+                let flag = if op.enabled {
+                    "--install-wrappers"
+                } else {
+                    "--unwrap"
+                };
+                let cancel = tokio_util::sync::CancellationToken::new();
+                let ok = run_pc_agent_resolved(
+                    &binary,
+                    res_dir.as_deref(),
+                    &["--game", &op.game_name, flag],
+                    Duration::from_secs(45),
+                    cancel,
+                )
+                .await
+                .is_ok();
+                if ok {
+                    let _ = state.repo.remove_pending_wrapper_op(&op.game_name);
+                    applied += 1;
+                }
+            }
+        }
+
+        // 2. Re-check all configured games and restore wrappers for any non-opted-out game.
+        if !is_steam_running() {
+            let status = inspect_pc_agent_with_resources(
+                &config_path,
+                &default_pc_agent_state_dir(),
+                &binary,
+                res_dir.as_deref(),
+            );
+            let mut needs_bulk_wrap = false;
+            for g in &status.games {
+                if !g.enabled || g.auto_sync_disabled || g.wrapped {
+                    continue;
+                }
+                if g.launcher == "steam" {
+                    if let Some(probe) =
+                        crate::infrastructure::local::pc_agent::probe_configured_steam_game_wrapper(
+                            &config_path,
+                            &g.name,
+                        )
+                    {
+                        if !probe.active {
+                            needs_bulk_wrap = true;
+                            break;
+                        }
+                    }
+                } else if matches!(g.launcher.as_str(), "heroic" | "lutris") || g.accessible {
+                    needs_bulk_wrap = true;
+                    break;
+                }
+            }
+            if needs_bulk_wrap && !is_steam_running() {
+                let before_wrapped = status.wrapped_count;
+                let cancel = tokio_util::sync::CancellationToken::new();
+                if run_pc_agent_resolved(
+                    &binary,
+                    res_dir.as_deref(),
+                    &["--install-wrappers"],
+                    Duration::from_secs(60),
+                    cancel,
+                )
+                .await
+                .is_ok()
+                {
+                    let after = inspect_pc_agent_with_resources(
+                        &config_path,
+                        &default_pc_agent_state_dir(),
+                        &binary,
+                        res_dir.as_deref(),
+                    );
+                    if after.wrapped_count > before_wrapped {
+                        applied += after.wrapped_count - before_wrapped;
+                    }
+                }
+            }
+        }
+
+        if notify && applied > 0 {
+            let should_notify = state
+                .repo
+                .get_settings()
+                .map(|s| s.notify_on_game_sync)
+                .unwrap_or(true);
+            if should_notify {
+                crate::infrastructure::local::pc_agent::send_native_notification(
+                    "Auto sync ativo",
+                    &format!("{applied} jogo(s) atualizado(s)."),
+                    false,
+                );
+            }
+        }
+        return (applied, queued);
+    }
+
+    // Steam IS running: never touch shortcuts.vdf or localconfig.vdf.
+    // Clean up stale pending ops and queue any unwrapped non-opted-out Steam games.
+    let status = inspect_pc_agent_with_resources(
+        &config_path,
+        &default_pc_agent_state_dir(),
+        &binary,
+        res_dir.as_deref(),
+    );
+    let pending = state.repo.list_pending_wrapper_ops().unwrap_or_default();
+    let pending_set: std::collections::HashSet<String> = pending
+        .iter()
+        .map(|op| op.game_name.to_lowercase())
+        .collect();
+    for op in &pending {
+        if let Some(probe) =
+            crate::infrastructure::local::pc_agent::probe_configured_steam_game_wrapper(
+                &config_path,
+                &op.game_name,
+            )
+        {
+            if (op.enabled && probe.active) || (!op.enabled && !probe.active) {
+                let _ = state.repo.remove_pending_wrapper_op(&op.game_name);
+            }
+        }
+    }
+    for g in &status.games {
+        if !g.enabled || g.auto_sync_disabled || g.wrapped {
+            continue;
+        }
+        if g.launcher == "steam" {
+            if pending_set.contains(&g.name.to_lowercase()) {
+                continue;
+            }
+            if let Some(probe) =
+                crate::infrastructure::local::pc_agent::probe_configured_steam_game_wrapper(
+                    &config_path,
+                    &g.name,
+                )
+            {
+                if !probe.active
+                    && state.repo.upsert_pending_wrapper_op(&g.name, true).is_ok()
+                {
+                    queued += 1;
+                }
+            }
+        } else if matches!(g.launcher.as_str(), "heroic" | "lutris") {
+            let cancel = tokio_util::sync::CancellationToken::new();
+            if run_pc_agent_resolved(
+                &binary,
+                res_dir.as_deref(),
+                &["--game", &g.name, "--install-wrappers"],
+                Duration::from_secs(45),
+                cancel,
+            )
+            .await
+            .is_ok()
+            {
+                applied += 1;
+            }
+        }
+    }
+    (applied, queued)
 }
 
 pub async fn steam_close_and_apply_wrappers(state: &AppState) -> AppResult<OperationRecordDto> {
@@ -842,44 +1087,10 @@ pub async fn steam_close_and_apply_wrappers(state: &AppState) -> AppResult<Opera
         return Err(err);
     }
 
-    let pending = state.repo.list_pending_wrapper_ops()?;
-    let binary = default_pc_agent_binary_path();
-    let res_dir = state.resource_dir();
-    let mut applied = 0usize;
-    let mut errors = Vec::new();
-    for op in pending {
-        let flag = if op.enabled { "--install-wrappers" } else { "--unwrap" };
-        match run_pc_agent_resolved(
-            &binary,
-            res_dir.as_deref(),
-            &["--game", &op.game_name, flag],
-            Duration::from_secs(45),
-            guard.cancel.clone(),
-        )
-        .await
-        {
-            Ok(_) => {
-                let _ = state.repo.remove_pending_wrapper_op(&op.game_name);
-                applied += 1;
-            }
-            Err(e) => errors.push(format!("{}: {}", op.game_name, e)),
-        }
-    }
-    if applied > 0 {
-        let _ = crate::infrastructure::local::pc_agent::send_native_notification(
-            "Auto sync ativado",
-            &format!("{applied} jogo(s) configurado(s) após o fechamento do Steam."),
-            false,
-        );
-    }
-    if !errors.is_empty() {
-        let err = DomainError::Unexpected(errors.join(" · "));
-        guard.fail(&err);
-        return Err(err);
-    }
+    let (applied, _queued) = reconcile_autosync_wrappers(state, true).await;
     Ok(guard.complete(
         "Concluído",
-        Some(format!("{applied} wrapper(s) aplicado(s) com sucesso.")),
+        Some(format!("{applied} jogo(s) atualizado(s) com sucesso.")),
     ))
 }
 

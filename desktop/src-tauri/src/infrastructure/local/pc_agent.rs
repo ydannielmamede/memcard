@@ -1073,64 +1073,181 @@ fn read_text_vdf_quoted(bytes: &[u8], i: &mut usize) -> Option<String> {
     None
 }
 
+fn skip_text_vdf_ws(bytes: &[u8], i: &mut usize) {
+    while *i < bytes.len() && matches!(bytes[*i], b' ' | b'\t' | b'\r' | b'\n') {
+        *i += 1;
+    }
+}
+
+fn find_matching_text_vdf_brace(bytes: &[u8], open_brace_pos: usize) -> Option<usize> {
+    if open_brace_pos >= bytes.len() || bytes[open_brace_pos] != b'{' {
+        return None;
+    }
+    let mut i = open_brace_pos + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        match bytes[i] {
+            b'"' => {
+                let _ = read_text_vdf_quoted(bytes, &mut i)?;
+            }
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+fn iter_text_vdf_children(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+) -> Vec<(bool, String, usize, usize)> {
+    // (is_block, key, val_or_body_start, val_or_body_end)
+    let mut out = Vec::new();
+    let mut i = start;
+    skip_text_vdf_ws(bytes, &mut i);
+    while i < end {
+        if bytes[i] == b'}' {
+            break;
+        }
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let Some(key) = read_text_vdf_quoted(bytes, &mut i) else {
+            break;
+        };
+        skip_text_vdf_ws(bytes, &mut i);
+        if i >= end {
+            break;
+        }
+        if bytes[i] == b'"' {
+            let val_start = i + 1;
+            if read_text_vdf_quoted(bytes, &mut i).is_none() {
+                break;
+            }
+            let val_end = i.saturating_sub(1);
+            out.push((false, key, val_start, val_end));
+            skip_text_vdf_ws(bytes, &mut i);
+        } else if bytes[i] == b'{' {
+            let Some(close_pos) = find_matching_text_vdf_brace(bytes, i) else {
+                break;
+            };
+            if close_pos > end {
+                break;
+            }
+            out.push((true, key, i + 1, close_pos));
+            i = close_pos + 1;
+            skip_text_vdf_ws(bytes, &mut i);
+        } else {
+            i += 1;
+            skip_text_vdf_ws(bytes, &mut i);
+        }
+    }
+    out
+}
+
+fn find_text_vdf_child_block(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    target_key: &str,
+) -> Option<(usize, usize)> {
+    iter_text_vdf_children(bytes, start, end)
+        .into_iter()
+        .find(|(is_block, key, _, _)| *is_block && key.eq_ignore_ascii_case(target_key))
+        .map(|(_, _, s, e)| (s, e))
+}
+
+fn read_text_vdf_block_launch_options(bytes: &[u8], start: usize, end: usize) -> String {
+    let mut launch_options = String::new();
+    for (is_block, key, s, e) in iter_text_vdf_children(bytes, start, end) {
+        if !is_block && key.eq_ignore_ascii_case("launchoptions") {
+            let mut j = s.saturating_sub(1);
+            if let Some(val) = read_text_vdf_quoted(bytes, &mut j) {
+                launch_options = val;
+            } else {
+                launch_options = String::from_utf8_lossy(&bytes[s..e]).into_owned();
+            }
+        }
+    }
+    launch_options
+}
+
 /// Extrai `LaunchOptions` no nível raiz do bloco `"<app_id>" { ... }` em `localconfig.vdf`.
+/// Prioriza o caminho canônico `UserLocalConfigStore -> Software -> Valve -> Steam -> apps -> <app_id>`.
 /// Retorna `None` se o bloco do jogo não existir, ou `Some("")` se existir sem `LaunchOptions` na raiz.
 pub fn extract_localconfig_launch_options(text: &str, app_id: &str) -> Option<String> {
-    let needle = format!("\"{app_id}\"");
     let bytes = text.as_bytes();
+    let len = bytes.len();
+
+    // 1. Canonical path: UserLocalConfigStore -> Software -> Valve -> Steam -> apps -> <app_id>
+    if let Some(store) = find_text_vdf_child_block(bytes, 0, len, "UserLocalConfigStore") {
+        let mut cur = Some(store);
+        for part in ["Software", "Valve", "Steam", "apps"] {
+            cur = cur.and_then(|(s, e)| find_text_vdf_child_block(bytes, s, e, part));
+        }
+        if let Some((s, e)) =
+            cur.and_then(|(s, e)| find_text_vdf_child_block(bytes, s, e, app_id))
+        {
+            return Some(read_text_vdf_block_launch_options(bytes, s, e));
+        }
+    }
+
+    // 2. Fallback: top-level "apps" -> <app_id>
+    if let Some((as_, ae)) = find_text_vdf_child_block(bytes, 0, len, "apps") {
+        if let Some((s, e)) = find_text_vdf_child_block(bytes, as_, ae, app_id) {
+            return Some(read_text_vdf_block_launch_options(bytes, s, e));
+        }
+    }
+
+    // 3. Fallback: scan all "<app_id>" { ... } blocks, preferring one with non-empty LaunchOptions.
+    let needle = format!("\"{app_id}\"");
     let mut search_from = 0usize;
+    let mut first_found: Option<String> = None;
     while let Some(rel) = text[search_from..].find(&needle) {
         let start = search_from + rel;
         search_from = start + needle.len();
         let mut i = start + needle.len();
-        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] != b'{' {
+        skip_text_vdf_ws(bytes, &mut i);
+        if i >= len || bytes[i] != b'{' {
             continue;
         }
-        i += 1;
-        let mut depth = 1usize;
-        let mut launch_options = String::new();
-        while i < bytes.len() && depth > 0 {
-            match bytes[i] {
-                b' ' | b'\t' | b'\r' | b'\n' => {
-                    i += 1;
-                }
-                b'{' => {
-                    depth += 1;
-                    i += 1;
-                }
-                b'}' => {
-                    depth -= 1;
-                    i += 1;
-                }
-                b'"' => {
-                    let Some(key) = read_text_vdf_quoted(bytes, &mut i) else {
-                        break;
-                    };
-                    let mut j = i;
-                    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
-                        j += 1;
-                    }
-                    if depth == 1 && j < bytes.len() && bytes[j] == b'"' {
-                        let Some(val) = read_text_vdf_quoted(bytes, &mut j) else {
-                            break;
-                        };
-                        if key.eq_ignore_ascii_case("launchoptions") {
-                            launch_options = val;
-                        }
-                        i = j;
-                    }
-                }
-                _ => {
-                    i += 1;
-                }
-            }
+        let Some(close_pos) = find_matching_text_vdf_brace(bytes, i) else {
+            continue;
+        };
+        let lo = read_text_vdf_block_launch_options(bytes, i + 1, close_pos);
+        if !lo.is_empty() {
+            return Some(lo);
         }
-        return Some(launch_options);
+        if first_found.is_none() {
+            first_found = Some(lo);
+        }
     }
-    None
+    first_found
+}
+
+/// Retorna todos os arquivos `shortcuts.vdf` e `localconfig.vdf` descobertos na Steam local.
+pub fn discover_all_steam_vdf_paths() -> Vec<PathBuf> {
+    let mut out = discover_steam_vdf_files("shortcuts.vdf", None);
+    for p in discover_steam_vdf_files("localconfig.vdf", None) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 fn discover_steam_vdf_files(file_name: &str, extra_path: Option<&str>) -> Vec<PathBuf> {
@@ -1262,6 +1379,101 @@ pub fn probe_steam_game_wrapper(
     probe_steam_game_wrapper_in_files(app_ids, config_is_non_steam, &sc_files, &lc_files)
 }
 
+pub fn probe_configured_steam_game_wrapper(
+    config_path: &Path,
+    game_name: &str,
+) -> Option<SteamWrapperProbe> {
+    let raw = fs::read_to_string(config_path).ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    let obj = doc
+        .get("games")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|g| {
+            g.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+        })?
+        .as_object()?;
+    let launcher = obj
+        .get("launcher")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if launcher != "steam" {
+        return None;
+    }
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
+        if !id.is_empty() {
+            ids.push(id.to_string());
+        }
+    }
+    if let Some(arr) = obj.get("app_ids").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str().map(str::trim) {
+                if !s.is_empty() && !ids.iter().any(|x| x == s) {
+                    ids.push(s.to_string());
+                }
+            }
+        }
+    }
+    let is_non_steam = obj
+        .get("is_non_steam")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sc_path = obj
+        .get("shortcuts_vdf_path")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    probe_steam_game_wrapper(&ids, is_non_steam, sc_path)
+}
+
+/// Persiste a preferência explícita de auto sync por jogo em `config.json`.
+/// Retorna `Ok(Some(launcher))` se o jogo existir na config, ou `Ok(None)` caso contrário.
+pub fn set_pc_game_auto_sync_disabled(
+    config_path: &Path,
+    game_name: &str,
+    disabled: bool,
+) -> AppResult<Option<String>> {
+    if !config_path.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::Unexpected(format!("Falha ao ler configuração PC Sync: {e}"))
+    })?;
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| DomainError::Validation(format!("Configuração PC Sync inválida: {e}")))?;
+    let Some(games) = doc.get_mut("games").and_then(Value::as_array_mut) else {
+        return Ok(None);
+    };
+    let mut matched_launcher: Option<String> = None;
+    for g in games.iter_mut() {
+        if g.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+        {
+            if let Some(obj) = g.as_object_mut() {
+                obj.insert("auto_sync_disabled".to_string(), Value::Bool(disabled));
+                let launcher = obj
+                    .get("launcher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ludusavi")
+                    .trim()
+                    .to_ascii_lowercase();
+                matched_launcher = Some(launcher);
+            }
+        }
+    }
+    if matched_launcher.is_some() {
+        let bytes = serde_json::to_vec_pretty(&doc)
+            .map_err(|e| DomainError::Unexpected(format!("Falha ao serializar config: {e}")))?;
+        atomic_write_bytes(config_path, &bytes, false)?;
+    }
+    Ok(matched_launcher)
+}
+
 fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>> {
     let parsed: Value = serde_json::from_str(raw_json)
         .map_err(|err| DomainError::Validation(format!("config.json do agente inválido: {err}")))?;
@@ -1308,6 +1520,10 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             .get("is_non_steam")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let auto_sync_disabled = obj
+            .get("auto_sync_disabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if launcher == "steam" {
             let mut ids: Vec<String> = Vec::new();
             if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
@@ -1347,8 +1563,9 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             path,
             accessible,
             conflict_policy,
-            wrapper_state,
             is_non_steam,
+            auto_sync_disabled,
+            wrapper_state,
             last_sync_at: None,
             last_error: None,
         });
@@ -2540,5 +2757,85 @@ mod tests {
         let nested = extract_localconfig_launch_options(text, "999").expect("999 found");
         assert!(nested.is_empty());
         assert!(extract_localconfig_launch_options(text, "12345").is_none());
+    }
+
+    #[test]
+    fn extract_localconfig_launch_options_handles_shadow_block_and_nested_autocloud() {
+        let text = r#"
+"UserLocalConfigStore"
+{
+    "AppOverlay"
+    {
+        "250760"
+        {
+            "overlay_enabled"		"1"
+        }
+    }
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "250760"
+                    {
+                        "autocloud"
+                        {
+                            "lastlaunch"		"1700000000"
+                        }
+                        "LaunchOptions"		"MANGOHUD=1 /home/u/.local/share/memcard-desktop/agents/memcard-pc-sync --game \"Shovel Knight\" --wrap -- %command% -novid"
+                    }
+                }
+            }
+        }
+    }
+}
+"#;
+        let sk = extract_localconfig_launch_options(text, "250760").expect("250760 found");
+        assert!(sk.contains("memcard-pc-sync"));
+        assert!(sk.contains("Shovel Knight"));
+        assert!(sk.contains("MANGOHUD=1"));
+        assert!(sk.contains("-novid"));
+    }
+
+    #[test]
+    fn set_pc_game_auto_sync_disabled_updates_config_and_parse_defaults_false() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config.json");
+        let raw = serde_json::json!({
+            "games": [
+                {
+                    "name": "Hades II",
+                    "launcher": "steam",
+                    "enabled": true,
+                    "wrapped": false
+                },
+                {
+                    "name": "Celeste",
+                    "launcher": "heroic",
+                    "enabled": true,
+                    "wrapped": false,
+                    "auto_sync_disabled": true
+                }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        let parsed = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(!parsed[0].auto_sync_disabled);
+        assert!(parsed[1].auto_sync_disabled);
+
+        let launcher = set_pc_game_auto_sync_disabled(&cfg_path, "hades ii", true).unwrap();
+        assert_eq!(launcher.as_deref(), Some("steam"));
+        let after = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(after[0].auto_sync_disabled);
+        assert!(after[1].auto_sync_disabled);
+
+        let launcher2 = set_pc_game_auto_sync_disabled(&cfg_path, "Hades II", false).unwrap();
+        assert_eq!(launcher2.as_deref(), Some("steam"));
+        let after2 = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(!after2[0].auto_sync_disabled);
     }
 }

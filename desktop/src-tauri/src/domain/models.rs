@@ -639,7 +639,9 @@ pub struct PcConfiguredGameDto {
     #[serde(default)]
     pub conflict_policy: String,
     #[serde(default)]
-    pub wrapper_state: String, // "active" | "pending_steam_close" | "inactive" | "error"
+    pub auto_sync_disabled: bool,
+    #[serde(default)]
+    pub wrapper_state: String, // "active" | "pending_steam_close" | "pending_disable" | "inactive" | "error"
     #[serde(default)]
     pub is_non_steam: bool,
     #[serde(default)]

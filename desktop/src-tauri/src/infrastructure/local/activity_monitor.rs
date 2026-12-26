@@ -1,15 +1,15 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::application::state::AppState;
 use crate::infrastructure::local::pc_agent::{
-    default_pc_agent_binary_path, default_pc_agent_config_path, default_pc_agent_state_dir,
-    is_steam_running, run_pc_agent_resolved, send_native_notification,
+    default_pc_agent_config_path, default_pc_agent_state_dir, discover_all_steam_vdf_paths,
+    is_steam_running, reconcile_managed_agents_and_tools, send_native_notification,
 };
 use crate::infrastructure::local::tray::update_tray_state;
 
@@ -17,6 +17,16 @@ pub const AUTOSYNC_EVENT_NAME: &str = "memcard://autosync-event";
 
 fn file_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
+fn snapshot_mtimes(config_path: &Path) -> HashMap<PathBuf, Option<SystemTime>> {
+    let mut map = HashMap::new();
+    map.insert(config_path.to_path_buf(), file_mtime(config_path));
+    for p in discover_all_steam_vdf_paths() {
+        let m = file_mtime(&p);
+        map.insert(p, m);
+    }
+    map
 }
 
 fn find_running_game_names_light(games: &[(String, Vec<String>)]) -> HashSet<String> {
@@ -49,7 +59,10 @@ fn find_running_game_names_light(games: &[(String, Vec<String>)]) -> HashSet<Str
     running
 }
 
-fn load_configured_process_names(config_path: &Path) -> Vec<(String, Vec<String>)> {
+fn load_configured_process_names(
+    config_path: &Path,
+    pending_enable_names: &HashSet<String>,
+) -> Vec<(String, Vec<String>)> {
     let Ok(raw) = fs::read_to_string(config_path) else {
         return Vec::new();
     };
@@ -62,9 +75,19 @@ fn load_configured_process_names(config_path: &Path) -> Vec<(String, Vec<String>
             arr.iter()
                 .filter_map(|g| {
                     let name = g.get("name")?.as_str()?.trim().to_string();
+                    let enabled = g.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let auto_sync_disabled = g
+                        .get("auto_sync_disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if !enabled || auto_sync_disabled {
+                        return None;
+                    }
                     let wrapped = g.get("wrapped").and_then(|v| v.as_bool()).unwrap_or(false);
-                    // Wrapped games are handled deterministically by the wrapper itself.
-                    if wrapped {
+                    let pending_enable = pending_enable_names.contains(&name.to_lowercase());
+                    // Wrapped games are handled deterministically by the wrapper itself,
+                    // unless they are queued pending Steam close.
+                    if wrapped && !pending_enable {
                         return None;
                     }
                     let procs: Vec<String> = g
@@ -89,9 +112,10 @@ fn load_configured_process_names(config_path: &Path) -> Vec<(String, Vec<String>
 }
 
 /// Lightweight background monitor (zero save I/O, hashing, or uploads during gameplay).
+/// - Reconciles Auto Sync wrappers on MemCard startup, Steam open/close, and config/VDF changes
+///   while respecting per-game explicit opt-out (`auto_sync_disabled`).
 /// - Watches `status.json` / `events.jsonl` mtime for live UI + tray updates.
-/// - Applies `pending_wrapper_ops` automatically as soon as Steam closes.
-/// - Detects unwrapped game process exit via `/proc/<pid>/comm` to trigger post-exit sync.
+/// - Detects unwrapped (or pending-enable) game process exit via `/proc/<pid>/comm` to trigger post-exit sync.
 pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
         let state_dir = default_pc_agent_state_dir();
@@ -99,8 +123,30 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let events_path = state_dir.join("events.jsonl");
         let config_path = default_pc_agent_config_path();
 
+        // Ensure managed agents/tools exist before startup reconciliation.
+        let res_dir = state.resource_dir();
+        let _ = tokio::task::spawn_blocking(move || {
+            reconcile_managed_agents_and_tools(res_dir.as_deref());
+        })
+        .await;
+
+        let (startup_applied, startup_queued) =
+            crate::application::use_cases::reconcile_autosync_wrappers(&state, false).await;
+        if startup_applied > 0 || startup_queued > 0 {
+            let _ = app.emit(
+                AUTOSYNC_EVENT_NAME,
+                serde_json::json!({
+                    "reconciled": true,
+                    "appliedPending": startup_applied,
+                    "queuedPending": startup_queued,
+                }),
+            );
+        }
+
         let mut last_status_mtime = file_mtime(&status_path);
         let mut last_events_mtime = file_mtime(&events_path);
+        let mut last_vdf_mtimes = snapshot_mtimes(&config_path);
+        let mut last_reconcile_at = Instant::now();
         let mut was_steam_running = is_steam_running();
         let mut active_unwrapped: HashSet<String> = HashSet::new();
 
@@ -118,64 +164,35 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 let _ = app.emit(AUTOSYNC_EVENT_NAME, serde_json::json!({ "status": status_label }));
             }
 
-            // 2. Apply pending Steam wrapper ops when Steam transitions running -> stopped.
+            // 2. Reconcile Auto Sync wrappers on Steam state transitions and VDF changes.
             let mut steam_now = is_steam_running();
             if was_steam_running && !steam_now {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 steam_now = is_steam_running();
             }
             if was_steam_running && !steam_now {
-                if let Ok(pending) = state.repo.list_pending_wrapper_ops() {
-                    if !pending.is_empty() {
-                        let binary = default_pc_agent_binary_path();
-                        let res_dir = state.resource_dir();
-                        let mut applied = 0usize;
-                        for op in pending {
-                            let flag = if op.enabled { "--install-wrappers" } else { "--unwrap" };
-                            let cancel = tokio_util::sync::CancellationToken::new();
-                            let ok = run_pc_agent_resolved(
-                                &binary,
-                                res_dir.as_deref(),
-                                &["--game", &op.game_name, flag],
-                                Duration::from_secs(30),
-                                cancel,
-                            )
-                            .await
-                            .is_ok();
-                            if ok {
-                                let _ = state.repo.remove_pending_wrapper_op(&op.game_name);
-                                applied += 1;
-                            }
-                        }
-                        if applied > 0 {
-                            let notify = state
-                                .repo
-                                .get_settings()
-                                .map(|s| s.notify_on_game_sync)
-                                .unwrap_or(true);
-                            if notify {
-                                send_native_notification(
-                                    "Auto sync ativado",
-                                    &format!("{applied} jogo(s) atualizado(s) após o Steam fechar."),
-                                    false,
-                                );
-                            }
-                            let _ = app.emit(
-                                AUTOSYNC_EVENT_NAME,
-                                serde_json::json!({ "appliedPending": applied }),
-                            );
-                        }
-                    }
+                let (applied, queued) =
+                    crate::application::use_cases::reconcile_autosync_wrappers(&state, true).await;
+                last_vdf_mtimes = snapshot_mtimes(&config_path);
+                last_reconcile_at = Instant::now();
+                if applied > 0 || queued > 0 {
+                    let _ = app.emit(
+                        AUTOSYNC_EVENT_NAME,
+                        serde_json::json!({
+                            "appliedPending": applied,
+                            "queuedPending": queued,
+                        }),
+                    );
                 }
 
                 // Auto-reparo seguro de ferramentas/prefixos Proton corrompidos ao fechar a Steam
                 let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
-                let steam_roots: Vec<std::path::PathBuf> = det
+                let steam_roots: Vec<PathBuf> = det
                     .steam_roots
                     .into_iter()
-                    .map(std::path::PathBuf::from)
+                    .map(PathBuf::from)
                     .collect();
-                let srm_dir = det.srm_user_data_dirs.first().map(std::path::PathBuf::from);
+                let srm_dir = det.srm_user_data_dirs.first().map(PathBuf::from);
                 if !steam_roots.is_empty() {
                     let safety_root = default_pc_agent_state_dir().join("safety");
                     let report = crate::infrastructure::local::proton_health::inspect_steam_proton_health(
@@ -228,17 +245,60 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                         }
                     }
                 }
+            } else if !was_steam_running && steam_now {
+                // Steam just opened: queue any unwrapped non-opted-out Steam games (never writes VDF while Steam runs)
+                // and wrap non-Steam launchers immediately.
+                let (applied, queued) =
+                    crate::application::use_cases::reconcile_autosync_wrappers(&state, false).await;
+                last_reconcile_at = Instant::now();
+                if applied > 0 || queued > 0 {
+                    let _ = app.emit(
+                        AUTOSYNC_EVENT_NAME,
+                        serde_json::json!({
+                            "appliedPending": applied,
+                            "queuedPending": queued,
+                        }),
+                    );
+                }
+            } else if !steam_now && last_reconcile_at.elapsed() >= Duration::from_secs(10) {
+                // Lightweight stat-only check when Steam is closed (e.g. SRM rewrote shortcuts.vdf or config.json changed).
+                let cur_mtimes = snapshot_mtimes(&config_path);
+                if cur_mtimes != last_vdf_mtimes {
+                    let (applied, queued) =
+                        crate::application::use_cases::reconcile_autosync_wrappers(&state, false)
+                            .await;
+                    last_vdf_mtimes = snapshot_mtimes(&config_path);
+                    last_reconcile_at = Instant::now();
+                    if applied > 0 || queued > 0 {
+                        let _ = app.emit(
+                            AUTOSYNC_EVENT_NAME,
+                            serde_json::json!({
+                                "reconciled": true,
+                                "appliedPending": applied,
+                                "queuedPending": queued,
+                            }),
+                        );
+                    }
+                }
             }
             was_steam_running = steam_now;
 
-            // 3. Lightweight `/proc/<pid>/comm` check for unwrapped games (zero save I/O while running).
+            // 3. Lightweight `/proc/<pid>/comm` check for unwrapped (or pending-enable) games (zero save I/O while running).
             let detect_outside = state
                 .repo
                 .get_settings()
                 .map(|s| s.detect_games_outside_wrapper)
                 .unwrap_or(true);
             if detect_outside {
-                let candidates = load_configured_process_names(&config_path);
+                let pending_enable_names: HashSet<String> = state
+                    .repo
+                    .list_pending_wrapper_ops()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|op| op.enabled)
+                    .map(|op| op.game_name.to_lowercase())
+                    .collect();
+                let candidates = load_configured_process_names(&config_path, &pending_enable_names);
                 let running_now = find_running_game_names_light(&candidates);
                 for started in running_now.difference(&active_unwrapped) {
                     update_tray_state(&app, &format!("Jogando: {started}"));
@@ -285,5 +345,55 @@ fn derive_tray_label_from_status(status_path: &Path) -> String {
         "conflict" => "Conflito pendente".to_string(),
         "error" => "Erro no último sync".to_string(),
         _ => "Em dia".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_configured_process_names_skips_opted_out_and_includes_pending_enable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config.json");
+        let cfg = serde_json::json!({
+            "games": [
+                {
+                    "name": "Opted Out",
+                    "enabled": true,
+                    "wrapped": false,
+                    "auto_sync_disabled": true,
+                    "process_names": ["optedout.exe"]
+                },
+                {
+                    "name": "Pending Enable",
+                    "enabled": true,
+                    "wrapped": true,
+                    "auto_sync_disabled": false,
+                    "process_names": ["pending.exe"]
+                },
+                {
+                    "name": "Already Wrapped",
+                    "enabled": true,
+                    "wrapped": true,
+                    "auto_sync_disabled": false,
+                    "process_names": ["wrapped.exe"]
+                },
+                {
+                    "name": "Unwrapped Enabled",
+                    "enabled": true,
+                    "wrapped": false,
+                    "process_names": ["unwrapped.exe"]
+                }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        let mut pending = HashSet::new();
+        pending.insert("pending enable".to_string());
+
+        let result = load_configured_process_names(&cfg_path, &pending);
+        let names: Vec<String> = result.into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, vec!["Pending Enable", "Unwrapped Enabled"]);
     }
 }

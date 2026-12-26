@@ -1195,6 +1195,67 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     );
   });
 
+  it("PcSyncPage reflects pending_disable and autoSyncDisabled as off while keeping pending_steam_close on", async () => {
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "pc_agent_status") {
+        const base = (await prevImpl?.(cmd, args)) as Record<string, unknown>;
+        return {
+          ...base,
+          steamRunning: true,
+          pendingCount: 2,
+          games: [
+            {
+              name: "Game Pending On",
+              enabled: true,
+              wrapped: false,
+              launcher: "steam",
+              path: "/saves/on",
+              accessible: true,
+              wrapperState: "pending_steam_close",
+              autoSyncDisabled: false,
+            },
+            {
+              name: "Game Pending Off",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: "/saves/off",
+              accessible: true,
+              wrapperState: "pending_disable",
+              autoSyncDisabled: true,
+            },
+            {
+              name: "Game Opted Out",
+              enabled: true,
+              wrapped: false,
+              launcher: "steam",
+              path: "/saves/out",
+              accessible: true,
+              wrapperState: "inactive",
+              autoSyncDisabled: true,
+            },
+          ],
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/pc-sync");
+    const swOn = await screen.findByRole("switch", {
+      name: "Desativar automação de Game Pending On",
+    });
+    const swOff = await screen.findByRole("switch", {
+      name: "Ativar automação de Game Pending Off ao abrir e fechar",
+    });
+    const swOut = await screen.findByRole("switch", {
+      name: "Ativar automação de Game Opted Out ao abrir e fechar",
+    });
+    expect(swOn).toBeChecked();
+    expect(swOff).not.toBeChecked();
+    expect(swOut).not.toBeChecked();
+    expect(screen.getByText("◷ Desativando")).toBeInTheDocument();
+  });
+
   it("PcSyncPage hides long save paths until expanded", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");

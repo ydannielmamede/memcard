@@ -384,6 +384,176 @@ class PcSaveSyncFixesTests(TestCase):
                 rc = self.mod.main()
             self.assertEqual(rc, 2)
 
+    def test_auto_sync_disabled_opt_out_respected_everywhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam_root = root / "Steam"
+            lc_path = steam_root / "userdata" / "12345" / "config" / "localconfig.vdf"
+            lc_path.parent.mkdir(parents=True, exist_ok=True)
+            lc_path.write_text(
+                '"UserLocalConfigStore"\n{\n'
+                '\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+                '\t\t\t\t"apps"\n\t\t\t\t{\n'
+                '\t\t\t\t\t"111"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"1700000000"\n\t\t\t\t\t}\n'
+                '\t\t\t\t\t"222"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"1700000001"\n\t\t\t\t\t}\n'
+                '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+                encoding="utf-8",
+            )
+            save_a = root / "save_a"
+            save_b = root / "save_b"
+            save_a.mkdir()
+            save_b.mkdir()
+            persistent_bin = root / "agents" / "memcard-pc-sync"
+            persistent_bin.parent.mkdir(parents=True, exist_ok=True)
+            persistent_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            persistent_bin.chmod(0o755)
+
+            game_on = self.mod.PcGameEntry(
+                name="Game On",
+                launcher="steam",
+                app_id="111",
+                save_dirs=[str(save_a)],
+                auto_sync_disabled=False,
+            )
+            game_off = self.mod.PcGameEntry(
+                name="Game Off",
+                launcher="steam",
+                app_id="222",
+                save_dirs=[str(save_b)],
+                auto_sync_disabled=True,
+            )
+            changed, pending = self.mod.apply_wrappers_to_games(
+                [game_on, game_off],
+                sync_bin=persistent_bin,
+                steam_roots=[steam_root],
+                check_steam_running=False,
+            )
+            self.assertEqual(changed, 1)
+            self.assertFalse(pending)
+            self.assertTrue(game_on.wrapped)
+            self.assertFalse(game_off.wrapped)
+
+            watch_map = self.mod._build_watch_map([game_on, game_off])
+            self.assertEqual(watch_map, {})
+
+            # run_wrapped_game must bypass sync when auto_sync_disabled=True
+            called_cmds: list[list[str]] = []
+
+            class FakeProc:
+                returncode = 0
+
+            def fake_runner(cmd):
+                called_cmds.append(list(cmd))
+                return FakeProc()
+
+            rc = self.mod.run_wrapped_game(
+                game_off,
+                ["/bin/true"],
+                config=self.mod.PcSyncConfig(state_dir=root / "state"),
+                backend=mock.Mock(),
+                ludusavi=mock.Mock(),
+                state={},
+                runner=fake_runner,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(called_cmds, [["/bin/true"]])
+
+            # CLI --game unwrap sets auto_sync_disabled=True; bulk --install-wrappers skips it;
+            # explicit --game --install-wrappers re-enables it.
+            cfg_path = root / "config.json"
+            self.mod.PcSyncConfig(
+                state_dir=root / "state",
+                games=[game_on, self.mod.PcGameEntry(name="Game Off", launcher="steam", app_id="222", save_dirs=[str(save_b)])],
+            ).save(cfg_path)
+
+            with (
+                mock.patch.object(sys, "argv", [str(persistent_bin), "--config", str(cfg_path), "--game", "Game Off", "--unwrap"]),
+                mock.patch.object(self.mod, "_is_steam_running", return_value=False),
+                mock.patch.object(self.mod, "discover_steam_localconfigs", return_value=[lc_path]),
+                mock.patch.object(self.mod, "discover_steam_shortcuts_files", return_value=[]),
+                mock.patch.object(self.mod, "unwrap_pc_desktop_entries", return_value=0),
+            ):
+                self.assertEqual(self.mod.main(), 0)
+            cfg_after_unwrap = self.mod.PcSyncConfig.from_file(cfg_path)
+            by_name = {g.name: g for g in cfg_after_unwrap.games}
+            self.assertTrue(by_name["Game Off"].auto_sync_disabled)
+            self.assertFalse(by_name["Game On"].auto_sync_disabled)
+
+            with (
+                mock.patch.object(sys, "argv", [str(persistent_bin), "--config", str(cfg_path), "--install-wrappers"]),
+                mock.patch.object(self.mod, "_is_steam_running", return_value=False),
+                mock.patch.object(self.mod, "resolve_persistent_sync_bin", return_value=persistent_bin),
+                mock.patch.object(self.mod, "discover_steam_localconfigs", return_value=[lc_path]),
+                mock.patch.object(self.mod, "discover_steam_shortcuts_files", return_value=[]),
+            ):
+                self.assertEqual(self.mod.main(), 0)
+            self.assertTrue(self.mod._steam_app_has_memcard_wrapper(lc_path, "111", expected_sync_bin=persistent_bin))
+            self.assertFalse(self.mod._steam_app_has_memcard_wrapper(lc_path, "222"))
+
+            with (
+                mock.patch.object(sys, "argv", [str(persistent_bin), "--config", str(cfg_path), "--game", "Game Off", "--install-wrappers"]),
+                mock.patch.object(self.mod, "_is_steam_running", return_value=False),
+                mock.patch.object(self.mod, "resolve_persistent_sync_bin", return_value=persistent_bin),
+                mock.patch.object(self.mod, "discover_steam_localconfigs", return_value=[lc_path]),
+                mock.patch.object(self.mod, "discover_steam_shortcuts_files", return_value=[]),
+            ):
+                self.assertEqual(self.mod.main(), 0)
+            cfg_after_reenable = self.mod.PcSyncConfig.from_file(cfg_path)
+            self.assertFalse({g.name: g for g in cfg_after_reenable.games}["Game Off"].auto_sync_disabled)
+            self.assertTrue(self.mod._steam_app_has_memcard_wrapper(lc_path, "222", expected_sync_bin=persistent_bin))
+
+    def test_localconfig_shadow_block_nested_autocloud_and_command_preservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lc_path = root / "localconfig.vdf"
+            lc_path.write_text(
+                '"UserLocalConfigStore"\n{\n'
+                '\t"AppOverlay"\n\t{\n'
+                '\t\t"250760"\n\t\t{\n'
+                '\t\t\t"overlay_enabled"\t\t"1"\n'
+                '\t\t}\n'
+                '\t}\n'
+                '\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+                '\t\t\t\t"apps"\n\t\t\t\t{\n'
+                '\t\t\t\t\t"250760"\n\t\t\t\t\t{\n'
+                '\t\t\t\t\t\t"autocloud"\n\t\t\t\t\t\t{\n'
+                '\t\t\t\t\t\t\t"lastlaunch"\t\t"1700000000"\n'
+                '\t\t\t\t\t\t}\n'
+                '\t\t\t\t\t\t"LaunchOptions"\t\t"MANGOHUD=1 %command% -novid"\n'
+                '\t\t\t\t\t}\n'
+                '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+                encoding="utf-8",
+            )
+            persistent_bin = root / "agents" / "memcard-pc-sync"
+            persistent_bin.parent.mkdir(parents=True, exist_ok=True)
+            persistent_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            persistent_bin.chmod(0o755)
+
+            self.assertTrue(
+                self.mod.wrap_steam_launch_options(
+                    lc_path,
+                    app_id="250760",
+                    game_name="Shovel Knight",
+                    sync_bin=persistent_bin,
+                )
+            )
+            self.assertTrue(
+                self.mod._steam_app_has_memcard_wrapper(
+                    lc_path, "250760", expected_sync_bin=persistent_bin
+                )
+            )
+            text = lc_path.read_text(encoding="utf-8")
+            self.assertIn("MANGOHUD=1", text)
+            self.assertIn("-novid", text)
+            self.assertIn(str(persistent_bin), text)
+            # Shadow AppOverlay block must remain untouched
+            self.assertNotIn("memcard-pc-sync", text.split('"Software"')[0])
+            # Unwrap must preserve user args
+            self.assertTrue(self.mod.unwrap_steam_launch_options(lc_path, app_id="250760"))
+            after_unwrap = lc_path.read_text(encoding="utf-8")
+            self.assertNotIn("memcard-pc-sync", after_unwrap)
+            self.assertIn('"LaunchOptions"\t\t"MANGOHUD=1 %command% -novid"', after_unwrap)
+
     def test_webdav_400_on_legacy_colon_alias_is_ignored_but_safe_folder_raises(self):
         import shutil
         import subprocess

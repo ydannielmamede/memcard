@@ -502,7 +502,14 @@ export type PcConfiguredGameDto = {
   path: string | null;
   accessible: boolean;
   conflictPolicy?: string;
-  wrapperState?: "active" | "pending_steam_close" | "inactive" | "error" | string;
+  autoSyncDisabled?: boolean;
+  wrapperState?:
+    | "active"
+    | "pending_steam_close"
+    | "pending_disable"
+    | "inactive"
+    | "error"
+    | string;
   isNonSteam?: boolean;
   lastSyncAt?: string | null;
   lastError?: string | null;

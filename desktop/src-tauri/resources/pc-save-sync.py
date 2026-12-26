@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.4"
+AGENT_VERSION = "1.3.5"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -428,6 +428,7 @@ class PcGameEntry:
     conflict_policy: str = ""  # "" (inherit) | ask | remote | local
     is_non_steam: bool = False
     shortcuts_vdf_path: str = ""
+    auto_sync_disabled: bool = False
 
     @property
     def slug(self) -> str:
@@ -447,6 +448,7 @@ class PcGameEntry:
             "conflict_policy": self.conflict_policy,
             "is_non_steam": self.is_non_steam,
             "shortcuts_vdf_path": self.shortcuts_vdf_path,
+            "auto_sync_disabled": self.auto_sync_disabled,
         }
 
     @classmethod
@@ -477,6 +479,7 @@ class PcGameEntry:
             conflict_policy=policy,
             is_non_steam=bool(raw.get("is_non_steam", False)),
             shortcuts_vdf_path=str(raw.get("shortcuts_vdf_path") or "").strip(),
+            auto_sync_disabled=bool(raw.get("auto_sync_disabled", False)),
         )
 
 
@@ -1018,18 +1021,15 @@ def wrap_steam_shortcut_launch_options(
             if WRAPPER_MARKER in existing:
                 if sync_bin_str in existing and "/.mount_" not in existing:
                     return False
-                suffix = ""
-                if "%command%" in existing:
-                    tail = existing.split("%command%", 1)[1]
-                    if tail.strip():
-                        suffix = tail
-                new_val = f"{launch_opt}{suffix}"
-            else:
-                new_val = (
-                    f"{launch_opt} {existing}"
-                    if (existing and "%command%" not in existing)
-                    else (existing or launch_opt)
+                new_val = _replace_memcard_wrapper_value(
+                    existing, launch_opt, escaped_quotes=False
                 )
+            elif existing and "%command%" in existing:
+                new_val = existing.replace("%command%", launch_opt, 1)
+            elif existing:
+                new_val = f"{launch_opt} {existing}"
+            else:
+                new_val = launch_opt
             val[lo_pos] = (k_orig, 1, new_val)
         else:
             val.append(("LaunchOptions", 1, launch_opt))
@@ -1073,7 +1073,8 @@ def unwrap_steam_shortcut_launch_options(shortcuts_vdf: Path, *, app_id: str) ->
             continue
         for i, (k, tk, tv) in enumerate(val):
             if k.lower() == "launchoptions" and tk == 1 and WRAPPER_MARKER in str(tv):
-                val[i] = (k, 1, "")
+                cleaned = _strip_memcard_wrapper_value(str(tv), escaped_quotes=False)
+                val[i] = (k, 1, cleaned)
                 changed = True
         break
 
@@ -1613,35 +1614,203 @@ def _is_steam_running() -> bool:
     return False
 
 
-def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
-    """Encontra `(inicio_body, fim_body)` do bloco `"<app_id>" { ... }` respeitando sub-blocos aninhados."""
-    for m in re.finditer(rf'"{re.escape(app_id)}"[ \t]*\r?\n([ \t]*)\{{', text):
-        body_start = m.end()
-        depth = 1
-        in_str = False
-        escaped = False
-        i = body_start
-        n = len(text)
-        while i < n and depth > 0:
-            ch = text[i]
-            if in_str:
-                if escaped:
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == '"':
-                    in_str = False
-            else:
-                if ch == '"':
-                    in_str = True
-                elif ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        return body_start, i
+def _read_text_vdf_quoted(text: str, pos: int) -> tuple[str, int] | None:
+    n = len(text)
+    if pos >= n or text[pos] != '"':
+        return None
+    i = pos + 1
+    out: list[str] = []
+    while i < n:
+        ch = text[i]
+        i += 1
+        if ch == "\\" and i < n:
+            out.append(ch)
+            out.append(text[i])
+            i += 1
+        elif ch == '"':
+            return "".join(out), i
+        else:
+            out.append(ch)
+    return None
+
+
+def _skip_text_vdf_ws(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _find_matching_vdf_brace(text: str, open_brace_pos: int) -> int | None:
+    n = len(text)
+    if open_brace_pos >= n or text[open_brace_pos] != "{":
+        return None
+    depth = 1
+    i = open_brace_pos + 1
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch == '"':
+            parsed = _read_text_vdf_quoted(text, i)
+            if parsed is None:
+                return None
+            _, i = parsed
+        elif ch == "{":
+            depth += 1
+            i += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+            i += 1
+        else:
             i += 1
     return None
+
+
+def _iter_vdf_children(
+    text: str,
+    start: int,
+    end: int,
+) -> list[tuple[str, str, int, int, int, int]]:
+    """Itera apenas entradas diretas (depth=1) entre `start` e `end`.
+
+    Retorna tuplas `(kind, key, val_start, val_end, line_start, entry_end)` onde:
+    - `kind == "string"`: `text[val_start:val_end]` é o valor cru (com escapes VDF).
+    - `kind == "block"`: `text[val_start:val_end]` é o corpo dentro de `{ ... }`.
+    """
+    entries: list[tuple[str, str, int, int, int, int]] = []
+    i = _skip_text_vdf_ws(text, start)
+    while i < end:
+        if text[i] == "}":
+            break
+        if text[i] != '"':
+            i += 1
+            continue
+        key_start = i
+        parsed_key = _read_text_vdf_quoted(text, i)
+        if parsed_key is None:
+            break
+        key, after_key = parsed_key
+        j = _skip_text_vdf_ws(text, after_key)
+        if j >= end:
+            break
+        if text[j] == '"':
+            val_start = j + 1
+            parsed_val = _read_text_vdf_quoted(text, j)
+            if parsed_val is None:
+                break
+            _, after_val = parsed_val
+            val_end = after_val - 1
+            line_start = key_start
+            while line_start > start and text[line_start - 1] in " \t":
+                line_start -= 1
+            entries.append(("string", key, val_start, val_end, line_start, after_val))
+            i = _skip_text_vdf_ws(text, after_val)
+        elif text[j] == "{":
+            close_pos = _find_matching_vdf_brace(text, j)
+            if close_pos is None or close_pos > end:
+                break
+            line_start = key_start
+            while line_start > start and text[line_start - 1] in " \t":
+                line_start -= 1
+            entries.append(("block", key, j + 1, close_pos, line_start, close_pos + 1))
+            i = _skip_text_vdf_ws(text, close_pos + 1)
+        else:
+            i = _skip_text_vdf_ws(text, j + 1)
+    return entries
+
+
+def _find_vdf_child_block(text: str, start: int, end: int, target_key: str) -> tuple[int, int] | None:
+    target_low = target_key.lower()
+    for kind, key, val_start, val_end, _ls, _ee in _iter_vdf_children(text, start, end):
+        if kind == "block" and key.lower() == target_low:
+            return val_start, val_end
+    return None
+
+
+def _find_top_level_vdf_key(
+    text: str, start: int, end: int, target_key: str
+) -> tuple[int, int, int, int] | None:
+    """Retorna `(val_start, val_end, line_start, entry_end)` para uma chave string no nível raiz do bloco."""
+    target_low = target_key.lower()
+    for kind, key, val_start, val_end, line_start, entry_end in _iter_vdf_children(
+        text, start, end
+    ):
+        if kind == "string" and key.lower() == target_low:
+            return val_start, val_end, line_start, entry_end
+    return None
+
+
+def _find_vdf_app_block(text: str, app_id: str) -> tuple[int, int] | None:
+    """Encontra `(inicio_body, fim_body)` do bloco `<app_id>` dentro da hierarquia `apps` da Steam."""
+    n = len(text)
+    # 1) Caminho canônico UserLocalConfigStore -> Software -> Valve -> Steam -> apps -> <app_id>
+    store = _find_vdf_child_block(text, 0, n, "UserLocalConfigStore")
+    if store is not None:
+        cur: tuple[int, int] | None = store
+        for part in ("Software", "Valve", "Steam", "apps"):
+            if cur is None:
+                break
+            cur = _find_vdf_child_block(text, cur[0], cur[1], part)
+        if cur is not None:
+            found = _find_vdf_child_block(text, cur[0], cur[1], app_id)
+            if found is not None:
+                return found
+
+    # 2) Fallback: bloco top-level "apps" -> <app_id> (usado em fixtures reduzidas)
+    apps_block = _find_vdf_child_block(text, 0, n, "apps")
+    if apps_block is not None:
+        found = _find_vdf_child_block(text, apps_block[0], apps_block[1], app_id)
+        if found is not None:
+            return found
+
+    # 3) Fallback: bloco top-level "<app_id>"
+    return _find_vdf_child_block(text, 0, n, app_id)
+
+
+def _strip_memcard_wrapper_value(raw_val: str, *, escaped_quotes: bool) -> str:
+    """Remove o segmento `memcard-pc-sync ... --wrap -- %command%` preservando argumentos do usuário."""
+    if WRAPPER_MARKER not in raw_val:
+        return raw_val
+    quote = r'\\"' if escaped_quotes else r'"'
+    pat = re.compile(
+        rf'(?:{quote}[^"\r\n]*memcard-pc-sync[^"\r\n]*{quote}|[^\s]*memcard-pc-sync[^\s]*)'
+        rf'\s+--game\s+(?:{quote}(?:\\.|.)*?{quote}|\S+)\s+--wrap\s+--\s+%command%'
+    )
+    new_val, count = pat.subn("%command%", raw_val, count=1)
+    if count == 0:
+        # Formato legado/inesperado contendo memcard-pc-sync
+        return ""
+    cleaned = new_val.strip()
+    if cleaned == "%command%":
+        return ""
+    return cleaned
+
+
+def _replace_memcard_wrapper_value(
+    existing: str, launch_opt: str, *, escaped_quotes: bool
+) -> str:
+    """Substitui o wrapper MemCard antigo/efêmero preservando prefixo (ex.: MANGOHUD=1) e sufixo."""
+    quote = r'\\"' if escaped_quotes else r'"'
+    pat = re.compile(
+        rf'(?:{quote}[^"\r\n]*memcard-pc-sync[^"\r\n]*{quote}|[^\s]*memcard-pc-sync[^\s]*)'
+        rf'\s+--game\s+(?:{quote}(?:\\.|.)*?{quote}|\S+)\s+--wrap\s+--\s+%command%'
+    )
+    updated, count = pat.subn(lambda _m: launch_opt, existing, count=1)
+    if count > 0:
+        return updated
+    suffix = ""
+    if "%command%" in existing:
+        tail = existing.split("%command%", 1)[1]
+        if tail.strip():
+            suffix = tail
+    return f"{launch_opt}{suffix}"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text(text, encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
 def _steam_app_has_memcard_wrapper(
@@ -1659,11 +1828,10 @@ def _steam_app_has_memcard_wrapper(
     span = _find_vdf_app_block(text, app_id)
     if span is None:
         return False
-    top_prefix = text[span[0] : span[1]].split("{", 1)[0]
-    m_lo = re.search(r'"LaunchOptions"[ \t]+"((?:\\.|[^"\\])*)"', top_prefix)
-    if not m_lo:
+    lo_entry = _find_top_level_vdf_key(text, span[0], span[1], "LaunchOptions")
+    if lo_entry is None:
         return False
-    lo = m_lo.group(1)
+    lo = text[lo_entry[0] : lo_entry[1]]
     if WRAPPER_MARKER not in lo or "/.mount_" in lo:
         return False
     if expected_sync_bin is not None and str(expected_sync_bin) not in lo:
@@ -1686,54 +1854,37 @@ def wrap_steam_launch_options(
     if span is None:
         return False
     body_start, body_end = span
-    body = text[body_start:body_end]
-
-    # Verifica se já existe LaunchOptions com memcard-pc-sync atualizado no nível raiz
-    top_prefix = body.split("{", 1)[0]
     sync_bin_str = str(sync_bin)
-    m_top_lo = re.search(r'"LaunchOptions"[ \t]+"((?:\\.|[^"\\])*)"', top_prefix)
-    trailing_after_cmd = ""
-    if m_top_lo:
-        top_lo_val = m_top_lo.group(1)
-        if WRAPPER_MARKER in top_lo_val:
-            if sync_bin_str in top_lo_val and "/.mount_" not in top_lo_val:
-                return False
-            if "%command%" in top_lo_val:
-                tail = top_lo_val.split("%command%", 1)[1]
-                if tail.strip():
-                    trailing_after_cmd = tail
-
-    # Limpa eventual LaunchOptions antigo (sub-bloco aninhado, legado ~/.local/bin ou efêmero /.mount_*)
-    cleaned_body = re.sub(
-        r'\r?\n[ \t]*"LaunchOptions"[ \t]+"(?:\\.|[^"\\])*memcard-pc-sync(?:\\.|[^"\\])*"',
-        "",
-        body,
-    )
-
     launch_opt = format_launch_option(game_name, sync_bin=sync_bin).replace('"', '\\"')
-    if trailing_after_cmd:
-        launch_opt = f"{launch_opt}{trailing_after_cmd}"
-    m_indent = re.search(r"\r?\n([ \t]+)\"", cleaned_body)
-    indent = m_indent.group(1) if m_indent else "\t\t\t\t\t\t"
 
-    lo_re = re.compile(r'("LaunchOptions"[ \t]+")((?:\\.|[^"\\])*)(")')
-    m_lo = lo_re.search(cleaned_body)
-    if m_lo:
-        existing = m_lo.group(2).strip()
-        if WRAPPER_MARKER in existing and sync_bin_str in existing and "/.mount_" not in existing:
+    lo_entry = _find_top_level_vdf_key(text, body_start, body_end, "LaunchOptions")
+    if lo_entry is not None:
+        val_start, val_end, _line_start, _entry_end = lo_entry
+        existing = text[val_start:val_end]
+        if WRAPPER_MARKER in existing:
+            if sync_bin_str in existing and "/.mount_" not in existing:
+                return False
+            new_val = _replace_memcard_wrapper_value(
+                existing, launch_opt, escaped_quotes=True
+            )
+        elif existing.strip() and "%command%" in existing:
+            new_val = existing.replace("%command%", launch_opt, 1)
+        elif existing.strip():
+            new_val = f"{launch_opt} {existing.strip()}"
+        else:
+            new_val = launch_opt
+        if new_val == existing:
             return False
-        new_val = (
-            f"{launch_opt} {existing}"
-            if (existing and "%command%" not in existing)
-            else (existing or launch_opt)
-        )
-        new_body = cleaned_body[: m_lo.start(2)] + new_val + cleaned_body[m_lo.end(2) :]
+        updated = text[:val_start] + new_val + text[val_end:]
     else:
-        new_body = f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"' + cleaned_body
+        body = text[body_start:body_end]
+        m_indent = re.search(r"\r?\n([ \t]+)\"", body)
+        indent = m_indent.group(1) if m_indent else "\t\t\t\t\t\t"
+        new_body = f'\n{indent}"LaunchOptions"\t\t"{launch_opt}"' + body
+        updated = text[:body_start] + new_body + text[body_end:]
 
     _backup_once(localconfig_vdf)
-    updated = text[:body_start] + new_body + text[body_end:]
-    localconfig_vdf.write_text(updated, encoding="utf-8")
+    _atomic_write_text(localconfig_vdf, updated)
     return True
 
 
@@ -1746,18 +1897,28 @@ def unwrap_steam_launch_options(localconfig_vdf: Path, *, app_id: str) -> bool:
     if span is None:
         return False
     body_start, body_end = span
-    body = text[body_start:body_end]
-    if WRAPPER_MARKER not in body:
+    lo_entry = _find_top_level_vdf_key(text, body_start, body_end, "LaunchOptions")
+    if lo_entry is None:
         return False
-    new_body = re.sub(
-        r'\r?\n?[ \t]*"LaunchOptions"[ \t]+"[^\r\n]*memcard-pc-sync[^\r\n]*"',
-        "",
-        body,
-    )
-    if new_body == body:
+    val_start, val_end, line_start, entry_end = lo_entry
+    existing = text[val_start:val_end]
+    if WRAPPER_MARKER not in existing:
         return False
-    updated = text[:body_start] + new_body + text[body_end:]
-    localconfig_vdf.write_text(updated, encoding="utf-8")
+    cleaned = _strip_memcard_wrapper_value(existing, escaped_quotes=True)
+    if cleaned:
+        updated = text[:val_start] + cleaned + text[val_end:]
+    else:
+        # Remove a linha inteira de LaunchOptions (e eventual quebra de linha precedente)
+        rm_start = line_start
+        if rm_start >= 2 and text[rm_start - 2 : rm_start] == "\r\n":
+            rm_start -= 2
+        elif rm_start >= 1 and text[rm_start - 1] == "\n":
+            rm_start -= 1
+        updated = text[:rm_start] + text[entry_end:]
+    if updated == text:
+        return False
+    _backup_once(localconfig_vdf)
+    _atomic_write_text(localconfig_vdf, updated)
     return True
 
 
@@ -2419,7 +2580,7 @@ def apply_wrappers_to_games(
         return mapping
 
     for g in games:
-        if not g.enabled:
+        if not g.enabled or g.auto_sync_disabled:
             continue
         if g.launcher == "steam" and (g.app_id or g.app_ids):
             app_ids = list(dict.fromkeys([g.app_id, *g.app_ids]))
@@ -4589,6 +4750,10 @@ def run_wrapped_game(
     runner=subprocess.run,
 ) -> int:
     """Modo Steam Cloud (`--wrap -- %command%`): pull pré-jogo -> executa jogo -> push pós-jogo."""
+    if game.auto_sync_disabled:
+        logger.info("Auto sync desativado explicitamente para %s; executando sem sync.", game.name)
+        proc = runner(command)
+        return int(proc.returncode)
     pre_t0 = time.monotonic()
     _write_status_and_event(
         config.state_dir,
@@ -5307,7 +5472,7 @@ def _build_watch_map(games: list[PcGameEntry]) -> dict[str, list[Path]]:
     return {
         game.slug: [Path(directory) for directory in game.save_dirs]
         for game in games
-        if game.enabled and game.save_dirs and not game.wrapped
+        if game.enabled and game.save_dirs and not game.wrapped and not game.auto_sync_disabled
     }
 
 
@@ -5446,6 +5611,9 @@ def main(argv: list[str] | None = None) -> int:
             targets = list(config.games)
         before_state = [g.to_dict() for g in targets]
         if args.install_wrappers:
+            if args.game:
+                for g in targets:
+                    g.auto_sync_disabled = False
             persistent_bin = resolve_persistent_sync_bin(sync_bin)
             if persistent_bin is None:
                 print(
@@ -5466,10 +5634,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 2
         else:
+            for g in targets:
+                g.auto_sync_disabled = True
             has_steam_target = any(
                 g.launcher == "steam" and (g.app_id or g.app_ids) for g in targets
             )
             if has_steam_target and _is_steam_running():
+                if not args.dry_run and [g.to_dict() for g in targets] != before_state:
+                    config.save(cfg_path)
                 print(
                     "Steam está em execução; feche a Steam para remover os wrappers.",
                     file=sys.stderr,
