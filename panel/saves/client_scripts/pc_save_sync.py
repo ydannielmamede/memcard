@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.2"
+AGENT_VERSION = "1.3.3"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -609,7 +609,9 @@ class PcSyncResult:
 IGNORED_BACKUP_DIRS = frozenset(
     {"cachedshaders", "crash", "crashes", "crashdumps", "crashreports"}
 )
-IGNORED_BACKUP_FILES = frozenset({"output_log.txt"})
+IGNORED_BACKUP_FILES = frozenset(
+    {"output_log.txt", "system.reg", "user.reg", "userdef.reg"}
+)
 IGNORED_BACKUP_SUFFIXES = frozenset({".dmp", ".log", ".mdmp"})
 
 
@@ -3688,6 +3690,134 @@ def propagate_cross_prefix_restore(
     return propagated_count, sorted(written_dirs)
 
 
+def _prune_ignored_from_ludusavi_stage(stage_game_dir: Path) -> int:
+    """Remove arquivos ignorados (ex.: registros Wine/Proton e logs) de um stage extraído e de seu mapping.yaml."""
+    if not stage_game_dir.is_dir():
+        return 0
+    removed = 0
+    for p in sorted(stage_game_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(stage_game_dir).as_posix()
+        if p.name.casefold() == "mapping.yaml":
+            continue
+        if _is_ignored_backup_path(rel):
+            try:
+                p.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                continue
+
+    mapping_path = stage_game_dir / "mapping.yaml"
+    if mapping_path.is_file():
+        try:
+            lines = mapping_path.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+            out: list[str] = []
+            in_files = False
+            files_indent = -1
+            entry_indent: int | None = None
+            skip_indent: int | None = None
+            changed = False
+            for line in lines:
+                stripped = line.lstrip(" ")
+                indent = len(line) - len(stripped)
+                content = stripped.strip()
+                if not content:
+                    if skip_indent is None:
+                        out.append(line)
+                    continue
+                if skip_indent is not None:
+                    if indent > skip_indent:
+                        changed = True
+                        continue
+                    skip_indent = None
+                if not in_files:
+                    out.append(line)
+                    if content == "files:":
+                        in_files = True
+                        files_indent = indent
+                        entry_indent = None
+                    continue
+                if indent <= files_indent:
+                    in_files = False
+                    entry_indent = None
+                    out.append(line)
+                    continue
+                if entry_indent is None:
+                    entry_indent = indent
+                if indent == entry_indent and content.endswith(":"):
+                    raw_key = content[:-1].strip()
+                    if len(raw_key) >= 2 and raw_key[0] == raw_key[-1] and raw_key[0] in {'"', "'"}:
+                        raw_key = raw_key[1:-1]
+                    norm_key = raw_key.replace("\\", "/")
+                    if _is_ignored_backup_path(norm_key):
+                        skip_indent = indent
+                        changed = True
+                        continue
+                out.append(line)
+            if changed:
+                mapping_path.write_text("".join(out), encoding="utf-8")
+        except OSError:
+            pass
+    return removed
+
+
+def _prune_extra_local_files_after_restore(
+    game: PcGameEntry,
+    remote_game_dir: Path,
+    local_game_dir: Path | None,
+) -> int:
+    """Remove arquivos de save locais extras que não pertencem à versão remota restaurada (mirror seguro)."""
+    if local_game_dir is None or not local_game_dir.is_dir():
+        return 0
+    remote_files = _iter_ludusavi_stage_files(remote_game_dir)
+    if not remote_files:
+        return 0
+
+    remote_logical: set[str] = set()
+    remote_win_tails: set[str] = set()
+    for logical, _staged in remote_files:
+        remote_logical.add(logical.replace("\\", "/").casefold())
+        split = _split_prefix_relative(logical)
+        if split and split[0] == "windows_user":
+            remote_win_tails.add(split[2].replace("\\", "/").casefold())
+
+    compat_roots = _discover_steam_compatdata_user_roots(game)
+    allowed_roots: list[Path] = [Path.home(), *compat_roots]
+    for raw in game.save_dirs:
+        if raw:
+            allowed_roots.append(Path(raw))
+
+    candidates: dict[str, Path] = {}
+    for local_logical, _local_staged in _iter_ludusavi_stage_files(local_game_dir):
+        if not local_logical.startswith("/"):
+            continue
+        norm_local = local_logical.replace("\\", "/").casefold()
+        if norm_local in remote_logical:
+            continue
+        split = _split_prefix_relative(local_logical)
+        if split and split[0] == "windows_user":
+            tail_low = split[2].replace("\\", "/").casefold()
+            if tail_low in remote_win_tails:
+                continue
+            for croot in compat_roots:
+                alt = croot / split[2]
+                candidates[str(alt)] = alt
+        cand = Path(local_logical)
+        candidates[str(cand)] = cand
+
+    removed = 0
+    for cand in candidates.values():
+        if not _is_safe_pc_purge_target(cand, allowed_roots):
+            continue
+        try:
+            cand.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def restore_remote_game_dir(
     ludusavi: LudusaviRunner,
     game: PcGameEntry,
@@ -3696,6 +3826,7 @@ def restore_remote_game_dir(
     local_game_dir: Path | None,
 ) -> tuple[int, int, int]:
     """Restaura via Ludusavi e propaga para prefixos locais divergentes (Wine/Windows/Proton)."""
+    _prune_ignored_from_ludusavi_stage(remote_game_dir)
     ludusavi_error: RuntimeError | None = None
     try:
         ludusavi.restore(game.name, remote_stage_root)
@@ -3715,6 +3846,10 @@ def restore_remote_game_dir(
             )
         else:
             raise ludusavi_error
+
+    pruned = _prune_extra_local_files_after_restore(game, remote_game_dir, local_game_dir)
+    if pruned > 0:
+        logger.info("[%s] %d arquivo(s) local(is) extra(s) removido(s) após restauração.", game.name, pruned)
 
     staged_files = _iter_ludusavi_stage_files(remote_game_dir)
     if ludusavi_error is None:
@@ -4197,6 +4332,15 @@ def publish_pc_client_status(
         logger.debug("Falha ao publicar telemetria PC: %s", exc)
 
 
+def _format_archive_short_stamp(text: str | None) -> str:
+    if not text:
+        return ""
+    m = re.search(r"_(\d{2})-(\d{2})-(\d{4})_(\d{2})-(\d{2})-\d{2}(?:-\d+)?\.zip", text, flags=re.IGNORECASE)
+    if not m:
+        return ""
+    return f"{m.group(1)}/{m.group(2)} {m.group(4)}:{m.group(5)}"
+
+
 def run_wrapped_game(
     game: PcGameEntry,
     command: list[str],
@@ -4224,9 +4368,17 @@ def run_wrapped_game(
     )
     pre_ms = int((time.monotonic() - pre_t0) * 1000)
     if pre.action == "pulled":
+        stamp = _format_archive_short_stamp(
+            getattr(backend, "last_pulled_archive", None) or pre.detail
+        )
+        body = (
+            f"Versão do servidor aplicada ({stamp}). Bom jogo."
+            if stamp
+            else "Versão do servidor aplicada. Bom jogo."
+        )
         send_desktop_notification(
             f"Save atualizado · {game.name}",
-            "Versão mais recente baixada. Bom jogo.",
+            body,
             enabled=config.notify_on_sync,
             icon="document-save",
         )

@@ -523,3 +523,101 @@ class PcSaveSyncFixesTests(TestCase):
                 rc = self.mod.main()
             self.assertEqual(rc, 1)
             self.assertEqual(mock_sync.call_args.args[0].name, "Hollow Knight: Silksong")
+
+    def test_ignores_wine_registry_files_and_prunes_from_old_restore_stage(self):
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root / "stage"
+            pfx_root = stage / "drive-0" / "home" / "u" / "compatdata" / "2208483220" / "pfx"
+            save_dir = pfx_root / "drive_c" / "users" / "steamuser" / "AppData" / "LocalLow" / "Team Cherry" / "Silksong"
+            save_dir.mkdir(parents=True)
+            (pfx_root / "system.reg").write_text("REG-SYS-1", encoding="utf-8")
+            (pfx_root / "user.reg").write_text("REG-USER-1", encoding="utf-8")
+            (pfx_root / "userdef.reg").write_text("REG-DEF-1", encoding="utf-8")
+            (save_dir / "Player.log").write_text("unity log", encoding="utf-8")
+            (save_dir / "AppConfig.ini").write_text("lang=pt\n", encoding="utf-8")
+            (save_dir / "user1.dat").write_bytes(b"SILKSONG-SAVE-V1")
+            (stage / "mapping.yaml").write_text(
+                "---\n"
+                'name: "Hollow Knight: Silksong"\n'
+                "drives:\n"
+                '  drive-0: ""\n'
+                "backups:\n"
+                '  - name: "."\n'
+                "    files:\n"
+                f"      {pfx_root}/system.reg:\n"
+                "        hash: aaa\n"
+                "        size: 9\n"
+                f"      {save_dir}/AppConfig.ini:\n"
+                "        hash: bbb\n"
+                "        size: 8\n"
+                f"      {save_dir}/user1.dat:\n"
+                "        hash: ccc\n"
+                "        size: 16\n"
+                "    registry:\n"
+                "      hash: ~\n",
+                encoding="utf-8",
+            )
+
+            h1 = self.mod.hash_ludusavi_game_dir(stage)
+            (pfx_root / "system.reg").write_text("REG-SYS-CHANGED-BY-PROTON", encoding="utf-8")
+            (pfx_root / "user.reg").write_text("REG-USER-CHANGED-BY-PROTON", encoding="utf-8")
+            (save_dir / "Player.log").write_text("different log", encoding="utf-8")
+            h2 = self.mod.hash_ludusavi_game_dir(stage)
+            self.assertEqual(h1, h2)
+
+            zp = root / "out.zip"
+            self.mod.pack_dir_to_zip(stage, zp)
+            with zipfile.ZipFile(zp) as zf:
+                names = zf.namelist()
+            self.assertFalse(any(n.endswith((".reg", ".log")) for n in names))
+            self.assertTrue(any(n.endswith("user1.dat") for n in names))
+
+            removed = self.mod._prune_ignored_from_ludusavi_stage(stage)
+            self.assertEqual(removed, 4)
+            self.assertFalse((pfx_root / "system.reg").exists())
+            self.assertTrue((save_dir / "user1.dat").exists())
+            mapping = (stage / "mapping.yaml").read_text(encoding="utf-8")
+            self.assertNotIn("system.reg", mapping)
+            self.assertIn("user1.dat", mapping)
+
+    def test_restore_remote_game_dir_mirrors_and_prunes_extra_local_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            live_dir = root / "saves"
+            live_dir.mkdir(parents=True)
+            slot1 = live_dir / "user1.dat"
+            slot2 = live_dir / "user2.dat"
+            slot1.write_bytes(b"V2-SLOT1")
+            slot2.write_bytes(b"V2-EXTRA-SLOT2")
+
+            local_stage = root / "local_stage" / "My Game"
+            ls_dir = local_stage / "drive-0" / str(live_dir).lstrip("/")
+            ls_dir.mkdir(parents=True)
+            (ls_dir / "user1.dat").write_bytes(b"V2-SLOT1")
+            (ls_dir / "user2.dat").write_bytes(b"V2-EXTRA-SLOT2")
+
+            remote_root = root / "remote_stage"
+            remote_stage = remote_root / "My Game"
+            rs_dir = remote_stage / "drive-0" / str(live_dir).lstrip("/")
+            rs_dir.mkdir(parents=True)
+            (rs_dir / "user1.dat").write_bytes(b"V1-SLOT1")
+
+            class FakeLudusaviRestore:
+                def restore(self, _name: str, _src: Path) -> None:
+                    slot1.write_bytes(b"V1-SLOT1")
+
+            game = self.mod.PcGameEntry(name="My Game", save_dirs=[str(live_dir)])
+            with mock.patch.object(Path, "home", return_value=root):
+                self.mod.restore_remote_game_dir(
+                    FakeLudusaviRestore(),
+                    game,
+                    remote_root,
+                    remote_stage,
+                    local_stage,
+                )
+
+            self.assertEqual(slot1.read_bytes(), b"V1-SLOT1")
+            self.assertFalse(slot2.exists())

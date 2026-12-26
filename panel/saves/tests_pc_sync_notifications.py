@@ -79,7 +79,7 @@ class PcSyncNotificationsAndPathSafetyTests(SimpleTestCase):
                     runner=lambda cmd, check=False: fake_proc,
                 )
             self.assertEqual(len(notifs), 2)
-            self.assertIn("Versão mais recente baixada", notifs[0][1])
+            self.assertIn("Versão do servidor aplicada", notifs[0][1])
             self.assertIn("em dia", notifs[1][0])
 
             # Caso 3: exit up_to_date (save inalterado após push)
