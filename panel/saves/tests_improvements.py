@@ -383,3 +383,143 @@ class PcSaveSyncFixesTests(TestCase):
             ):
                 rc = self.mod.main()
             self.assertEqual(rc, 2)
+
+    def test_webdav_400_on_legacy_colon_alias_is_ignored_but_safe_folder_raises(self):
+        import shutil
+        import subprocess
+
+        game_name = "Lego Batman: Legacy of the Dark Knight"
+        safe_name = "Lego Batman_ Legacy of the Dark Knight"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote_root = root / "remote"
+            (remote_root / safe_name).mkdir(parents=True)
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True)
+            cfg = self.mod.PcSyncConfig(state_dir=state_dir)
+            game = self.mod.PcGameEntry(name=game_name, launcher="steam", app_id="3631224242")
+
+            class FakeLudusavi:
+                def backup(self, _name: str, dest_root: Path) -> None:
+                    d = dest_root / safe_name / "drive-0" / "saves"
+                    d.mkdir(parents=True, exist_ok=True)
+                    (dest_root / safe_name / "mapping.yaml").write_text(
+                        f"name: {game_name}\n", encoding="utf-8"
+                    )
+                    (d / "slot1.sav").write_bytes(b"BATMAN-SAVE-DATA-123456")
+
+            def fake_rclone(args, **_kwargs):
+                op = args[1]
+                if op == "lsf":
+                    target = args[-1].removeprefix("memcard-pc:")
+                    if ":" in target:
+                        return subprocess.CompletedProcess(
+                            args,
+                            1,
+                            stdout="",
+                            stderr="ERROR : error listing: couldn't list files: Bad Request: 400 Bad Request",
+                        )
+                    directory = remote_root / target.strip("/")
+                    if not directory.is_dir():
+                        return subprocess.CompletedProcess(args, 1, stdout="", stderr="directory not found")
+                    files = sorted(
+                        p.relative_to(directory).as_posix()
+                        for p in directory.iterdir()
+                        if p.is_file()
+                    )
+                    return subprocess.CompletedProcess(args, 0, stdout="\n".join(files), stderr="")
+                if op == "copyto":
+                    src, dst = args[-2:]
+                    if src.startswith("memcard-pc:"):
+                        src_p = remote_root / src.removeprefix("memcard-pc:").lstrip("/")
+                        if not src_p.is_file():
+                            return subprocess.CompletedProcess(args, 1, stdout="", stderr="404 not found")
+                        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_p, dst)
+                    else:
+                        dst_p = remote_root / dst.removeprefix("memcard-pc:").lstrip("/")
+                        dst_p.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst_p)
+                    return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+                if op == "sync":
+                    return subprocess.CompletedProcess(args, 1, stdout="", stderr="directory not found")
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            backend = self.mod.RclonePcBackend("memcard-pc:")
+            with mock.patch.object(self.mod.subprocess, "run", side_effect=fake_rclone):
+                # Must ignore 400 Bad Request on legacy alias containing ':'
+                backend.migrate_legacy_game_alias(game_name, safe_name)
+
+                # Full sync_pc_game must succeed using canonical safe folder
+                res = self.mod.sync_pc_game(
+                    game,
+                    config=cfg,
+                    backend=backend,
+                    ludusavi=FakeLudusavi(),
+                    state={},
+                    mode="sync",
+                )
+                self.assertEqual(res.action, "pushed", res.detail)
+                self.assertEqual(len(list((remote_root / safe_name).glob("*.zip"))), 1)
+
+            # 400 Bad Request on a safe/canonical folder (without ':') must still raise
+            def always_400(args, **_kwargs):
+                return subprocess.CompletedProcess(
+                    args, 1, stdout="", stderr="Bad Request: 400 Bad Request"
+                )
+
+            with mock.patch.object(self.mod.subprocess, "run", side_effect=always_400):
+                with self.assertRaises(ConnectionError):
+                    backend._list_game_archives(safe_name)
+
+    def test_find_config_game_normalizes_colon_and_underscore_and_force_pull_exits_1(self):
+        entry = self.mod.PcGameEntry(
+            name="Hollow Knight: Silksong",
+            launcher="steam",
+            app_id="2208483220",
+        )
+        self.assertIs(
+            self.mod._find_config_game([entry], "Hollow Knight Silksong"),
+            entry,
+        )
+        self.assertIs(
+            self.mod._find_config_game([entry], "Hollow Knight_ Silksong"),
+            entry,
+        )
+        self.assertIs(
+            self.mod._find_config_game([entry], "hollow knight: silksong"),
+            entry,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True)
+            cfg = self.mod.PcSyncConfig(state_dir=state_dir, games=[entry])
+            cfg.save(cfg_path)
+
+            fake_res = self.mod.PcSyncResult(
+                game="Hollow Knight: Silksong",
+                action="offline_local",
+                detail="Servidor indisponível (directory not found)",
+            )
+            fake_argv = [
+                "memcard-pc-sync",
+                "--config",
+                str(cfg_path),
+                "--game",
+                "Hollow Knight Silksong",
+                "--force-pull",
+                "--archive",
+                "Hollow Knight_ Silksong_26-12-2026_01-04-02.zip",
+            ]
+            with (
+                mock.patch.object(sys, "argv", fake_argv),
+                mock.patch.object(self.mod, "sync_pc_game", return_value=fake_res) as mock_sync,
+                mock.patch.object(self.mod, "publish_pc_client_status"),
+            ):
+                rc = self.mod.main()
+            self.assertEqual(rc, 1)
+            self.assertEqual(mock_sync.call_args.args[0].name, "Hollow Knight: Silksong")

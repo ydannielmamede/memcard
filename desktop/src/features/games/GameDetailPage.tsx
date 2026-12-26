@@ -32,6 +32,46 @@ function formatBytes(bytes: number): string {
   return `${mb.toFixed(2)} MB`;
 }
 
+function normalizeGameKey(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[:_\-/]+/g, " ")
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractPcFolderFromVersions(versions: Array<{ relativePath: string }>): string | null {
+  for (const v of versions) {
+    const clean = v.relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const parts = clean.split("/");
+    if (parts.length >= 2 && parts[0].toLowerCase() === "pc" && parts[1].trim()) {
+      return parts[1].trim();
+    }
+  }
+  return null;
+}
+
+function extractPullFailureSummary(detail?: string | null): string | null {
+  if (!detail) return null;
+  const match = detail.match(/\b(offline_local|conflict|skipped_corrupt|skipped_empty|error):\s*([^\n\r]+)/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase();
+  const rawFirstLine = match[2].trim();
+  const firstLine = rawFirstLine.length > 180 ? `${rawFirstLine.slice(0, 177)}…` : rawFirstLine;
+  if (kind === "offline_local") {
+    return firstLine.includes("directory not found") || firstLine.includes("404")
+      ? "Arquivo ou pasta do save não encontrado no servidor. Verifique o nome do jogo ou baixe pela aba Jogos no PC."
+      : `Não foi possível baixar do servidor (${firstLine}).`;
+  }
+  if (kind === "conflict") {
+    return `Conflito detectado ao sincronizar (${firstLine}).`;
+  }
+  return `Falha ao aplicar o save neste PC (${firstLine}).`;
+}
+
 /**
  * Detalhe do jogo. Frames Figma: 2:786, 2:3979, 2:4110, 2:4241.
  * Em runtime Tauri, exibe capa e banner reais do servidor, histórico completo,
@@ -210,10 +250,19 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
   const canWrite = !backend.isReadOnlySession && !readOnly;
   const canRestore = canWrite && backend.allowRestore;
+  const versionPcFolder = detail ? extractPcFolderFromVersions(detail.versions) : null;
   const matchedPcGame = detail
     ? (backend.pcAgent?.games.find(
         (g) => g.name.trim().toLowerCase() === detail.name.trim().toLowerCase(),
-      ) ?? null)
+      ) ??
+        backend.pcAgent?.games.find((g) => {
+          const gKey = normalizeGameKey(g.name);
+          if (!gKey) return false;
+          if (gKey === normalizeGameKey(detail.name)) return true;
+          if (versionPcFolder && gKey === normalizeGameKey(versionPcFolder)) return true;
+          return false;
+        }) ??
+        null)
     : null;
   const isPcGame = Boolean(
     detail && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"),
@@ -478,13 +527,20 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     try {
       const pullOp = await tauriClient.forcePullPcGame(localPcGameName);
       const pullDetail = pullOp?.message?.trim();
+      const pullErr = extractPullFailureSummary(pullDetail);
       setConfirmLocalPull(false);
-      setFeedback(
-        pullDetail
-          ? `Save ativo de "${localPcGameName}" carregado do servidor neste PC (${pullDetail}) — já pode abrir o jogo!`
-          : `Save ativo de "${localPcGameName}" carregado do servidor neste PC — já pode abrir o jogo!`,
-      );
-      toast.success(`Save de "${localPcGameName}" pronto neste PC!`);
+      if (pullErr) {
+        setFeedback(`Não foi possível aplicar o save de "${localPcGameName}" neste PC.`);
+        setErrorMsg(pullErr);
+        toast.warning(pullErr);
+      } else {
+        setFeedback(
+          pullDetail
+            ? `Save ativo de "${localPcGameName}" carregado do servidor neste PC (${pullDetail}) — já pode abrir o jogo!`
+            : `Save ativo de "${localPcGameName}" carregado do servidor neste PC — já pode abrir o jogo!`,
+        );
+        toast.success(`Save de "${localPcGameName}" pronto neste PC!`);
+      }
       await backend.refreshPcAgent();
       if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -513,12 +569,21 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
             : undefined;
           const pullOp = await tauriClient.forcePullPcGame(localPcGameName, archiveName);
           const pullDetail = pullOp?.message?.trim();
-          setFeedback(
-            pullDetail
-              ? `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC (${pullDetail}) — já pode abrir o jogo!`
-              : `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC — já pode abrir o jogo!`,
-          );
-          toast.success("Save restaurado e aplicado neste PC!");
+          const pullErr = extractPullFailureSummary(pullDetail);
+          if (pullErr) {
+            setFeedback(
+              `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}), mas não foi possível aplicar automaticamente neste PC.`,
+            );
+            setErrorMsg(pullErr);
+            toast.warning("Restaurado no servidor, mas falhou ao aplicar neste PC.");
+          } else {
+            setFeedback(
+              pullDetail
+                ? `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC (${pullDetail}) — já pode abrir o jogo!`
+                : `Versão ${res.shortHash} restaurada no servidor (${res.restoredPath}) e carregada neste PC — já pode abrir o jogo!`,
+            );
+            toast.success("Save restaurado e aplicado neste PC!");
+          }
           await backend.refreshPcAgent();
         } catch (pullErr) {
           const pullMsg = normalizeCommandError(pullErr).message;

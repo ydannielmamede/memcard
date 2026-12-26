@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.0"
+AGENT_VERSION = "1.3.2"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -2614,6 +2614,21 @@ class LudusaviRunner:
             )
 
 
+def _is_missing_remote_dir_error(err_text: str, *, allow_bad_request: bool = False) -> bool:
+    """Identifica erro de pasta remota ausente (e 400 Bad Request apenas para aliases não sanitizados)."""
+    err = (err_text or "").lower()
+    if "directory not found" in err or "not found" in err or "404" in err:
+        return True
+    if allow_bad_request and (
+        "400 bad request" in err
+        or "bad request" in err
+        or "invalid path" in err
+        or "illegal" in err
+    ):
+        return True
+    return False
+
+
 class RclonePcBackend:
     """Backend WebDAV via `rclone` para a pasta `/pc/` do MemCard."""
 
@@ -2641,10 +2656,11 @@ class RclonePcBackend:
             timeout=30,
         )
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").lower()
-            if "directory not found" in err or "not found" in err or "404" in err:
+            err = proc.stderr or proc.stdout or ""
+            is_unsanitized = game_name != _ludusavi_safe_dir_name(game_name)
+            if _is_missing_remote_dir_error(err, allow_bad_request=is_unsanitized):
                 return []
-            raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha ao listar ZIPs PC")
+            raise ConnectionError(err.strip() or "Falha ao listar ZIPs PC")
         return [
             name.strip()
             for name in proc.stdout.splitlines()
@@ -2736,13 +2752,17 @@ class RclonePcBackend:
             timeout=30,
         )
         if listing.returncode != 0:
-            err = (listing.stderr or listing.stdout or "").lower()
-            if "directory not found" in err or "not found" in err or "404" in err:
+            err = listing.stderr or listing.stdout or ""
+            if _is_missing_remote_dir_error(
+                err, allow_bad_request=(legacy_game_name != canonical_game_name)
+            ):
+                logger.debug(
+                    "Pasta legada ausente ou rejeitada pelo WebDAV (%s); seguindo com %s.",
+                    legacy_game_name,
+                    canonical_game_name,
+                )
                 return
-            raise ConnectionError(
-                (listing.stderr or listing.stdout).strip()
-                or "Falha ao inspecionar pasta PC legada"
-            )
+            raise ConnectionError(err.strip() or "Falha ao inspecionar pasta PC legada")
         if not listing.stdout.strip():
             return
 
@@ -2887,10 +2907,11 @@ class RclonePcBackend:
                             raise IOError("O ZIP criado não corresponde ao backup legado; arquivos mantidos.")
                     self._remove_legacy_game_files(game_name)
             return True
-        err = (proc.stderr or proc.stdout or "").lower()
-        if "directory not found" in err or "not found" in err or "404" in err:
+        err = proc.stderr or proc.stdout or ""
+        is_unsanitized = game_name != _ludusavi_safe_dir_name(game_name)
+        if _is_missing_remote_dir_error(err, allow_bad_request=is_unsanitized):
             return False
-        raise ConnectionError((proc.stderr or proc.stdout).strip() or "Falha rclone pull")
+        raise ConnectionError(err.strip() or "Falha rclone pull")
 
     def push_game_dir(self, src_dir: Path, game_name: str) -> None:
         archives = set(self._list_game_archives(game_name))
@@ -3297,6 +3318,26 @@ def _publish_converged_pc_resolution(
     except Exception as exc:
         logger.warning("[%s] Não foi possível publicar resolução do conflito convergente: %s", game.name, exc)
         return False
+
+
+def _find_config_game(games: list[PcGameEntry], query: str) -> PcGameEntry | None:
+    """Resolve `--game` aceitando diferenças entre `:`, `_`, `-` e espaços."""
+    clean = (query or "").strip()
+    if not clean:
+        return None
+    cf = clean.casefold()
+    for g in games:
+        if g.name.strip().casefold() == cf:
+            return g
+    q_slug = slugify_name(clean)
+    for g in games:
+        if slugify_name(g.name) == q_slug:
+            return g
+    q_safe = _ludusavi_safe_dir_name(clean).casefold()
+    for g in games:
+        if _ludusavi_safe_dir_name(g.name).casefold() == q_safe:
+            return g
+    return None
 
 
 def _ludusavi_safe_dir_name(game_name: str) -> str:
@@ -4909,9 +4950,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.purge_local or args.clear_sync_state:
         if not args.game:
             parser.error("--purge-local/--clear-sync-state requer --game.")
-        target = next(
-            (g for g in config.games if g.name.lower() == args.game.strip().lower()),
-            PcGameEntry(name=args.game.strip()),
+        target = _find_config_game(config.games, args.game) or PcGameEntry(
+            name=args.game.strip()
         )
         removed_files, removed_safety = purge_local_pc_game_saves(
             target,
@@ -4929,10 +4969,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.install_wrappers or args.unwrap:
         if args.game:
-            targets = [g for g in config.games if g.name.casefold() == args.game.strip().casefold()]
-            if not targets:
+            matched = _find_config_game(config.games, args.game)
+            if matched is None:
                 print(f"Jogo não encontrado na configuração: {args.game}", file=sys.stderr)
                 return 1
+            targets = [matched]
         else:
             targets = list(config.games)
         before_state = [g.to_dict() for g in targets]
@@ -4983,9 +5024,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd = cmd[1:]
         if not args.game or not cmd:
             parser.error("Use: memcard-pc-sync --game \"Nome do Jogo\" --wrap -- <comando>")
-        target = next(
-            (g for g in config.games if g.name.lower() == args.game.strip().lower()),
-            PcGameEntry(name=args.game.strip(), wrapped=True),
+        target = _find_config_game(config.games, args.game) or PcGameEntry(
+            name=args.game.strip(), wrapped=True
         )
         return run_wrapped_game(
             target,
@@ -5217,14 +5257,13 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = (
         [
-            next(
-                (g for g in config.games if g.name.lower() == args.game.strip().lower()),
-                PcGameEntry(name=args.game.strip()),
-            )
+            _find_config_game(config.games, args.game)
+            or PcGameEntry(name=args.game.strip())
         ]
         if args.game
         else list(config.games)
     )
+    explicit_transfer = bool(args.force_pull or args.force_push or archive_arg)
     results: list[PcSyncResult] = []
     has_error = False
     for g in targets:
@@ -5244,18 +5283,22 @@ def main(argv: list[str] | None = None) -> int:
         dur_ms = int((time.monotonic() - t0) * 1000)
         results.append(r)
         print(f"[{g.name}] {r.action}: {r.detail}")
-        if r.action == "error":
+        failed_here = r.action == "error" or (
+            explicit_transfer
+            and r.action in {"offline_local", "skipped_corrupt", "skipped_empty"}
+        )
+        if failed_here:
             has_error = True
         if not args.dry_run:
             _write_status_and_event(
                 config.state_dir,
                 game=g.name,
                 phase="manual",
-                status="error" if r.action == "error" else ("conflict" if r.action == "conflict" else "ok"),
+                status="error" if failed_here else ("conflict" if r.action == "conflict" else "ok"),
                 message=r.detail or r.action,
                 origin="manual",
                 duration_ms=dur_ms,
-                last_error=r.detail if r.action == "error" else "",
+                last_error=r.detail if failed_here else "",
                 active_game=None,
             )
     _save_state(config.state_dir, state)

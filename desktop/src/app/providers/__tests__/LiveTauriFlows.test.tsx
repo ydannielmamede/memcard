@@ -1282,6 +1282,72 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
+  it("GameDetailPage normalizes PC game names across colon/underscore and reports offline_local pull failure", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "pc_agent_status") {
+        const base = (await prevImpl?.(cmd, args)) as Record<string, unknown>;
+        return {
+          ...base,
+          games: [
+            {
+              name: "Hollow Knight: Silksong",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: "/saves/silksong",
+              accessible: true,
+            },
+          ],
+        };
+      }
+      if (cmd === "server_get_game_detail") {
+        const base = await prevImpl?.(cmd, args);
+        return {
+          ...(base as Record<string, unknown>),
+          name: "Hollow Knight Silksong",
+          platform: "PC",
+        };
+      }
+      if (cmd === "server_restore_version") {
+        return {
+          versionId: 99,
+          gameId: 7,
+          restoredPath: "pc/Hollow Knight_ Silksong/Hollow Knight_ Silksong_26-12-2026_01-04-02.zip",
+          shortHash: "cb71deef46fa",
+        };
+      }
+      if (cmd === "pc_agent_force_pull") {
+        return {
+          operationId: "op-pull-fail",
+          kind: "pc_agent_sync",
+          status: "completed",
+          message:
+            "[Hollow Knight: Silksong] offline_local: Servidor indisponível (directory not found) — usando save local.",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+    renderLive("/games/7");
+    await waitFor(() => expect(screen.getByText("chrono.srm")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Restaurar" }));
+    await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
+    await user.click(screen.getByRole("button", { name: "Aplicar restauração" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
+        gameName: "Hollow Knight: Silksong",
+        archiveName: "Hollow Knight_ Silksong_26-12-2026_01-04-02.zip",
+      });
+    });
+    expect(
+      await screen.findByText(/não foi possível aplicar automaticamente neste PC/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/já pode abrir o jogo/i)).not.toBeInTheDocument();
+  });
+
   it("GameDetailPage Carregar neste PC button confirms and calls pc_agent_force_pull", async () => {
     const user = userEvent.setup();
     const prevImpl = invokeMock.getMockImplementation();
