@@ -475,6 +475,12 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
                     pairs.append_pair("platform", p_trimmed);
                 }
             }
+            if let Some(ref sort) = params.sort {
+                let s_trimmed = sort.trim();
+                if !s_trimmed.is_empty() {
+                    pairs.append_pair("sort", s_trimmed);
+                }
+            }
             if params.favorites_only {
                 pairs.append_pair("favorite", "1");
             }
@@ -1098,6 +1104,18 @@ struct RawGameSummary {
     has_banner: bool,
     #[serde(default)]
     last_modified: Option<String>,
+    #[serde(default)]
+    latest_version_id: Option<i64>,
+    #[serde(default)]
+    latest_device: Option<String>,
+    #[serde(default)]
+    latest_sha256: Option<String>,
+    #[serde(default)]
+    latest_size: Option<i64>,
+    #[serde(default)]
+    latest_filename: Option<String>,
+    #[serde(default)]
+    latest_relative_path: Option<String>,
 }
 
 impl From<RawGameSummary> for GameSummaryDto {
@@ -1115,6 +1133,12 @@ impl From<RawGameSummary> for GameSummaryDto {
             has_cover: v.has_cover,
             has_banner: v.has_banner,
             last_modified: v.last_modified,
+            latest_version_id: v.latest_version_id,
+            latest_device: v.latest_device,
+            latest_sha256: v.latest_sha256,
+            latest_size: v.latest_size,
+            latest_filename: v.latest_filename,
+            latest_relative_path: v.latest_relative_path,
         }
     }
 }
@@ -1435,7 +1459,7 @@ mod tests {
             ),
             ("GET", "/api/v1/games/") => (
                 200,
-                r#"{"ok":true,"page":1,"num_pages":1,"total":1,"games":[{"id":7,"name":"Chrono Trigger","canonical_key":"snes:chrono","platform":"SNES","core":"snes9x","is_favorite":true,"retention_keep_override":null,"version_count":3,"open_conflicts":1,"last_modified":"2026-12-01T12:00:00Z"}]}"#.to_string(),
+                r#"{"ok":true,"page":1,"num_pages":1,"total":1,"games":[{"id":7,"name":"Chrono Trigger","canonical_key":"snes:chrono","platform":"SNES","core":"snes9x","is_favorite":true,"retention_keep_override":null,"version_count":3,"open_conflicts":1,"last_modified":"2026-12-01T12:00:00Z","latest_version_id":99,"latest_device":"Steam Deck","latest_sha256":"abc123","latest_size":8192,"latest_filename":"ct.srm","latest_relative_path":"SNES/ct.srm"}]}"#.to_string(),
                 vec![],
             ),
             ("GET", "/api/v1/games/7/") => (
@@ -1506,6 +1530,7 @@ mod tests {
                 &GamesQuery {
                     query: Some("Chrono".to_string()),
                     platform: Some("SNES".to_string()),
+                    sort: Some("recent".to_string()),
                     favorites_only: true,
                     page: 1,
                     per_page: 20,
@@ -1515,6 +1540,9 @@ mod tests {
             .unwrap();
         assert_eq!(games.total, 1);
         assert_eq!(games.games[0].name, "Chrono Trigger");
+        assert_eq!(games.games[0].latest_version_id, Some(99));
+        assert_eq!(games.games[0].latest_device.as_deref(), Some("Steam Deck"));
+        assert_eq!(games.games[0].latest_filename.as_deref(), Some("ct.srm"));
 
         let detail = adapter
             .fetch_game_detail(&base_url, token, true, 7)

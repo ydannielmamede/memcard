@@ -12,8 +12,11 @@ import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameDetailDto, GameSyncComparisonDto } from "../../services/types";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
+import { HeroMoreMenu } from "./components/HeroMoreMenu";
+import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
 import { SyncOriginBadge } from "./components/SyncOriginBadge";
+import { TimelineIcon } from "./components/TimelineIcons";
 import { formatPlatformLabel } from "../../services/platformLabels";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
@@ -104,7 +107,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [pullBusy, setPullBusy] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [uploadTarget, setUploadTarget] = useState("");
-  const [uploadLocalPath, setUploadLocalPath] = useState("");
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
   const [coverRev, setCoverRev] = useState(0);
   const [bannerRev, setBannerRev] = useState(0);
   const [mediaBusy, setMediaBusy] = useState<"cover" | "banner" | null>(null);
@@ -613,20 +617,39 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
-  const handleUpload = async () => {
-    if (!detail || !uploadTarget.trim() || !uploadLocalPath.trim()) return;
+  const handleUploadSubmit = async (targetPath: string, localFilePath: string) => {
+    if (!detail || !targetPath.trim() || !localFilePath.trim()) return;
+    setUploadBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
       const res = await tauriClient.uploadGameSave(
         detail.id,
-        uploadTarget.trim(),
-        uploadLocalPath.trim(),
+        targetPath.trim(),
+        localFilePath.trim(),
         false,
       );
-      setUploadLocalPath("");
+      setUploadDialogOpen(false);
       setFeedback(`Save enviado para ${res.targetPath} (integridade: ${res.integrityStatus}).`);
+      toast.success("Save enviado para o servidor.");
       await loadDetail();
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+
+  const localSaveDir =
+    syncComparison?.local?.exists && syncComparison.local.path
+      ? syncComparison.local.path
+      : (matchedPcGame?.path ?? matchedSwitchGame?.localDir ?? null);
+
+  const handleOpenLocalSaveDir = async () => {
+    if (!localSaveDir) return;
+    setErrorMsg(null);
+    try {
+      await tauriClient.openLocalSaveDir(localSaveDir);
     } catch (err) {
       handleActionError(err);
     }
@@ -747,34 +770,29 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           <div className={styles.steamHeroTopBar}>
             <LinkButton to="/games">← Voltar aos jogos</LinkButton>
             <div className={styles.actions}>
-              {detail?.steamgriddbConfigured && canWrite ? (
-                <>
-                  <Button
-                    disabled={mediaBusy !== null}
-                    onClick={() => void fetchMediaFromSgdb(detail.id, "cover", true)}
-                  >
-                    {mediaBusy === "cover"
-                      ? "Buscando capa..."
-                      : detail.hasCover
-                        ? "Atualizar capa"
-                        : "Buscar capa"}
-                  </Button>
-                  <Button
-                    disabled={mediaBusy !== null}
-                    onClick={() => void fetchMediaFromSgdb(detail.id, "banner", true)}
-                  >
-                    {mediaBusy === "banner"
-                      ? "Buscando banner..."
-                      : detail.hasBanner
-                        ? "Atualizar banner"
-                        : "Buscar banner"}
-                  </Button>
-                </>
-              ) : null}
-              <Button disabled={loading} onClick={() => void loadDetail()}>
-                {loading ? "Atualizando..." : "Atualizar"}
-              </Button>
               {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
+              {detail ? (
+                <HeroMoreMenu
+                  loading={loading}
+                  mediaBusy={mediaBusy}
+                  showMediaActions={Boolean(detail.steamgriddbConfigured && canWrite)}
+                  hasCover={Boolean(detail.hasCover)}
+                  hasBanner={Boolean(detail.hasBanner)}
+                  localSaveDir={localSaveDir}
+                  canRestore={canRestore}
+                  deleteBusy={deleteBusy || restoreBusy}
+                  onRefresh={() => void loadDetail()}
+                  onUpdateCover={() => void fetchMediaFromSgdb(detail.id, "cover", true)}
+                  onUpdateBanner={() => void fetchMediaFromSgdb(detail.id, "banner", true)}
+                  onOpenLocalDir={() => void handleOpenLocalSaveDir()}
+                  onDeleteAllSaves={() => {
+                    setShowGameDeleteConfirm((v) => !v);
+                    setGameDeleteConfirmText("");
+                    setDeleteVersionId(null);
+                    setRestoreVersionId(null);
+                  }}
+                />
+              ) : null}
             </div>
           </div>
 
@@ -819,29 +837,37 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                       disabled={pullBusy || restoreBusy || deleteBusy}
                       onClick={() => setConfirmLocalPull((v) => !v)}
                     >
-                      Carregar neste PC
+                      <TimelineIcon name="sync" size={15} />
+                      Carregar no local
                     </Button>
                   ) : null}
-                  <Button disabled={!canWrite} onClick={() => void handleToggleFavorite()}>
-                    {detail.isFavorite ? "★ Remover favorito" : "☆ Favoritar"}
-                  </Button>
                   <Button
-                    tone="danger"
                     disabled={!canRestore || deleteBusy || restoreBusy}
                     title={
                       !canRestore
-                        ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                        : "Apagar todos os saves deste jogo em todo o sistema"
+                        ? "Upload direto bloqueado: requer escopo write/admin e ALLOW_RESTORE=True no servidor."
+                        : "Enviar arquivo de save manualmente para o servidor"
                     }
-                    onClick={() => {
-                      setShowGameDeleteConfirm((v) => !v);
-                      setGameDeleteConfirmText("");
-                      setDeleteVersionId(null);
-                      setRestoreVersionId(null);
-                    }}
+                    onClick={() => setUploadDialogOpen(true)}
                   >
-                    Apagar todos os saves
+                    <TimelineIcon name="upload" size={15} />
+                    Enviar save manual…
                   </Button>
+                  <button
+                    type="button"
+                    className={[
+                      styles.heroIconBtn,
+                      detail.isFavorite ? styles.heroFavActive : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    disabled={!canWrite}
+                    aria-label={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
+                    title={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
+                    onClick={() => void handleToggleFavorite()}
+                  >
+                    <TimelineIcon name={detail.isFavorite ? "star-filled" : "star"} size={16} />
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -1000,74 +1026,106 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     className={[
                       styles.versionCard,
                       isCurrent ? styles.versionCardCurrent : "",
-                      !isCurrent && v.pinned ? styles.versionCardPinned : "",
+                      v.pinned ? styles.versionCardPinned : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
                   >
+                    {v.pinned ? <span className={styles.pinnedLeftBar} aria-hidden="true" /> : null}
                     <div className={styles.versionRow}>
                       <div className={styles.versionInfo}>
                         <div className={styles.versionHeadline}>
-                          <span>
-                            {v.pinned ? "📌 " : ""}
-                            {v.filename}
-                          </span>
-                          {isCurrent ? <Tag tone="success">Atual no servidor</Tag> : null}
+                          <span>{v.filename}</span>
+                          {isCurrent ? (
+                            <span className={styles.currentPill}>
+                              <TimelineIcon name="check" size={12} />
+                              Save atual
+                            </span>
+                          ) : null}
                           {isCurrent && syncComparison?.state === "synced" ? (
-                            <Tag tone="success">= Neste PC</Tag>
+                            <SyncOriginBadge state="synced" />
                           ) : null}
                           {isCurrent && syncComparison?.state === "local_ahead" ? (
                             <SyncOriginBadge state="local_ahead" />
                           ) : null}
-                          {v.pinned ? <Tag tone="pinned">Fixado</Tag> : null}
-                          <Tag tone={v.integrityStatus === "ok" ? "success" : "warning"}>
-                            {v.integrityStatus}
-                          </Tag>
+                          {isCurrent && syncComparison?.state === "server_ahead" ? (
+                            <SyncOriginBadge state="server_ahead" />
+                          ) : null}
+                          {v.pinned ? (
+                            <span className={styles.pinnedPill}>
+                              <TimelineIcon name="pin-filled" size={12} />
+                              Fixado
+                            </span>
+                          ) : null}
+                          {v.integrityStatus !== "ok" ? (
+                            <Tag tone="warning">{v.integrityStatus}</Tag>
+                          ) : null}
                         </div>
                         <div className={styles.versionMeta}>
                           {v.device ?? "dispositivo desconhecido"} · {formatBytes(v.size)} ·{" "}
                           {formatShortTimestamp(v.modifiedAt) || "data indisponível"} · SHA{" "}
                           <code>{v.sha256.slice(0, 12)}</code>
                         </div>
-                        {v.note ? <div className={styles.versionNote}>&ldquo;{v.note}&rdquo;</div> : null}
+                        {v.note ? (
+                          <div
+                            className={[
+                              styles.versionNote,
+                              v.pinned ? styles.versionNotePinned : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                          >
+                            &ldquo;{v.note}&rdquo;
+                          </div>
+                        ) : null}
                       </div>
                       <div className={styles.versionActions}>
-                        <Button onClick={() => void handleDownload(v.id, v.sha256)}>Baixar</Button>
-                        <Button disabled={!canWrite} onClick={() => void handleTogglePin(v.id, v.pinned)}>
-                          {v.pinned ? "Desfixar" : "Fixar"}
-                        </Button>
-                        <Button
+                        <button
+                          type="button"
+                          className={styles.iconActionBtn}
                           disabled={!canWrite}
+                          aria-label="Editar nota"
+                          title="Editar nota"
                           onClick={() => {
                             setEditingNoteId(editingNoteId === v.id ? null : v.id);
                             setNoteDraft(v.note);
                           }}
                         >
-                          Nota
-                        </Button>
-                        <Button
-                          tone={isCurrent ? "success" : "accent"}
-                          disabled={!canRestore || deleteBusy}
-                          title={
-                            !canRestore
-                              ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                              : "Restaurar esta versão como save ativo no servidor"
-                          }
-                          onClick={() => {
-                            setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
-                            setDeleteVersionId(null);
-                            setConfirmText("");
-                          }}
+                          <TimelineIcon name="pen" size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className={[
+                            styles.iconActionBtn,
+                            v.pinned ? styles.iconActionBtnPinActive : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          disabled={!canWrite}
+                          aria-label={v.pinned ? "Desafixar versão" : "Fixar versão"}
+                          title={v.pinned ? "Desafixar versão" : "Fixar versão"}
+                          onClick={() => void handleTogglePin(v.id, v.pinned)}
                         >
-                          Restaurar
-                        </Button>
-                        <Button
-                          tone="danger"
+                          <TimelineIcon name={v.pinned ? "pin-filled" : "pin"} size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.iconActionBtn}
+                          aria-label="Baixar cópia (.zip)"
+                          title="Baixar cópia (.zip)"
+                          onClick={() => void handleDownload(v.id, v.sha256)}
+                        >
+                          <TimelineIcon name="download" size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className={[styles.iconActionBtn, styles.iconActionBtnDanger].join(" ")}
                           disabled={!canRestore || deleteBusy}
+                          aria-label="Apagar versão"
                           title={
                             !canRestore
                               ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                              : "Apagar esta versão permanentemente de todo o sistema"
+                              : "Apagar versão permanentemente"
                           }
                           onClick={() => {
                             setDeleteVersionId(deleteVersionId === v.id ? null : v.id);
@@ -1076,8 +1134,38 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                             setDeleteConfirmText("");
                           }}
                         >
-                          Apagar
-                        </Button>
+                          <TimelineIcon name="trash" size={15} />
+                        </button>
+                        {isCurrent ? (
+                          <span
+                            className={styles.inUsePill}
+                            title="Esta já é a versão ativa no servidor"
+                            aria-label="Em uso: esta já é a versão ativa no servidor"
+                          >
+                            <TimelineIcon name="check" size={14} />
+                            Em uso
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.restoreSlotBtn}
+                            disabled={!canRestore || deleteBusy}
+                            aria-label="Restaurar"
+                            title={
+                              !canRestore
+                                ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                                : "Restaurar esta versão como save ativo no servidor"
+                            }
+                            onClick={() => {
+                              setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
+                              setDeleteVersionId(null);
+                              setConfirmText("");
+                            }}
+                          >
+                            <TimelineIcon name="restore" size={14} />
+                            Restaurar
+                          </button>
+                        )}
                       </div>
                     </div>
                     {editingNoteId === v.id ? (
@@ -1268,39 +1356,20 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                 />
               </Panel>
             ) : null}
-
-            <Panel className={styles.policyCard}>
-              <h3 className={styles.versionsTitle}>Enviar save manual</h3>
-              <p className={styles.meta}>
-                {canRestore
-                  ? "Envie um arquivo de um diretório autorizado (RetroArch ou Downloads/MemCard)."
-                  : "Upload direto bloqueado: requer escopo write/admin e ALLOW_RESTORE=True no servidor."}
-              </p>
-              <input
-                type="text"
-                placeholder="Caminho relativo no servidor"
-                value={uploadTarget}
-                disabled={!canRestore}
-                onChange={(e) => setUploadTarget(e.target.value)}
-              />
-              <input
-                type="text"
-                placeholder="Caminho local autorizado"
-                value={uploadLocalPath}
-                disabled={!canRestore}
-                onChange={(e) => setUploadLocalPath(e.target.value)}
-              />
-              <Button
-                tone="default"
-                disabled={!canRestore || !uploadTarget.trim() || !uploadLocalPath.trim()}
-                onClick={() => void handleUpload()}
-              >
-                Enviar save
-              </Button>
-            </Panel>
           </div>
         </div>
       ) : null}
-      </div>
+
+      {detail ? (
+        <ManualSaveUploadDialog
+          open={uploadDialogOpen}
+          gameName={detail.name}
+          initialTargetPath={uploadTarget || detail.versions[0]?.relativePath || ""}
+          busy={uploadBusy}
+          onClose={() => setUploadDialogOpen(false)}
+          onSubmit={handleUploadSubmit}
+        />
+      ) : null}
+    </div>
   );
 }

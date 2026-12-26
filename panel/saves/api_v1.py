@@ -6,7 +6,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.paginator import Paginator
-from django.db.models import Count, Max, Q
+from django.db.models import Count, F, Max, OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -134,19 +134,30 @@ def api_v1_index(request):
 def api_v1_games(request):
     q = request.GET.get("q", "").strip()
     platform = request.GET.get("platform", "").strip()
+    sort = request.GET.get("sort", "").strip().lower()
     fav_only = request.GET.get("favorite") == "1"
     try:
         per_page = min(100, max(1, int(request.GET.get("per_page", "30"))))
     except ValueError:
         per_page = 30
 
+    latest_ver = SaveVersion.objects.filter(game=OuterRef("pk")).order_by("-modified_at", "-id")
     qs = Game.objects.annotate(
         version_count=Count("versions", distinct=True),
         last_modified=Max("versions__modified_at"),
         open_conflicts_count=Count(
             "conflicts", filter=Q(conflicts__resolved_at__isnull=True), distinct=True
         ),
-    ).order_by("-is_favorite", "-last_modified", "name")
+        latest_version_id=Subquery(latest_ver.values("pk")[:1]),
+        latest_device=Subquery(latest_ver.values("device__name")[:1]),
+        latest_sha256=Subquery(latest_ver.values("sha256")[:1]),
+        latest_size=Subquery(latest_ver.values("size")[:1]),
+        latest_relative_path=Subquery(latest_ver.values("relative_path")[:1]),
+    )
+    if sort == "recent":
+        qs = qs.order_by(F("last_modified").desc(nulls_last=True), "name")
+    else:
+        qs = qs.order_by("-is_favorite", "-last_modified", "name")
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(platform__icontains=q) | Q(core__icontains=q))
     if platform:
@@ -169,6 +180,12 @@ def api_v1_games(request):
             "has_cover": bool(g.cover),
             "has_banner": bool(g.banner),
             "last_modified": g.last_modified.isoformat() if g.last_modified else None,
+            "latest_version_id": g.latest_version_id,
+            "latest_device": g.latest_device,
+            "latest_sha256": g.latest_sha256,
+            "latest_size": g.latest_size,
+            "latest_filename": Path(g.latest_relative_path).name if g.latest_relative_path else None,
+            "latest_relative_path": g.latest_relative_path,
         }
         for g in page.object_list
     ]

@@ -235,13 +235,21 @@ export function PcSyncPage({
       : "Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux.";
 
   const panelTagTone =
-    backend.connectionState === "connected" ? "success" : "warning";
+    backend.connectionState === "connected"
+      ? "success"
+      : backend.connectionState === "revalidating"
+        ? "info"
+        : "warning";
   const panelTagLabel =
     backend.connectionState === "connected"
       ? "Painel conectado"
-      : backend.connectionState === "offline"
-        ? "Painel offline · cache"
-        : "Painel desconectado";
+      : backend.connectionState === "revalidating"
+        ? "Sincronizando…"
+        : backend.connectionState === "keyring_locked"
+          ? "Cofre bloqueado"
+          : backend.connectionState === "offline"
+            ? "Painel offline · cache"
+            : "Painel desconectado";
 
   return (
     <>

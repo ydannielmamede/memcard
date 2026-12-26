@@ -326,6 +326,12 @@ export type GameSummaryDto = {
   hasCover?: boolean;
   hasBanner?: boolean;
   lastModified: string | null;
+  latestVersionId?: number | null;
+  latestDevice?: string | null;
+  latestSha256?: string | null;
+  latestSize?: number | null;
+  latestFilename?: string | null;
+  latestRelativePath?: string | null;
 };
 
 export type GamesPageDto = {

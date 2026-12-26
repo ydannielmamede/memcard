@@ -405,6 +405,18 @@ pub struct GameSummaryDto {
     #[serde(default)]
     pub has_banner: bool,
     pub last_modified: Option<String>,
+    #[serde(default)]
+    pub latest_version_id: Option<i64>,
+    #[serde(default)]
+    pub latest_device: Option<String>,
+    #[serde(default)]
+    pub latest_sha256: Option<String>,
+    #[serde(default)]
+    pub latest_size: Option<i64>,
+    #[serde(default)]
+    pub latest_filename: Option<String>,
+    #[serde(default)]
+    pub latest_relative_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

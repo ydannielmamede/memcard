@@ -13,6 +13,7 @@ use crate::domain::models::{
 pub struct GamesQuery {
     pub query: Option<String>,
     pub platform: Option<String>,
+    pub sort: Option<String>,
     pub favorites_only: bool,
     pub page: i64,
     pub per_page: i64,

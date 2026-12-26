@@ -7,6 +7,33 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   min-width: 0;
+  text-decoration: none;
+}
+
+.clickable {
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.clickable:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-panel-elevated);
+}
+
+.clickable:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arrow {
+  font-size: 13px;
+  color: var(--text-muted-soft);
 }
 
 .label {
@@ -26,6 +53,10 @@
 
 .success .value {
   color: var(--status-ok);
+}
+
+.danger {
+  border-color: var(--border-error);
 }
 
 .danger .value {

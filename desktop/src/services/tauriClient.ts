@@ -181,11 +181,20 @@ export const tauriClient = {
       pollingSecret,
       allowInsecureLocalHttp,
     }),
-  getOverview: (forceRefresh = false) =>
-    call<OverviewSnapshotDto>("server_get_overview", { forceRefresh }),
+  getOverview: (forceRefresh = false, cacheOnly = false) =>
+    call<OverviewSnapshotDto>(
+      "server_get_overview",
+      cacheOnly ? { forceRefresh, cacheOnly: true } : { forceRefresh },
+    ),
+  getCachedOverview: () =>
+    call<OverviewSnapshotDto>("server_get_overview", {
+      forceRefresh: false,
+      cacheOnly: true,
+    }),
   listGames: (params?: {
     query?: string;
     platform?: string;
+    sort?: string;
     favoritesOnly?: boolean;
     page?: number;
     perPage?: number;
@@ -341,6 +350,10 @@ export const tauriClient = {
     call<GameSyncComparisonDto>("game_local_sync_status", game ? { gameId, game } : { gameId }),
   getGamesLocalSyncStatuses: (games: GameSyncProbeInputDto[]) =>
     call<GameSyncComparisonDto[]>("games_local_sync_statuses", { games }),
+  pickLocalSaveFile: (initialDir?: string) =>
+    call<string | null>("local_pick_save_file", initialDir ? { initialDir } : undefined),
+  openLocalSaveDir: (path: string) =>
+    call<void>("local_open_save_dir", { path }),
   setSwitchWatcherControls: (params: {
     paused: boolean;
     pauseMinutes?: number | null;

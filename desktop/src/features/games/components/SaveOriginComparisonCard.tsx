@@ -46,9 +46,9 @@ export function SaveOriginComparisonCard({
 }: SaveOriginComparisonCardProps) {
   if (loading && !comparison) {
     return (
-      <section className={styles.card} aria-label="Comparação entre este PC e o servidor">
+      <section className={styles.card} aria-label="Comparação entre local e servidor">
         <div className={styles.header}>
-          <span className={styles.title}>Estado do save · Este PC × Servidor</span>
+          <span className={styles.title}>Estado do save · Local × Servidor</span>
           <span className={styles.confidence}>Verificando arquivos locais…</span>
         </div>
       </section>
@@ -73,11 +73,11 @@ export function SaveOriginComparisonCard({
   return (
     <section
       className={[styles.card, stateClass].filter(Boolean).join(" ")}
-      aria-label="Comparação entre este PC e o servidor"
+      aria-label="Comparação entre local e servidor"
     >
       <div className={styles.header}>
         <div className={styles.titleGroup}>
-          <h2 className={styles.title}>Estado do save · Este PC × Servidor</h2>
+          <h2 className={styles.title}>Estado do save · Local × Servidor</h2>
           <SyncOriginBadge state={comparison.state} long />
           <span className={styles.confidence}>{confidenceLabel(comparison.confidence)}</span>
         </div>
@@ -95,7 +95,7 @@ export function SaveOriginComparisonCard({
               disabled={busy || !canPull}
               onClick={onPull}
             >
-              ↓ Puxar para este PC
+              ↓ Baixar para o local
             </Button>
           ) : comparison.recommendedAction === "resolve_conflict" && onResolveConflict ? (
             <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
@@ -108,7 +108,7 @@ export function SaveOriginComparisonCard({
       <div className={styles.grid}>
         <div className={styles.side}>
           <div className={styles.sideHeader}>
-            <span className={styles.sideTitle}>Este PC</span>
+            <span className={styles.sideTitle}>Local</span>
             <span
               className={[
                 styles.sideTag,
@@ -126,7 +126,7 @@ export function SaveOriginComparisonCard({
                   ? "RetroArch"
                   : local.source === "switch_agent"
                     ? "Nativo / Recomp"
-                    : "Agente PC"
+                    : "Agente local"
                 : "Não encontrado"}
             </span>
           </div>
@@ -139,14 +139,14 @@ export function SaveOriginComparisonCard({
               <span className={styles.stats}>
                 {local.exists
                   ? `${formatShortTimestamp(local.modifiedAt) || "data indisponível"} · ${formatBytes(local.totalBytes)} · ${local.fileCount} arquivo(s)`
-                  : "Save local ainda não baixado neste PC"}
+                  : "Save ainda não baixado no local"}
               </span>
               <span className={styles.reason}>{comparison.reason}</span>
             </>
           ) : (
             <>
               <span className={styles.mono}>Nenhuma pasta local vinculada</span>
-              <span className={styles.stats}>Este jogo ainda não está rastreado neste PC</span>
+              <span className={styles.stats}>Este jogo ainda não está rastreado no local</span>
               <span className={styles.reason}>{comparison.reason}</span>
             </>
           )}

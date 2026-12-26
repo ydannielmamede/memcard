@@ -216,6 +216,42 @@
   margin-top: 6px;
 }
 
+.heroIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-button);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+
+.heroIconBtn:hover:not(:disabled) {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.heroIconBtn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.heroIconBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.heroFavActive {
+  background: var(--surface-warning);
+  border-color: var(--border-warning);
+  color: var(--text-warning);
+}
+
 /* Grid 2 colunas (Frame 7:2): Linha do tempo + Política deste jogo */
 .detailGrid {
   display: grid;
@@ -250,23 +286,152 @@
 }
 
 .versionCard {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 18px;
+  padding: 14px 16px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
+  overflow: hidden;
 }
 
 .versionCardCurrent {
-  background: var(--surface-success);
-  border-color: var(--border-success);
+  background: var(--timeline-current-bg);
+  border-color: var(--timeline-current-border);
 }
 
 .versionCardPinned {
-  background: var(--surface-pinned);
-  border-color: var(--border-pinned);
+  background: var(--timeline-pinned-bg);
+  border-color: var(--timeline-pinned-border);
+}
+
+.pinnedLeftBar {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--timeline-pinned-accent);
+}
+
+.currentPill,
+.pinnedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.currentPill {
+  background: var(--timeline-current-pill-bg);
+  color: var(--timeline-current-pill-fg);
+}
+
+.pinnedPill {
+  background: var(--timeline-pinned-pill-bg);
+  color: var(--timeline-pinned-pill-fg);
+}
+
+.versionNotePinned {
+  color: var(--timeline-pinned-note);
+  font-style: normal;
+  font-weight: 500;
+}
+
+.iconActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.iconActionBtn:hover:not(:disabled) {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.iconActionBtn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.iconActionBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.iconActionBtnPinActive {
+  background: var(--timeline-pinned-pill-bg);
+  border-color: var(--timeline-pinned-border);
+  color: var(--timeline-pinned-pill-fg);
+}
+
+.iconActionBtnDanger:hover:not(:disabled) {
+  background: var(--timeline-danger-hover-bg);
+  border-color: var(--border-error);
+  color: var(--status-danger);
+}
+
+.inUsePill,
+.restoreSlotBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 106px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.inUsePill {
+  border: 1px solid var(--timeline-current-border);
+  background: var(--timeline-current-pill-bg);
+  color: var(--timeline-current-pill-fg);
+  cursor: default;
+}
+
+.restoreSlotBtn {
+  border: 1px solid var(--border-selection);
+  background: var(--surface-panel-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.restoreSlotBtn:hover:not(:disabled) {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
+}
+
+.restoreSlotBtn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.restoreSlotBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .versionRow {

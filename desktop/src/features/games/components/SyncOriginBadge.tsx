@@ -15,7 +15,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
   switch (state) {
     case "synced":
       return {
-        label: longLabel ? "Sincronizado" : "Em dia",
+        label: "Sincronizado",
         className: styles.synced,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -31,7 +31,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     case "local_ahead":
       return {
-        label: longLabel ? "Mais recente neste PC" : "Enviar",
+        label: longLabel ? "Novo no local" : "Novo no local",
         className: styles.localAhead,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -47,7 +47,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     case "server_ahead":
       return {
-        label: longLabel ? "Mais recente no servidor" : "Puxar",
+        label: "Novo no servidor",
         className: styles.serverAhead,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -63,7 +63,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     case "diverged":
       return {
-        label: longLabel ? "Divergente (Conflito)" : "Conflito",
+        label: "Conflito aberto",
         className: styles.diverged,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -84,7 +84,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     case "local_only":
       return {
-        label: longLabel ? "Só neste PC" : "Só local",
+        label: "Só no local",
         className: styles.localOnly,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -100,7 +100,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     case "server_only":
       return {
-        label: longLabel ? "Só no servidor" : "Só servidor",
+        label: "Só no servidor",
         className: styles.serverOnly,
         icon: (
           <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -115,7 +115,7 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
       };
     default:
       return {
-        label: longLabel ? "Sem save" : "Sem save",
+        label: "Sem save",
         className: styles.untracked,
         icon: null,
       };

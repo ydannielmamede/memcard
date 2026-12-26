@@ -265,3 +265,26 @@ pub async fn pc_agent_test_game_autosync(
         .await
         .map_err(Into::into)
 }
+
+#[tauri::command]
+pub async fn local_pick_save_file(
+    state: State<'_, Arc<AppState>>,
+    initial_dir: Option<String>,
+) -> Result<Option<String>, CommandErrorDto> {
+    use_cases::local_pick_save_file(&state, initial_dir.as_deref())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn local_open_save_dir(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<(), CommandErrorDto> {
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        use_cases::local_open_save_dir(&state, &path).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}

@@ -23,7 +23,7 @@ use crate::infrastructure::local::retroarch::{
 };
 use crate::infrastructure::local::srm::{
     apply_desktop_launchers, apply_parser, detect_steam_and_srm, list_memcard_parsers,
-    pick_game_directory, preview_desktop_launchers, preview_parser_diff,
+    pick_game_directory, pick_save_file, preview_desktop_launchers, preview_parser_diff,
 };
 use crate::infrastructure::network::url_policy::{canonical_base_url, validate_base_url};
 use crate::infrastructure::network::webdav::test_and_list_webdav;
@@ -33,9 +33,11 @@ use super::state::{AppState, APP_VERSION};
 
 const CACHE_OVERVIEW: &str = "overview";
 const CACHE_GAMES_DEFAULT: &str = "games:default";
+const CACHE_GAMES_RECENT: &str = "games:recent";
 const CACHE_CONFLICTS_PREFIX: &str = "conflicts:";
 const CACHE_STORAGE: &str = "storage";
 const MAX_EXTRA_STEAM_ROOTS: usize = 10;
+const MAX_PICKED_SAVE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) async fn blocking<T, F>(f: F) -> AppResult<T>
 where
@@ -90,6 +92,21 @@ fn effective_insecure_http(state: &AppState, requested: bool) -> AppResult<bool>
     }
     let settings = state.repo.get_settings()?;
     Ok(settings.allow_insecure_local_http)
+}
+
+pub fn persist_allow_insecure_http_if_needed(
+    state: &AppState,
+    allow_http: bool,
+    target_url: &str,
+) -> AppResult<()> {
+    if allow_http && target_url.trim().starts_with("http://") {
+        let mut settings = state.repo.get_settings()?;
+        if !settings.allow_insecure_local_http {
+            settings.allow_insecure_local_http = true;
+            state.repo.save_settings(&settings)?;
+        }
+    }
+    Ok(())
 }
 
 fn is_offline_fallback_error(err: &DomainError) -> bool {
@@ -256,9 +273,10 @@ pub(crate) async fn load_active_server(state: &AppState) -> AppResult<(ServerPro
 
 pub async fn server_get_overview(
     state: &AppState,
-    force_refresh: bool,
+    _force_refresh: bool,
+    cache_only: bool,
 ) -> AppResult<OverviewSnapshotDto> {
-    if !force_refresh {
+    if cache_only {
         let repo = state.repo.clone();
         if let Some((raw, fetched_at)) = blocking(move || repo.get_cache(CACHE_OVERVIEW)).await? {
             if let Ok(mut cached) = serde_json::from_str::<OverviewSnapshotDto>(&raw) {
@@ -267,6 +285,9 @@ pub async fn server_get_overview(
                 return Ok(cached);
             }
         }
+        return Err(DomainError::NotFound(
+            "Cache local de visão geral ausente.".to_string(),
+        ));
     }
 
     let (mut active, token) = load_active_server(state).await?;
@@ -293,6 +314,13 @@ pub async fn server_get_overview(
             Ok(overview)
         }
         Err(err) => {
+            if matches!(err, DomainError::AuthRevoked(_)) {
+                active.status = ConnectionStatus::Revoked;
+                let repo = state.repo.clone();
+                let active_save = active.clone();
+                let _ = blocking(move || repo.save_server_profile(&active_save)).await;
+                return Err(err);
+            }
             if matches!(
                 err,
                 DomainError::AuthInvalidToken(_) | DomainError::AuthExpired(_)
@@ -322,10 +350,18 @@ pub async fn server_get_overview(
 }
 
 pub async fn server_list_games(state: &AppState, params: GamesQuery) -> AppResult<GamesPageDto> {
-    let is_default_query = params.query.as_deref().unwrap_or("").is_empty()
+    let sort_trimmed = params.sort.as_deref().unwrap_or("").trim();
+    let is_base_filter = params.query.as_deref().unwrap_or("").is_empty()
         && params.platform.as_deref().unwrap_or("").is_empty()
         && !params.favorites_only
         && params.page <= 1;
+    let cache_key: Option<&'static str> = if is_base_filter && sort_trimmed.is_empty() {
+        Some(CACHE_GAMES_DEFAULT)
+    } else if is_base_filter && sort_trimmed.eq_ignore_ascii_case("recent") {
+        Some(CACHE_GAMES_RECENT)
+    } else {
+        None
+    };
 
     let (profile, token) = load_active_server(state).await?;
     match state
@@ -339,13 +375,13 @@ pub async fn server_list_games(state: &AppState, params: GamesQuery) -> AppResul
         .await
     {
         Ok(page) => {
-            if is_default_query {
+            if let Some(key) = cache_key {
                 let json = serde_json::to_string(&page).ok();
                 let fetched_at = page.fetched_at.clone();
                 let repo = state.repo.clone();
                 blocking(move || {
                     if let Some(payload) = json {
-                        repo.put_cache(CACHE_GAMES_DEFAULT, &payload, &fetched_at)?;
+                        repo.put_cache(key, &payload, &fetched_at)?;
                     }
                     Ok(())
                 })
@@ -354,15 +390,17 @@ pub async fn server_list_games(state: &AppState, params: GamesQuery) -> AppResul
             Ok(page)
         }
         Err(err) => {
-            if is_default_query && is_offline_fallback_error(&err) {
-                let repo = state.repo.clone();
-                if let Some((raw, fetched_at)) =
-                    blocking(move || repo.get_cache(CACHE_GAMES_DEFAULT)).await?
-                {
-                    if let Ok(mut cached) = serde_json::from_str::<GamesPageDto>(&raw) {
-                        cached.from_cache = true;
-                        cached.fetched_at = fetched_at;
-                        return Ok(cached);
+            if let Some(key) = cache_key {
+                if is_offline_fallback_error(&err) {
+                    let repo = state.repo.clone();
+                    if let Some((raw, fetched_at)) =
+                        blocking(move || repo.get_cache(key)).await?
+                    {
+                        if let Ok(mut cached) = serde_json::from_str::<GamesPageDto>(&raw) {
+                            cached.from_cache = true;
+                            cached.fetched_at = fetched_at;
+                            return Ok(cached);
+                        }
                     }
                 }
             }
@@ -1288,6 +1326,145 @@ pub fn srm_list_parsers(
 
 pub async fn srm_pick_directory(initial_dir: Option<&str>) -> AppResult<Option<String>> {
     pick_game_directory(initial_dir).await
+}
+
+pub fn authorize_picked_save_file(state: &AppState, raw_path: &str) -> AppResult<String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Nenhum arquivo selecionado.".to_string(),
+        ));
+    }
+    let path = Path::new(trimmed);
+    let meta = std::fs::symlink_metadata(path).map_err(|err| {
+        DomainError::NotFound(format!("Arquivo selecionado não encontrado: {err}"))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(DomainError::PermissionDenied(
+            "Apenas arquivos regulares podem ser selecionados para envio.".to_string(),
+        ));
+    }
+    if meta.len() > MAX_PICKED_SAVE_BYTES {
+        return Err(DomainError::Validation(
+            "O arquivo selecionado excede o limite de 64 MiB.".to_string(),
+        ));
+    }
+    let canon = std::fs::canonicalize(path).map_err(|err| {
+        DomainError::PermissionDenied(format!("Falha ao resolver caminho do arquivo: {err}"))
+    })?;
+    let canon_str = canon.to_string_lossy().into_owned();
+    // Menor privilégio: autoriza exclusivamente o arquivo exato escolhido pelo usuário.
+    state
+        .repo
+        .add_authorized_root(&canon_str, "picked-save-file")?;
+    Ok(canon_str)
+}
+
+pub async fn local_pick_save_file(
+    state: &AppState,
+    initial_dir: Option<&str>,
+) -> AppResult<Option<String>> {
+    let Some(selected) = pick_save_file(initial_dir).await? else {
+        return Ok(None);
+    };
+    let repo = state.repo.clone();
+    let creds = state.credentials.clone();
+    let server = state.server.clone();
+    let data_dir = state.data_dir.clone();
+    let res_dir = state.resource_dir();
+    let canon = blocking(move || {
+        let tmp_state = AppState::from_components(repo, creds, server, &data_dir);
+        if let Some(d) = res_dir {
+            tmp_state.set_resource_dir(d);
+        }
+        authorize_picked_save_file(&tmp_state, &selected)
+    })
+    .await?;
+    Ok(Some(canon))
+}
+
+pub fn local_open_save_dir(state: &AppState, raw_path: &str) -> AppResult<()> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation(
+            "Caminho local do save não informado.".to_string(),
+        ));
+    }
+    let candidate = Path::new(trimmed);
+    let target_dir = if candidate.is_file() {
+        candidate.parent().unwrap_or(candidate)
+    } else {
+        candidate
+    };
+    if !target_dir.is_dir() {
+        return Err(DomainError::NotFound(format!(
+            "Pasta local do save não encontrada: {}",
+            target_dir.display()
+        )));
+    }
+
+    let res_dir = state.resource_dir();
+    let mut discovered = vec![state.downloads_dir.clone()];
+    if let Some(ra_dir) = detect_retroarch_saves_dir(None) {
+        discovered.push(ra_dir);
+    }
+    let pc = inspect_pc_agent_with_resources(
+        &default_pc_agent_config_path(),
+        &default_pc_agent_state_dir(),
+        &default_pc_agent_binary_path(),
+        res_dir.as_deref(),
+    );
+    for g in pc.games {
+        if let Some(p) = g.path {
+            let gp = PathBuf::from(p);
+            if gp.is_file() {
+                if let Some(parent) = gp.parent() {
+                    discovered.push(parent.to_path_buf());
+                }
+            } else {
+                discovered.push(gp);
+            }
+        }
+    }
+    let sw = crate::infrastructure::local::switch_agent::inspect_switch_agent_with_resources(
+        &crate::infrastructure::local::switch_agent::default_switch_agent_config_path(),
+        &crate::infrastructure::local::switch_agent::default_switch_agent_state_dir(),
+        &crate::infrastructure::local::switch_agent::default_switch_agent_binary_path(),
+        res_dir.as_deref(),
+    );
+    for g in sw.games {
+        let gp = PathBuf::from(g.local_dir);
+        if gp.is_file() {
+            if let Some(parent) = gp.parent() {
+                discovered.push(parent.to_path_buf());
+            }
+        } else {
+            discovered.push(gp);
+        }
+    }
+    if let Ok(libs) = state.repo.list_storage_libraries() {
+        for lib in libs {
+            discovered.push(PathBuf::from(lib.root_path));
+        }
+    }
+
+    let safe_dir = ensure_allowed_path(state, target_dir, &discovered)?;
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&safe_dir)
+        .env_remove("LD_PRELOAD")
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.spawn().map_err(|err| {
+        DomainError::Unexpected(format!(
+            "Não foi possível abrir o gerenciador de arquivos ({}): {err}",
+            safe_dir.display()
+        ))
+    })?;
+    Ok(())
 }
 
 pub fn srm_preview_parser_diff(

@@ -920,6 +920,71 @@ pub async fn pick_game_directory(initial_dir: Option<&str>) -> AppResult<Option<
     }
 }
 
+/// Abre o seletor nativo de arquivos no Linux via `zenity` ou `kdialog` sem shell.
+pub async fn pick_save_file(initial_dir: Option<&str>) -> AppResult<Option<String>> {
+    let start_dir = resolve_initial_picker_dir(initial_dir);
+
+    let mut cmd = if let Some(zenity) = pc_agent::find_host_binary("zenity") {
+        let mut c = Command::new(zenity);
+        c.args(["--file-selection", "--title=Selecionar arquivo de save"]);
+        if let Some(dir) = &start_dir {
+            let mut value = dir.to_string_lossy().into_owned();
+            if !value.ends_with('/') {
+                value.push('/');
+            }
+            c.arg(format!("--filename={value}"));
+        }
+        c
+    } else if let Some(kdialog) = pc_agent::find_host_binary("kdialog") {
+        let fallback_start = start_dir
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let mut c = Command::new(kdialog);
+        c.arg("--getopenfilename")
+            .arg(fallback_start)
+            .args(["--title", "Selecionar arquivo de save"]);
+        c
+    } else {
+        return Err(DomainError::NotFound(
+            "Seletor gráfico de arquivos (zenity ou kdialog) não encontrado. Informe o caminho manualmente."
+                .into(),
+        ));
+    };
+
+    pc_agent::sanitize_child_env(&mut cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let output = cmd.output().await.map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao abrir seletor de arquivos: {err}"))
+    })?;
+
+    match output.status.code() {
+        Some(0) => {
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(selected))
+            }
+        }
+        Some(1) => Ok(None),
+        code => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(DomainError::Unexpected(format!(
+                "Seletor de arquivos falhou (código {:?}): {}",
+                code,
+                if stderr.is_empty() {
+                    "erro desconhecido"
+                } else {
+                    &stderr
+                }
+            )))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

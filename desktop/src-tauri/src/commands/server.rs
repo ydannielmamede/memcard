@@ -61,13 +61,8 @@ pub async fn server_pairing_start(
     allow_insecure_local_http: Option<bool>,
 ) -> Result<DevicePairingStart, CommandErrorDto> {
     let allow_http = allow_insecure_local_http.unwrap_or(false);
-    if allow_http {
-        let mut settings = state.repo.get_settings().map_err(CommandErrorDto::from)?;
-        if !settings.allow_insecure_local_http {
-            settings.allow_insecure_local_http = true;
-            state.repo.save_settings(&settings).map_err(CommandErrorDto::from)?;
-        }
-    }
+    use_cases::persist_allow_insecure_http_if_needed(&state, allow_http, &base_url)
+        .map_err(CommandErrorDto::from)?;
     let pairing = start_pairing(&base_url, &device_name, "desktop", allow_http)
         .await
         .map_err(CommandErrorDto::from)?;
@@ -102,6 +97,8 @@ pub async fn server_pairing_poll(
             webdav_available,
             ..
         } => {
+            use_cases::persist_allow_insecure_http_if_needed(&state, allow_http, &base_url)
+                .map_err(CommandErrorDto::from)?;
             let profile =
                 use_cases::server_connect(&state, &base_url, &api_token.token, allow_http)
                     .await
@@ -199,6 +196,8 @@ pub async fn server_claim_deep_link_pairing(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
+    use_cases::persist_allow_insecure_http_if_needed(&state, allow_http, &clean_url)
+        .map_err(CommandErrorDto::from)?;
     let profile = use_cases::server_connect(&state, &clean_url, &token, allow_http)
         .await
         .map_err(CommandErrorDto::from)?;
@@ -213,10 +212,15 @@ pub async fn server_claim_deep_link_pairing(
 pub async fn server_get_overview(
     state: State<'_, Arc<AppState>>,
     force_refresh: Option<bool>,
+    cache_only: Option<bool>,
 ) -> Result<OverviewSnapshotDto, CommandErrorDto> {
-    use_cases::server_get_overview(&state, force_refresh.unwrap_or(false))
-        .await
-        .map_err(Into::into)
+    use_cases::server_get_overview(
+        &state,
+        force_refresh.unwrap_or(false),
+        cache_only.unwrap_or(false),
+    )
+    .await
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -224,6 +228,7 @@ pub async fn server_list_games(
     state: State<'_, Arc<AppState>>,
     query: Option<String>,
     platform: Option<String>,
+    sort: Option<String>,
     favorites_only: Option<bool>,
     page: Option<i64>,
     per_page: Option<i64>,
@@ -231,6 +236,7 @@ pub async fn server_list_games(
     let params = GamesQuery {
         query,
         platform,
+        sort,
         favorites_only: favorites_only.unwrap_or(false),
         page: page.unwrap_or(1),
         per_page: per_page.unwrap_or(30),

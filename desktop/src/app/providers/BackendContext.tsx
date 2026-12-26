@@ -30,8 +30,10 @@ import { useOptionalUiPrefs } from "./UiPrefs";
 export type LiveConnectionState =
   | "disconnected"
   | "connecting"
+  | "revalidating"
   | "connected"
   | "offline"
+  | "keyring_locked"
   | "expired"
   | "revoked";
 
@@ -54,6 +56,7 @@ export type BackendContextValue = {
   webdav: WebDavProfileDto | null;
   lastError: CommandErrorDto | null;
   refresh: () => Promise<void>;
+  revalidateServer: () => Promise<void>;
   refreshOverview: (forceRefresh?: boolean) => Promise<OverviewSnapshotDto | null>;
   refreshPcAgent: () => Promise<PcAgentStatusDto | null>;
   refreshSwitchAgent: () => Promise<SwitchAgentStatusDto | null>;
@@ -138,45 +141,93 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [lastError, setLastError] = useState<CommandErrorDto | null>(null);
 
   const serverProfile = appStatus?.server ?? null;
+  const serverProfileRef = useRef<ServerProfileDto | null>(null);
+  serverProfileRef.current = serverProfile;
+  const connectionStateRef = useRef<LiveConnectionState>(connectionState);
+  connectionStateRef.current = connectionState;
+  const overviewRef = useRef<OverviewSnapshotDto | null>(overview);
+  overviewRef.current = overview;
+  const inFlightProbeRef = useRef(false);
+  const retryAttemptRef = useRef(0);
+  const lastFocusProbeAtRef = useRef(0);
 
-  const probeServer = useCallback(async (profile: ServerProfileDto | null) => {
-    if (!profile) {
-      setWhoAmI(null);
-      setOverview(null);
-      setConnectionState("disconnected");
-      return;
-    }
-    try {
-      const [me, ov] = await Promise.all([
-        tauriClient.fetchServerMe(),
-        tauriClient.getOverview(false),
-      ]);
-      setWhoAmI(me);
-      setOverview(ov);
-      setConnectionState(ov.fromCache ? "offline" : "connected");
-      setLastError(null);
-    } catch (err) {
-      const normalized = normalizeCommandError(err);
-      setLastError(normalized);
-      if (normalized.code === "AUTH_REVOKED") {
+  const probeServer = useCallback(
+    async (profile: ServerProfileDto | null, hasCachedOverview = false) => {
+      if (!profile) {
         setWhoAmI(null);
-        setConnectionState("revoked");
-      } else if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
+        setOverview(null);
+        setConnectionState("disconnected");
+        retryAttemptRef.current = 0;
+        return;
+      }
+      if (inFlightProbeRef.current) return;
+      inFlightProbeRef.current = true;
+
+      let liveResolved = false;
+      if (connectionStateRef.current !== "connected") {
+        setConnectionState("revalidating");
+      }
+
+      if (hasCachedOverview && !overviewRef.current) {
+        void tauriClient
+          .getCachedOverview()
+          .then((cached) => {
+            if (!liveResolved && cached) {
+              setOverview((prev) => prev ?? cached);
+            }
+          })
+          .catch(() => {});
+      }
+
+      try {
+        const [me, ov] = await Promise.all([
+          tauriClient.fetchServerMe(),
+          tauriClient.getOverview(true),
+        ]);
+        liveResolved = true;
+        setWhoAmI(me);
+        setOverview(ov);
+        setConnectionState(ov.fromCache ? "offline" : "connected");
+        setLastError(null);
+        retryAttemptRef.current = 0;
+      } catch (err) {
+        liveResolved = true;
+        const normalized = normalizeCommandError(err);
+        setLastError(normalized);
         setWhoAmI(null);
-        setConnectionState("expired");
-      } else {
-        setWhoAmI(null);
-        // Tenta recuperar overview do cache local em modo offline
-        try {
-          const cached = await tauriClient.getOverview(false);
-          setOverview(cached);
-          setConnectionState(cached.fromCache ? "offline" : "connected");
-        } catch {
+
+        if (normalized.code === "KEYRING_UNAVAILABLE") {
+          setConnectionState("keyring_locked");
+        } else if (normalized.code === "AUTH_REVOKED") {
+          setConnectionState("revoked");
+        } else if (
+          normalized.code === "AUTH_INVALID_TOKEN" ||
+          normalized.code === "AUTH_EXPIRED"
+        ) {
+          setConnectionState("expired");
+        } else {
           setConnectionState("offline");
         }
+
+        if (!overviewRef.current) {
+          try {
+            const cached = await tauriClient.getCachedOverview();
+            if (cached) setOverview(cached);
+          } catch {
+            // Sem cache disponível; mantém apenas o estado classificado.
+          }
+        }
+      } finally {
+        inFlightProbeRef.current = false;
       }
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const revalidateServer = useCallback(async () => {
+    if (!isTauri) return;
+    await probeServer(serverProfileRef.current, Boolean(appStatus?.hasCachedOverview));
+  }, [appStatus?.hasCachedOverview, isTauri, probeServer]);
 
   const refresh = useCallback(async () => {
     if (!isTauri) return;
@@ -192,6 +243,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         tauriClient.listOperations(20),
       ]);
       setAppStatus(status);
+      serverProfileRef.current = status.server;
       setSettings(savedSettings);
       applyPrefs({ theme: savedSettings.theme, compact: savedSettings.compact });
       setAutomations(autoList);
@@ -201,7 +253,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       setWebdav(dav);
       setOperations(ops);
       setLastError(null);
-      await probeServer(status.server);
+      await probeServer(status.server, status.hasCachedOverview);
     } catch (err) {
       setLastError(normalizeCommandError(err));
     } finally {
@@ -210,18 +262,25 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   }, [applyPrefs, isTauri, probeServer]);
 
   const refreshOverview = useCallback(
-    async (forceRefresh = false): Promise<OverviewSnapshotDto | null> => {
+    async (forceRefresh = true): Promise<OverviewSnapshotDto | null> => {
       if (!isTauri) return null;
       try {
         const ov = await tauriClient.getOverview(forceRefresh);
         setOverview(ov);
         setConnectionState(ov.fromCache ? "offline" : "connected");
+        if (!ov.fromCache) {
+          retryAttemptRef.current = 0;
+        }
         setLastError(null);
         return ov;
       } catch (err) {
         const normalized = normalizeCommandError(err);
         setLastError(normalized);
-        if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
+        if (normalized.code === "KEYRING_UNAVAILABLE") {
+          setConnectionState("keyring_locked");
+        } else if (normalized.code === "AUTH_REVOKED") {
+          setConnectionState("revoked");
+        } else if (normalized.code === "AUTH_INVALID_TOKEN" || normalized.code === "AUTH_EXPIRED") {
           setConnectionState("expired");
         } else if (normalized.code === "NETWORK_ERROR" || normalized.code === "TIMEOUT") {
           setConnectionState("offline");
@@ -363,6 +422,39 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     };
   }, [isTauri, refresh, refreshPcAgent, refreshSwitchAgent]);
 
+  useEffect(() => {
+    if (!isTauri || !serverProfile) return;
+    if (connectionState !== "offline" && connectionState !== "keyring_locked") return;
+
+    const schedule = [15_000, 30_000, 60_000];
+    const idx = Math.min(retryAttemptRef.current, schedule.length - 1);
+    const delay = schedule[idx] + Math.floor(Math.random() * 1500);
+    retryAttemptRef.current = Math.min(retryAttemptRef.current + 1, schedule.length);
+
+    const timer = window.setTimeout(() => {
+      void revalidateServer();
+    }, delay);
+
+    const onOnline = () => {
+      retryAttemptRef.current = 0;
+      void revalidateServer();
+    };
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusProbeAtRef.current < 2_000) return;
+      lastFocusProbeAtRef.current = now;
+      void revalidateServer();
+    };
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [connectionState, isTauri, revalidateServer, serverProfile]);
+
   const setAutomation = useCallback(
     async (key: string, enabled: boolean): Promise<LocalAutomationDto | null> => {
       if (!isTauri) {
@@ -423,6 +515,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       webdav,
       lastError,
       refresh,
+      revalidateServer,
       refreshOverview,
       refreshPcAgent,
       refreshSwitchAgent,
@@ -452,6 +545,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       webdav,
       lastError,
       refresh,
+      revalidateServer,
       refreshOverview,
       refreshPcAgent,
       refreshSwitchAgent,
@@ -509,6 +603,7 @@ export function useBackend(): BackendContextValue {
       webdav: null,
       lastError: null,
       refresh: async () => {},
+      revalidateServer: async () => {},
       refreshOverview: async () => null,
       refreshPcAgent: async () => null,
       refreshSwitchAgent: async () => null,

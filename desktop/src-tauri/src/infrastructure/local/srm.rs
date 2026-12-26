@@ -14,7 +14,7 @@ use crate::domain::models::{
     SrmDetectionDto,
 };
 pub use crate::infrastructure::local::srm_parsers::{
-    apply_parser, list_memcard_parsers, pick_game_directory, preview_parser_diff,
+    apply_parser, list_memcard_parsers, pick_game_directory, pick_save_file, preview_parser_diff,
 };
 use crate::infrastructure::local::vdf::{parse_shortcuts_file, ShortcutEntry};
 

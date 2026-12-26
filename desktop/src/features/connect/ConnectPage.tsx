@@ -876,23 +876,30 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
               tone={
                 backend.connectionState === "connected"
                   ? "success"
-                  : isRevoked
-                    ? "error"
-                    : backend.connectionState === "expired" ||
-                        backend.connectionState === "offline"
-                      ? "warning"
-                      : "neutral"
+                  : backend.connectionState === "revalidating"
+                    ? "info"
+                    : isRevoked
+                      ? "error"
+                      : backend.connectionState === "expired" ||
+                          backend.connectionState === "offline" ||
+                          backend.connectionState === "keyring_locked"
+                        ? "warning"
+                        : "neutral"
               }
             >
               {backend.connectionState === "connected"
                 ? "Conectado"
-                : isRevoked
-                  ? "Acesso revogado"
-                  : backend.connectionState === "expired"
-                    ? "Acesso expirado"
-                    : backend.connectionState === "offline"
-                      ? "Sem conexão (cache)"
-                      : "Salvo"}
+                : backend.connectionState === "revalidating"
+                  ? "Sincronizando…"
+                  : isRevoked
+                    ? "Acesso revogado"
+                    : backend.connectionState === "keyring_locked"
+                      ? "Cofre bloqueado"
+                      : backend.connectionState === "expired"
+                        ? "Acesso expirado"
+                        : backend.connectionState === "offline"
+                          ? "Sem conexão (cache)"
+                          : "Salvo"}
             </Tag>
             <span className={styles.diagnosticValue}>{savedProfile.baseUrl}</span>
           </div>

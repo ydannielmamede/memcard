@@ -647,13 +647,30 @@ async fn connect_sync_offline_cache_and_disconnect_flow() {
     assert!(!db_bytes.contains("mc_live_tok_999"));
 
     // Busca online e grava cache.
-    let online = use_cases::server_get_overview(&state, true).await.unwrap();
+    let online = use_cases::server_get_overview(&state, true, false)
+        .await
+        .unwrap();
     assert!(!online.from_cache);
     assert_eq!(online.games_count, 4);
 
+    // Sem cache_only, mesmo com force_refresh=false, consulta o servidor ao vivo.
+    let live_again = use_cases::server_get_overview(&state, false, false)
+        .await
+        .unwrap();
+    assert!(!live_again.from_cache);
+
+    // cache_only=true retorna apenas snapshot em cache sem bater na rede.
+    let cached_only = use_cases::server_get_overview(&state, false, true)
+        .await
+        .unwrap();
+    assert!(cached_only.from_cache);
+    assert_eq!(cached_only.games_count, 4);
+
     // Quando servidor fica offline, usa cache com from_cache = true.
     server.set_offline();
-    let cached = use_cases::server_get_overview(&state, true).await.unwrap();
+    let cached = use_cases::server_get_overview(&state, true, false)
+        .await
+        .unwrap();
     assert!(cached.from_cache);
     assert_eq!(cached.status, ConnectionStatus::Disconnected);
     assert_eq!(cached.games_count, 4);
@@ -661,6 +678,107 @@ async fn connect_sync_offline_cache_and_disconnect_flow() {
     // Desconectar apaga segredo e perfil.
     use_cases::server_disconnect(&state).unwrap();
     assert!(state.repo.get_server_profile().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn persist_allow_insecure_http_enables_local_http_connect() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::new(FakeServer::online()),
+        tmp.path(),
+    );
+
+    assert!(!state.repo.get_settings().unwrap().allow_insecure_local_http);
+    use_cases::persist_allow_insecure_http_if_needed(&state, true, "http://192.168.0.50:8080")
+        .unwrap();
+    assert!(state.repo.get_settings().unwrap().allow_insecure_local_http);
+
+    let profile = use_cases::server_connect(
+        &state,
+        "http://192.168.0.50:8080",
+        "mc_local_http_tok",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(profile.allow_insecure_local_http);
+}
+
+#[tokio::test]
+async fn authorize_picked_save_file_allows_only_exact_file_and_rejects_symlink() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = setup_state(
+        Arc::new(InMemoryCredentialStore::new()),
+        Arc::new(FakeServer::online()),
+        tmp.path(),
+    );
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_pick_tok", false)
+        .await
+        .unwrap();
+
+    let outside_dir = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    let picked = outside_dir.join("picked.sav");
+    let sibling = outside_dir.join("sibling.sav");
+    std::fs::write(&picked, b"save-data").unwrap();
+    std::fs::write(&sibling, b"secret-sibling").unwrap();
+
+    let canon = use_cases::authorize_picked_save_file(&state, &picked.to_string_lossy()).unwrap();
+    assert_eq!(std::path::PathBuf::from(&canon), std::fs::canonicalize(&picked).unwrap());
+
+    // Arquivo irmão não escolhido continua bloqueado.
+    let err_sibling = use_cases_writes::server_upload_game_save(
+        &state,
+        7,
+        "pc/game/sibling.sav",
+        &sibling.to_string_lossy(),
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err_sibling.code(), ErrorCode::PermissionDenied);
+
+    #[cfg(unix)]
+    {
+        let link = outside_dir.join("link.sav");
+        std::os::unix::fs::symlink(&picked, &link).unwrap();
+        let err_sym =
+            use_cases::authorize_picked_save_file(&state, &link.to_string_lossy()).unwrap_err();
+        assert_eq!(err_sym.code(), ErrorCode::PermissionDenied);
+    }
+
+    let err_dir =
+        use_cases::authorize_picked_save_file(&state, &outside_dir.to_string_lossy()).unwrap_err();
+    assert_eq!(err_dir.code(), ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn server_get_overview_surfaces_keyring_unavailable_without_masking_as_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let creds = Arc::new(InMemoryCredentialStore::new());
+    let server = Arc::new(FakeServer::online());
+    let state = setup_state(Arc::clone(&creds), server, tmp.path());
+
+    use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_key_lock", false)
+        .await
+        .unwrap();
+    let _ = use_cases::server_get_overview(&state, true, false)
+        .await
+        .unwrap();
+
+    // Cria estado compartilhando mesmo repo/cache mas com keyring bloqueado
+    let locked_creds = Arc::new(InMemoryCredentialStore::unavailable());
+    let locked_state = AppState::from_components(
+        Arc::clone(&state.repo),
+        locked_creds,
+        Arc::clone(&state.server),
+        tmp.path(),
+    );
+    let err = use_cases::server_get_overview(&locked_state, false, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::KeyringUnavailable);
 }
 
 #[tokio::test]
@@ -740,7 +858,9 @@ async fn server_disconnect_purges_cache_and_rejects_invalid_conflict_status() {
     use_cases::server_connect(&state, "https://memcard.home.arpa", "mc_tok_cache_1", false)
         .await
         .unwrap();
-    let _ = use_cases::server_get_overview(&state, true).await.unwrap();
+    let _ = use_cases::server_get_overview(&state, true, false)
+        .await
+        .unwrap();
     assert!(state.repo.get_cache("overview").unwrap().is_some());
 
     let bad = use_cases::server_list_conflicts(&state, "invalid_status")

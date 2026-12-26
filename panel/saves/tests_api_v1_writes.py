@@ -372,6 +372,62 @@ class ApiV1WritesTests(TestCase):
             self.assertEqual(resp["Content-Type"], "image/png")
             self.assertEqual(b"".join(resp.streaming_content), png_bytes)
 
+    def test_games_sort_recent_and_latest_version_fields(self):
+        from datetime import timedelta
+
+        # Favorito antigo
+        self.game.is_favorite = True
+        self.game.save(update_fields=["is_favorite"])
+        older_ts = timezone.now() - timedelta(days=2)
+        SaveVersion.objects.filter(game=self.game).update(modified_at=older_ts)
+
+        # Não-favorito mais recente
+        newer_device = Device.objects.create(name="Steam Deck", slug="steam-deck")
+        newer_game = Game.objects.create(
+            name="Hades II",
+            canonical_key="pc:hades-ii",
+            platform="PC",
+            is_favorite=False,
+        )
+        newer_ts = timezone.now() - timedelta(minutes=8)
+        newer_ver = SaveVersion.objects.create(
+            game=newer_game,
+            device=newer_device,
+            relative_path="pc/Hades II/hades2_latest.zip",
+            sha256="b" * 64,
+            size=4096,
+            modified_at=newer_ts,
+            kind=SaveVersion.Kind.PC,
+        )
+
+        # Jogo sem versões (deve ficar por último em sort=recent)
+        empty_game = Game.objects.create(
+            name="AAA Empty",
+            canonical_key="pc:aaa-empty",
+            platform="PC",
+            is_favorite=False,
+        )
+
+        resp_default = self.client.get("/api/v1/games/", **self._auth(self.ro_token))
+        self.assertEqual(resp_default.status_code, 200)
+        self.assertEqual(resp_default.json()["games"][0]["id"], self.game.pk)
+
+        resp_recent = self.client.get("/api/v1/games/?sort=recent", **self._auth(self.ro_token))
+        self.assertEqual(resp_recent.status_code, 200)
+        items = resp_recent.json()["games"]
+        self.assertEqual([g["id"] for g in items], [newer_game.pk, self.game.pk, empty_game.pk])
+        first = items[0]
+        self.assertEqual(first["latest_version_id"], newer_ver.pk)
+        self.assertEqual(first["latest_device"], "Steam Deck")
+        self.assertEqual(first["latest_sha256"], "b" * 64)
+        self.assertEqual(first["latest_size"], 4096)
+        self.assertEqual(first["latest_filename"], "hades2_latest.zip")
+        self.assertEqual(first["latest_relative_path"], "pc/Hades II/hades2_latest.zip")
+        last = items[-1]
+        self.assertIsNone(last["latest_version_id"])
+        self.assertIsNone(last["latest_filename"])
+        self.assertIsNone(last["latest_device"])
+
     def test_game_fetch_cover_and_banner_endpoints(self):
         png_bytes = (
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"

@@ -163,6 +163,8 @@ pub fn run() {
             commands::local::games_local_sync_statuses,
             commands::local::steam_close_and_apply_wrappers,
             commands::local::pc_agent_test_game_autosync,
+            commands::local::local_pick_save_file,
+            commands::local::local_open_save_dir,
             // switch-jksv
             commands::switch_sync::switch_agent_status,
             commands::switch_sync::switch_agent_set_watcher_controls,

@@ -601,6 +601,22 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
                 detectedAt: "2026-12-19T22:00:00Z",
                 pruned: false,
               },
+              {
+                id: 98,
+                filename: "chrono_prev.srm",
+                relativePath: "retroarch/saves/chrono.srm",
+                kind: "srm",
+                size: 500,
+                sha256: "c".repeat(64),
+                device: "Steam Deck",
+                pinned: true,
+                note: "Antes do chefe",
+                integrityStatus: "ok",
+                integrityDetail: "",
+                modifiedAt: "2026-12-18T18:00:00Z",
+                detectedAt: "2026-12-18T18:00:00Z",
+                pruned: false,
+              },
             ],
             fromCache: false,
             fetchedAt: "2026-12-19T22:01:00Z",
@@ -873,7 +889,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     const user = userEvent.setup();
     renderLive("/games/7");
     await waitFor(() => expect(screen.getByText("Chrono Trigger")).toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "☆ Favoritar" }));
+    await user.click(screen.getByRole("button", { name: "Favoritar jogo" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("server_toggle_game_favorite", {
         gameId: 7,
@@ -1023,7 +1039,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
     renderLive("/shell");
     await waitFor(() => expect(screen.getByText("Conflitos")).toBeInTheDocument());
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_get_overview", { forceRefresh: false }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_get_overview", { forceRefresh: true }));
     const conflictsLink = screen.getByRole("link", { name: "Conflitos" });
     expect(conflictsLink.textContent).toBe("Conflitos");
   });
@@ -1062,7 +1078,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     }
   });
 
-  it("GameDetailPage renders Steam-style hero banner and non-distorted 2:3 cover", async () => {
+  it("GameDetailPage renders Steam-style hero banner, menu ⋯, and non-distorted 2:3 cover", async () => {
+    const user = userEvent.setup();
     renderLive("/games/7");
     const coverImg = await screen.findByAltText("Capa de Chrono Trigger");
     expect(coverImg.className).toMatch(/coverImgContain/);
@@ -1076,8 +1093,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         kind: "cover",
       });
     });
-    expect(screen.getByRole("button", { name: "Atualizar capa" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Atualizar banner" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mais ações" }));
+    expect(screen.getByRole("menuitem", { name: "Atualizar capa (SteamGridDB)" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Atualizar banner (SteamGridDB)" })).toBeInTheDocument();
   });
 
   it("GameDetailPage auto-fetches missing unchecked SteamGridDB banner once", async () => {
@@ -1227,7 +1245,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("server_restore_version", {
-        versionId: 99,
+        versionId: 98,
         confirmText: "CONFIRMAR",
       });
     });
@@ -1272,7 +1290,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("server_restore_version", {
-        versionId: 99,
+        versionId: 98,
         confirmText: "CONFIRMAR",
       });
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
@@ -1363,7 +1381,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/games/7");
-    const pullBtn = await screen.findByRole("button", { name: "Carregar neste PC" });
+    const pullBtn = await screen.findByRole("button", { name: "Carregar no local" });
     await user.click(pullBtn);
     await user.click(await screen.findByRole("button", { name: /Confirmar carregamento/ }));
     await waitFor(() => {
@@ -1617,7 +1635,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    const delBtn = await screen.findByRole("button", { name: "Apagar" });
+    const delBtn = (await screen.findAllByRole("button", { name: "Apagar versão" }))[0];
     await user.click(delBtn);
 
     const confirmBtn = screen.getByRole("button", { name: "Apagar permanentemente" });
@@ -1661,7 +1679,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    await user.click(await screen.findByRole("button", { name: "Apagar todos os saves" }));
+    await user.click(await screen.findByRole("button", { name: "Mais ações" }));
+    await user.click(screen.getByRole("menuitem", { name: "Apagar todos os saves…" }));
     await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
     await user.click(screen.getByRole("button", { name: "Apagar tudo permanentemente" }));
 
@@ -1674,5 +1693,47 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(
       await screen.findByText(/"Hollow Knight" e 2 versão\(ões\) apagado\(s\) de todo o sistema/),
     ).toBeInTheDocument();
+  });
+
+  it("GameDetailPage shows Em uso on latest version, pin/note icon buttons, and opens manual upload modal with native picker", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "local_pick_save_file") {
+        return "/home/user/Downloads/chrono.srm";
+      }
+      if (cmd === "server_upload_game_save") {
+        return {
+          gameId: 7,
+          targetPath: "retroarch/saves/chrono.srm",
+          integrityStatus: "ok",
+          integrityDetail: "",
+        };
+      }
+      return prevImpl ? prevImpl(cmd, args) : null;
+    });
+
+    renderLive("/games/7");
+    expect(await screen.findByText("Em uso")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Editar nota" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Desafixar versão" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fixar versão" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Baixar cópia (.zip)" })).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Enviar save manual…" }));
+    expect(screen.getByRole("dialog", { name: "Enviar save manual" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Escolher arquivo…" }));
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("/home/user/Downloads/chrono.srm")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "Enviar save" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("server_upload_game_save", {
+        gameId: 7,
+        targetPath: "retroarch/saves/chrono.srm",
+        localFilePath: "/home/user/Downloads/chrono.srm",
+        forceCorrupt: false,
+      });
+    });
   });
 });
