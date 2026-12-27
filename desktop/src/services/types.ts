@@ -44,6 +44,10 @@ export type AppSettingsDto = {
   notifyOnGameSync?: boolean;
   detectGamesOutsideWrapper?: boolean;
   autoCheckUpdates?: boolean;
+  autoImportDetectedGames?: boolean;
+  autoSyncDesktopLaunchers?: boolean;
+  createDesktopIconsOnDesktop?: boolean;
+  cleanOrphanDesktopLaunchers?: boolean;
 };
 
 export type AutoSyncEventDto = {
@@ -513,6 +517,9 @@ export type PcConfiguredGameDto = {
   isNonSteam?: boolean;
   lastSyncAt?: string | null;
   lastError?: string | null;
+  preRegistered?: boolean;
+  customSavePaths?: string[];
+  appId?: string | null;
 };
 
 export type ToolDiagnosticDto = {
@@ -674,6 +681,9 @@ export type DesktopLauncherItemDto = {
   iconPath: string | null;
   desktopPath: string;
   action: "create" | "update" | "preserve_external" | string;
+  iconSource?: "grid" | "librarycache" | "sgdb_cache" | "missing" | string;
+  targetLabel?: string;
+  pendingSteam?: boolean;
 };
 
 export type DesktopLauncherPreviewDto = {
@@ -688,6 +698,7 @@ export type DesktopLauncherApplyResultDto = {
   updated: number;
   preservedExternal: number;
   iconsMissing: number;
+  orphansRemoved?: number;
   items: DesktopLauncherItemDto[];
 };
 
@@ -1081,6 +1092,13 @@ export type PrefixEntryDto = {
   launchOptionsSource: "shortcuts.vdf" | "localconfig.vdf" | string | null;
 };
 
+export type GameLibraryHintDto = {
+  gameName: string;
+  appId?: string | null;
+  installPath: string;
+  libraryId?: string | null;
+};
+
 export type PrefixHubSnapshotDto = {
   prefixes: PrefixEntryDto[];
   protonTools: ProtonToolDto[];
@@ -1090,6 +1108,23 @@ export type PrefixHubSnapshotDto = {
   pendingApplyCount: number;
   healthReport: ProtonHealthReportDto;
   srmDefaultProton: string | null;
+  gameLibraryHints?: GameLibraryHintDto[];
+};
+
+export type ProtonToolSetInputDto = {
+  gameName: string;
+  launcher: string;
+  appId?: string | null;
+  protonTool?: string | null;
+  closeSteamFirst?: boolean;
+};
+
+export type ProtonToolSetResultDto = {
+  binding: GamePrefixBindingDto;
+  appliedImmediately: boolean;
+  queuedForSteamClose: boolean;
+  effectiveProtonTool?: string | null;
+  warnings: string[];
 };
 
 export type PrefixSizeDto = {
@@ -1160,4 +1195,208 @@ export type PrefixRemoveResultDto = {
   quarantinePath: string | null;
   backupDir: string | null;
   backedUpFiles: number;
+};
+
+// ---------------------------------------------------------------------------
+// Instalação automática, Engine Steam Nativa e Atalhos .desktop
+// ---------------------------------------------------------------------------
+
+export type GameExecutionKind = "windows" | "native_recomp";
+
+export type DetectedLibraryGameDto = {
+  id: string;
+  libraryId: string;
+  libraryLabel: string;
+  subdir: string;
+  folderName: string;
+  folderPath: string;
+  gameKind: GameExecutionKind | string;
+  candidateExe: string | null;
+  candidateScore: number;
+  ignoredAuxCount: number;
+  ludusaviTitle: string | null;
+  status: "detected" | "configured" | "ignored" | string;
+  folderMtimeSecs: number;
+  folderSizeBytes: number;
+  detectedAt: string;
+  updatedAt: string;
+};
+
+export type PendingSteamShortcutDto = {
+  id: string;
+  gameKey: string;
+  gameName: string;
+  appId: string;
+  launchId: string;
+  gameKind: GameExecutionKind | string;
+  status: "pending" | "applied" | "failed" | string;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ExecutableCandidateDto = {
+  path: string;
+  relativePath: string;
+  kind: GameExecutionKind | string;
+  score: number;
+  sizeBytes: number;
+  isRecommended: boolean;
+};
+
+export type GameSourceInspectionDto = {
+  sourceType: "folder" | "archive" | "installer" | "native_binary" | string;
+  sourcePath: string;
+  suggestedName: string;
+  suggestedKind: GameExecutionKind | string;
+  sizeBytes: number;
+  archiveFormat: string | null;
+  extractorAvailable: boolean;
+  candidates: ExecutableCandidateDto[];
+  ignoredAuxCount: number;
+  ignoredAuxSamples: string[];
+  computedAppId: string | null;
+  computedLaunchId: string | null;
+};
+
+export type InstallProgressEventDto = {
+  operationId: string;
+  stage: string;
+  pct: number;
+  bytesDone: number;
+  bytesTotal: number;
+  etaSecs: number | null;
+  message: string;
+  done: boolean;
+  cancelled: boolean;
+  error: string | null;
+};
+
+export type GameExtractArchiveInputDto = {
+  archivePath: string;
+  libraryId: string;
+  gameKind: GameExecutionKind;
+  folderName: string;
+  deleteArchiveAfter?: boolean;
+};
+
+export type GameExtractArchiveResultDto = {
+  operationId: string;
+  destinationDir: string;
+  deletedArchive: boolean;
+  inspection: GameSourceInspectionDto;
+};
+
+export type GameRunInstallerInputDto = {
+  installerPath: string;
+  libraryId: string;
+  gameName: string;
+  protonToolId?: string | null;
+  ensureVcredist?: boolean;
+};
+
+export type GameInstallerRunResultDto = {
+  operationId: string;
+  prefixPath: string;
+  targetDir: string;
+  vcredistInstalled: boolean;
+  warnings: string[];
+  newCandidates: ExecutableCandidateDto[];
+  inspection: GameSourceInspectionDto;
+};
+
+export type LudusaviMatchDto = {
+  title: string;
+  exact: boolean;
+  score: number;
+  source: "ludusavi_cli" | "manifest_cache" | string;
+};
+
+export type SgdbAssetOptionDto = {
+  url: string;
+  thumb: string;
+  width: number | null;
+  height: number | null;
+  mime: string | null;
+};
+
+export type SgdbArtworkBundleDto = {
+  source: "keyring" | "server_proxy" | "srm_local" | "none" | string;
+  sgdbGameId: string | null;
+  sgdbGameName: string | null;
+  verticalGrids: SgdbAssetOptionDto[];
+  horizontalGrids: SgdbAssetOptionDto[];
+  heroes: SgdbAssetOptionDto[];
+  logos: SgdbAssetOptionDto[];
+  icons: SgdbAssetOptionDto[];
+};
+
+export type GameCommitPipelineInputDto = {
+  gameName: string;
+  gameKind: GameExecutionKind;
+  exePath: string;
+  startDir?: string | null;
+  moveToLibraryId?: string | null;
+  prefixMode: "isolated_library" | "steam_auto" | "shared_existing" | "none";
+  prefixLibraryId?: string | null;
+  existingPrefixPath?: string | null;
+  protonToolId?: string | null;
+  ludusaviTitle?: string | null;
+  customSavePaths?: string[];
+  switchJksvFolder?: string | null;
+  armAutoSync: boolean;
+  coverUrl?: string | null;
+  heroUrl?: string | null;
+  logoUrl?: string | null;
+  horizontalGridUrl?: string | null;
+  iconUrl?: string | null;
+  localCoverPath?: string | null;
+  localIconPath?: string | null;
+  detectedGameId?: string | null;
+  closeSteamFirst?: boolean;
+  reopenSteam?: boolean;
+};
+
+export type GameCommitPipelineResultDto = {
+  appId: string;
+  launchId: string;
+  gameName: string;
+  gameKind: GameExecutionKind | string;
+  exePath: string;
+  prefixPath: string | null;
+  queuedForSteamClose: boolean;
+  shortcutsUpdated: number;
+  compatMappingUpdated: number;
+  gridFilesWritten: number;
+  desktopLaunchersSynced: number;
+  orphansRemoved: number;
+  warnings: string[];
+};
+
+export type SteamQueueApplyResultDto = {
+  appliedShortcuts: number;
+  appliedWrappers: number;
+  appliedPrefixes: number;
+  desktopLaunchersSynced: number;
+  orphansRemoved: number;
+  steamReopened: boolean;
+  warnings: string[];
+};
+
+export type AutomationSettingsSnapshotDto = {
+  autoImportDetectedGames: boolean;
+  autoSyncDesktopLaunchers: boolean;
+  createDesktopIconsOnDesktop: boolean;
+  cleanOrphanDesktopLaunchers: boolean;
+  sgdbHasKeyringKey: boolean;
+  sgdbHasServerProxy: boolean;
+  sgdbHasSrmKey: boolean;
+  sgdbActiveSource: "keyring" | "server_proxy" | "srm_local" | "none" | string;
+};
+
+export type AutomationSettingsUpdateDto = {
+  autoImportDetectedGames?: boolean;
+  autoSyncDesktopLaunchers?: boolean;
+  createDesktopIconsOnDesktop?: boolean;
+  cleanOrphanDesktopLaunchers?: boolean;
 };

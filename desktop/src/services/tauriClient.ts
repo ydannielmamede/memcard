@@ -5,6 +5,8 @@ import type {
   AppStatusDto,
   AppUpdateStatusDto,
   AuditEventDto,
+  AutomationSettingsSnapshotDto,
+  AutomationSettingsUpdateDto,
   AutoSyncTestResultDto,
   BackendErrorCode,
   CommandErrorDto,
@@ -16,21 +18,32 @@ import type {
   DeleteSaveResultDto,
   DesktopLauncherApplyResultDto,
   DesktopLauncherPreviewDto,
+  DetectedLibraryGameDto,
   DiagnosticsExportResultDto,
   FavoriteResultDto,
+  GameCommitPipelineInputDto,
+  GameCommitPipelineResultDto,
   GameDetailDto,
+  GameExtractArchiveInputDto,
+  GameExtractArchiveResultDto,
+  GameInstallerRunResultDto,
   GameMediaFetchResultDto,
+  GameRunInstallerInputDto,
+  GameSourceInspectionDto,
   GamesPageDto,
   GameSyncComparisonDto,
   GameSyncProbeInputDto,
+  InstallProgressEventDto,
   LegacyGameDirDto,
   LocalAutomationDto,
+  LudusaviMatchDto,
   OperationProgressEventDto,
   OperationRecordDto,
   OverviewSnapshotDto,
   ParserApplyResultDto,
   ParserDiffDto,
   PcAgentStatusDto,
+  PendingSteamShortcutDto,
   PinUpdateResultDto,
   PrefixAssignInputDto,
   PrefixAssignResultDto,
@@ -45,6 +58,8 @@ import type {
   ProtonHealthRepairResultDto,
   ProtonHealthReportDto,
   ProtonToolDto,
+  ProtonToolSetInputDto,
+  ProtonToolSetResultDto,
   RetentionUpdateResultDto,
   RetroArchScanResultDto,
   SaveUploadResultDto,
@@ -53,11 +68,13 @@ import type {
   ServerProfileDto,
   ServerTokenDto,
   ServerWhoAmIDto,
+  SgdbArtworkBundleDto,
   SharedServerSettingsDto,
   SrmDetectionDto,
   SrmLibrarySuggestionDto,
   SrmParserSpecDto,
   SrmParsersListDto,
+  SteamQueueApplyResultDto,
   StorageLibraryCreateInputDto,
   StorageLibraryDto,
   StorageLibraryScanResultDto,
@@ -449,6 +466,8 @@ export const tauriClient = {
     call<PrefixEntryDto>("prefix_create", { input }),
   prefixAssignGame: (input: PrefixAssignInputDto) =>
     call<PrefixAssignResultDto>("prefix_assign_game", { input }),
+  prefixSetProtonTool: (input: ProtonToolSetInputDto) =>
+    call<ProtonToolSetResultDto>("prefix_set_proton_tool", { input }),
   prefixClone: (input: PrefixCloneInputDto) =>
     call<PrefixEntryDto>("prefix_clone", { input }),
   prefixRepair: (prefixPath: string) =>
@@ -457,6 +476,46 @@ export const tauriClient = {
     call<PrefixRemoveResultDto>("prefix_remove", { input }),
   prefixOpenDir: (prefixPath: string) =>
     call<void>("prefix_open_dir", { prefixPath }),
+
+  // Instalação automática, Engine Steam Nativa e Atalhos .desktop
+  gamePickSourceFile: (mode: "archive" | "installer" | "executable" | "image", initialDir?: string) =>
+    call<string | null>("game_pick_source_file", { mode, initialDir }),
+  gameInspectSource: (path: string, kindHint?: string) =>
+    call<GameSourceInspectionDto>("game_inspect_source", { path, kindHint }),
+  gameExtractArchive: (input: GameExtractArchiveInputDto) =>
+    call<GameExtractArchiveResultDto>("game_extract_archive", { input }),
+  gameRunWindowsInstaller: (input: GameRunInstallerInputDto) =>
+    call<GameInstallerRunResultDto>("game_run_windows_installer", { input }),
+  gameLookupLudusaviTitles: (query: string) =>
+    call<LudusaviMatchDto[]>("game_lookup_ludusavi_titles", { query }),
+  gameSearchSgdbArtwork: (query: string) =>
+    call<SgdbArtworkBundleDto>("game_search_sgdb_artwork", { query }),
+  gameFetchImagePreview: (source: string) =>
+    call<string>("game_fetch_image_preview", { source }),
+  gameCommitPipeline: (input: GameCommitPipelineInputDto) =>
+    call<GameCommitPipelineResultDto>("game_commit_pipeline", { input }),
+  gameListDetected: () =>
+    call<DetectedLibraryGameDto[]>("game_list_detected"),
+  gameScanDetectedNow: () =>
+    call<DetectedLibraryGameDto[]>("game_scan_detected_now"),
+  gameDismissDetected: (id: string) =>
+    call<void>("game_dismiss_detected", { id }),
+  steamListPendingQueue: () =>
+    call<PendingSteamShortcutDto[]>("steam_list_pending_queue"),
+  steamRemovePendingQueueItem: (id: string) =>
+    call<void>("steam_remove_pending_queue_item", { id }),
+  steamShutdownAndApplyQueue: (reopenSteam = false) =>
+    call<SteamQueueApplyResultDto>("steam_shutdown_and_apply_queue", { reopenSteam }),
+  desktopLaunchersSyncNow: () =>
+    call<DesktopLauncherApplyResultDto>("desktop_launchers_sync_now"),
+  automationSettingsGet: () =>
+    call<AutomationSettingsSnapshotDto>("automation_settings_get"),
+  automationSettingsSet: (update: AutomationSettingsUpdateDto) =>
+    call<AutomationSettingsSnapshotDto>("automation_settings_set", { update }),
+  sgdbKeySet: (apiKey: string) =>
+    call<AutomationSettingsSnapshotDto>("sgdb_key_set", { apiKey }),
+  sgdbKeyClear: () =>
+    call<AutomationSettingsSnapshotDto>("sgdb_key_clear"),
 
   // Auto Sync confiança, Deep Link e Atualizações automáticas
   steamCloseAndApplyWrappers: () =>
@@ -510,6 +569,26 @@ export const tauriClient = {
       return () => {};
     }
     return listen<DeepLinkPairPayloadDto>("memcard://deep-link-pair", (event) => {
+      handler(event.payload);
+    });
+  },
+  subscribeInstallProgress: async (
+    handler: (payload: InstallProgressEventDto) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) {
+      return () => {};
+    }
+    return listen<InstallProgressEventDto>("memcard://install-progress", (event) => {
+      handler(event.payload);
+    });
+  },
+  subscribeGameDetected: async (
+    handler: (payload: DetectedLibraryGameDto) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) {
+      return () => {};
+    }
+    return listen<DetectedLibraryGameDto>("memcard://game-detected", (event) => {
       handler(event.payload);
     });
   },

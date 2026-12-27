@@ -6,6 +6,7 @@ import type {
   PrefixHubSnapshotDto,
   ProtonToolDto,
 } from "../../../services/types";
+import { GamePrefixCard } from "../GamePrefixCard";
 import { PrefixAssignSheet } from "../PrefixAssignSheet";
 import { PrefixesHubPanel } from "../PrefixesHubPanel";
 import { PrefixRemoveDialog } from "../PrefixRemoveDialog";
@@ -242,6 +243,7 @@ describe("Prefixes module", () => {
       />,
     );
 
+    await user.click(screen.getByRole("button", { name: "Alterar destino" }));
     const ntfsButton = screen.getByRole("button", { name: /Externo NTFS/i });
     expect(ntfsButton).toBeDisabled();
     expect(screen.getByText(/Resumo de destino e guarda de saves/i)).toBeInTheDocument();
@@ -258,6 +260,110 @@ describe("Prefixes module", () => {
         closeSteamFirst: false,
       }),
     );
+  });
+
+  it("auto-selects the game's own library collapsed and redirects with warning when game is on NTFS", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const secondaryHome = {
+      ...SAMPLE_SNAPSHOT.libraries[0],
+      id: "lib-home",
+      label: "home",
+      rootPath: "/home/u/MemCardLibrary",
+      isDefault: false,
+    };
+    const snapshotWithHome: PrefixHubSnapshotDto = {
+      ...SAMPLE_SNAPSHOT,
+      libraries: [...SAMPLE_SNAPSHOT.libraries, secondaryHome],
+      gameLibraryHints: [
+        {
+          gameName: "Hollow Knight Silksong",
+          appId: "2208483220",
+          installPath: "/home/u/MemCardLibrary/pc-games/Hollow Knight - Silksong",
+          libraryId: "lib-home",
+        },
+        {
+          gameName: "NTFS Game",
+          appId: "999",
+          installPath: "/mnt/ntfs/MemCardLibrary/pc-games/NTFS Game",
+          libraryId: "lib-ntfs",
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <PrefixAssignSheet
+        game={{ gameName: "Hollow Knight Silksong", launcher: "steam", appId: "2208483220", isNonSteam: true }}
+        snapshot={snapshotWithHome}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText("Mesma biblioteca do jogo")).toBeInTheDocument();
+    expect(screen.getByText("/home/u/MemCardLibrary/prefixes/hollow-knight-silksong/pfx")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Nome da pasta do prefixo (slug)")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Aplicar prefixo" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetLibraryId: "lib-home",
+        mode: "isolated_library",
+      }),
+    );
+
+    rerender(
+      <PrefixAssignSheet
+        key="ntfs"
+        game={{ gameName: "NTFS Game", launcher: "steam", appId: "999", isNonSteam: true }}
+        snapshot={snapshotWithHome}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByText(/não suporta prefixos Proton/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Externo NTFS/i })).toBeDisabled();
+  });
+
+  it("switches only Proton quickly from GamePrefixCard without opening prefix sheet", async () => {
+    const user = userEvent.setup();
+    const onQuickChangeProton = vi.fn();
+    const onChangePrefix = vi.fn();
+
+    render(
+      <GamePrefixCard
+        prefix={SAMPLE_PREFIXES[0]}
+        binding={null}
+        protonLabel="Proton - Experimental"
+        isOverride={false}
+        srmDefaultProton="proton_experimental"
+        protonTools={[
+          ...SAMPLE_TOOLS,
+          {
+            id: "proton_11",
+            displayName: "Proton 11.0",
+            source: "steam",
+            path: "/steam/common/Proton 11.0",
+            healthy: true,
+            healthReason: null,
+            isDefaultRecommended: false,
+          },
+        ]}
+        currentProtonTool="proton_experimental"
+        steamRunning={false}
+        onChangePrefix={onChangePrefix}
+        onQuickChangeProton={onQuickChangeProton}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Trocar só Proton" }));
+    expect(screen.getByText(/Altera somente o Proton/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Selecionar versão rápida do Proton/i }));
+    await user.click(screen.getByRole("option", { name: /Proton 11\.0/i }));
+    await user.click(screen.getByRole("button", { name: "Aplicar só Proton" }));
+
+    expect(onQuickChangeProton).toHaveBeenCalledWith("proton_11", false);
+    expect(onChangePrefix).not.toHaveBeenCalled();
   });
 
   it("requires explicit acknowledgement in PrefixRemoveDialog when saves exist", async () => {

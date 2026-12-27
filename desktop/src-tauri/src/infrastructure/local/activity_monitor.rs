@@ -14,6 +14,172 @@ use crate::infrastructure::local::pc_agent::{
 use crate::infrastructure::local::tray::update_tray_state;
 
 pub const AUTOSYNC_EVENT_NAME: &str = "memcard://autosync-event";
+pub const GAME_DETECTED_EVENT_NAME: &str = "memcard://game-detected";
+
+fn quick_folder_signature(path: &Path) -> (i64, i64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut size = 0i64;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten().take(64) {
+            if let Ok(m) = entry.metadata() {
+                if m.is_file() {
+                    size = size.saturating_add(m.len() as i64);
+                }
+            }
+        }
+    }
+    (mtime, size)
+}
+
+/// Faz varredura leve nível 1 nas pastas `pc-games/` e `recomps/` das bibliotecas online.
+/// Com `require_stability = true`, exige 2 leituras consecutivas com mesmo `(mtime, size)` para evitar falsos positivos durante cópia/extração externa.
+pub fn scan_libraries_for_new_games(
+    state: &AppState,
+    stability_tracker: Option<&mut HashMap<String, ((i64, i64), u8)>>,
+) -> Vec<crate::domain::models::DetectedLibraryGameRecord> {
+    let Ok(libs) = state.repo.list_storage_libraries() else {
+        return Vec::new();
+    };
+    if libs.is_empty() {
+        return Vec::new();
+    }
+
+    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+    let mut known_paths: HashSet<String> = HashSet::new();
+    for sc_file in det.shortcuts_files {
+        if let Ok(entries) = crate::infrastructure::local::vdf::parse_shortcuts_file(Path::new(&sc_file)) {
+            for e in entries {
+                if !e.start_dir.trim().is_empty() {
+                    known_paths.insert(e.start_dir.trim().trim_end_matches('/').to_lowercase());
+                }
+                if let Some(parent) = Path::new(&e.exe).parent() {
+                    known_paths.insert(parent.to_string_lossy().trim_end_matches('/').to_lowercase());
+                }
+            }
+        }
+    }
+    if let Ok(pending) = state.repo.list_pending_steam_shortcuts(Some("pending")) {
+        for rec in pending {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&rec.payload_json) {
+                if let Some(sd) = val.get("start_dir").and_then(|v| v.as_str()) {
+                    known_paths.insert(sd.trim().trim_end_matches('/').to_lowercase());
+                }
+            }
+        }
+    }
+
+    let mut newly_detected = Vec::new();
+    let mut tracker = stability_tracker;
+
+    for lib in libs {
+        let root = PathBuf::from(&lib.root_path);
+        if !root.is_dir() {
+            continue;
+        }
+        let checks = [
+            (lib.subdirs.pc_games, "pc-games", "windows"),
+            (lib.subdirs.recomps, "recomps", "native_recomp"),
+        ];
+        for (enabled, subdir, kind) in checks {
+            if !enabled {
+                continue;
+            }
+            let base = root.join(subdir);
+            let Ok(entries) = fs::read_dir(&base) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let folder_name = entry.file_name().to_string_lossy().into_owned();
+                if folder_name.starts_with('.') {
+                    continue;
+                }
+                let path_str = path.to_string_lossy().into_owned();
+                let path_low = path_str.trim_end_matches('/').to_lowercase();
+                if known_paths.contains(&path_low) {
+                    continue;
+                }
+                if let Ok(Some(existing)) = state.repo.get_detected_library_game_by_path(&path_str) {
+                    if existing.status == "configured" || existing.status == "ignored" {
+                        continue;
+                    }
+                    // Already recorded as detected.
+                    continue;
+                }
+
+                let sig = quick_folder_signature(&path);
+                if let Some(ref mut map) = tracker {
+                    let entry_state = map.entry(path_str.clone()).or_insert((sig, 0));
+                    if entry_state.0 == sig {
+                        entry_state.1 = entry_state.1.saturating_add(1);
+                    } else {
+                        *entry_state = (sig, 0);
+                    }
+                    if entry_state.1 < 1 {
+                        continue;
+                    }
+                }
+
+                let (cands, ignored_aux, _) =
+                    crate::infrastructure::local::game_installer::rank_game_executables(
+                        &path,
+                        Some(kind),
+                    );
+                let Some(best) = cands.first() else {
+                    continue;
+                };
+                let suggested_name =
+                    crate::infrastructure::local::game_installer::clean_game_name_from_filename(
+                        &folder_name,
+                    );
+                let ludusavi_title = if kind == "windows" {
+                    crate::infrastructure::local::ludusavi_manifest::lookup_ludusavi_titles(
+                        &suggested_name,
+                        state.resource_dir().as_deref(),
+                    )
+                    .first()
+                    .map(|m| m.title.clone())
+                } else {
+                    None
+                };
+                let now = chrono::Utc::now().to_rfc3339();
+                let record = crate::domain::models::DetectedLibraryGameRecord {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    library_id: lib.id.clone(),
+                    library_label: lib.label.clone(),
+                    subdir: subdir.to_string(),
+                    folder_name,
+                    folder_path: path_str,
+                    game_kind: best.kind.clone(),
+                    candidate_exe: Some(best.path.clone()),
+                    candidate_score: best.score,
+                    ignored_aux_count: ignored_aux as i64,
+                    ludusavi_title,
+                    status: "detected".to_string(),
+                    folder_mtime_secs: sig.0,
+                    folder_size_bytes: sig.1,
+                    detected_at: now.clone(),
+                    updated_at: now,
+                };
+                if state.repo.upsert_detected_library_game(&record).is_ok() {
+                    newly_detected.push(record);
+                }
+            }
+        }
+    }
+    newly_detected
+}
 
 fn file_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
@@ -149,6 +315,8 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let mut last_events_mtime = file_mtime(&events_path);
         let mut last_vdf_mtimes = snapshot_mtimes(&config_path);
         let mut last_reconcile_at = Instant::now();
+        let mut last_library_scan_at = Instant::now();
+        let mut stability_tracker: HashMap<String, ((i64, i64), u8)> = HashMap::new();
         let mut was_steam_running = is_steam_running();
         let mut active_unwrapped: HashSet<String> = HashSet::new();
 
@@ -173,17 +341,49 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 steam_now = is_steam_running();
             }
             if was_steam_running && !steam_now {
+                let (applied_shortcuts, _) =
+                    crate::infrastructure::local::steam_shortcuts_engine::apply_pending_steam_shortcuts(&state);
                 let (applied, queued) =
                     crate::application::use_cases::reconcile_autosync_wrappers(&state, true).await;
                 let prefix_applied =
                     crate::infrastructure::local::prefixes::apply_pending_prefix_bindings(&state);
+                let settings = state.repo.get_settings().unwrap_or_default();
+                if settings.auto_sync_desktop_launchers
+                    && (applied_shortcuts > 0 || applied > 0 || prefix_applied > 0)
+                {
+                    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+                    let steam_roots: Vec<PathBuf> =
+                        det.steam_roots.into_iter().map(PathBuf::from).collect();
+                    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+                    let apps_dir = std::env::var_os("XDG_DATA_HOME")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| home.join(".local/share"))
+                        .join("applications");
+                    let desktop_dir = std::env::var_os("XDG_DESKTOP_DIR")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| home.join("Desktop"));
+                    let _ = crate::infrastructure::local::srm::sync_desktop_launchers_with_options(
+                        &state,
+                        &steam_roots,
+                        &apps_dir,
+                        &desktop_dir,
+                        settings.create_desktop_icons_on_desktop,
+                        settings.clean_orphan_desktop_launchers,
+                        &[],
+                        true,
+                    )
+                    .await;
+                }
                 last_vdf_mtimes = snapshot_mtimes(&config_path);
                 last_reconcile_at = Instant::now();
-                if applied > 0 || queued > 0 || prefix_applied > 0 {
+                if applied_shortcuts > 0 || applied > 0 || queued > 0 || prefix_applied > 0 {
                     let _ = app.emit(
                         AUTOSYNC_EVENT_NAME,
                         serde_json::json!({
-                            "appliedPending": applied + prefix_applied,
+                            "appliedPending": applied_shortcuts + applied + prefix_applied,
+                            "appliedShortcuts": applied_shortcuts,
                             "queuedPending": queued,
                             "appliedPrefixes": prefix_applied,
                         }),
@@ -287,6 +487,78 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 }
             }
             was_steam_running = steam_now;
+
+            // 2b. Lightweight level-1 detection of new games in MemCardLibrary/{pc-games,recomps}.
+            if last_library_scan_at.elapsed() >= Duration::from_secs(12) {
+                last_library_scan_at = Instant::now();
+                let st_scan = Arc::clone(&state);
+                let mut tracker_copy = stability_tracker.clone();
+                let scan_res = tokio::task::spawn_blocking(move || {
+                    let found = scan_libraries_for_new_games(&st_scan, Some(&mut tracker_copy));
+                    (found, tracker_copy)
+                })
+                .await;
+                if let Ok((newly_found, updated_tracker)) = scan_res {
+                    stability_tracker = updated_tracker;
+                    if !newly_found.is_empty() {
+                        let settings = state.repo.get_settings().unwrap_or_default();
+                        for game in newly_found {
+                            if settings.auto_import_detected_games {
+                                if let Some(ref exe) = game.candidate_exe {
+                                    let suggested = crate::infrastructure::local::game_installer::clean_game_name_from_filename(&game.folder_name);
+                                    let input = crate::domain::models::GameCommitPipelineInputDto {
+                                        game_name: suggested,
+                                        game_kind: game.game_kind.clone(),
+                                        exe_path: exe.clone(),
+                                        start_dir: Some(game.folder_path.clone()),
+                                        move_to_library_id: None,
+                                        prefix_mode: if game.game_kind == "windows" {
+                                            "isolated_library".to_string()
+                                        } else {
+                                            "none".to_string()
+                                        },
+                                        prefix_library_id: Some(game.library_id.clone()),
+                                        existing_prefix_path: None,
+                                        proton_tool_id: None,
+                                        ludusavi_title: game.ludusavi_title.clone(),
+                                        custom_save_paths: vec![],
+                                        switch_jksv_folder: None,
+                                        arm_auto_sync: true,
+                                        cover_url: None,
+                                        hero_url: None,
+                                        logo_url: None,
+                                        horizontal_grid_url: None,
+                                        icon_url: None,
+                                        local_cover_path: None,
+                                        local_icon_path: None,
+                                        detected_game_id: Some(game.id.clone()),
+                                        close_steam_first: false,
+                                        reopen_steam: false,
+                                    };
+                                    let _ = crate::infrastructure::local::steam_shortcuts_engine::commit_game_pipeline(
+                                        &state,
+                                        Some(app.clone()),
+                                        input,
+                                    )
+                                    .await;
+                                }
+                            } else {
+                                let _ = app.emit(GAME_DETECTED_EVENT_NAME, &game);
+                                if settings.notify_on_game_sync {
+                                    send_native_notification(
+                                        "Novo jogo detectado",
+                                        &format!(
+                                            "{} encontrado em {} — configure em 1 clique no MemCard.",
+                                            game.folder_name, game.library_label
+                                        ),
+                                        false,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // 3. Lightweight `/proc/<pid>/comm` check for unwrapped (or pending-enable) games (zero save I/O while running).
             let detect_outside = state

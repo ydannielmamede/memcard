@@ -1,4 +1,5 @@
 pub mod app;
+pub mod game_automation;
 pub mod local;
 pub mod prefixes;
 pub mod server;

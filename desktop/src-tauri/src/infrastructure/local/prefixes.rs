@@ -11,10 +11,11 @@ use serde_json::Value;
 use crate::application::state::AppState;
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    GamePrefixBindingRecord, LibraryStatus, PrefixAssignInputDto, PrefixAssignResultDto,
-    PrefixCloneInputDto, PrefixCreateInputDto, PrefixEntryDto, PrefixHubSnapshotDto,
-    PrefixLinkedGameDto, PrefixRemoveInputDto, PrefixRemoveResultDto, PrefixRepairResultDto,
-    PrefixSizeDto, ProtonToolDto, StorageLibraryDto,
+    GameLibraryHintDto, GamePrefixBindingRecord, LibraryStatus, PrefixAssignInputDto,
+    PrefixAssignResultDto, PrefixCloneInputDto, PrefixCreateInputDto, PrefixEntryDto,
+    PrefixHubSnapshotDto, PrefixLinkedGameDto, PrefixRemoveInputDto, PrefixRemoveResultDto,
+    PrefixRepairResultDto, PrefixSizeDto, ProtonToolDto, ProtonToolSetInputDto,
+    ProtonToolSetResultDto, StorageLibraryDto,
 };
 use crate::infrastructure::filesystem::atomic::{atomic_write_string, create_timestamped_backup};
 use crate::infrastructure::filesystem::path_safety::slugify;
@@ -46,6 +47,7 @@ use crate::infrastructure::local::storage_libraries::{
 use crate::infrastructure::local::vdf::{
     parse_shortcuts_file, update_shortcut_compat_data_path, upsert_steam_compat_data_path,
 };
+use crate::ports::repository::AppRepository;
 
 const SIZE_CACHE_TTL: Duration = Duration::from_secs(300);
 
@@ -2026,7 +2028,7 @@ pub fn apply_pending_prefix_bindings(state: &AppState) -> usize {
     applied
 }
 
-fn load_enriched_libraries(state: &AppState) -> Vec<StorageLibraryDto> {
+pub(crate) fn load_enriched_libraries(state: &AppState) -> Vec<StorageLibraryDto> {
     let mounts = read_proc_mounts();
     let sys_block = Path::new("/sys/block");
     state
@@ -2036,6 +2038,261 @@ fn load_enriched_libraries(state: &AppState) -> Vec<StorageLibraryDto> {
         .into_iter()
         .map(|rec| inspect_library_status(&rec, &mounts, sys_block))
         .collect()
+}
+
+/// Retorna o `library_id` cujo `root_path` corresponde ao prefixo mais longo de `path`.
+pub fn match_library_id_for_path(path: &Path, libraries: &[StorageLibraryDto]) -> Option<String> {
+    let target = canonical_or_raw(path);
+    let mut best: Option<(usize, String)> = None;
+    for lib in libraries {
+        let lib_root = canonical_or_raw(Path::new(&lib.root_path));
+        if target.starts_with(&lib_root) {
+            let depth = lib_root.as_os_str().len();
+            if best.as_ref().is_none_or(|(best_len, _)| depth > *best_len) {
+                best = Some((depth, lib.id.clone()));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+fn collect_game_library_hints(
+    state: &AppState,
+    steam_roots: &[PathBuf],
+    libraries: &[StorageLibraryDto],
+) -> Vec<GameLibraryHintDto> {
+    let mut hints: Vec<GameLibraryHintDto> = Vec::new();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+
+    let mut push_hint = |game_name: String, app_id: Option<String>, install_path: String, lib_id: Option<String>| {
+        let clean_name = game_name.trim().to_string();
+        let clean_path = install_path.trim().to_string();
+        if clean_name.is_empty() || clean_path.is_empty() {
+            return;
+        }
+        let clean_app_id = app_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let resolved_lib_id = lib_id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| match_library_id_for_path(Path::new(&clean_path), libraries));
+        let key = (
+            clean_app_id.clone().unwrap_or_default(),
+            slugify(&clean_name),
+        );
+        if let Some(existing_idx) = hints.iter().position(|h| {
+            (h.app_id.as_deref().unwrap_or(""), slugify(&h.game_name))
+                == (key.0.as_str(), key.1.clone())
+        }) {
+            if hints[existing_idx].library_id.is_none() && resolved_lib_id.is_some() {
+                hints[existing_idx].library_id = resolved_lib_id;
+                hints[existing_idx].install_path = clean_path;
+            }
+            return;
+        }
+        if seen.insert(key) {
+            hints.push(GameLibraryHintDto {
+                game_name: clean_name,
+                app_id: clean_app_id,
+                install_path: clean_path,
+                library_id: resolved_lib_id,
+            });
+        }
+    };
+
+    // 1. Jogos detectados nas MemCardLibraries (já trazem library_id direto)
+    if let Ok(detected) = state.repo.list_detected_library_games(None) {
+        for g in detected {
+            let folder_path = g.folder_path;
+            let library_id = g.library_id;
+            if let Some(lud_title) = g.ludusavi_title.filter(|t| !t.trim().is_empty()) {
+                push_hint(lud_title, None, folder_path.clone(), Some(library_id.clone()));
+            }
+            push_hint(g.folder_name, None, folder_path, Some(library_id));
+        }
+    }
+
+    // 2. Atalhos Steam (shortcuts.vdf)
+    for root in steam_roots {
+        let userdata = root.join("userdata");
+        let Ok(entries) = fs::read_dir(&userdata) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let sc = entry.path().join("config/shortcuts.vdf");
+            if !sc.is_file() {
+                continue;
+            }
+            if let Ok(shortcuts) = parse_shortcuts_file(&sc) {
+                for s in shortcuts {
+                    let install = if !s.exe.trim().is_empty() {
+                        s.exe
+                    } else {
+                        s.start_dir
+                    };
+                    push_hint(s.name, Some(s.app_id), install, None);
+                }
+            }
+        }
+    }
+
+    // 3. Jogos registrados no memcard-pc-sync/config.json com exe_path
+    let cfg_path = default_pc_agent_config_path();
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(doc) = serde_json::from_str::<Value>(&raw) {
+            if let Some(games) = doc.get("games").and_then(Value::as_array) {
+                for g in games {
+                    let Some(exe) = g.get("exe_path").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if exe.trim().is_empty() {
+                        continue;
+                    }
+                    let name = g.get("name").and_then(Value::as_str).unwrap_or("");
+                    let app_id = g
+                        .get("app_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    push_hint(name.to_string(), app_id, exe.to_string(), None);
+                }
+            }
+        }
+    }
+
+    hints
+}
+
+fn validate_proton_tool_id(raw: Option<&str>) -> AppResult<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c == '"' || c == '\n' || c == '\r')
+    {
+        return Err(DomainError::Validation(
+            "Identificador de versão do Proton inválido.".to_string(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn set_game_proton_tool_with(
+    repo: &dyn AppRepository,
+    input: ProtonToolSetInputDto,
+    steam_roots: &[PathBuf],
+    pc_sync_config_path: Option<&Path>,
+    steam_open: bool,
+) -> AppResult<ProtonToolSetResultDto> {
+    let clean_name = input.game_name.trim();
+    if clean_name.is_empty() {
+        return Err(DomainError::Validation(
+            "Nome do jogo é obrigatório.".to_string(),
+        ));
+    }
+    let normalized_tool = validate_proton_tool_id(input.proton_tool.as_deref())?;
+
+    let (resolved_app_id, _) = resolve_game_steam_context(
+        clean_name,
+        input.app_id.as_deref(),
+        steam_roots,
+        pc_sync_config_path,
+    );
+    let Some(app_id) = resolved_app_id else {
+        return Err(DomainError::Validation(
+            "Não foi possível localizar o AppID Steam deste jogo para alterar o Proton."
+                .to_string(),
+        ));
+    };
+
+    // Procura binding existente pela chave exata ou pelo app_id para nunca perder modo/prefixo.
+    let game_key = make_game_key(&input.launcher, clean_name);
+    let existing = repo.get_game_prefix_binding(&game_key)?.or_else(|| {
+        repo.list_game_prefix_bindings()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|b| b.app_id.as_deref() == Some(app_id.as_str()))
+    });
+
+    let mut warnings = Vec::new();
+    if let Some(ref tool_id) = normalized_tool {
+        let tools = list_installed_proton_tools(steam_roots);
+        if let Some(found) = tools.iter().find(|t| t.id == *tool_id) {
+            if !found.healthy {
+                warnings.push(format!(
+                    "A ferramenta '{}' apresentou alerta de saúde ({}).",
+                    found.display_name,
+                    found.health_reason.as_deref().unwrap_or("verifique a instalação")
+                ));
+            }
+        }
+    }
+
+    let binding = GamePrefixBindingRecord {
+        game_key: existing
+            .as_ref()
+            .map(|b| b.game_key.clone())
+            .unwrap_or(game_key),
+        game_name: existing
+            .as_ref()
+            .map(|b| b.game_name.clone())
+            .unwrap_or_else(|| clean_name.to_string()),
+        launcher: existing
+            .as_ref()
+            .map(|b| b.launcher.clone())
+            .unwrap_or_else(|| input.launcher.clone()),
+        app_id: Some(app_id.clone()),
+        mode: existing
+            .as_ref()
+            .map(|b| b.mode.clone())
+            .unwrap_or_else(|| "steam_auto".to_string()),
+        prefix_path: existing.as_ref().and_then(|b| b.prefix_path.clone()),
+        library_id: existing.as_ref().and_then(|b| b.library_id.clone()),
+        proton_tool: normalized_tool.clone(),
+        pending_apply: steam_open,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+
+    let mut applied_immediately = false;
+    if !steam_open {
+        for root in steam_roots {
+            let cfg_vdf = root.join("config/config.vdf");
+            if !cfg_vdf.is_file() {
+                continue;
+            }
+            if let Err(err) =
+                set_compat_tool_mapping_in_config_vdf(&cfg_vdf, &app_id, normalized_tool.as_deref())
+            {
+                warnings.push(format!("config.vdf: {err}"));
+            }
+        }
+        applied_immediately = true;
+    }
+
+    repo.upsert_game_prefix_binding(&binding)?;
+
+    Ok(ProtonToolSetResultDto {
+        binding,
+        applied_immediately,
+        queued_for_steam_close: steam_open,
+        effective_proton_tool: normalized_tool,
+        warnings,
+    })
+}
+
+/// Atualiza exclusivamente o `CompatToolMapping` (versão do Proton) sem tocar em prefixos ou saves.
+pub fn set_game_proton_tool_sync(
+    state: &AppState,
+    input: ProtonToolSetInputDto,
+) -> AppResult<ProtonToolSetResultDto> {
+    let det = detect_steam_and_srm(&[], None);
+    let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
+    let cfg_path = default_pc_agent_config_path();
+    set_game_proton_tool_with(
+        state.repo.as_ref(),
+        input,
+        &steam_roots,
+        Some(&cfg_path),
+        is_steam_running(),
+    )
 }
 
 pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapshotDto> {
@@ -2056,6 +2313,7 @@ pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapsho
         &home,
         Some(&state.prefix_size_cache),
     );
+    let game_library_hints = collect_game_library_hints(state, &steam_roots, &libraries);
     let health_report = inspect_steam_proton_health(&steam_roots, srm_dir.as_deref());
     let pending_apply_count = bindings.iter().filter(|b| b.pending_apply).count();
 
@@ -2068,6 +2326,7 @@ pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapsho
         pending_apply_count,
         health_report,
         srm_default_proton,
+        game_library_hints,
     })
 }
 
@@ -2718,5 +2977,128 @@ mod tests {
         let (aid, gdir) = resolve_game_steam_context("Sample Game", None, &[steam_root], None);
         assert_eq!(aid.as_deref(), Some("777888"));
         assert_eq!(gdir, Some(game_dir));
+    }
+
+    #[test]
+    fn match_library_id_for_path_picks_longest_matching_library() {
+        let make_lib = |id: &str, root: &str| StorageLibraryDto {
+            id: id.into(),
+            label: id.into(),
+            root_path: root.into(),
+            mount_point: Some("/".into()),
+            filesystem: Some("ext4".into()),
+            disk_kind: crate::domain::models::DiskKind::Ssd,
+            status: LibraryStatus::Online,
+            is_default: false,
+            subdirs: crate::domain::models::StorageLibrarySubdirsDto::default(),
+            total_bytes: None,
+            free_bytes: None,
+            used_pct: None,
+            supports_linux_prefixes: true,
+            low_space_warning: false,
+            issues: vec![],
+            created_at: "2026-12-27T00:00:00Z".into(),
+            updated_at: "2026-12-27T00:00:00Z".into(),
+            last_scanned_at: None,
+        };
+        let libs = vec![
+            make_lib("home", "/home/u/MemCardLibrary"),
+            make_lib("hd500", "/home/u/hd500/MemCardLibrary"),
+        ];
+        assert_eq!(
+            match_library_id_for_path(
+                Path::new("/home/u/MemCardLibrary/pc-games/Silksong/Silksong.exe"),
+                &libs
+            )
+            .as_deref(),
+            Some("home")
+        );
+        assert_eq!(
+            match_library_id_for_path(
+                Path::new("/home/u/hd500/MemCardLibrary/pc-games/Batman/Batman.exe"),
+                &libs
+            )
+            .as_deref(),
+            Some("hd500")
+        );
+        assert_eq!(
+            match_library_id_for_path(Path::new("/home/u/MemCardLibrary2/Other/game.exe"), &libs),
+            None
+        );
+    }
+
+    #[test]
+    fn set_game_proton_tool_updates_only_compat_mapping_and_preserves_binding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let steam_root = tmp.path().join("Steam");
+        let cfg_vdf = steam_root.join("config/config.vdf");
+        fs::create_dir_all(cfg_vdf.parent().unwrap()).unwrap();
+        fs::write(
+            &cfg_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n\t\t\t\t\t\"2219794449\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"proton_experimental\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let repo = crate::infrastructure::db::sqlite_repo::SqliteRepository::open_in_memory().unwrap();
+        repo.upsert_game_prefix_binding(&GamePrefixBindingRecord {
+                game_key: make_game_key("steam", "LEGO Batman"),
+                game_name: "LEGO Batman".into(),
+                launcher: "steam".into(),
+                app_id: Some("2219794449".into()),
+                mode: "isolated_library".into(),
+                prefix_path: Some("/mnt/ssd/prefixes/lego-batman".into()),
+                library_id: Some("lib-ssd".into()),
+                proton_tool: Some("proton_experimental".into()),
+                pending_apply: false,
+                updated_at: Utc::now().to_rfc3339(),
+            })
+            .unwrap();
+
+        let res = set_game_proton_tool_with(
+            &repo,
+            ProtonToolSetInputDto {
+                game_name: "LEGO Batman".into(),
+                launcher: "steam".into(),
+                app_id: Some("2219794449".into()),
+                proton_tool: Some("proton_11".into()),
+                close_steam_first: false,
+            },
+            &[steam_root.clone()],
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(res.applied_immediately);
+        assert!(!res.queued_for_steam_close);
+        assert_eq!(res.binding.mode, "isolated_library");
+        assert_eq!(
+            res.binding.prefix_path.as_deref(),
+            Some("/mnt/ssd/prefixes/lego-batman")
+        );
+        assert_eq!(res.binding.library_id.as_deref(), Some("lib-ssd"));
+        assert_eq!(res.binding.proton_tool.as_deref(), Some("proton_11"));
+        assert!(fs::read_to_string(&cfg_vdf).unwrap().contains("proton_11"));
+
+        let cleared = set_game_proton_tool_with(
+            &repo,
+            ProtonToolSetInputDto {
+                game_name: "LEGO Batman".into(),
+                launcher: "steam".into(),
+                app_id: Some("2219794449".into()),
+                proton_tool: None,
+                close_steam_first: false,
+            },
+            &[steam_root],
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cleared.binding.proton_tool, None);
+        assert_eq!(cleared.binding.mode, "isolated_library");
+        assert_eq!(
+            cleared.binding.prefix_path.as_deref(),
+            Some("/mnt/ssd/prefixes/lego-batman")
+        );
+        assert!(!fs::read_to_string(&cfg_vdf).unwrap().contains("proton_11"));
     }
 }

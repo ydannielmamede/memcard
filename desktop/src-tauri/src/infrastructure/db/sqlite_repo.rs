@@ -7,11 +7,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    AppSettingsDto, ConnectionStatus, DiskKind, GamePrefixBindingRecord, LocalAutomationDto,
-    OperationRecordDto,
-    OperationStatus, ServerProfileDto, StorageLibraryRecord, StorageLibrarySubdirsDto,
-    WebDavProfileDto, AUTOMATION_AGENT_AUTO_UPDATE, AUTOMATION_PERIODIC_DISCOVERY,
-    AUTOMATION_SAVE_MONITORING,
+    AppSettingsDto, ConnectionStatus, DetectedLibraryGameRecord, DiskKind,
+    GamePrefixBindingRecord, LocalAutomationDto, OperationRecordDto, OperationStatus,
+    PendingSteamShortcutRecord, ServerProfileDto, StorageLibraryRecord,
+    StorageLibrarySubdirsDto, WebDavProfileDto, AUTOMATION_AGENT_AUTO_UPDATE,
+    AUTOMATION_PERIODIC_DISCOVERY, AUTOMATION_SAVE_MONITORING,
 };
 use crate::ports::repository::AppRepository;
 
@@ -869,6 +869,311 @@ impl AppRepository for SqliteRepository {
         })?;
         Ok(())
     }
+
+    fn list_detected_library_games(
+        &self,
+        status_filter: Option<&str>,
+    ) -> AppResult<Vec<DetectedLibraryGameRecord>> {
+        let conn = self.lock()?;
+        if let Some(status) = status_filter.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, library_id, library_label, subdir, folder_name, folder_path,
+                            game_kind, candidate_exe, candidate_score, ignored_aux_count,
+                            ludusavi_title, status, folder_mtime_secs, folder_size_bytes,
+                            detected_at, updated_at
+                     FROM detected_library_games
+                     WHERE status = ?1
+                     ORDER BY detected_at DESC, folder_name ASC",
+                )
+                .map_err(|e| {
+                    DomainError::Database(format!(
+                        "Falha ao preparar consulta de jogos detectados: {e}"
+                    ))
+                })?;
+            let rows = stmt
+                .query_map(params![status], row_to_detected_library_game)
+                .map_err(|e| {
+                    DomainError::Database(format!("Falha ao listar jogos detectados: {e}"))
+                })?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| DomainError::Database(format!("Falha ao ler jogo detectado: {e}")))
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, library_id, library_label, subdir, folder_name, folder_path,
+                            game_kind, candidate_exe, candidate_score, ignored_aux_count,
+                            ludusavi_title, status, folder_mtime_secs, folder_size_bytes,
+                            detected_at, updated_at
+                     FROM detected_library_games
+                     ORDER BY detected_at DESC, folder_name ASC",
+                )
+                .map_err(|e| {
+                    DomainError::Database(format!(
+                        "Falha ao preparar consulta de jogos detectados: {e}"
+                    ))
+                })?;
+            let rows = stmt
+                .query_map([], row_to_detected_library_game)
+                .map_err(|e| {
+                    DomainError::Database(format!("Falha ao listar jogos detectados: {e}"))
+                })?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| DomainError::Database(format!("Falha ao ler jogo detectado: {e}")))
+        }
+    }
+
+    fn get_detected_library_game(&self, id: &str) -> AppResult<Option<DetectedLibraryGameRecord>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, library_id, library_label, subdir, folder_name, folder_path,
+                    game_kind, candidate_exe, candidate_score, ignored_aux_count,
+                    ludusavi_title, status, folder_mtime_secs, folder_size_bytes,
+                    detected_at, updated_at
+             FROM detected_library_games
+             WHERE id = ?1",
+            params![id],
+            row_to_detected_library_game,
+        )
+        .optional()
+        .map_err(|e| DomainError::Database(format!("Falha ao consultar jogo detectado: {e}")))
+    }
+
+    fn get_detected_library_game_by_path(
+        &self,
+        folder_path: &str,
+    ) -> AppResult<Option<DetectedLibraryGameRecord>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, library_id, library_label, subdir, folder_name, folder_path,
+                    game_kind, candidate_exe, candidate_score, ignored_aux_count,
+                    ludusavi_title, status, folder_mtime_secs, folder_size_bytes,
+                    detected_at, updated_at
+             FROM detected_library_games
+             WHERE folder_path = ?1",
+            params![folder_path],
+            row_to_detected_library_game,
+        )
+        .optional()
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao consultar jogo detectado por caminho: {e}"))
+        })
+    }
+
+    fn upsert_detected_library_game(&self, record: &DetectedLibraryGameRecord) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO detected_library_games (
+               id, library_id, library_label, subdir, folder_name, folder_path,
+               game_kind, candidate_exe, candidate_score, ignored_aux_count,
+               ludusavi_title, status, folder_mtime_secs, folder_size_bytes,
+               detected_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(folder_path) DO UPDATE SET
+               library_id = excluded.library_id,
+               library_label = excluded.library_label,
+               subdir = excluded.subdir,
+               folder_name = excluded.folder_name,
+               game_kind = excluded.game_kind,
+               candidate_exe = excluded.candidate_exe,
+               candidate_score = excluded.candidate_score,
+               ignored_aux_count = excluded.ignored_aux_count,
+               ludusavi_title = COALESCE(excluded.ludusavi_title, detected_library_games.ludusavi_title),
+               status = excluded.status,
+               folder_mtime_secs = excluded.folder_mtime_secs,
+               folder_size_bytes = excluded.folder_size_bytes,
+               updated_at = excluded.updated_at",
+            params![
+                record.id,
+                record.library_id,
+                record.library_label,
+                record.subdir,
+                record.folder_name,
+                record.folder_path,
+                record.game_kind,
+                record.candidate_exe,
+                record.candidate_score,
+                record.ignored_aux_count,
+                record.ludusavi_title,
+                record.status,
+                record.folder_mtime_secs,
+                record.folder_size_bytes,
+                record.detected_at,
+                record.updated_at,
+            ],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao salvar jogo detectado: {e}")))?;
+        Ok(())
+    }
+
+    fn set_detected_library_game_status(&self, id: &str, status: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE detected_library_games SET status = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, status, Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao atualizar status de jogo detectado: {e}"))
+        })?;
+        Ok(())
+    }
+
+    fn delete_detected_library_game(&self, id: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM detected_library_games WHERE id = ?1", params![id])
+            .map_err(|e| DomainError::Database(format!("Falha ao remover jogo detectado: {e}")))?;
+        Ok(())
+    }
+
+    fn list_pending_steam_shortcuts(
+        &self,
+        status_filter: Option<&str>,
+    ) -> AppResult<Vec<PendingSteamShortcutRecord>> {
+        let conn = self.lock()?;
+        if let Some(status) = status_filter.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, game_key, game_name, app_id, game_kind, payload_json,
+                            status, last_error, created_at, updated_at
+                     FROM pending_steam_shortcuts
+                     WHERE status = ?1
+                     ORDER BY created_at ASC",
+                )
+                .map_err(|e| DomainError::Database(format!("Falha ao preparar fila Steam: {e}")))?;
+            let rows = stmt
+                .query_map(params![status], row_to_pending_steam_shortcut)
+                .map_err(|e| DomainError::Database(format!("Falha ao listar fila Steam: {e}")))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| DomainError::Database(format!("Falha ao ler item da fila Steam: {e}")))
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, game_key, game_name, app_id, game_kind, payload_json,
+                            status, last_error, created_at, updated_at
+                     FROM pending_steam_shortcuts
+                     ORDER BY created_at ASC",
+                )
+                .map_err(|e| DomainError::Database(format!("Falha ao preparar fila Steam: {e}")))?;
+            let rows = stmt
+                .query_map([], row_to_pending_steam_shortcut)
+                .map_err(|e| DomainError::Database(format!("Falha ao listar fila Steam: {e}")))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| DomainError::Database(format!("Falha ao ler item da fila Steam: {e}")))
+        }
+    }
+
+    fn upsert_pending_steam_shortcut(&self, record: &PendingSteamShortcutRecord) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO pending_steam_shortcuts (
+               id, game_key, game_name, app_id, game_kind, payload_json,
+               status, last_error, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(game_key) DO UPDATE SET
+               game_name = excluded.game_name,
+               app_id = excluded.app_id,
+               game_kind = excluded.game_kind,
+               payload_json = excluded.payload_json,
+               status = excluded.status,
+               last_error = excluded.last_error,
+               updated_at = excluded.updated_at",
+            params![
+                record.id,
+                record.game_key,
+                record.game_name,
+                record.app_id,
+                record.game_kind,
+                record.payload_json,
+                record.status,
+                record.last_error,
+                record.created_at,
+                record.updated_at,
+            ],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao enfileirar atalho Steam pendente: {e}"))
+        })?;
+        Ok(())
+    }
+
+    fn set_pending_steam_shortcut_status(
+        &self,
+        id: &str,
+        status: &str,
+        last_error: Option<&str>,
+    ) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE pending_steam_shortcuts
+             SET status = ?2, last_error = ?3, updated_at = ?4
+             WHERE id = ?1",
+            params![id, status, last_error, Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao atualizar status da fila Steam: {e}"))
+        })?;
+        Ok(())
+    }
+
+    fn remove_pending_steam_shortcut(&self, id: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM pending_steam_shortcuts WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao remover item da fila Steam: {e}")))?;
+        Ok(())
+    }
+
+    fn remove_pending_steam_shortcut_by_key(&self, game_key: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM pending_steam_shortcuts WHERE game_key = ?1",
+            params![game_key],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!("Falha ao remover item da fila Steam por chave: {e}"))
+        })?;
+        Ok(())
+    }
+}
+
+fn row_to_detected_library_game(r: &rusqlite::Row<'_>) -> rusqlite::Result<DetectedLibraryGameRecord> {
+    Ok(DetectedLibraryGameRecord {
+        id: r.get(0)?,
+        library_id: r.get(1)?,
+        library_label: r.get(2)?,
+        subdir: r.get(3)?,
+        folder_name: r.get(4)?,
+        folder_path: r.get(5)?,
+        game_kind: r.get(6)?,
+        candidate_exe: r.get(7)?,
+        candidate_score: r.get(8)?,
+        ignored_aux_count: r.get(9)?,
+        ludusavi_title: r.get(10)?,
+        status: r.get(11)?,
+        folder_mtime_secs: r.get(12)?,
+        folder_size_bytes: r.get(13)?,
+        detected_at: r.get(14)?,
+        updated_at: r.get(15)?,
+    })
+}
+
+fn row_to_pending_steam_shortcut(
+    r: &rusqlite::Row<'_>,
+) -> rusqlite::Result<PendingSteamShortcutRecord> {
+    Ok(PendingSteamShortcutRecord {
+        id: r.get(0)?,
+        game_key: r.get(1)?,
+        game_name: r.get(2)?,
+        app_id: r.get(3)?,
+        game_kind: r.get(4)?,
+        payload_json: r.get(5)?,
+        status: r.get(6)?,
+        last_error: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+    })
 }
 
 fn row_to_game_prefix_binding(r: &rusqlite::Row<'_>) -> rusqlite::Result<GamePrefixBindingRecord> {
@@ -1061,5 +1366,76 @@ mod tests {
         assert!(roots_after.contains(&"/mnt/ssd/MemCardLibrary".to_string()));
         assert!(!roots_after.contains(&"/mnt/hd500/MemCardLibrary".to_string()));
         assert!(repo.delete_storage_library("nao-existe").is_err());
+    }
+
+    #[test]
+    fn migration_0005_detected_games_and_pending_steam_shortcuts_crud() {
+        let repo = SqliteRepository::open_in_memory().unwrap();
+        let det = DetectedLibraryGameRecord {
+            id: "det-1".into(),
+            library_id: "lib-1".into(),
+            library_label: "Library A".into(),
+            subdir: "pc-games".into(),
+            folder_name: "SampleTitle".into(),
+            folder_path: "/mnt/lib/pc-games/SampleTitle".into(),
+            game_kind: "windows".into(),
+            candidate_exe: Some("/mnt/lib/pc-games/SampleTitle/Game.exe".into()),
+            candidate_score: 90,
+            ignored_aux_count: 1,
+            ludusavi_title: Some("Sample Title".into()),
+            status: "detected".into(),
+            folder_mtime_secs: 1700000000,
+            folder_size_bytes: 1024,
+            detected_at: "2026-12-27T12:00:00Z".into(),
+            updated_at: "2026-12-27T12:00:00Z".into(),
+        };
+        repo.upsert_detected_library_game(&det).unwrap();
+        assert_eq!(repo.list_detected_library_games(Some("detected")).unwrap().len(), 1);
+        assert!(repo
+            .get_detected_library_game_by_path(&det.folder_path)
+            .unwrap()
+            .is_some());
+        repo.set_detected_library_game_status("det-1", "configured")
+            .unwrap();
+        assert!(repo
+            .list_detected_library_games(Some("detected"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            repo.list_detected_library_games(Some("configured"))
+                .unwrap()
+                .len(),
+            1
+        );
+        repo.delete_detected_library_game("det-1").unwrap();
+        assert!(repo.list_detected_library_games(None).unwrap().is_empty());
+
+        let pending = PendingSteamShortcutRecord {
+            id: "pend-1".into(),
+            game_key: "windows::sample-title".into(),
+            game_name: "Sample Title".into(),
+            app_id: "2147483649".into(),
+            game_kind: "windows".into(),
+            payload_json: r#"{"exe":"/x/game.exe"}"#.into(),
+            status: "pending".into(),
+            last_error: None,
+            created_at: "2026-12-27T12:00:00Z".into(),
+            updated_at: "2026-12-27T12:00:00Z".into(),
+        };
+        repo.upsert_pending_steam_shortcut(&pending).unwrap();
+        assert_eq!(
+            repo.list_pending_steam_shortcuts(Some("pending"))
+                .unwrap()
+                .len(),
+            1
+        );
+        repo.set_pending_steam_shortcut_status("pend-1", "failed", Some("steam busy"))
+            .unwrap();
+        let failed = repo.list_pending_steam_shortcuts(Some("failed")).unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].last_error.as_deref(), Some("steam busy"));
+        repo.remove_pending_steam_shortcut_by_key("windows::sample-title")
+            .unwrap();
+        assert!(repo.list_pending_steam_shortcuts(None).unwrap().is_empty());
     }
 }

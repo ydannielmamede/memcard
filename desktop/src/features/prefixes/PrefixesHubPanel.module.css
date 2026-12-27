@@ -326,10 +326,14 @@
   padding: 6px 11px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   color: var(--text-primary);
   font: inherit;
   font-size: 13px;
+}
+
+select.fieldInput {
+  padding-right: 36px;
 }
 
 .fieldInput:focus-visible {

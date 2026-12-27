@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CREDENTIAL_REF_MEMCARD_TOKEN: &str = "memcard-server-token";
 pub const CREDENTIAL_REF_WEBDAV_PASSWORD: &str = "webdav-password";
+pub const CREDENTIAL_REF_SGDB_API_KEY: &str = "sgdb-api-key";
 
 pub const AUTOMATION_SAVE_MONITORING: &str = "save_monitoring";
 pub const AUTOMATION_PERIODIC_DISCOVERY: &str = "periodic_discovery";
@@ -23,6 +24,14 @@ pub struct AppSettingsDto {
     pub detect_games_outside_wrapper: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default)]
+    pub auto_import_detected_games: bool,
+    #[serde(default = "default_true")]
+    pub auto_sync_desktop_launchers: bool,
+    #[serde(default = "default_true")]
+    pub create_desktop_icons_on_desktop: bool,
+    #[serde(default = "default_true")]
+    pub clean_orphan_desktop_launchers: bool,
 }
 
 impl Default for AppSettingsDto {
@@ -36,6 +45,10 @@ impl Default for AppSettingsDto {
             notify_on_game_sync: true,
             detect_games_outside_wrapper: true,
             auto_check_updates: true,
+            auto_import_detected_games: false,
+            auto_sync_desktop_launchers: true,
+            create_desktop_icons_on_desktop: true,
+            clean_orphan_desktop_launchers: true,
         }
     }
 }
@@ -648,6 +661,12 @@ pub struct PcConfiguredGameDto {
     pub last_sync_at: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub pre_registered: bool,
+    #[serde(default)]
+    pub custom_save_paths: Vec<String>,
+    #[serde(default)]
+    pub app_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1019,6 +1038,12 @@ pub struct DesktopLauncherItemDto {
     pub icon_path: Option<String>,
     pub desktop_path: String,
     pub action: String, // "create" | "update" | "preserve_external"
+    #[serde(default)]
+    pub icon_source: String, // "grid" | "librarycache" | "sgdb_cache" | "missing"
+    #[serde(default)]
+    pub target_label: String, // "Menu + Desktop" | "Menu"
+    #[serde(default)]
+    pub pending_steam: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1037,6 +1062,8 @@ pub struct DesktopLauncherApplyResultDto {
     pub updated: usize,
     pub preserved_external: usize,
     pub icons_missing: usize,
+    #[serde(default)]
+    pub orphans_removed: usize,
     pub items: Vec<DesktopLauncherItemDto>,
 }
 
@@ -1461,6 +1488,17 @@ pub struct PrefixEntryDto {
     pub launch_options_source: Option<String>, // "shortcuts.vdf" | "localconfig.vdf"
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLibraryHintDto {
+    pub game_name: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    pub install_path: String,
+    #[serde(default)]
+    pub library_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefixHubSnapshotDto {
@@ -1473,6 +1511,33 @@ pub struct PrefixHubSnapshotDto {
     pub health_report: ProtonHealthReportDto,
     #[serde(default)]
     pub srm_default_proton: Option<String>,
+    #[serde(default)]
+    pub game_library_hints: Vec<GameLibraryHintDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtonToolSetInputDto {
+    pub game_name: String,
+    pub launcher: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub proton_tool: Option<String>,
+    #[serde(default)]
+    pub close_steam_first: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtonToolSetResultDto {
+    pub binding: GamePrefixBindingDto,
+    pub applied_immediately: bool,
+    pub queued_for_steam_close: bool,
+    #[serde(default)]
+    pub effective_proton_tool: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1580,4 +1645,307 @@ pub struct PrefixRemoveResultDto {
     #[serde(default)]
     pub backup_dir: Option<String>,
     pub backed_up_files: usize,
+}
+
+// ===========================================================================
+// Instalação automática, engine Steam nativa e automação de atalhos .desktop
+// ===========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedLibraryGameRecord {
+    pub id: String,
+    pub library_id: String,
+    pub library_label: String,
+    pub subdir: String,
+    pub folder_name: String,
+    pub folder_path: String,
+    pub game_kind: String, // "windows" | "native_recomp"
+    #[serde(default)]
+    pub candidate_exe: Option<String>,
+    pub candidate_score: i64,
+    pub ignored_aux_count: i64,
+    #[serde(default)]
+    pub ludusavi_title: Option<String>,
+    pub status: String, // "detected" | "configured" | "ignored"
+    pub folder_mtime_secs: i64,
+    pub folder_size_bytes: i64,
+    pub detected_at: String,
+    pub updated_at: String,
+}
+
+pub type DetectedLibraryGameDto = DetectedLibraryGameRecord;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSteamShortcutRecord {
+    pub id: String,
+    pub game_key: String,
+    pub game_name: String,
+    pub app_id: String,
+    pub game_kind: String,
+    pub payload_json: String,
+    pub status: String, // "pending" | "applied" | "failed"
+    #[serde(default)]
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSteamShortcutDto {
+    pub id: String,
+    pub game_key: String,
+    pub game_name: String,
+    pub app_id: String,
+    pub launch_id: String,
+    pub game_kind: String,
+    pub status: String,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutableCandidateDto {
+    pub path: String,
+    pub relative_path: String,
+    pub kind: String, // "windows" | "native_recomp"
+    pub score: i64,
+    pub size_bytes: u64,
+    pub is_recommended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSourceInspectionDto {
+    pub source_type: String, // "folder" | "archive" | "installer" | "native_binary"
+    pub source_path: String,
+    pub suggested_name: String,
+    pub suggested_kind: String, // "windows" | "native_recomp"
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub archive_format: Option<String>,
+    pub extractor_available: bool,
+    pub candidates: Vec<ExecutableCandidateDto>,
+    pub ignored_aux_count: usize,
+    #[serde(default)]
+    pub ignored_aux_samples: Vec<String>,
+    #[serde(default)]
+    pub computed_app_id: Option<String>,
+    #[serde(default)]
+    pub computed_launch_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgressEventDto {
+    pub operation_id: String,
+    pub stage: String,
+    pub pct: u8,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    #[serde(default)]
+    pub eta_secs: Option<u64>,
+    pub message: String,
+    pub done: bool,
+    pub cancelled: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameExtractArchiveInputDto {
+    pub archive_path: String,
+    pub library_id: String,
+    pub game_kind: String, // "windows" | "native_recomp"
+    pub folder_name: String,
+    #[serde(default)]
+    pub delete_archive_after: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameExtractArchiveResultDto {
+    pub operation_id: String,
+    pub destination_dir: String,
+    pub deleted_archive: bool,
+    pub inspection: GameSourceInspectionDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameRunInstallerInputDto {
+    pub installer_path: String,
+    pub library_id: String,
+    pub game_name: String,
+    #[serde(default)]
+    pub proton_tool_id: Option<String>,
+    #[serde(default)]
+    pub ensure_vcredist: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameInstallerRunResultDto {
+    pub operation_id: String,
+    pub prefix_path: String,
+    pub target_dir: String,
+    pub vcredist_installed: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub new_candidates: Vec<ExecutableCandidateDto>,
+    pub inspection: GameSourceInspectionDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LudusaviMatchDto {
+    pub title: String,
+    pub exact: bool,
+    pub score: i64,
+    pub source: String, // "ludusavi_cli" | "manifest_cache"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbAssetOptionDto {
+    pub url: String,
+    pub thumb: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub mime: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbArtworkBundleDto {
+    pub source: String, // "keyring" | "server_proxy" | "srm_local" | "none"
+    #[serde(default)]
+    pub sgdb_game_id: Option<String>,
+    #[serde(default)]
+    pub sgdb_game_name: Option<String>,
+    #[serde(default)]
+    pub vertical_grids: Vec<SgdbAssetOptionDto>,
+    #[serde(default)]
+    pub horizontal_grids: Vec<SgdbAssetOptionDto>,
+    #[serde(default)]
+    pub heroes: Vec<SgdbAssetOptionDto>,
+    #[serde(default)]
+    pub logos: Vec<SgdbAssetOptionDto>,
+    #[serde(default)]
+    pub icons: Vec<SgdbAssetOptionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameCommitPipelineInputDto {
+    pub game_name: String,
+    pub game_kind: String, // "windows" | "native_recomp"
+    pub exe_path: String,
+    #[serde(default)]
+    pub start_dir: Option<String>,
+    #[serde(default)]
+    pub move_to_library_id: Option<String>,
+    pub prefix_mode: String, // "isolated_library" | "steam_auto" | "shared_existing" | "none"
+    #[serde(default)]
+    pub prefix_library_id: Option<String>,
+    #[serde(default)]
+    pub existing_prefix_path: Option<String>,
+    #[serde(default)]
+    pub proton_tool_id: Option<String>,
+    #[serde(default)]
+    pub ludusavi_title: Option<String>,
+    #[serde(default)]
+    pub custom_save_paths: Vec<String>,
+    #[serde(default)]
+    pub switch_jksv_folder: Option<String>,
+    #[serde(default = "default_true")]
+    pub arm_auto_sync: bool,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub hero_url: Option<String>,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub horizontal_grid_url: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub local_cover_path: Option<String>,
+    #[serde(default)]
+    pub local_icon_path: Option<String>,
+    #[serde(default)]
+    pub detected_game_id: Option<String>,
+    #[serde(default)]
+    pub close_steam_first: bool,
+    #[serde(default)]
+    pub reopen_steam: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameCommitPipelineResultDto {
+    pub app_id: String,
+    pub launch_id: String,
+    pub game_name: String,
+    pub game_kind: String,
+    pub exe_path: String,
+    #[serde(default)]
+    pub prefix_path: Option<String>,
+    pub queued_for_steam_close: bool,
+    pub shortcuts_updated: usize,
+    pub compat_mapping_updated: usize,
+    pub grid_files_written: usize,
+    pub desktop_launchers_synced: usize,
+    pub orphans_removed: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamQueueApplyResultDto {
+    pub applied_shortcuts: usize,
+    pub applied_wrappers: usize,
+    pub applied_prefixes: usize,
+    pub desktop_launchers_synced: usize,
+    pub orphans_removed: usize,
+    pub steam_reopened: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationSettingsSnapshotDto {
+    pub auto_import_detected_games: bool,
+    pub auto_sync_desktop_launchers: bool,
+    pub create_desktop_icons_on_desktop: bool,
+    pub clean_orphan_desktop_launchers: bool,
+    pub sgdb_has_keyring_key: bool,
+    pub sgdb_has_server_proxy: bool,
+    pub sgdb_has_srm_key: bool,
+    pub sgdb_active_source: String, // "keyring" | "server_proxy" | "srm_local" | "none"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationSettingsUpdateDto {
+    #[serde(default)]
+    pub auto_import_detected_games: Option<bool>,
+    #[serde(default)]
+    pub auto_sync_desktop_launchers: Option<bool>,
+    #[serde(default)]
+    pub create_desktop_icons_on_desktop: Option<bool>,
+    #[serde(default)]
+    pub clean_orphan_desktop_launchers: Option<bool>,
 }

@@ -15,7 +15,12 @@ export type ActionIconName =
   | "plus"
   | "trash"
   | "plug"
-  | "layers";
+  | "layers"
+  | "archive"
+  | "sparkles"
+  | "power"
+  | "image"
+  | "clock";
 
 type ActionIconProps = {
   name: ActionIconName;
@@ -128,6 +133,43 @@ export function ActionIcon({ name, size = 14 }: ActionIconProps) {
             <path d="m12 3 9 5-9 5-9-5 9-5z" />
             <path d="m3 12 9 5 9-5" />
             <path d="m3 16 9 5 9-5" />
+          </>
+        );
+      case "archive":
+        return (
+          <>
+            <rect x="3" y="4" width="18" height="4" rx="1" />
+            <path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" />
+            <path d="M10 12h4" />
+          </>
+        );
+      case "sparkles":
+        return (
+          <>
+            <path d="M12 3l1.8 4.6L18.5 9.5l-4.7 1.9L12 16l-1.8-4.6L5.5 9.5l4.7-1.9L12 3z" />
+            <path d="M19 16l.8 2 .2.2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" />
+          </>
+        );
+      case "power":
+        return (
+          <>
+            <path d="M12 3v9" />
+            <path d="M6.4 6.6a8 8 0 1 0 11.2 0" />
+          </>
+        );
+      case "image":
+        return (
+          <>
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <circle cx="8.5" cy="10" r="1.5" />
+            <path d="m21 16-5-5L5 19" />
+          </>
+        );
+      case "clock":
+        return (
+          <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
           </>
         );
     }

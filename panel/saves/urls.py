@@ -35,6 +35,12 @@ urlpatterns = [
     path("api/v1/device-pairings/webdav/", pairing_views.device_pairing_webdav, name="device_pairing_webdav"),
     path("device-pairing/", pairing_views.device_pairing_page, name="device_pairing_page"),
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
+    path("api/v1/sgdb/search/", api_v1.api_v1_sgdb_search, name="api_v1_sgdb_search"),
+    path(
+        "api/v1/sgdb/assets/<int:sgdb_game_id>/",
+        api_v1.api_v1_sgdb_assets,
+        name="api_v1_sgdb_assets",
+    ),
     path(
         "api/v1/games/<int:game_id>/",
         api_v1.api_v1_game_detail,

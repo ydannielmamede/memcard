@@ -287,6 +287,9 @@ pub fn serialize_raw_binary_vdf(root_key: &str, root_value: &RawVdfValue) -> App
     buf.push(0);
     write_cstring(&mut buf, root_key);
     serialize_raw_object(&mut buf, entries);
+    // Steam binary VDF files terminate the root document with an extra 0x08 byte
+    // (an empty shortcuts.vdf is `\x00shortcuts\x00\x08\x08`).
+    buf.push(8);
     Ok(buf)
 }
 
@@ -399,6 +402,215 @@ fn raw_extract_app_id(value: &RawVdfValue) -> Option<(String, String)> {
         }
         _ => None,
     }
+}
+
+/// Calcula o CRC32 IEEE padrão (polinômio refletido `0xEDB88320`) sem dependências externas.
+pub fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+/// Calcula o AppID determinístico de 32 bits usado pela Steam para atalhos não-Steam:
+/// `crc32(format!("{quoted_exe}{app_name}")) | 0x80000000`.
+pub fn compute_steam_shortcut_app_id(quoted_exe: &str, app_name: &str) -> u32 {
+    let exe_clean = quoted_exe.trim();
+    let wrapped_exe = if exe_clean.starts_with('"') && exe_clean.ends_with('"') {
+        exe_clean.to_string()
+    } else {
+        format!("\"{}\"", exe_clean.trim_matches('"'))
+    };
+    let key = format!("{wrapped_exe}{app_name}");
+    crc32_ieee(key.as_bytes()) | 0x8000_0000
+}
+
+#[derive(Debug, Clone)]
+pub struct ShortcutUpsertSpec {
+    pub app_id: u32,
+    pub app_name: String,
+    pub exe: String,
+    pub start_dir: String,
+    pub icon: String,
+    pub launch_options: String,
+    pub tags: Vec<String>,
+}
+
+fn quote_vdf_path(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"');
+    format!("\"{trimmed}\"")
+}
+
+fn build_shortcut_raw_object(spec: &ShortcutUpsertSpec) -> RawVdfValue {
+    let tag_entries: Vec<(String, RawVdfValue)> = spec
+        .tags
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (i.to_string(), RawVdfValue::String(t.clone())))
+        .collect();
+    RawVdfValue::Object(vec![
+        (
+            "appid".to_string(),
+            RawVdfValue::Fixed4(2, (spec.app_id as i32).to_le_bytes()),
+        ),
+        ("AppName".to_string(), RawVdfValue::String(spec.app_name.clone())),
+        ("Exe".to_string(), RawVdfValue::String(quote_vdf_path(&spec.exe))),
+        (
+            "StartDir".to_string(),
+            RawVdfValue::String(quote_vdf_path(&spec.start_dir)),
+        ),
+        ("icon".to_string(), RawVdfValue::String(spec.icon.clone())),
+        ("ShortcutPath".to_string(), RawVdfValue::String(String::new())),
+        (
+            "LaunchOptions".to_string(),
+            RawVdfValue::String(spec.launch_options.clone()),
+        ),
+        ("IsHidden".to_string(), RawVdfValue::Fixed4(2, 0i32.to_le_bytes())),
+        (
+            "AllowDesktopConfig".to_string(),
+            RawVdfValue::Fixed4(2, 1i32.to_le_bytes()),
+        ),
+        (
+            "AllowOverlay".to_string(),
+            RawVdfValue::Fixed4(2, 1i32.to_le_bytes()),
+        ),
+        ("OpenVR".to_string(), RawVdfValue::Fixed4(2, 0i32.to_le_bytes())),
+        ("Devkit".to_string(), RawVdfValue::Fixed4(2, 0i32.to_le_bytes())),
+        ("DevkitGameID".to_string(), RawVdfValue::String(String::new())),
+        (
+            "DevkitOverrideAppID".to_string(),
+            RawVdfValue::Fixed4(2, 0i32.to_le_bytes()),
+        ),
+        (
+            "LastPlayTime".to_string(),
+            RawVdfValue::Fixed4(2, 0i32.to_le_bytes()),
+        ),
+        ("FlatpakAppID".to_string(), RawVdfValue::String(String::new())),
+        ("tags".to_string(), RawVdfValue::Object(tag_entries)),
+    ])
+}
+
+/// Insere ou atualiza um atalho em `shortcuts.vdf` preservando todos os atalhos existentes e campos extras.
+/// Cria o arquivo se não existir e gera backup `.memcard.bak` antes da primeira escrita.
+pub fn upsert_shortcut_in_vdf(path: &Path, spec: &ShortcutUpsertSpec) -> AppResult<bool> {
+    let (root_key, mut root_val) = if path.is_file() {
+        let data = std::fs::read(path).map_err(|err| {
+            DomainError::Unexpected(format!("Falha ao ler {}: {err}", path.display()))
+        })?;
+        if data.is_empty() {
+            ("shortcuts".to_string(), RawVdfValue::Object(Vec::new()))
+        } else {
+            parse_raw_binary_vdf(&data)?
+        }
+    } else {
+        ("shortcuts".to_string(), RawVdfValue::Object(Vec::new()))
+    };
+
+    if !root_key.eq_ignore_ascii_case("shortcuts") {
+        return Err(DomainError::Validation(
+            "Estrutura shortcuts.vdf inesperada.".into(),
+        ));
+    }
+    let Some(items) = root_val.as_object_mut() else {
+        return Err(DomainError::Validation(
+            "Objeto raiz shortcuts.vdf inválido.".into(),
+        ));
+    };
+
+    let want_id = spec.app_id.to_string();
+    let matched_idx = items.iter().position(|(_, item)| {
+        if let Some(app_val) = item.get_ci("appid") {
+            if let Some((unsigned, _)) = raw_extract_app_id(app_val) {
+                if unsigned == want_id {
+                    return true;
+                }
+            }
+        }
+        false
+    });
+
+    if let Some(idx) = matched_idx {
+        let (_, target) = &mut items[idx];
+        let mut changed = false;
+        changed |= target.set_ci_string("AppName", spec.app_name.clone());
+        changed |= target.set_ci_string("Exe", quote_vdf_path(&spec.exe));
+        changed |= target.set_ci_string("StartDir", quote_vdf_path(&spec.start_dir));
+        if !spec.icon.trim().is_empty() {
+            changed |= target.set_ci_string("icon", spec.icon.clone());
+        }
+        changed |= target.set_ci_string("LaunchOptions", spec.launch_options.clone());
+        if !changed {
+            return Ok(false);
+        }
+    } else {
+        let next_idx = items
+            .iter()
+            .filter_map(|(k, _)| k.parse::<usize>().ok())
+            .max()
+            .map(|m| m + 1)
+            .unwrap_or(items.len());
+        items.push((next_idx.to_string(), build_shortcut_raw_object(spec)));
+    }
+
+    if path.is_file() {
+        let backup = path.with_file_name("shortcuts.vdf.memcard.bak");
+        if !backup.exists() {
+            let _ = std::fs::copy(path, &backup);
+        }
+    }
+    let serialized = serialize_raw_binary_vdf(&root_key, &root_val)?;
+    write_file_atomic(path, &serialized, Some(0o644))?;
+    Ok(true)
+}
+
+/// Remove um atalho de `shortcuts.vdf` pelo AppID de 32 bits, reindexando chaves numéricas.
+pub fn remove_shortcut_from_vdf(path: &Path, app_id: &str) -> AppResult<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let want_id = app_id.trim();
+    if want_id.is_empty() {
+        return Ok(false);
+    }
+    let data = std::fs::read(path).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao ler {}: {err}", path.display()))
+    })?;
+    let (root_key, mut root_val) = parse_raw_binary_vdf(&data)?;
+    let Some(items) = root_val.as_object_mut() else {
+        return Ok(false);
+    };
+    let before = items.len();
+    items.retain(|(_, item)| {
+        if let Some(app_val) = item.get_ci("appid") {
+            if let Some((unsigned, raw)) = raw_extract_app_id(app_val) {
+                if unsigned == want_id || raw == want_id {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    if items.len() == before {
+        return Ok(false);
+    }
+    for (idx, (k, _)) in items.iter_mut().enumerate() {
+        *k = idx.to_string();
+    }
+    let backup = path.with_file_name("shortcuts.vdf.memcard.bak");
+    if !backup.exists() {
+        let _ = std::fs::copy(path, &backup);
+    }
+    let serialized = serialize_raw_binary_vdf(&root_key, &root_val)?;
+    write_file_atomic(path, &serialized, Some(0o644))?;
+    Ok(true)
 }
 
 /// Atualiza `LaunchOptions` de um atalho em `shortcuts.vdf` de forma lossless e atômica.
@@ -795,6 +1007,7 @@ mod tests {
 
         buf.push(8); // end entry "0"
         buf.push(8); // end shortcuts
+        buf.push(8); // end root
         buf
     }
 
@@ -840,7 +1053,9 @@ mod tests {
     #[test]
     fn rejects_truncated_input() {
         let data = build_valid_shortcuts_fixture();
-        for len in [0usize, 1, 5, 16, data.len() - 1] {
+        // data ends with entry 0x08, shortcuts 0x08, and root 0x08; removing only the final
+        // root 0x08 is tolerated so legacy/broken files can be healed on reserialization.
+        for len in [0usize, 1, 5, 16, data.len() - 2] {
             let err = parse_binary_vdf(&data[..len]).expect_err("truncated vdf must fail");
             assert_eq!(err.code(), ErrorCode::ValidationError);
         }
@@ -937,5 +1152,84 @@ mod tests {
         assert!(cleared);
         let entries_after = parse_shortcuts_file(&path).expect("reparse after clear");
         assert_eq!(entries_after[0].launch_options, "");
+    }
+
+    #[test]
+    fn compute_app_id_and_upsert_remove_preserve_external_shortcuts() {
+        let id = compute_steam_shortcut_app_id("/games/TestGame/Game.exe", "Test Game");
+        assert!(id & 0x8000_0000 != 0);
+        assert_eq!(
+            id,
+            compute_steam_shortcut_app_id("\"/games/TestGame/Game.exe\"", "Test Game")
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("userdata/123/config/shortcuts.vdf");
+
+        let spec1 = ShortcutUpsertSpec {
+            app_id: id,
+            app_name: "Test Game".into(),
+            exe: "/games/TestGame/Game.exe".into(),
+            start_dir: "/games/TestGame".into(),
+            icon: "/tmp/icon.ico".into(),
+            launch_options: "MANGOHUD=1 %command%".into(),
+            tags: vec!["MemCard".into()],
+        };
+        assert!(upsert_shortcut_in_vdf(&path, &spec1).unwrap());
+        assert!(!upsert_shortcut_in_vdf(&path, &spec1).unwrap()); // idempotente
+
+        let spec2 = ShortcutUpsertSpec {
+            app_id: compute_steam_shortcut_app_id("/games/Other/Other.AppImage", "Other"),
+            app_name: "Other".into(),
+            exe: "/games/Other/Other.AppImage".into(),
+            start_dir: "/games/Other".into(),
+            icon: String::new(),
+            launch_options: String::new(),
+            tags: vec![],
+        };
+        assert!(upsert_shortcut_in_vdf(&path, &spec2).unwrap());
+        let listed = parse_shortcuts_file(&path).unwrap();
+        assert_eq!(listed.len(), 2);
+
+        assert!(remove_shortcut_from_vdf(&path, &spec1.app_id.to_string()).unwrap());
+        let after = parse_shortcuts_file(&path).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].name, "Other");
+    }
+
+    #[test]
+    fn serialize_raw_binary_vdf_includes_root_terminator() {
+        let empty = serialize_raw_binary_vdf("shortcuts", &RawVdfValue::Object(vec![]))
+            .expect("serialize empty shortcuts");
+        assert_eq!(empty, b"\x00shortcuts\x00\x08\x08");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("shortcuts.vdf");
+        let spec = ShortcutUpsertSpec {
+            app_id: compute_steam_shortcut_app_id("/games/Test/Test.exe", "Test"),
+            app_name: "Test".into(),
+            exe: "/games/Test/Test.exe".into(),
+            start_dir: "/games/Test".into(),
+            icon: String::new(),
+            launch_options: String::new(),
+            tags: vec!["MemCard".into()],
+        };
+        assert!(upsert_shortcut_in_vdf(&path, &spec).unwrap());
+        let bytes = std::fs::read(&path).expect("read written vdf");
+        assert!(
+            bytes.ends_with(&[0x08, 0x08, 0x08, 0x08]),
+            "expected trailing tags/entry/shortcuts/root terminators, got {:?}",
+            &bytes[bytes.len().saturating_sub(8)..]
+        );
+    }
+
+    #[test]
+    fn parse_and_reserialize_heals_missing_root_terminator() {
+        let valid = build_valid_shortcuts_fixture();
+        let truncated_root = &valid[..valid.len() - 1];
+        let (root_key, root_val) =
+            parse_raw_binary_vdf(truncated_root).expect("should parse without final root 0x08");
+        let healed = serialize_raw_binary_vdf(&root_key, &root_val).expect("reserialize");
+        assert_eq!(healed, valid);
     }
 }

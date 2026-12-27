@@ -13,7 +13,9 @@ import type {
 } from "../../services/types";
 import {
   formatPrefixBytes,
+  isLibraryPrefixCompatible,
   protonDisplayLabel,
+  resolveSmartPrefixLibrary,
   slugifyPrefixName,
 } from "./prefixFormat";
 import { ProtonToolPicker } from "./ProtonToolPicker";
@@ -24,6 +26,7 @@ export type PrefixAssignGameTarget = {
   launcher: string;
   appId?: string | null;
   isNonSteam?: boolean;
+  installPath?: string | null;
 };
 
 type PrefixAssignSheetProps = {
@@ -74,12 +77,18 @@ export function PrefixAssignSheet({
   onCancel,
   onSubmit,
 }: PrefixAssignSheetProps) {
-  const defaultLibraryId = useMemo(() => {
-    const posixOnline = snapshot.libraries.filter(
-      (l) => l.status === "online" && l.supportsLinuxPrefixes && l.subdirs.prefixes,
-    );
-    return posixOnline.find((l) => l.isDefault)?.id ?? posixOnline[0]?.id ?? "";
-  }, [snapshot.libraries]);
+  const smartLibrary = useMemo(
+    () =>
+      resolveSmartPrefixLibrary({
+        libraries: snapshot.libraries,
+        gameName: game.gameName,
+        appId: game.appId,
+        installPath: game.installPath,
+        hints: snapshot.gameLibraryHints,
+        currentPrefix,
+      }),
+    [snapshot.libraries, snapshot.gameLibraryHints, game.gameName, game.appId, game.installPath, currentPrefix],
+  );
 
   const resolvedInitialMode: PrefixMode =
     initialMode ??
@@ -92,7 +101,12 @@ export function PrefixAssignSheet({
           : "isolated_library");
 
   const [mode, setMode] = useState<PrefixMode>(resolvedInitialMode);
-  const [targetLibraryId, setTargetLibraryId] = useState<string>(defaultLibraryId);
+  const [targetLibraryId, setTargetLibraryId] = useState<string>(
+    smartLibrary.library?.id ?? "",
+  );
+  const [editingDestination, setEditingDestination] = useState<boolean>(
+    () => !smartLibrary.library || smartLibrary.incompatibleGameLibrary !== null,
+  );
   const [targetPrefixPath, setTargetPrefixPath] = useState<string>(
     initialTargetPrefixPath ?? currentPrefix?.path ?? snapshot.prefixes[0]?.path ?? "",
   );
@@ -101,8 +115,19 @@ export function PrefixAssignSheet({
   );
   const [customSlug, setCustomSlug] = useState<string>(slugifyPrefixName(game.gameName));
   const [protonTool, setProtonTool] = useState<string | null>(initialProtonTool);
+  const initialProjectedPath = smartLibrary.library
+    ? `${smartLibrary.library.rootPath.replace(/\/+$/, "")}/prefixes/${slugifyPrefixName(game.gameName)}`
+    : "";
+  const initialMatchesCurrent =
+    resolvedInitialMode === "isolated_library" &&
+    Boolean(currentPrefix?.path) &&
+    currentPrefix!.path.replace(/\/+$/, "") === initialProjectedPath;
   const [saveStrategy, setSaveStrategy] = useState<PrefixSaveStrategy>(
-    (currentPrefix?.saveFileCount ?? 0) > 0 ? "copy_with_backup" : "point_only",
+    initialMatchesCurrent
+      ? "point_only"
+      : (currentPrefix?.saveFileCount ?? 0) > 0
+        ? "copy_with_backup"
+        : "point_only",
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -135,6 +160,20 @@ export function PrefixAssignSheet({
     }
     return targetPrefixPath || "Selecione um prefixo existente";
   }, [mode, game.appId, selectedLibrary, slugPreview, targetPrefixPath]);
+
+  const isSameAsCurrentPrefix = useMemo(() => {
+    if (!currentPrefix?.path) return false;
+    const normCurrent = currentPrefix.path.replace(/\/+$/, "");
+    return mode === "isolated_library" && projectedPath.replace(/\/+$/, "") === normCurrent;
+  }, [currentPrefix?.path, mode, projectedPath]);
+
+  const smartReasonLabel = useMemo(() => {
+    if (smartLibrary.library?.id !== targetLibraryId) return null;
+    if (smartLibrary.reason === "same_as_game") return "Mesma biblioteca do jogo";
+    if (smartLibrary.reason === "current_prefix") return "Biblioteca do prefixo atual";
+    if (smartLibrary.reason === "default_fallback") return "Biblioteca padrão";
+    return null;
+  }, [smartLibrary, targetLibraryId]);
 
   const destinationFsLabel = useMemo(() => {
     if (mode === "isolated_library" || mode === "cloned") {
@@ -311,118 +350,189 @@ export function PrefixAssignSheet({
           <div className={styles.section}>
             <div className={styles.sectionHead}>
               <h3 className={styles.sectionLabel}>2. Biblioteca de destino</h3>
-              <button
-                type="button"
-                className={styles.linkAction}
-                disabled={busy}
-                onClick={() => void handlePickCustomFolder()}
-              >
-                Escolher outra pasta…
-              </button>
+              <div className={styles.compactDestActions}>
+                {mode === "isolated_library" &&
+                selectedLibrary &&
+                isLibraryPrefixCompatible(selectedLibrary) &&
+                editingDestination ? (
+                  <button
+                    type="button"
+                    className={styles.linkAction}
+                    disabled={busy}
+                    onClick={() => setEditingDestination(false)}
+                  >
+                    Ocultar opções
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.linkAction}
+                  disabled={busy}
+                  onClick={() => void handlePickCustomFolder()}
+                >
+                  Escolher outra pasta…
+                </button>
+              </div>
             </div>
 
-            {mode === "cloned" ? (
-              <div className={styles.slugRow}>
-                <label className={styles.slugLabel} htmlFor="prefix-clone-source">
-                  Prefixo de origem para clonar
-                </label>
-                <select
-                  id="prefix-clone-source"
-                  className={styles.textInput}
-                  value={sourcePrefixPath}
-                  onChange={(e) => setSourcePrefixPath(e.target.value)}
-                >
-                  {snapshot.prefixes.length === 0 ? (
-                    <option value="">Nenhum prefixo disponível</option>
-                  ) : (
-                    snapshot.prefixes.map((p) => (
-                      <option key={p.id} value={p.path}>
-                        {p.name} — {p.originLabel}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-            ) : null}
-
-            <div className={styles.optionList}>
-              {snapshot.libraries.length === 0 ? (
-                <div className={styles.emptyNote}>
-                  Nenhuma biblioteca MemCardLibrary cadastrada ainda. Cadastre um disco em
-                  Armazenamento ou use &ldquo;Escolher outra pasta…&rdquo;.
+            {mode === "isolated_library" &&
+            !editingDestination &&
+            selectedLibrary &&
+            isLibraryPrefixCompatible(selectedLibrary) ? (
+              <div className={styles.compactDestCard}>
+                <div className={styles.compactDestMain}>
+                  <div className={styles.compactDestHeader}>
+                    <span className={styles.targetTitle}>
+                      {selectedLibrary.label}
+                      {selectedLibrary.freeBytes !== null
+                        ? ` · ${formatPrefixBytes(selectedLibrary.freeBytes)} livres`
+                        : ""}
+                    </span>
+                    <div className={styles.compactDestTags}>
+                      {smartReasonLabel ? (
+                        <Tag tone={smartLibrary.reason === "same_as_game" ? "success" : "info"}>
+                          {smartReasonLabel}
+                        </Tag>
+                      ) : null}
+                      <Tag tone="success">
+                        {`${selectedLibrary.filesystem ?? "POSIX"} · POSIX ✓`}
+                      </Tag>
+                    </div>
+                  </div>
+                  <span className={styles.targetPath}>
+                    {`${selectedLibrary.rootPath.replace(/\/+$/, "")}/prefixes/${slugPreview}/pfx`}
+                  </span>
                 </div>
-              ) : (
-                snapshot.libraries.map((lib) => {
-                  const compatible =
-                    lib.status === "online" && lib.supportsLinuxPrefixes && lib.subdirs.prefixes;
-                  const active = targetLibraryId === lib.id && compatible;
-                  return (
-                    <button
-                      key={lib.id}
-                      type="button"
-                      disabled={!compatible}
-                      className={[
-                        styles.targetCard,
-                        active ? styles.targetCardActive : "",
-                        !compatible ? styles.targetCardDisabled : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                      onClick={() => setTargetLibraryId(lib.id)}
+                <Button
+                  className={styles.compactDestBtn}
+                  disabled={busy}
+                  onClick={() => setEditingDestination(true)}
+                >
+                  Alterar destino
+                </Button>
+              </div>
+            ) : (
+              <>
+                {smartLibrary.incompatibleGameLibrary ? (
+                  <Callout tone="warning">
+                    O jogo está na biblioteca{" "}
+                    <strong>{smartLibrary.incompatibleGameLibrary.label}</strong> (
+                    {smartLibrary.incompatibleGameLibrary.status !== "online"
+                      ? "offline"
+                      : smartLibrary.incompatibleGameLibrary.filesystem ?? "não-POSIX"}
+                    ), que não suporta prefixos Proton. Redirecionado automaticamente para uma
+                    biblioteca POSIX compatível.
+                  </Callout>
+                ) : null}
+
+                {mode === "cloned" ? (
+                  <div className={styles.slugRow}>
+                    <label className={styles.slugLabel} htmlFor="prefix-clone-source">
+                      Prefixo de origem para clonar
+                    </label>
+                    <select
+                      id="prefix-clone-source"
+                      className={styles.textInput}
+                      value={sourcePrefixPath}
+                      onChange={(e) => setSourcePrefixPath(e.target.value)}
                     >
-                      <span className={styles.targetMain}>
-                        <span
-                          className={[styles.radioDot, active ? styles.radioDotActive : ""]
+                      {snapshot.prefixes.length === 0 ? (
+                        <option value="">Nenhum prefixo disponível</option>
+                      ) : (
+                        snapshot.prefixes.map((p) => (
+                          <option key={p.id} value={p.path}>
+                            {p.name} — {p.originLabel}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                ) : null}
+
+                <div className={styles.optionList}>
+                  {snapshot.libraries.length === 0 ? (
+                    <div className={styles.emptyNote}>
+                      Nenhuma biblioteca MemCardLibrary cadastrada ainda. Cadastre um disco em
+                      Armazenamento ou use &ldquo;Escolher outra pasta…&rdquo;.
+                    </div>
+                  ) : (
+                    snapshot.libraries.map((lib) => {
+                      const compatible = isLibraryPrefixCompatible(lib);
+                      const active = targetLibraryId === lib.id && compatible;
+                      const isGameLib =
+                        (smartLibrary.reason === "same_as_game" &&
+                          smartLibrary.library?.id === lib.id) ||
+                        smartLibrary.incompatibleGameLibrary?.id === lib.id;
+                      return (
+                        <button
+                          key={lib.id}
+                          type="button"
+                          disabled={!compatible}
+                          className={[
+                            styles.targetCard,
+                            active ? styles.targetCardActive : "",
+                            !compatible ? styles.targetCardDisabled : "",
+                          ]
                             .filter(Boolean)
                             .join(" ")}
-                          aria-hidden="true"
-                        />
-                        <span className={styles.targetText}>
-                          <span className={styles.targetTitle}>
-                            {lib.label}
-                            {lib.freeBytes !== null
-                              ? ` · ${formatPrefixBytes(lib.freeBytes)} livres`
-                              : ""}
+                          onClick={() => setTargetLibraryId(lib.id)}
+                        >
+                          <span className={styles.targetMain}>
+                            <span
+                              className={[styles.radioDot, active ? styles.radioDotActive : ""]
+                                .filter(Boolean)
+                                .join(" ")}
+                              aria-hidden="true"
+                            />
+                            <span className={styles.targetText}>
+                              <span className={styles.targetTitle}>
+                                {lib.label}
+                                {lib.freeBytes !== null
+                                  ? ` · ${formatPrefixBytes(lib.freeBytes)} livres`
+                                  : ""}
+                                {isGameLib ? " · biblioteca do jogo" : ""}
+                              </span>
+                              {compatible ? (
+                                <span className={styles.targetPath}>
+                                  {`${lib.rootPath.replace(/\/+$/, "")}/prefixes/${slugPreview}/pfx`}
+                                </span>
+                              ) : (
+                                <span className={styles.targetWarn}>
+                                  {lib.status !== "online"
+                                    ? "Biblioteca offline ou inacessível."
+                                    : !lib.supportsLinuxPrefixes
+                                      ? `${lib.filesystem ?? "Filesystem"} não suporta symlinks/permissões POSIX exigidos pelo Proton.`
+                                      : "Subpasta prefixes/ não habilitada nesta biblioteca."}
+                                </span>
+                              )}
+                            </span>
                           </span>
-                          {compatible ? (
-                            <span className={styles.targetPath}>
-                              {`${lib.rootPath.replace(/\/+$/, "")}/prefixes/${slugPreview}/pfx`}
-                            </span>
-                          ) : (
-                            <span className={styles.targetWarn}>
-                              {lib.status !== "online"
-                                ? "Biblioteca offline ou inacessível."
-                                : !lib.supportsLinuxPrefixes
-                                  ? `${lib.filesystem ?? "Filesystem"} não suporta symlinks/permissões POSIX exigidos pelo Proton.`
-                                  : "Subpasta prefixes/ não habilitada nesta biblioteca."}
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                      <Tag tone={compatible ? "success" : "warning"}>
-                        {compatible
-                          ? `${lib.filesystem ?? "POSIX"} · POSIX ✓`
-                          : `${lib.filesystem ?? "Incompatível"} · Bloqueado`}
-                      </Tag>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                          <Tag tone={compatible ? "success" : "warning"}>
+                            {compatible
+                              ? `${lib.filesystem ?? "POSIX"} · POSIX ✓`
+                              : `${lib.filesystem ?? "Incompatível"} · Bloqueado`}
+                          </Tag>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
 
-            <div className={styles.slugRow}>
-              <label className={styles.slugLabel} htmlFor="prefix-slug-input">
-                Nome da pasta do prefixo (slug)
-              </label>
-              <input
-                id="prefix-slug-input"
-                type="text"
-                className={styles.textInput}
-                value={customSlug}
-                onChange={(e) => setCustomSlug(e.target.value)}
-                placeholder={slugifyPrefixName(game.gameName)}
-              />
-            </div>
+                <div className={styles.slugRow}>
+                  <label className={styles.slugLabel} htmlFor="prefix-slug-input">
+                    Nome da pasta do prefixo (slug)
+                  </label>
+                  <input
+                    id="prefix-slug-input"
+                    type="text"
+                    className={styles.textInput}
+                    value={customSlug}
+                    onChange={(e) => setCustomSlug(e.target.value)}
+                    placeholder={slugifyPrefixName(game.gameName)}
+                  />
+                </div>
+              </>
+            )}
           </div>
         ) : null}
 
@@ -508,6 +618,11 @@ export function PrefixAssignSheet({
         {mode !== "cloned" ? (
           <div className={styles.section}>
             <h3 className={styles.sectionLabel}>4. Saves na troca de prefixo</h3>
+            {isSameAsCurrentPrefix ? (
+              <p className={styles.samePrefixNote}>
+                Mesmo prefixo atual — seus saves permanecem intactos (nenhuma cópia necessária).
+              </p>
+            ) : null}
             <div className={styles.optionList} role="radiogroup" aria-label="Saves na troca de prefixo">
               <button
                 type="button"

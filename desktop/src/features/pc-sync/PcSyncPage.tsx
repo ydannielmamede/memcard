@@ -12,11 +12,18 @@ import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
+import { AddGameSheet } from "../game-onboarding/AddGameSheet";
+import { DetectedGamesBanner } from "../game-onboarding/DetectedGamesBanner";
 import type {
+  AutomationSettingsSnapshotDto,
+  DetectedLibraryGameDto,
+  GameCommitPipelineResultDto,
+  PendingSteamShortcutDto,
   PrefixAssignInputDto,
   PrefixCloneInputDto,
   PrefixCreateInputDto,
   PrefixHubSnapshotDto,
+  StorageLibraryDto,
 } from "../../services/types";
 import { PrefixesHubPanel } from "../prefixes/PrefixesHubPanel";
 import {
@@ -72,6 +79,12 @@ export function PcSyncPage({
 
   const [busy, setBusy] = useState(false);
   const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
+  const [detectedGames, setDetectedGames] = useState<DetectedLibraryGameDto[]>([]);
+  const [pendingQueue, setPendingQueue] = useState<PendingSteamShortcutDto[]>([]);
+  const [libraries, setLibraries] = useState<StorageLibraryDto[]>([]);
+  const [automationSettings, setAutomationSettings] = useState<AutomationSettingsSnapshotDto | null>(null);
+  const [addGameOpen, setAddGameOpen] = useState(false);
+  const [configureDetectedGame, setConfigureDetectedGame] = useState<DetectedLibraryGameDto | null>(null);
   const [prefixLoading, setPrefixLoading] = useState(false);
   const [prefixBusy, setPrefixBusy] = useState(false);
   const [createPrefixOpen, setCreatePrefixOpen] = useState(false);
@@ -107,28 +120,57 @@ export function PcSyncPage({
     }
   }, [backend.isTauri, toast]);
 
+  const loadOnboardingData = useCallback(async () => {
+    if (!backend.isTauri) return;
+    try {
+      const [det, queue, libs, autoCfg] = await Promise.all([
+        tauriClient.gameListDetected().catch(() => []),
+        tauriClient.steamListPendingQueue().catch(() => []),
+        tauriClient.listStorageLibraries().catch(() => []),
+        tauriClient.automationSettingsGet().catch(() => null),
+      ]);
+      setDetectedGames(Array.isArray(det) ? det : []);
+      setPendingQueue(Array.isArray(queue) ? queue : []);
+      setLibraries(Array.isArray(libs) ? libs : []);
+      if (autoCfg) setAutomationSettings(autoCfg);
+    } catch {
+      // ignore partial mock failures
+    }
+  }, [backend.isTauri]);
+
   useEffect(() => {
     if (backend.isTauri) {
       void loadPrefixSnapshot();
+      void loadOnboardingData();
     }
-  }, [backend.isTauri, loadPrefixSnapshot]);
+  }, [backend.isTauri, loadPrefixSnapshot, loadOnboardingData]);
 
   useEffect(() => {
     if (!backend.isTauri) return;
     let unlisten: (() => void) | undefined;
+    let unlistenDetected: (() => void) | undefined;
     void tauriClient
       .subscribeAutosyncEvents((payload) => {
-        if (payload.appliedPrefixes || payload.repairedProton) {
+        if (payload.appliedPrefixes || payload.repairedProton || payload.appliedShortcuts) {
           void loadPrefixSnapshot();
+          void loadOnboardingData();
         }
       })
       .then((fn) => {
         unlisten = fn;
       });
+    void tauriClient
+      .subscribeGameDetected(() => {
+        void loadOnboardingData();
+      })
+      .then((fn) => {
+        unlistenDetected = fn;
+      });
     return () => {
       if (unlisten) unlisten();
+      if (unlistenDetected) unlistenDetected();
     };
-  }, [backend.isTauri, loadPrefixSnapshot]);
+  }, [backend.isTauri, loadPrefixSnapshot, loadOnboardingData]);
 
   const selectTab = (next: PcSyncTab) => {
     setActiveTab(next);
@@ -507,7 +549,6 @@ export function PcSyncPage({
                 Procurar jogos no PC
               </Button>
               <Button
-                tone="accent"
                 disabled={busy || !pc?.installed}
                 onClick={() => void runAction(() => tauriClient.runPcAgentSync())}
               >
@@ -515,9 +556,23 @@ export function PcSyncPage({
                 Sincronizar agora
               </Button>
               <Button
+                tone="accent"
+                disabled={busy}
+                onClick={() => {
+                  setConfigureDetectedGame(null);
+                  setAddGameOpen(true);
+                }}
+              >
+                <ActionIcon name="plus" />
+                Adicionar jogo
+              </Button>
+              <Button
                 disabled={busy}
                 aria-label="Atualizar lista de jogos"
-                onClick={() => void backend.refreshPcAgent()}
+                onClick={() => {
+                  void backend.refreshPcAgent();
+                  void loadOnboardingData();
+                }}
               >
                 <ActionIcon name="refresh" />
                 Atualizar
@@ -660,6 +715,22 @@ export function PcSyncPage({
               </Callout>
             ) : null}
 
+            <DetectedGamesBanner
+              games={detectedGames}
+              mode="compact"
+              busy={busy}
+              onConfigure={(game) => {
+                setConfigureDetectedGame(game);
+                setAddGameOpen(true);
+              }}
+              onDismiss={(id) => {
+                void tauriClient
+                  .gameDismissDetected(id)
+                  .then(() => setDetectedGames((prev) => prev.filter((g) => g.id !== id)))
+                  .catch((err) => toast.error(normalizeCommandError(err).message));
+              }}
+            />
+
             <Panel className={styles.listPanel}>
               <div className={styles.listHeader}>
                 <h2 className={styles.sectionTitle}>
@@ -774,8 +845,9 @@ export function PcSyncPage({
                           ) : null}
                         </span>
                         <span role="cell" className={styles.statusDotRow}>
-                          {row.wrapperState === "pending_steam_close" ? (
-                            <Tag tone="warning">◷ Pendente</Tag>
+                          {row.wrapperState === "pending_steam_close" ||
+                          pendingQueue.some((q) => q.gameName.toLowerCase() === row.name.toLowerCase()) ? (
+                            <Tag tone="warning">◷ Pendente Steam</Tag>
                           ) : row.wrapperState === "pending_disable" ? (
                             <Tag tone="neutral">◷ Desativando</Tag>
                           ) : row.wrapperState === "error" ? (
@@ -783,6 +855,13 @@ export function PcSyncPage({
                               <Tag tone="warning">⚠ Falha</Tag>
                               {row.lastError ? (
                                 <span className={styles.inlineErrorText}>{row.lastError}</span>
+                              ) : null}
+                            </div>
+                          ) : row.preRegistered && !row.lastSyncAt && !row.accessible ? (
+                            <div className={styles.errorStateCell}>
+                              <Tag tone="info">◷ Aguardando 1º save</Tag>
+                              {autoSyncOn ? (
+                                <Tag tone="success">✓ Auto sync armado</Tag>
                               ) : null}
                             </div>
                           ) : !row.accessible ? (
@@ -891,6 +970,18 @@ export function PcSyncPage({
                   })}
                 </div>
               )}
+            </Panel>
+
+            <Panel>
+              <div className={styles.listHeader}>
+                <span className={styles.sectionDescription}>
+                  Atalhos <code>.desktop</code> sincronizam automaticamente ao adicionar jogos ou
+                  alterar <code>shortcuts.vdf</code>.
+                </span>
+                <LinkButton to="/steam-srm" className={styles.actionButton}>
+                  Abrir Biblioteca Steam →
+                </LinkButton>
+              </div>
             </Panel>
 
             <AdvancedDetails
@@ -1093,6 +1184,32 @@ export function PcSyncPage({
           busy={prefixBusy}
           onCancel={() => setAssignGameTarget(null)}
           onSubmit={handleAssignGamePrefix}
+        />
+      ) : null}
+
+      {addGameOpen ? (
+        <AddGameSheet
+          steamRunning={Boolean(pc?.steamRunning)}
+          libraries={libraries}
+          protonTools={prefixSnapshot?.protonTools ?? []}
+          createDesktopIconsOnDesktop={automationSettings?.createDesktopIconsOnDesktop ?? true}
+          initialDetectedGame={configureDetectedGame}
+          onClose={() => {
+            setAddGameOpen(false);
+            setConfigureDetectedGame(null);
+          }}
+          onCompleted={(result: GameCommitPipelineResultDto) => {
+            setAddGameOpen(false);
+            setConfigureDetectedGame(null);
+            const msg = result.queuedForSteamClose
+              ? `${result.gameName} preparado e na fila Steam (AppID ${result.appId}).`
+              : `${result.gameName} configurado com sucesso (AppID ${result.appId}).`;
+            setMessage(msg);
+            toast.success(msg);
+            void backend.refreshPcAgent();
+            void loadPrefixSnapshot();
+            void loadOnboardingData();
+          }}
         />
       ) : null}
     </>

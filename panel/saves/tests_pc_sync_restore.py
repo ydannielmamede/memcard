@@ -350,3 +350,363 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             self.assertEqual(backend.pushed_dirs, [])
             self.assertNotIn("last_synced_hash", state["games"]["hades"])
             self.assertEqual(state["games"]["hades"]["last_deleted_at"], tombstone["deleted_at"])
+
+    def test_preregistered_game_without_saves_skips_cleanly(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            backend = _FakeBackend(remote_files={})
+            ludusavi = _FakeLudusavi([])
+            game = mod.PcGameEntry(
+                name="PendingTitle",
+                launcher="steam",
+                is_non_steam=True,
+                pre_registered=True,
+                wrapped=True,
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+            res = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="sync",
+            )
+            self.assertEqual(res.action, "skipped_empty")
+            self.assertIn("Pré-registrado", res.detail)
+
+            roundtrip = mod.PcGameEntry.from_dict(game.to_dict())
+            self.assertTrue(roundtrip.pre_registered)
+
+    def test_custom_save_paths_stage_and_restore(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_dir = root / "custom-saves"
+            save_dir.mkdir(parents=True)
+            save_file = save_dir / "slot1.sav"
+            save_file.write_bytes(b"custom-save-payload")
+            game = mod.PcGameEntry(
+                name="CustomPathGame",
+                launcher="steam",
+                pre_registered=True,
+                custom_save_paths=[str(save_dir)],
+            )
+            staged = root / "staged"
+            copied = mod._stage_custom_save_paths(game, staged)
+            self.assertEqual(copied, 1)
+            self.assertTrue((staged / "custom_mapping.json").is_file())
+
+            save_file.unlink()
+            restored_files, restored_dirs = mod._restore_custom_save_paths(game, staged)
+            self.assertEqual(restored_files, 1)
+            self.assertEqual(len(restored_dirs), 1)
+            self.assertEqual(save_file.read_bytes(), b"custom-save-payload")
+
+    def test_uninitialized_isolated_prefix_receives_cloud_save_before_first_launch(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_dir = root / "home/u/.local/share/Steam/steamapps/compatdata/3631224242/pfx/drive_c/users/steamuser/AppData/Local/WB/LEGO/SaveGames/steam/123"
+            old_cfg = root / "home/u/.local/share/Steam/steamapps/compatdata/3631224242/pfx/drive_c/users/steamuser/AppData/Local/Dinner/Saved/Config/Windows"
+            isolated_pfx = root / "hd500/MemCardLibrary/prefixes/lego-batman"
+            (isolated_pfx / "pfx").mkdir(parents=True)  # NO drive_c/users/steamuser yet!
+
+            old_dir.mkdir(parents=True)
+            old_cfg.mkdir(parents=True)
+            real_sav = b"S" * 50_000
+            ini_data = b"[Settings]\nRes=1920x1080\n"
+            (old_dir / "SaveSlot_0_TT.sav").write_bytes(real_sav)
+            (old_cfg / "GameUserSettings.ini").write_bytes(ini_data)
+
+            sav_rel = old_dir.as_posix().lstrip("/")
+            cfg_rel = old_cfg.as_posix().lstrip("/")
+            backend = _FakeBackend(
+                remote_files={
+                    f"drive-0/{sav_rel}/SaveSlot_0_TT.sav": real_sav,
+                    f"drive-0/{cfg_rel}/GameUserSettings.ini": ini_data,
+                },
+                archive_label="Lego Batman_27-12-2026_12-36-46.zip",
+            )
+            ludusavi = _FakeLudusavi([old_dir / "SaveSlot_0_TT.sav", old_cfg / "GameUserSettings.ini"])
+            game = mod.PcGameEntry(
+                name="Lego Batman: Legacy of the Dark Knight",
+                launcher="steam",
+                app_id="2219794449",
+                app_ids=["3631224242", "2219794449"],
+                preferred_prefix_path=str(isolated_pfx),
+                save_dirs=[str(old_dir), str(old_cfg)],
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+
+            with patch.dict("os.environ", {"STEAM_COMPAT_DATA_PATH": str(isolated_pfx)}, clear=False):
+                res = mod.sync_pc_game(
+                    game,
+                    config=cfg,
+                    backend=backend,
+                    ludusavi=ludusavi,
+                    state=state,
+                    mode="sync",
+                )
+
+            self.assertEqual(res.action, "pulled")
+            target_sav = isolated_pfx / "pfx/drive_c/users/steamuser/AppData/Local/WB/LEGO/SaveGames/steam/123/SaveSlot_0_TT.sav"
+            target_ini = isolated_pfx / "pfx/drive_c/users/steamuser/AppData/Local/Dinner/Saved/Config/Windows/GameUserSettings.ini"
+            self.assertTrue(target_sav.is_file())
+            self.assertEqual(target_sav.read_bytes(), real_sav)
+            self.assertTrue(target_ini.is_file())
+            self.assertEqual(target_ini.read_bytes(), ini_data)
+
+    def test_empty_isolated_prefix_seeds_even_when_old_compatdata_matches_remote(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_dir = root / "home/u/.local/share/Steam/steamapps/compatdata/4054393915/pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123"
+            isolated_pfx = root / "hd500/MemCardLibrary/prefixes/megabonk"
+            (isolated_pfx / "pfx").mkdir(parents=True)
+            old_dir.mkdir(parents=True)
+
+            prog_data = b"P" * 11_776
+            stats_data = b"T" * 18_540
+            (old_dir / "progression.json").write_bytes(prog_data)
+            (old_dir / "stats.json").write_bytes(stats_data)
+
+            old_rel = old_dir.as_posix().lstrip("/")
+            backend = _FakeBackend(
+                remote_files={
+                    f"drive-0/{old_rel}/progression.json": prog_data,
+                    f"drive-0/{old_rel}/stats.json": stats_data,
+                },
+                archive_label="Megabonk_26-12-2026_17-20-30.zip",
+            )
+            ludusavi = _FakeLudusavi([old_dir / "progression.json", old_dir / "stats.json"])
+            game = mod.PcGameEntry(
+                name="Megabonk",
+                launcher="steam",
+                app_id="4054393915",
+                preferred_prefix_path=str(isolated_pfx),
+                save_dirs=[str(old_dir)],
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+
+            with patch.dict("os.environ", {"STEAM_COMPAT_DATA_PATH": str(isolated_pfx)}, clear=False):
+                res = mod.sync_pc_game(
+                    game,
+                    config=cfg,
+                    backend=backend,
+                    ludusavi=ludusavi,
+                    state=state,
+                    mode="sync",
+                )
+
+            self.assertEqual(res.action, "pulled")
+            target_prog = isolated_pfx / "pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123/progression.json"
+            target_stats = isolated_pfx / "pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123/stats.json"
+            self.assertEqual(target_prog.read_bytes(), prog_data)
+            self.assertEqual(target_stats.read_bytes(), stats_data)
+
+    def test_active_prefix_prunes_inactive_prefix_from_pushed_backup(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_dir = root / "home/u/.local/share/Steam/steamapps/compatdata/4054393915/pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123"
+            iso_dir = root / "hd500/MemCardLibrary/prefixes/megabonk/pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123"
+            old_dir.mkdir(parents=True)
+            iso_dir.mkdir(parents=True)
+
+            (old_dir / "progression.json").write_bytes(b"OLD" * 4000)
+            (iso_dir / "progression.json").write_bytes(b"NEW" * 4000)
+
+            backend = _FakeBackend(remote_files={})
+            ludusavi = _FakeLudusavi([old_dir / "progression.json", iso_dir / "progression.json"])
+            isolated_pfx = root / "hd500/MemCardLibrary/prefixes/megabonk"
+            game = mod.PcGameEntry(
+                name="Megabonk",
+                launcher="steam",
+                app_id="4054393915",
+                preferred_prefix_path=str(isolated_pfx),
+                save_dirs=[str(old_dir)],
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+
+            with patch.dict("os.environ", {"STEAM_COMPAT_DATA_PATH": str(isolated_pfx)}, clear=False):
+                res = mod.sync_pc_game(
+                    game,
+                    config=cfg,
+                    backend=backend,
+                    ludusavi=ludusavi,
+                    state=state,
+                    mode="push",
+                )
+
+            self.assertEqual(res.action, "pushed")
+            self.assertEqual(len(backend.pushed_dirs), 1)
+            pushed_keys = list(backend.pushed_dirs[0].keys())
+            self.assertEqual(len(pushed_keys), 1)
+            self.assertIn("hd500/MemCardLibrary/prefixes/megabonk", pushed_keys[0])
+            self.assertNotIn("compatdata/4054393915", pushed_keys[0])
+
+    def test_auto_push_blocks_settings_only_and_drastic_size_regression_unless_forced(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_dir = root / "iso/pfx/drive_c/users/steamuser/AppData/Local/Game/SaveGames"
+            cfg_dir = root / "iso/pfx/drive_c/users/steamuser/AppData/Local/Game/Config"
+            save_dir.mkdir(parents=True)
+            cfg_dir.mkdir(parents=True)
+
+            big_sav = b"A" * 100_000
+            ini_bytes = b"[Graphics]\nMode=Fullscreen\n"
+            (cfg_dir / "GameUserSettings.ini").write_bytes(ini_bytes)
+
+            sav_rel = save_dir.as_posix().lstrip("/")
+            cfg_rel = cfg_dir.as_posix().lstrip("/")
+            remote = {
+                f"drive-0/{sav_rel}/SaveSlot_0_TT.sav": big_sav,
+                f"drive-0/{cfg_rel}/GameUserSettings.ini": ini_bytes,
+            }
+            backend = _FakeBackend(remote_files=remote)
+            ludusavi = _FakeLudusavi([cfg_dir / "GameUserSettings.ini"])
+            game = mod.PcGameEntry(
+                name="Lego Batman: Legacy of the Dark Knight",
+                launcher="steam",
+                app_id="2219794449",
+                preferred_prefix_path=str(root / "iso"),
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+
+            # Rule 1: settings-only (.ini) cannot overwrite real saves automatically
+            res_blocked = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="push",
+            )
+            self.assertEqual(res_blocked.action, "skipped_corrupt")
+            self.assertIn("configurações", res_blocked.detail)
+            self.assertEqual(backend.pushed_dirs, [])
+
+            # Rule 2: >80% drop on >=32 KiB primary saves is blocked automatically
+            tiny_sav = save_dir / "SaveSlot_0_TT.sav"
+            tiny_sav.write_bytes(b"B" * 5_000)
+            ludusavi2 = _FakeLudusavi([tiny_sav, cfg_dir / "GameUserSettings.ini"])
+            res_drop = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi2,
+                state=state,
+                mode="push",
+            )
+            self.assertEqual(res_drop.action, "skipped_corrupt")
+            self.assertIn(">80%", res_drop.detail)
+            self.assertEqual(backend.pushed_dirs, [])
+
+            # Manual force_push bypasses regression guard
+            res_forced = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi2,
+                state=state,
+                mode="push",
+                force_push=True,
+            )
+            self.assertEqual(res_forced.action, "pushed")
+            self.assertEqual(len(backend.pushed_dirs), 1)
+
+    def test_legacy_dual_prefix_archive_prefers_largest_file_when_seeding_empty_prefix(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_old = (root / "home/u/.local/share/Steam/steamapps/compatdata/4054393915/pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123").as_posix().lstrip("/")
+            p_small = (root / "hd500/MemCardLibrary/prefixes/megabonk/pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123").as_posix().lstrip("/")
+            new_pfx = root / "new_iso"
+            (new_pfx / "pfx").mkdir(parents=True)
+
+            big_prog = b"R" * 11_776
+            small_prog = b"x" * 1_388
+            backend = _FakeBackend(
+                remote_files={
+                    f"drive-0/{p_old}/progression.json": big_prog,
+                    f"drive-0/{p_small}/progression.json": small_prog,
+                }
+            )
+            ludusavi = _FakeLudusavi([])
+            game = mod.PcGameEntry(
+                name="Megabonk",
+                launcher="steam",
+                app_id="4054393915",
+                preferred_prefix_path=str(new_pfx),
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+            res = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="sync",
+            )
+            self.assertEqual(res.action, "pulled")
+            target = new_pfx / "pfx/drive_c/users/steamuser/AppData/LocalLow/Ved/Megabonk/Saves/CloudDir/123/progression.json"
+            self.assertEqual(target.read_bytes(), big_prog)
+
+    def test_partial_isolated_prefix_with_existing_ini_still_receives_missing_sav_files(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_sav_dir = root / "old/pfx/drive_c/users/steamuser/AppData/Local/WB/LEGO/SaveGames/steam/123"
+            old_cfg_dir = root / "old/pfx/drive_c/users/steamuser/AppData/Local/Dinner/Saved/Config/Windows"
+            iso_pfx = root / "iso"
+            iso_cfg_dir = iso_pfx / "pfx/drive_c/users/steamuser/AppData/Local/Dinner/Saved/Config/Windows"
+            old_sav_dir.mkdir(parents=True)
+            old_cfg_dir.mkdir(parents=True)
+            iso_cfg_dir.mkdir(parents=True)
+
+            sav_bytes = b"Z" * 100_000
+            ini_bytes = b"[Settings]\nFullscreen=1\n"
+            (old_sav_dir / "SaveSlot_0_TT.sav").write_bytes(sav_bytes)
+            (old_cfg_dir / "GameUserSettings.ini").write_bytes(ini_bytes)
+            (iso_cfg_dir / "GameUserSettings.ini").write_bytes(b"[Settings]\nFullscreen=0\n")
+
+            sav_rel = old_sav_dir.as_posix().lstrip("/")
+            cfg_rel = old_cfg_dir.as_posix().lstrip("/")
+            backend = _FakeBackend(
+                remote_files={
+                    f"drive-0/{sav_rel}/SaveSlot_0_TT.sav": sav_bytes,
+                    f"drive-0/{cfg_rel}/GameUserSettings.ini": ini_bytes,
+                }
+            )
+            ludusavi = _FakeLudusavi([iso_cfg_dir / "GameUserSettings.ini"])
+            game = mod.PcGameEntry(
+                name="Lego Batman: Legacy of the Dark Knight",
+                launcher="steam",
+                app_id="2219794449",
+                preferred_prefix_path=str(iso_pfx),
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+            res = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="pull",
+                force_pull=True,
+            )
+            self.assertEqual(res.action, "pulled")
+            target_sav = iso_pfx / "pfx/drive_c/users/steamuser/AppData/Local/WB/LEGO/SaveGames/steam/123/SaveSlot_0_TT.sav"
+            self.assertTrue(target_sav.is_file())
+            self.assertEqual(target_sav.read_bytes(), sav_bytes)
+            self.assertEqual((iso_cfg_dir / "GameUserSettings.ini").read_bytes(), ini_bytes)

@@ -1,15 +1,19 @@
+import { useEffect, useState } from "react";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Tag } from "../../components/ui/Tag";
 import type {
   GamePrefixBindingDto,
   PrefixEntryDto,
+  ProtonToolDto,
 } from "../../services/types";
 import {
   formatPrefixBytes,
   healthBadgeMeta,
   prefixModeLabel,
+  protonDisplayLabel,
 } from "./prefixFormat";
+import { ProtonToolPicker } from "./ProtonToolPicker";
 import styles from "./GamePrefixCard.module.css";
 
 type GamePrefixCardProps = {
@@ -18,10 +22,14 @@ type GamePrefixCardProps = {
   protonLabel: string;
   isOverride: boolean;
   srmDefaultProton: string | null;
+  protonTools?: readonly ProtonToolDto[];
+  currentProtonTool?: string | null;
+  steamRunning?: boolean;
   busy?: boolean;
   onOpenDir?: (prefixPath: string) => void;
   onRepair?: (prefixPath: string) => void;
   onChangePrefix: () => void;
+  onQuickChangeProton?: (protonTool: string | null, closeSteamFirst: boolean) => Promise<void> | void;
 };
 
 export function GamePrefixCard({
@@ -30,15 +38,36 @@ export function GamePrefixCard({
   protonLabel,
   isOverride,
   srmDefaultProton,
+  protonTools = [],
+  currentProtonTool = null,
+  steamRunning = false,
   busy = false,
   onOpenDir,
   onRepair,
   onChangePrefix,
+  onQuickChangeProton,
 }: GamePrefixCardProps) {
   const mode = binding?.mode ?? (prefix?.origin === "memcard_library" ? "isolated_library" : "steam_auto");
   const health = prefix ? healthBadgeMeta(prefix.health) : null;
   const canOpen = Boolean(prefix && onOpenDir);
   const canRepair = Boolean(prefix && !prefix.readOnly && prefix.health === "corrupted" && onRepair);
+  const canQuickProton = Boolean(onQuickChangeProton && protonTools.length > 0);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [draftProton, setDraftProton] = useState<string | null>(currentProtonTool ?? null);
+
+  useEffect(() => {
+    setDraftProton(currentProtonTool ?? null);
+  }, [currentProtonTool]);
+
+  const normalizedDraft = (draftProton ?? "").trim() || null;
+  const normalizedCurrent = (currentProtonTool ?? "").trim() || null;
+  const protonChanged = normalizedDraft !== normalizedCurrent;
+
+  const submitQuickProton = async (closeSteamFirst: boolean) => {
+    if (!onQuickChangeProton || !protonChanged) return;
+    await onQuickChangeProton(normalizedDraft, closeSteamFirst);
+    setQuickOpen(false);
+  };
 
   return (
     <section className={styles.card} aria-label="Prefixo e compatibilidade">
@@ -75,6 +104,18 @@ export function GamePrefixCard({
               onClick={() => onRepair?.(prefix!.path)}
             >
               Reparar
+            </Button>
+          ) : null}
+          {canQuickProton ? (
+            <Button
+              className={styles.compactBtn}
+              disabled={busy}
+              onClick={() => {
+                setDraftProton(currentProtonTool ?? null);
+                setQuickOpen((v) => !v);
+              }}
+            >
+              Trocar só Proton
             </Button>
           ) : null}
           <Button
@@ -142,6 +183,66 @@ export function GamePrefixCard({
           </span>
         </div>
       </div>
+
+      {quickOpen && canQuickProton ? (
+        <div className={styles.quickProtonBar} role="region" aria-label="Trocar somente o Proton">
+          <div className={styles.quickProtonTop}>
+            <div className={styles.quickProtonPicker}>
+              <ProtonToolPicker
+                tools={protonTools}
+                value={draftProton}
+                onChange={setDraftProton}
+                allowInherit
+                inheritedLabel={
+                  srmDefaultProton ? protonDisplayLabel(srmDefaultProton, protonTools) : null
+                }
+                disabled={busy}
+                ariaLabel="Selecionar versão rápida do Proton"
+              />
+            </div>
+            <div className={styles.quickProtonActions}>
+              {steamRunning ? (
+                <>
+                  <Button
+                    className={styles.compactBtn}
+                    disabled={busy || !protonChanged}
+                    onClick={() => void submitQuickProton(false)}
+                  >
+                    Enfileirar na Steam
+                  </Button>
+                  <Button
+                    tone="accent"
+                    className={styles.compactBtn}
+                    disabled={busy || !protonChanged}
+                    onClick={() => void submitQuickProton(true)}
+                  >
+                    {busy ? "Aplicando…" : "Fechar Steam e aplicar"}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  tone="accent"
+                  className={styles.compactBtn}
+                  disabled={busy || !protonChanged}
+                  onClick={() => void submitQuickProton(false)}
+                >
+                  {busy ? "Aplicando…" : "Aplicar só Proton"}
+                </Button>
+              )}
+              <Button
+                className={styles.compactBtn}
+                disabled={busy}
+                onClick={() => setQuickOpen(false)}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </div>
+          <p className={styles.quickProtonHint}>
+            Altera somente o Proton (CompatToolMapping). Prefixo, saves e Auto Sync não são modificados.
+          </p>
+        </div>
+      ) : null}
 
       {prefix?.launchOptionsPreview ? (
         <div className={styles.commandStrip}>

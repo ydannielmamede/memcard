@@ -101,6 +101,8 @@ def api_v1_index(request):
                 "game_banner": "GET /api/v1/games/<id>/banner/",
                 "game_fetch_cover": "POST /api/v1/games/<id>/fetch-cover/ (escopos: write, admin)",
                 "game_fetch_banner": "POST /api/v1/games/<id>/fetch-banner/ (escopos: write, admin)",
+                "sgdb_search": "GET /api/v1/sgdb/search/?q=<query>",
+                "sgdb_assets": "GET /api/v1/sgdb/assets/<sgdb_game_id>/",
                 "game_favorite": "POST /api/v1/games/<id>/favorite/ (escopos: write, admin)",
                 "game_retention": "POST /api/v1/games/<id>/retention/ (escopos: write, admin)",
                 "game_upload_save": "POST /api/v1/games/<id>/upload-save/ (escopos: write, admin)",
@@ -596,3 +598,136 @@ def metrics_prometheus(request):
     )
     resp["Cache-Control"] = "no-store"
     return resp
+
+
+def _filter_sgdb_asset_list(items: list | None, *, limit: int = 8) -> list[dict]:
+    from .services.covers import _is_allowed_cover_url
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        thumb = str(item.get("thumb") or url).strip()
+        if not url or url in seen or not _is_allowed_cover_url(url):
+            continue
+        if thumb and not _is_allowed_cover_url(thumb):
+            thumb = url
+        seen.add(url)
+        out.append(
+            {
+                "url": url,
+                "thumb": thumb,
+                "width": item.get("width"),
+                "height": item.get("height"),
+                "mime": item.get("mime") or "",
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+@require_GET
+@_api_v1_required
+def api_v1_sgdb_search(request):
+    """Proxy autenticado somente-leitura para busca de jogos no SteamGridDB."""
+    from urllib.parse import quote
+
+    from .services.covers import SGDB_API_BASE, _sgdb_get_json, rank_sgdb_results
+
+    api_key = str(get_setting("STEAMGRIDDB_API_KEY", "") or "").strip()
+    if not api_key:
+        return JsonResponse({"ok": True, "configured": False, "results": []})
+
+    query = request.GET.get("q", "").strip()
+    if not query:
+        return JsonResponse({"ok": True, "configured": True, "results": []})
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "MemCard/1.0",
+        "Accept": "application/json",
+    }
+    search_url = f"{SGDB_API_BASE}/search/autocomplete/{quote(query, safe='')}"
+    payload = _sgdb_get_json(search_url, headers=headers)
+    raw_results = (payload or {}).get("data") or []
+    ranked = rank_sgdb_results(raw_results, query, request.GET.get("platform", ""))
+    results = [
+        {
+            "id": item.get("id"),
+            "name": str(item.get("name") or ""),
+            "release_date": item.get("release_date"),
+            "verified": bool(item.get("verified")),
+        }
+        for item in ranked[:6]
+        if item.get("id")
+    ]
+    return JsonResponse({"ok": True, "configured": True, "results": results})
+
+
+@require_GET
+@_api_v1_required
+def api_v1_sgdb_assets(request, sgdb_game_id: int):
+    """Proxy autenticado somente-leitura para grids, heroes, logos e icons no SteamGridDB."""
+    from .services.covers import SGDB_API_BASE, _sgdb_get_json
+
+    api_key = str(get_setting("STEAMGRIDDB_API_KEY", "") or "").strip()
+    if not api_key:
+        return JsonResponse(
+            {
+                "ok": True,
+                "configured": False,
+                "sgdb_game_id": str(sgdb_game_id),
+                "vertical_grids": [],
+                "horizontal_grids": [],
+                "heroes": [],
+                "logos": [],
+                "icons": [],
+            }
+        )
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "MemCard/1.0",
+        "Accept": "application/json",
+    }
+    v_payload = _sgdb_get_json(
+        f"{SGDB_API_BASE}/grids/game/{sgdb_game_id}",
+        headers=headers,
+        params={"dimensions": "600x900,342x482,660x930", "types": "static"},
+    )
+    h_payload = _sgdb_get_json(
+        f"{SGDB_API_BASE}/grids/game/{sgdb_game_id}",
+        headers=headers,
+        params={"dimensions": "920x430,460x215", "types": "static"},
+    )
+    heroes_payload = _sgdb_get_json(
+        f"{SGDB_API_BASE}/heroes/game/{sgdb_game_id}",
+        headers=headers,
+        params={"types": "static"},
+    )
+    logos_payload = _sgdb_get_json(
+        f"{SGDB_API_BASE}/logos/game/{sgdb_game_id}",
+        headers=headers,
+        params={"types": "static"},
+    )
+    icons_payload = _sgdb_get_json(
+        f"{SGDB_API_BASE}/icons/game/{sgdb_game_id}",
+        headers=headers,
+        params={"types": "static"},
+    )
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "configured": True,
+            "sgdb_game_id": str(sgdb_game_id),
+            "vertical_grids": _filter_sgdb_asset_list((v_payload or {}).get("data")),
+            "horizontal_grids": _filter_sgdb_asset_list((h_payload or {}).get("data")),
+            "heroes": _filter_sgdb_asset_list((heroes_payload or {}).get("data")),
+            "logos": _filter_sgdb_asset_list((logos_payload or {}).get("data")),
+            "icons": _filter_sgdb_asset_list((icons_payload or {}).get("data")),
+        }
+    )

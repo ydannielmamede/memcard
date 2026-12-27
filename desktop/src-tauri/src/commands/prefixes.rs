@@ -10,7 +10,8 @@ use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
     PrefixAssignInputDto, PrefixAssignResultDto, PrefixCloneInputDto, PrefixCreateInputDto,
     PrefixEntryDto, PrefixHubSnapshotDto, PrefixRemoveInputDto, PrefixRemoveResultDto,
-    PrefixRepairResultDto, PrefixSizeDto, ProtonToolDto,
+    PrefixRepairResultDto, PrefixSizeDto, ProtonToolDto, ProtonToolSetInputDto,
+    ProtonToolSetResultDto,
 };
 use crate::infrastructure::local::pc_agent::{default_pc_agent_config_path, is_steam_running};
 use crate::infrastructure::local::prefix_runtimes::{
@@ -66,6 +67,61 @@ pub async fn prefix_create(
     .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
 }
 
+async fn shutdown_steam_gracefully_async() -> Result<(), CommandErrorDto> {
+    if !is_steam_running() {
+        return Ok(());
+    }
+    let _ = tokio::task::spawn_blocking(|| {
+        let mut cmd = std::process::Command::new("steam");
+        cmd.arg("-shutdown")
+            .env_remove("LD_PRELOAD")
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = cmd.spawn();
+    })
+    .await;
+
+    let mut closed = false;
+    for _ in 0..60 {
+        if !is_steam_running() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if closed {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    }
+    if !closed || is_steam_running() {
+        return Err(DomainError::Validation(
+            "A Steam ainda está em execução. Feche-a manualmente ou enfileire a alteração."
+                .to_string(),
+        )
+        .to_dto());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn prefix_set_proton_tool(
+    state: State<'_, Arc<AppState>>,
+    input: ProtonToolSetInputDto,
+) -> Result<ProtonToolSetResultDto, CommandErrorDto> {
+    if input.close_steam_first {
+        shutdown_steam_gracefully_async().await?;
+    }
+    let state_arc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        prefixes::set_game_proton_tool_sync(&state_arc, input).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
+}
+
 #[tauri::command]
 pub async fn prefix_assign_game(
     state: State<'_, Arc<AppState>>,
@@ -73,39 +129,8 @@ pub async fn prefix_assign_game(
 ) -> Result<PrefixAssignResultDto, CommandErrorDto> {
     let state_arc = Arc::clone(&state);
 
-    if input.close_steam_first && is_steam_running() {
-        let _ = tokio::task::spawn_blocking(|| {
-            let mut cmd = std::process::Command::new("steam");
-            cmd.arg("-shutdown")
-                .env_remove("LD_PRELOAD")
-                .env_remove("LD_LIBRARY_PATH")
-                .env_remove("APPIMAGE")
-                .env_remove("APPDIR")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            let _ = cmd.spawn();
-        })
-        .await;
-
-        let mut closed = false;
-        for _ in 0..60 {
-            if !is_steam_running() {
-                closed = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        if closed {
-            tokio::time::sleep(Duration::from_millis(1200)).await;
-        }
-        if !closed || is_steam_running() {
-            return Err(DomainError::Validation(
-                "A Steam ainda está em execução. Feche-a manualmente ou enfileire a alteração."
-                    .to_string(),
-            )
-            .to_dto());
-        }
+    if input.close_steam_first {
+        shutdown_steam_gracefully_async().await?;
     }
 
     let want_pull = input.save_strategy == "pull_from_server";

@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.5"
+AGENT_VERSION = "1.3.6"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -61,6 +61,9 @@ REMOTE_CONFLICTS_DIR = ".memcard-conflicts"
 REMOTE_DELETED_DIR = ".memcard-deleted"
 WRAPPER_MARKER = "memcard-pc-sync"
 ALL_ZERO_OR_FF_MIN_BYTES = 64
+CONFIG_ONLY_SAVE_EXTENSIONS = {".ini", ".cfg", ".conf", ".log", ".txt"}
+PUSH_REGRESSION_MIN_BYTES = 32 * 1024
+PUSH_REGRESSION_MIN_RATIO = 0.20
 MAX_ZIP_ENTRIES = 100_000
 MAX_ZIP_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 
@@ -430,6 +433,9 @@ class PcGameEntry:
     shortcuts_vdf_path: str = ""
     auto_sync_disabled: bool = False
     preferred_prefix_path: str = ""
+    pre_registered: bool = False
+    custom_save_paths: list[str] = field(default_factory=list)
+    exe_path: str = ""
 
     @property
     def slug(self) -> str:
@@ -451,6 +457,9 @@ class PcGameEntry:
             "shortcuts_vdf_path": self.shortcuts_vdf_path,
             "auto_sync_disabled": self.auto_sync_disabled,
             "preferred_prefix_path": self.preferred_prefix_path,
+            "pre_registered": self.pre_registered,
+            "custom_save_paths": list(self.custom_save_paths),
+            "exe_path": self.exe_path,
         }
 
     @classmethod
@@ -483,6 +492,13 @@ class PcGameEntry:
             shortcuts_vdf_path=str(raw.get("shortcuts_vdf_path") or "").strip(),
             auto_sync_disabled=bool(raw.get("auto_sync_disabled", False)),
             preferred_prefix_path=str(raw.get("preferred_prefix_path") or "").strip(),
+            pre_registered=bool(raw.get("pre_registered", False)),
+            custom_save_paths=[
+                str(p).strip()
+                for p in (raw.get("custom_save_paths") or [])
+                if str(p).strip()
+            ],
+            exe_path=str(raw.get("exe_path") or "").strip(),
         )
 
 
@@ -3907,14 +3923,59 @@ def repair_all_steam_proton_prefixes(
     return results
 
 
+def _resolve_explicit_active_prefix(game: PcGameEntry) -> Path | None:
+    """Retorna o prefixo explícito ativo (`STEAM_COMPAT_DATA_PATH` ou `preferred_prefix_path`)."""
+    env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
+    if env_compat:
+        return Path(env_compat)
+    preferred = (getattr(game, "preferred_prefix_path", "") or "").strip()
+    if preferred:
+        return Path(preferred)
+    return None
+
+
+def _resolve_active_prefix_for_game(game: PcGameEntry) -> Path | None:
+    """Retorna o prefixo Wine/Proton ativo (explícito ou `compatdata/<app_id>` principal)."""
+    explicit = _resolve_explicit_active_prefix(game)
+    if explicit is not None:
+        return explicit
+    if game.launcher != "steam":
+        return None
+    app_id = str(getattr(game, "app_id", "") or "").strip()
+    if not app_id or not app_id.isdigit():
+        return None
+    for sr in _discover_steam_library_roots():
+        candidate = sr / "steamapps" / "compatdata" / app_id
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _prefix_contains_logical_path(prefix_dir: Path, logical_path: str) -> bool:
+    """Indica se `logical_path` pertence ao diretório do prefixo informado."""
+    norm = (logical_path or "").replace("\\", "/").casefold()
+    if not norm:
+        return False
+    candidates = {str(prefix_dir).replace("\\", "/").rstrip("/").casefold()}
+    try:
+        candidates.add(str(prefix_dir.resolve()).replace("\\", "/").rstrip("/").casefold())
+    except OSError:
+        pass
+    for base in candidates:
+        if base and (norm == base or norm.startswith(base + "/")):
+            return True
+    return False
+
+
 def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
     """Localiza raízes `drive_c/users/<user>` priorizando prefixo explícito/configurado."""
     found: list[Path] = []
     seen: set[str] = set()
 
-    def _add_prefix_users(prefix_dir: Path) -> None:
+    def _add_prefix_users(prefix_dir: Path, *, allow_uninitialized: bool = False) -> None:
         if not prefix_dir.is_dir():
             return
+        added_here = 0
         for users_base in (
             prefix_dir / "pfx" / "drive_c" / "users",
             prefix_dir / "drive_c" / "users",
@@ -3930,6 +3991,7 @@ def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
                 if key not in seen:
                     seen.add(key)
                     found.append(steamuser)
+                added_here += 1
             try:
                 children = sorted(users_base.iterdir())
             except OSError:
@@ -3946,13 +4008,27 @@ def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
                 if key not in seen:
                     seen.add(key)
                     found.append(child)
+                added_here += 1
+        if allow_uninitialized and added_here == 0:
+            default_user = (
+                prefix_dir / "drive_c" / "users" / "steamuser"
+                if prefix_dir.name == "pfx"
+                else prefix_dir / "pfx" / "drive_c" / "users" / "steamuser"
+            )
+            try:
+                key = str(default_user.resolve()).casefold()
+            except OSError:
+                key = str(default_user).casefold()
+            if key not in seen:
+                seen.add(key)
+                found.append(default_user)
 
     env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
     if env_compat:
-        _add_prefix_users(Path(env_compat))
+        _add_prefix_users(Path(env_compat), allow_uninitialized=True)
     preferred = (getattr(game, "preferred_prefix_path", "") or "").strip()
     if preferred:
-        _add_prefix_users(Path(preferred))
+        _add_prefix_users(Path(preferred), allow_uninitialized=True)
 
     if game.launcher != "steam":
         return found
@@ -4108,30 +4184,45 @@ def propagate_cross_prefix_restore(
             covered_target_norms.add(raw_norm)
             covered_target_norms.add(res_norm)
 
-    # Passo 2: se o jogo Steam/Proton ainda não tinha pasta de save no compatdata, cria a partir do backup remoto
-    for prefix_root in extra_prefix_roots:
-        prefix_raw_low = str(prefix_root).replace("\\", "/").rstrip("/").casefold()
+    # Passo 2: propaga arquivos ausentes para prefixos locais/isolados (inclusive quando outra
+    # subpasta do mesmo prefixo — ex.: configs .ini — já existia ou já foi restaurada no Passo 1).
+    # Se um ZIP legado tiver arquivos duplicados de múltiplos prefixos para o mesmo caminho
+    # relativo, prefere o maior arquivo (evita que save vazio recém-criado sobrescreva o real).
+    def _is_dir_covered(path: Path) -> bool:
+        raw_low = str(path).replace("\\", "/").rstrip("/").casefold()
         try:
-            prefix_res_low = str(prefix_root.resolve()).replace("\\", "/").rstrip("/").casefold()
+            res_low = str(path.resolve()).replace("\\", "/").rstrip("/").casefold()
         except OSError:
-            prefix_res_low = prefix_raw_low
-        already_covered = any(
-            norm == prefix_raw_low
-            or norm == prefix_res_low
-            or norm.startswith(prefix_raw_low + "/")
-            or norm.startswith(prefix_res_low + "/")
-            for norm in covered_target_norms
-        )
-        if already_covered:
-            continue
-        for r_kind, _r_prefix, r_rel, _logical, staged_path in parsed_remote:
-            if r_kind != "windows_user":
-                continue
-            rel_parts = PurePosixPath(r_rel.replace("\\", "/")).parts
+            res_low = raw_low
+        return raw_low in covered_target_norms or res_low in covered_target_norms
+
+    dedup_user_files: dict[str, tuple[str, Path, int]] = {}
+    dedup_programdata_files: dict[str, tuple[str, Path, int]] = {}
+    for r_kind, _r_prefix, r_rel, _logical, staged_path in parsed_remote:
+        norm_rel = r_rel.replace("\\", "/")
+        key = norm_rel.casefold()
+        try:
+            fsize = staged_path.stat().st_size
+        except OSError:
+            fsize = 0
+        if r_kind == "windows_user":
+            prev = dedup_user_files.get(key)
+            if prev is None or fsize > prev[2]:
+                dedup_user_files[key] = (norm_rel, staged_path, fsize)
+        elif r_kind == "windows_programdata":
+            prev = dedup_programdata_files.get(key)
+            if prev is None or fsize > prev[2]:
+                dedup_programdata_files[key] = (norm_rel, staged_path, fsize)
+
+    for prefix_root in extra_prefix_roots:
+        for norm_rel, staged_path, _fsize in dedup_user_files.values():
+            rel_parts = PurePosixPath(norm_rel).parts
             if not rel_parts:
                 continue
             try:
                 dest = _resolve_case_insensitive_path(prefix_root, rel_parts)
+                if _is_dir_covered(dest.parent):
+                    continue
                 _atomic_copy_file(staged_path, dest, prefix_root)
             except (OSError, ValueError) as exc:
                 logger.warning("[%s] Falha ao propagar save para prefixo Steam %s: %s", game.name, prefix_root, exc)
@@ -4139,7 +4230,86 @@ def propagate_cross_prefix_restore(
             propagated_count += 1
             written_dirs.add(str(dest.parent))
 
+        if dedup_programdata_files:
+            programdata_root = prefix_root.parent.parent / "ProgramData"
+            if programdata_root.is_dir():
+                for norm_rel, staged_path, _fsize in dedup_programdata_files.values():
+                    rel_parts = PurePosixPath(norm_rel).parts
+                    if not rel_parts:
+                        continue
+                    try:
+                        dest = _resolve_case_insensitive_path(programdata_root, rel_parts)
+                        if _is_dir_covered(dest.parent):
+                            continue
+                        _atomic_copy_file(staged_path, dest, programdata_root)
+                    except (OSError, ValueError) as exc:
+                        logger.warning(
+                            "[%s] Falha ao propagar ProgramData para prefixo %s: %s",
+                            game.name,
+                            programdata_root,
+                            exc,
+                        )
+                        continue
+                    propagated_count += 1
+                    written_dirs.add(str(dest.parent))
+
     return propagated_count, sorted(written_dirs)
+
+
+def _prune_mapping_yaml_paths(mapping_path: Path, should_remove) -> bool:
+    """Remove entradas de `files:` em `mapping.yaml` que satisfaçam `should_remove(norm_key)`."""
+    if not mapping_path.is_file():
+        return False
+    try:
+        lines = mapping_path.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+        out: list[str] = []
+        in_files = False
+        files_indent = -1
+        entry_indent: int | None = None
+        skip_indent: int | None = None
+        changed = False
+        for line in lines:
+            stripped = line.lstrip(" ")
+            indent = len(line) - len(stripped)
+            content = stripped.strip()
+            if not content:
+                if skip_indent is None:
+                    out.append(line)
+                continue
+            if skip_indent is not None:
+                if indent > skip_indent:
+                    changed = True
+                    continue
+                skip_indent = None
+            if not in_files:
+                out.append(line)
+                if content == "files:":
+                    in_files = True
+                    files_indent = indent
+                    entry_indent = None
+                continue
+            if indent <= files_indent:
+                in_files = False
+                entry_indent = None
+                out.append(line)
+                continue
+            if entry_indent is None:
+                entry_indent = indent
+            if indent == entry_indent and content.endswith(":"):
+                raw_key = content[:-1].strip()
+                if len(raw_key) >= 2 and raw_key[0] == raw_key[-1] and raw_key[0] in {'"', "'"}:
+                    raw_key = raw_key[1:-1]
+                norm_key = raw_key.replace("\\", "/")
+                if should_remove(norm_key):
+                    skip_indent = indent
+                    changed = True
+                    continue
+            out.append(line)
+        if changed:
+            mapping_path.write_text("".join(out), encoding="utf-8")
+        return changed
+    except OSError:
+        return False
 
 
 def _prune_ignored_from_ludusavi_stage(stage_game_dir: Path) -> int:
@@ -4160,58 +4330,76 @@ def _prune_ignored_from_ludusavi_stage(stage_game_dir: Path) -> int:
             except OSError:
                 continue
 
-    mapping_path = stage_game_dir / "mapping.yaml"
-    if mapping_path.is_file():
-        try:
-            lines = mapping_path.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
-            out: list[str] = []
-            in_files = False
-            files_indent = -1
-            entry_indent: int | None = None
-            skip_indent: int | None = None
-            changed = False
-            for line in lines:
-                stripped = line.lstrip(" ")
-                indent = len(line) - len(stripped)
-                content = stripped.strip()
-                if not content:
-                    if skip_indent is None:
-                        out.append(line)
-                    continue
-                if skip_indent is not None:
-                    if indent > skip_indent:
-                        changed = True
-                        continue
-                    skip_indent = None
-                if not in_files:
-                    out.append(line)
-                    if content == "files:":
-                        in_files = True
-                        files_indent = indent
-                        entry_indent = None
-                    continue
-                if indent <= files_indent:
-                    in_files = False
-                    entry_indent = None
-                    out.append(line)
-                    continue
-                if entry_indent is None:
-                    entry_indent = indent
-                if indent == entry_indent and content.endswith(":"):
-                    raw_key = content[:-1].strip()
-                    if len(raw_key) >= 2 and raw_key[0] == raw_key[-1] and raw_key[0] in {'"', "'"}:
-                        raw_key = raw_key[1:-1]
-                    norm_key = raw_key.replace("\\", "/")
-                    if _is_ignored_backup_path(norm_key):
-                        skip_indent = indent
-                        changed = True
-                        continue
-                out.append(line)
-            if changed:
-                mapping_path.write_text("".join(out), encoding="utf-8")
-        except OSError:
-            pass
+    _prune_mapping_yaml_paths(stage_game_dir / "mapping.yaml", _is_ignored_backup_path)
     return removed
+
+
+def _prune_inactive_prefixes_from_stage(stage_game_dir: Path, active_prefix: Path) -> tuple[int, int]:
+    """Mantém no stage apenas arquivos pertencentes ao prefixo ativo (ou fora de prefixos Wine/Proton)."""
+    if not stage_game_dir.is_dir():
+        return 0, 0
+    kept = 0
+    removed = 0
+    removed_logicals: set[str] = set()
+    for logical, staged_path in _iter_ludusavi_stage_files(stage_game_dir):
+        split = _split_prefix_relative(logical)
+        if split is not None and split[0] in {"windows_user", "windows_programdata"}:
+            if not _prefix_contains_logical_path(active_prefix, logical):
+                try:
+                    staged_path.unlink(missing_ok=True)
+                    removed += 1
+                    removed_logicals.add(logical.replace("\\", "/").casefold())
+                except OSError:
+                    kept += 1
+                continue
+        kept += 1
+    if removed_logicals:
+        _prune_mapping_yaml_paths(
+            stage_game_dir / "mapping.yaml",
+            lambda norm_key: norm_key.casefold() in removed_logicals,
+        )
+    return kept, removed
+
+
+def check_push_regression(local_game_dir: Path, remote_game_dir: Path) -> str | None:
+    """Impede push automático que substitua saves reais por configs (.ini) ou queda >80%."""
+    if not remote_game_dir.is_dir() or not local_game_dir.is_dir():
+        return None
+    remote_files = _iter_ludusavi_stage_files(remote_game_dir)
+    if not remote_files:
+        return None
+    local_files = _iter_ludusavi_stage_files(local_game_dir)
+
+    def _primary_stats(entries: list[tuple[str, Path]]) -> tuple[int, int]:
+        count = 0
+        total = 0
+        for logical, p in entries:
+            ext = PurePosixPath(logical.replace("\\", "/")).suffix.lower()
+            if ext in CONFIG_ONLY_SAVE_EXTENSIONS:
+                continue
+            try:
+                sz = p.stat().st_size
+            except OSError:
+                continue
+            count += 1
+            total += sz
+        return count, total
+
+    rem_cnt, rem_bytes = _primary_stats(remote_files)
+    loc_cnt, loc_bytes = _primary_stats(local_files)
+    if rem_cnt >= 1 and loc_cnt == 0:
+        return (
+            "Envio automático bloqueado: a nuvem possui "
+            f"{rem_cnt} arquivo(s) de save real, mas o prefixo local contém apenas "
+            "configurações (.ini/.cfg/.log). Restaure o save da nuvem ou use envio forçado manual."
+        )
+    if rem_bytes >= PUSH_REGRESSION_MIN_BYTES and loc_bytes < rem_bytes * PUSH_REGRESSION_MIN_RATIO:
+        return (
+            "Envio automático bloqueado: queda drástica no tamanho do save "
+            f"(local {loc_bytes} B vs nuvem {rem_bytes} B, >80% menor). "
+            "Verifique o prefixo ativo ou use envio forçado manual se o reset for intencional."
+        )
+    return None
 
 
 def _prune_extra_local_files_after_restore(
@@ -4270,6 +4458,84 @@ def _prune_extra_local_files_after_restore(
     return removed
 
 
+def _stage_custom_save_paths(game: PcGameEntry, local_game_dir: Path) -> int:
+    """Copia arquivos de `custom_save_paths` para o staging local quando o Ludusavi ainda não capturou."""
+    if not game.custom_save_paths:
+        return 0
+    mapping: dict[str, dict[str, dict]] = {}
+    copied = 0
+    custom_root = local_game_dir / "custom_saves"
+    for idx, raw_path in enumerate(game.custom_save_paths):
+        src = _expand_path(raw_path)
+        if not src.exists():
+            continue
+        bucket = custom_root / str(idx)
+        if src.is_file():
+            dst = bucket / src.name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            rel_key = f"custom_saves/{idx}/{src.name}"
+            mapping[rel_key] = {"original": str(src), "size": src.stat().st_size}
+            copied += 1
+        elif src.is_dir():
+            for child in src.rglob("*"):
+                if not child.is_file() or child.is_symlink():
+                    continue
+                rel = child.relative_to(src)
+                dst = bucket / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(child, dst)
+                rel_key = f"custom_saves/{idx}/{rel.as_posix()}"
+                mapping[rel_key] = {"original": str(child), "size": child.stat().st_size}
+                copied += 1
+    if copied > 0:
+        local_game_dir.mkdir(parents=True, exist_ok=True)
+        (local_game_dir / "custom_mapping.json").write_text(
+            json.dumps({"paths": list(game.custom_save_paths), "files": mapping}, indent=2),
+            encoding="utf-8",
+        )
+    return copied
+
+
+def _restore_custom_save_paths(game: PcGameEntry, remote_game_dir: Path) -> tuple[int, list[str]]:
+    """Restaura arquivos salvos via `custom_save_paths` de volta para os caminhos originais."""
+    manifest_path = remote_game_dir / "custom_mapping.json"
+    if not manifest_path.is_file():
+        return 0, []
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0, []
+    files_map = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files_map, dict):
+        return 0, []
+    restored_files = 0
+    restored_dirs: list[str] = []
+    seen_dirs: set[str] = set()
+    for rel_key, meta in files_map.items():
+        if not isinstance(meta, dict):
+            continue
+        orig_raw = str(meta.get("original") or "").strip()
+        if not orig_raw:
+            continue
+        staged_file = (remote_game_dir / rel_key).resolve()
+        try:
+            staged_file.relative_to(remote_game_dir.resolve())
+        except ValueError:
+            continue
+        if not staged_file.is_file():
+            continue
+        dest = _expand_path(orig_raw)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(staged_file, dest)
+        restored_files += 1
+        dstr = str(dest.parent)
+        if dstr not in seen_dirs:
+            seen_dirs.add(dstr)
+            restored_dirs.append(dstr)
+    return restored_files, restored_dirs
+
+
 def restore_remote_game_dir(
     ludusavi: LudusaviRunner,
     game: PcGameEntry,
@@ -4279,6 +4545,10 @@ def restore_remote_game_dir(
 ) -> tuple[int, int, int]:
     """Restaura via Ludusavi e propaga para prefixos locais divergentes (Wine/Windows/Proton)."""
     _prune_ignored_from_ludusavi_stage(remote_game_dir)
+    custom_files, custom_dirs = _restore_custom_save_paths(game, remote_game_dir)
+    if custom_files > 0 and not (remote_game_dir / "mapping.yaml").is_file():
+        return 0, custom_files, custom_dirs
+
     ludusavi_error: RuntimeError | None = None
     try:
         ludusavi.restore(game.name, remote_stage_root)
@@ -4289,15 +4559,19 @@ def restore_remote_game_dir(
         game, remote_game_dir, local_game_dir
     )
     if ludusavi_error is not None:
-        if propagated_files > 0:
+        if propagated_files > 0 or custom_files > 0:
             logger.warning(
-                "[%s] ludusavi restore retornou aviso (%s), mas %d arquivo(s) foram restaurados via remapeamento de prefixo.",
+                "[%s] ludusavi restore retornou aviso (%s), mas %d arquivo(s) foram restaurados via remapeamento.",
                 game.name,
                 ludusavi_error,
-                propagated_files,
+                propagated_files + custom_files,
             )
         else:
             raise ludusavi_error
+    propagated_files += custom_files
+    for d in custom_dirs:
+        if d not in propagated_dirs:
+            propagated_dirs.append(d)
 
     pruned = _prune_extra_local_files_after_restore(game, remote_game_dir, local_game_dir)
     if pruned > 0:
@@ -4369,21 +4643,40 @@ def sync_pc_game(
                 elif chosen_side == "local":
                     force_push = True
 
-            # 2. Captura estado local via Ludusavi backup
+            # 2. Captura estado local via Ludusavi backup (ou custom_save_paths quando aplicável)
             local_hash = ""
+            active_prefix = _resolve_active_prefix_for_game(game)
+            inactive_local_dir: Path | None = None
             try:
                 ludusavi.backup(game.name, local_stage_root)
                 local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
+                if active_prefix is not None and local_game_dir.is_dir():
+                    raw_local_hash = hash_ludusavi_game_dir(local_game_dir)
+                    has_active_files = any(
+                        _prefix_contains_logical_path(active_prefix, logical)
+                        for logical, _p in _iter_ludusavi_stage_files(local_game_dir)
+                    )
+                    if not has_active_files and raw_local_hash:
+                        inactive_copy = tmp_root / "inactive_local"
+                        shutil.copytree(local_game_dir, inactive_copy)
+                        inactive_local_dir = inactive_copy
+                    _kept, _pruned = _prune_inactive_prefixes_from_stage(local_game_dir, active_prefix)
                 local_hash = hash_ludusavi_game_dir(local_game_dir)
             except (FileNotFoundError, PermissionError, OSError) as exc:
-                return PcSyncResult(
-                    game=game.name,
-                    action="error",
-                    detail=f"Ferramenta Ludusavi indisponível: {exc}",
-                )
+                if not game.custom_save_paths:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="error",
+                        detail=f"Ferramenta Ludusavi indisponível: {exc}",
+                    )
             except Exception as exc:
-                if mode == "push":
+                if mode == "push" and not game.custom_save_paths:
                     return PcSyncResult(game=game.name, action="error", detail=str(exc))
+
+            if not local_hash and game.custom_save_paths:
+                custom_copied = _stage_custom_save_paths(game, local_game_dir)
+                if custom_copied > 0:
+                    local_hash = hash_ludusavi_game_dir(local_game_dir)
 
             if safe_dir_name != game.name and hasattr(backend, "migrate_legacy_game_alias"):
                 try:
@@ -4531,6 +4824,16 @@ def sync_pc_game(
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err and not force_push:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
+                if remote_hash and not force_push:
+                    reg_err = check_push_regression(local_game_dir, remote_game_dir)
+                    if reg_err:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="skipped_corrupt",
+                            detail=reg_err,
+                            local_hash=local_hash,
+                            remote_hash=remote_hash,
+                        )
                 if local_hash == remote_hash and not force_push:
                     if not dry_run:
                         _publish_converged_pc_resolution(
@@ -4575,6 +4878,29 @@ def sync_pc_game(
                     remote_hash=local_hash,
                 )
 
+            # Migração offline / pré-primeiro-upload: se o prefixo ativo ainda está vazio
+            # e há save apenas em prefixo anterior, semeia o prefixo ativo antes do push inicial.
+            if (
+                mode == "sync"
+                and not local_hash
+                and not remote_hash
+                and inactive_local_dir is not None
+                and active_prefix is not None
+                and not dry_run
+            ):
+                seeded_cnt, _seeded_dirs = propagate_cross_prefix_restore(
+                    game, inactive_local_dir, None
+                )
+                if seeded_cnt > 0:
+                    try:
+                        shutil.rmtree(local_stage_root, ignore_errors=True)
+                        ludusavi.backup(game.name, local_stage_root)
+                        local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
+                        _prune_inactive_prefixes_from_stage(local_game_dir, active_prefix)
+                        local_hash = hash_ludusavi_game_dir(local_game_dir)
+                    except Exception:
+                        pass
+
             if local_hash and not remote_hash:
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err:
@@ -4613,6 +4939,12 @@ def sync_pc_game(
 
             # 6. Modo sync bidirecional (comparação 3-way)
             if not local_hash and not remote_hash:
+                if game.pre_registered:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="skipped_empty",
+                        detail="Pré-registrado — aguardando 1º save.",
+                    )
                 return PcSyncResult(game=game.name, action="skipped_empty", detail="Nenhum save local ou remoto encontrado.")
             if local_hash == remote_hash:
                 if not dry_run:
@@ -4658,6 +4990,15 @@ def sync_pc_game(
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err, local_hash=local_hash)
+                reg_err = check_push_regression(local_game_dir, remote_game_dir)
+                if reg_err:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="skipped_corrupt",
+                        detail=reg_err,
+                        local_hash=local_hash,
+                        remote_hash=remote_hash,
+                    )
                 if not dry_run:
                     backend.push_game_dir(local_game_dir, safe_dir_name)
                     _publish_converged_pc_resolution(
@@ -4707,6 +5048,15 @@ def sync_pc_game(
                 sanity_err = check_backup_sanity(local_game_dir)
                 if sanity_err:
                     return PcSyncResult(game=game.name, action="skipped_corrupt", detail=sanity_err)
+                reg_err = check_push_regression(local_game_dir, remote_game_dir)
+                if reg_err:
+                    return PcSyncResult(
+                        game=game.name,
+                        action="skipped_corrupt",
+                        detail=reg_err,
+                        local_hash=local_hash,
+                        remote_hash=remote_hash,
+                    )
                 if not dry_run:
                     backend.push_game_dir(local_game_dir, safe_dir_name)
                     _publish_converged_pc_resolution(
@@ -5565,14 +5915,22 @@ def main(argv: list[str] | None = None) -> int:
         existing_map = {g.slug: g for g in config.games}
         for entry in found:
             if entry.slug in existing_map:
-                existing_map[entry.slug].save_dirs = entry.save_dirs
+                existing = existing_map[entry.slug]
+                if entry.save_dirs:
+                    existing.save_dirs = entry.save_dirs
                 if entry.launcher != "ludusavi":
-                    existing_map[entry.slug].launcher = entry.launcher
-                    existing_map[entry.slug].app_id = entry.app_id
-                    existing_map[entry.slug].app_ids = entry.app_ids
-                    existing_map[entry.slug].config_path = entry.config_path
-                    existing_map[entry.slug].is_non_steam = entry.is_non_steam
-                    existing_map[entry.slug].shortcuts_vdf_path = entry.shortcuts_vdf_path
+                    existing.launcher = entry.launcher
+                    if entry.app_id:
+                        existing.app_id = entry.app_id
+                    if entry.app_ids:
+                        existing.app_ids = list(
+                            dict.fromkeys([*existing.app_ids, *entry.app_ids])
+                        )
+                    if entry.config_path:
+                        existing.config_path = entry.config_path
+                    existing.is_non_steam = entry.is_non_steam or existing.is_non_steam
+                    if entry.shortcuts_vdf_path:
+                        existing.shortcuts_vdf_path = entry.shortcuts_vdf_path
             else:
                 config.games.append(entry)
                 existing_map[entry.slug] = entry
@@ -5613,7 +5971,10 @@ def main(argv: list[str] | None = None) -> int:
             gs = state.get("games", {}).get(g.slug, {})
             ts = gs.get("last_synced_at") or "nunca"
             wrap_tag = "wrapped" if g.wrapped else "manual"
-            print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · último sync: {ts}")
+            if g.pre_registered and ts == "nunca" and not g.save_dirs and not g.custom_save_paths:
+                print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · pré-registrado · aguardando 1º save")
+            else:
+                print(f"  - {g.name} [{g.launcher}] ({wrap_tag}) · último sync: {ts}")
         return 0
 
     if args.repair_proton:

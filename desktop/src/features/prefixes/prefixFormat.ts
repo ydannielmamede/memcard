@@ -1,9 +1,11 @@
 import type {
+  GameLibraryHintDto,
   GamePrefixBindingDto,
   PrefixEntryDto,
   PrefixHubSnapshotDto,
   PrefixMode,
   ProtonToolDto,
+  StorageLibraryDto,
 } from "../../services/types";
 
 export function formatPrefixBytes(bytes: number | null | undefined): string {
@@ -165,5 +167,101 @@ export function resolveGamePrefixContext(
     activePrefix,
     protonLabel,
     isOverride,
+  };
+}
+
+function normalizePathForMatch(raw: string): string {
+  return raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+export function isLibraryPrefixCompatible(lib: StorageLibraryDto): boolean {
+  return lib.status === "online" && lib.supportsLinuxPrefixes && lib.subdirs.prefixes;
+}
+
+/** Retorna a biblioteca cujo `rootPath` corresponde ao prefixo mais longo de `installPath`. */
+export function findLibraryForPath(
+  installPath: string | null | undefined,
+  libraries: readonly StorageLibraryDto[],
+): StorageLibraryDto | null {
+  const target = normalizePathForMatch(installPath ?? "");
+  if (!target) return null;
+  let best: StorageLibraryDto | null = null;
+  let bestLen = -1;
+  for (const lib of libraries) {
+    const root = normalizePathForMatch(lib.rootPath);
+    if (!root) continue;
+    if (target === root || target.startsWith(`${root}/`)) {
+      if (root.length > bestLen) {
+        best = lib;
+        bestLen = root.length;
+      }
+    }
+  }
+  return best;
+}
+
+export type SmartPrefixLibraryResolution = {
+  library: StorageLibraryDto | null;
+  reason: "same_as_game" | "current_prefix" | "default_fallback" | "none";
+  incompatibleGameLibrary: StorageLibraryDto | null;
+};
+
+/** Escolhe a biblioteca ideal para o prefixo isolado priorizando a biblioteca onde o jogo está instalado. */
+export function resolveSmartPrefixLibrary(args: {
+  libraries: readonly StorageLibraryDto[];
+  gameName: string;
+  appId?: string | null;
+  installPath?: string | null;
+  hints?: readonly GameLibraryHintDto[];
+  currentPrefix?: PrefixEntryDto | null;
+}): SmartPrefixLibraryResolution {
+  const { libraries, gameName, appId, installPath, hints = [], currentPrefix = null } = args;
+  let gameLibrary: StorageLibraryDto | null = findLibraryForPath(installPath, libraries);
+
+  if (!gameLibrary) {
+    const cleanAppId = (appId ?? "").trim();
+    const nameSlug = slugifyPrefixName(gameName);
+    const matchedHint =
+      (cleanAppId
+        ? hints.find((h) => (h.appId ?? "").trim() === cleanAppId)
+        : undefined) ??
+      hints.find((h) => slugifyPrefixName(h.gameName) === nameSlug);
+    if (matchedHint) {
+      gameLibrary =
+        (matchedHint.libraryId
+          ? libraries.find((l) => l.id === matchedHint.libraryId) ?? null
+          : null) ?? findLibraryForPath(matchedHint.installPath, libraries);
+    }
+  }
+
+  let incompatibleGameLibrary: StorageLibraryDto | null = null;
+  if (gameLibrary) {
+    if (isLibraryPrefixCompatible(gameLibrary)) {
+      return {
+        library: gameLibrary,
+        reason: "same_as_game",
+        incompatibleGameLibrary: null,
+      };
+    }
+    incompatibleGameLibrary = gameLibrary;
+  }
+
+  if (currentPrefix?.libraryId) {
+    const currentLib = libraries.find((l) => l.id === currentPrefix.libraryId) ?? null;
+    if (currentLib && isLibraryPrefixCompatible(currentLib)) {
+      return {
+        library: currentLib,
+        reason: "current_prefix",
+        incompatibleGameLibrary,
+      };
+    }
+  }
+
+  const posixOnline = libraries.filter(isLibraryPrefixCompatible);
+  const fallback = posixOnline.find((l) => l.isDefault) ?? posixOnline[0] ?? null;
+  return {
+    library: fallback,
+    reason: fallback ? "default_fallback" : "none",
+    incompatibleGameLibrary,
   };
 }

@@ -33,6 +33,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0004_game_prefixes",
         sql: include_str!("0004_game_prefixes.sql"),
     },
+    Migration {
+        version: 5,
+        name: "0005_game_automation_pipeline",
+        sql: include_str!("0005_game_automation_pipeline.sql"),
+    },
 ];
 
 pub fn run_migrations(conn: &Connection) -> AppResult<()> {

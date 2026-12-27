@@ -1,23 +1,33 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionIcon } from "../../components/ui/ActionIcon";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { AddGameSheet } from "../game-onboarding/AddGameSheet";
+import { AutoDesktopLaunchersPanel } from "../game-onboarding/AutoDesktopLaunchersPanel";
+import { DetectedGamesBanner } from "../game-onboarding/DetectedGamesBanner";
+import { PendingSteamQueueCard } from "../game-onboarding/PendingSteamQueueCard";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
-  DesktopLauncherApplyResultDto,
+  AutomationSettingsSnapshotDto,
   DesktopLauncherPreviewDto,
+  DetectedLibraryGameDto,
+  GameCommitPipelineResultDto,
   ParserApplyResultDto,
   ParserDiffDto,
+  PendingSteamShortcutDto,
   ProtonHealthReportDto,
   ProtonToolDto,
   SrmDetectionDto,
   SrmLibrarySuggestionDto,
   SrmParserEntryDto,
   SrmParserSpecDto,
+  StorageLibraryDto,
 } from "../../services/types";
 import { SetupStepRow } from "./components/SetupStepRow";
 import {
@@ -116,19 +126,6 @@ function normalizeVariant(variant?: string): SteamSrmVariant {
   return variant === "srm-closed" ? "srm-closed" : "default";
 }
 
-function launcherActionLabel(action: string): { label: string; tone: "success" | "warning" | "neutral" } {
-  switch (action) {
-    case "create":
-      return { label: "Criar", tone: "success" };
-    case "update":
-      return { label: "Atualizar", tone: "warning" };
-    case "preserve_external":
-      return { label: "Preservar externo", tone: "neutral" };
-    default:
-      return { label: action, tone: "neutral" };
-  }
-}
-
 /**
  * Biblioteca Steam — fluxo único refinado segundo o frame aprovado `55:90` (Apple HIG).
  */
@@ -147,7 +144,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const [parserDiff, setParserDiff] = useState<ParserDiffDto | null>(null);
   const [parserResult, setParserResult] = useState<ParserApplyResultDto | null>(null);
   const [launchersPreview, setLaunchersPreview] = useState<DesktopLauncherPreviewDto | null>(null);
-  const [launchersResult, setLaunchersResult] = useState<DesktopLauncherApplyResultDto | null>(null);
+  const [lastOrphansRemoved, setLastOrphansRemoved] = useState(0);
+  const [detectedGames, setDetectedGames] = useState<DetectedLibraryGameDto[]>([]);
+  const [pendingQueue, setPendingQueue] = useState<PendingSteamShortcutDto[]>([]);
+  const [libraries, setLibraries] = useState<StorageLibraryDto[]>([]);
+  const [automationSettings, setAutomationSettings] = useState<AutomationSettingsSnapshotDto | null>(null);
+  const [addGameOpen, setAddGameOpen] = useState(false);
+  const [configureDetectedGame, setConfigureDetectedGame] = useState<DetectedLibraryGameDto | null>(null);
   const [protonHealth, setProtonHealth] = useState<ProtonHealthReportDto | null>(null);
   const [protonTools, setProtonTools] = useState<ProtonToolDto[]>([]);
   const [busy, setBusy] = useState(false);
@@ -225,6 +228,34 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         } catch {
           setProtonTools([]);
         }
+
+        try {
+          const detGames = await tauriClient.gameListDetected();
+          setDetectedGames(Array.isArray(detGames) ? detGames : []);
+        } catch {
+          setDetectedGames([]);
+        }
+
+        try {
+          const queue = await tauriClient.steamListPendingQueue();
+          setPendingQueue(Array.isArray(queue) ? queue : []);
+        } catch {
+          setPendingQueue([]);
+        }
+
+        try {
+          const libs = await tauriClient.listStorageLibraries();
+          setLibraries(Array.isArray(libs) ? libs : []);
+        } catch {
+          setLibraries([]);
+        }
+
+        try {
+          const autoCfg = await tauriClient.automationSettingsGet();
+          if (autoCfg) setAutomationSettings(autoCfg);
+        } catch {
+          // keep current settings state
+        }
       } catch (err) {
         setErrorMsg(normalizeCommandError(err).message);
       } finally {
@@ -236,6 +267,30 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
 
   useEffect(() => {
     if (backend.isTauri) void loadEnvironment();
+  }, [backend.isTauri, loadEnvironment]);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    let unlistenDetected: (() => void) | undefined;
+    let unlistenAutosync: (() => void) | undefined;
+    void tauriClient
+      .subscribeGameDetected(() => {
+        void loadEnvironment(selectedSrmDirRef.current ?? undefined);
+      })
+      .then((fn) => {
+        unlistenDetected = fn;
+      });
+    void tauriClient
+      .subscribeAutosyncEvents(() => {
+        void loadEnvironment(selectedSrmDirRef.current ?? undefined);
+      })
+      .then((fn) => {
+        unlistenAutosync = fn;
+      });
+    return () => {
+      if (unlistenDetected) unlistenDetected();
+      if (unlistenAutosync) unlistenAutosync();
+    };
   }, [backend.isTauri, loadEnvironment]);
 
   const draftValidation = useMemo(() => validateParserDrafts(parserDrafts), [parserDrafts]);
@@ -520,22 +575,24 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     }
   };
 
-  const handlePublishLaunchers = async () => {
+  const handleSyncLaunchersNow = async () => {
     setBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const res = await tauriClient.applySrmDesktopLaunchers();
-      setLaunchersResult(res);
-      setLaunchersPreview({
-        items: res.items,
-        totalFound: res.items.length,
-        managedCount: res.items.filter((i) => i.action !== "preserve_external").length,
-        preservedExternalCount: res.preservedExternal,
-      });
-      const text = `Atalhos publicados: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.preservedExternal} externo(s) preservado(s), ${res.iconsMissing} sem ícone local.`;
-      setFeedback(text);
-      toast.success(`Atalhos .desktop prontos (${res.created} criado(s), ${res.updated} atualizado(s))!`);
+      const res = await tauriClient.desktopLaunchersSyncNow();
+      if (res) {
+        setLastOrphansRemoved(res.orphansRemoved ?? 0);
+        setLaunchersPreview({
+          items: res.items,
+          totalFound: res.items.length,
+          managedCount: res.items.filter((i) => i.action !== "preserve_external").length,
+          preservedExternalCount: res.preservedExternal,
+        });
+        const text = `Atalhos .desktop sincronizados: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.orphansRemoved ?? 0} órfão(s) limpo(s).`;
+        setFeedback(text);
+        toast.success(text);
+      }
     } catch (err) {
       const text = normalizeCommandError(err).message;
       setErrorMsg(text);
@@ -543,6 +600,98 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleScanDetectedNow = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const found = await tauriClient.gameScanDetectedNow();
+      setDetectedGames(Array.isArray(found) ? found : []);
+      await loadEnvironment(selectedSrmDir ?? undefined);
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDismissDetected = async (id: string) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await tauriClient.gameDismissDetected(id);
+      setDetectedGames((prev) => prev.filter((g) => g.id !== id));
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplySteamQueueNow = async (reopenSteam: boolean) => {
+    setBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const res = await tauriClient.steamShutdownAndApplyQueue(reopenSteam);
+      const summary = `Fila aplicada: ${res?.appliedShortcuts ?? 0} atalho(s), ${res?.appliedPrefixes ?? 0} prefixo(s), ${res?.desktopLaunchersSynced ?? 0} .desktop sincronizado(s).`;
+      setFeedback(summary);
+      toast.success(summary);
+      await loadEnvironment(selectedSrmDir ?? undefined);
+      await backend.refreshPcAgent();
+    } catch (err) {
+      const text = normalizeCommandError(err).message;
+      setErrorMsg(text);
+      toast.error(text);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveQueueItem = async (id: string) => {
+    setBusy(true);
+    try {
+      await tauriClient.steamRemovePendingQueueItem(id);
+      setPendingQueue((prev) => prev.filter((q) => q.id !== id));
+    } catch (err) {
+      setErrorMsg(normalizeCommandError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateAutomationSetting = async (patch: {
+    autoImportDetectedGames?: boolean;
+    createDesktopIconsOnDesktop?: boolean;
+    cleanOrphanDesktopLaunchers?: boolean;
+  }) => {
+    try {
+      const updated = await tauriClient.automationSettingsSet(patch);
+      if (updated) setAutomationSettings(updated);
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    }
+  };
+
+  const handlePipelineCompleted = async (result: GameCommitPipelineResultDto) => {
+    setAddGameOpen(false);
+    setConfigureDetectedGame(null);
+    const msg = result.queuedForSteamClose
+      ? `${result.gameName} preparado e adicionado à fila Steam (AppID ${result.appId}).`
+      : `${result.gameName} configurado com sucesso (AppID ${result.appId}).`;
+    setFeedback(msg);
+    toast.success(msg);
+    if (result.warnings.length > 0) {
+      toast.warning(result.warnings.join(" · "));
+    }
+    await loadEnvironment(selectedSrmDir ?? undefined);
+    await backend.refreshPcAgent();
+  };
+
+  const handleSyncAll = async () => {
+    await handleScanDetectedNow();
+    await handleSyncLaunchersNow();
   };
 
   const handleRepairProton = async () => {
@@ -573,16 +722,37 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const hasSteam = (detection?.steamRoots.length ?? 0) > 0;
   const hasSrmDir = (detection?.srmUserDataDirs.length ?? 0) > 0;
   const srmRunning = Boolean(detection?.srmRunning);
+  const steamRunning = Boolean(protonHealth?.steamRunning || backend.pcAgent?.steamRunning);
+  const onlineLibsCount = libraries.filter((l) => l.status === "online").length;
   const canEditParser = hasSrmDir && !srmRunning && !busy;
   const readyParsersCount = parserDrafts.filter((d) => d.romDirectory.trim().length > 0).length;
   const hasPendingDiff = Boolean(parserDiff && parserDiff.action !== "noop");
-  const shortcutsCount = launchersPreview?.totalFound ?? 0;
 
   return (
     <>
       <PageHeader
+        eyebrow="SINCRONIZAÇÃO"
         title="Biblioteca Steam"
-        subtitle="Configure pastas para criar parsers do Steam ROM Manager e adicionar seus jogos à Steam."
+        subtitle="Instale, reconheça e sincronize jogos com a Steam e atalhos .desktop automaticamente."
+        actions={
+          <>
+            <Button disabled={busy} onClick={() => void handleSyncAll()}>
+              <ActionIcon name="sync" size={14} />
+              Sincronizar tudo
+            </Button>
+            <Button
+              tone="accent"
+              disabled={busy}
+              onClick={() => {
+                setConfigureDetectedGame(null);
+                setAddGameOpen(true);
+              }}
+            >
+              <ActionIcon name="plus" size={14} />
+              Adicionar jogo
+            </Button>
+          </>
+        }
       />
       <div className={styles.steamLayout}>
         {errorMsg ? (
@@ -632,268 +802,261 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           </Callout>
         ) : null}
 
-        {/* Top KPI + Lime CTA #1 */}
-        <div className={styles.kpiRow}>
-          <div className={styles.kpiCard}>
-            <span className={styles.kpiEyebrow}>PASTAS CONFIGURADAS</span>
-            <strong className={styles.kpiValue}>
-              {readyParsersCount > 0
-                ? `${readyParsersCount} parser(s) pronto(s) para exportar`
-                : `${parserDrafts.length} parser(s) em configuração`}
-            </strong>
-            <span className={styles.kpiPath}>
-              {activeConfigPath ?? (hasSrmDir ? selectedSrmDir : "SRM não detectado neste PC")}
-            </span>
-          </div>
-          <Button
-            tone="accent"
-            className={styles.primaryTopBtn}
-            disabled={busy}
-            onClick={() => void handlePickAndAddDraft()}
-          >
-            + Escolher e adicionar pasta
-          </Button>
-        </div>
-
-        {/* Discrete SRM & Libraries status strip */}
+        {/* Dynamic status strip */}
         <div className={styles.statusStrip}>
           <div className={styles.statusStripLeft}>
             <span
               className={[
                 styles.statusDot,
-                !hasSteam || !hasSrmDir || srmRunning ? styles.statusDotWarn : styles.statusDotOk,
+                !hasSteam || steamRunning || pendingQueue.length > 0
+                  ? styles.statusDotWarn
+                  : styles.statusDotOk,
               ].join(" ")}
               aria-hidden="true"
             />
-            <span className={!hasSteam || !hasSrmDir || srmRunning ? styles.statusTextWarn : styles.statusTextOk}>
+            <span
+              className={
+                !hasSteam || steamRunning || pendingQueue.length > 0
+                  ? styles.statusTextWarn
+                  : styles.statusTextOk
+              }
+            >
               {busy
                 ? "Verificando ambiente…"
                 : !hasSteam
                   ? "Steam não encontrada"
-                  : !hasSrmDir
-                    ? "SRM não encontrado"
-                    : srmRunning
-                      ? "SRM aberto — feche para aplicar"
-                      : "SRM fechado · pronto para gravar"}
+                  : steamRunning
+                    ? pendingQueue.length > 0
+                      ? `Steam aberta · ${pendingQueue.length} alteração(ões) na fila segura`
+                      : "Steam aberta"
+                    : pendingQueue.length > 0
+                      ? `Steam fechada · ${pendingQueue.length} item(ns) pronto(s) na fila`
+                      : "Steam fechada · pronto para gravar"}
             </span>
-            {protonTools.length > 0 ? (
+            <span className={styles.stripSep}>·</span>
+            <span className={styles.statusTextOk}>Engine nativa ativa</span>
+            {onlineLibsCount > 0 ? (
               <>
                 <span className={styles.stripSep}>·</span>
                 <span className={styles.stripHint}>
-                  {`${protonTools.length} versão(ões) de Proton detectada(s)`}
-                  {protonTools.some((t) => !t.healthy)
-                    ? ` (${protonTools.filter((t) => !t.healthy).length} com alerta)`
-                    : ""}
-                </span>
-              </>
-            ) : null}
-            {missingLibrarySuggestions.length > 0 ? (
-              <>
-                <span className={styles.stripSep}>·</span>
-                <span className={styles.stripHint}>
-                  {missingLibrarySuggestions.length} sugestão(ões) em <code>MemCardLibrary/</code>
+                  Monitorando {onlineLibsCount} biblioteca(s) MemCardLibrary
                 </span>
               </>
             ) : null}
           </div>
           <div className={styles.statusStripRight}>
-            {missingLibrarySuggestions.length > 0 ? (
-              <Button
-                className={styles.compactBtn}
-                disabled={busy}
-                onClick={handleImportLibrarySuggestions}
-              >
-                Importar de MemCardLibrary
-              </Button>
-            ) : null}
-            {(detection?.srmUserDataDirs.length ?? 0) > 1 ? (
-              <select
-                aria-label="Perfil userData do SRM"
-                className={`${styles.stripSelect} ${styles.monoInput}`}
-                value={selectedSrmDir ?? ""}
-                disabled={busy}
-                onChange={(e) => void handleSelectSrmDir(e.target.value)}
-              >
-                {(detection?.srmUserDataDirs ?? []).map((dir) => (
-                  <option key={dir} value={dir}>
-                    {dir}
-                  </option>
-                ))}
-              </select>
-            ) : null}
             <Button
               className={styles.compactBtn}
               disabled={busy}
-              onClick={() => void loadEnvironment()}
+              onClick={() => void handleScanDetectedNow()}
             >
-              Verificar novamente
+              Verificar pastas
             </Button>
           </div>
         </div>
 
-        {/* Section: Pastas adicionadas */}
-        <section className={styles.sectionBlock}>
-          <div className={styles.sectionHeading}>
-            <h2>Pastas adicionadas</h2>
-            <p>
-              Cada pasta gera um parser separado. Escolha o tipo de conteúdo para montar as regras
-              corretas.
-            </p>
-          </div>
+        <PendingSteamQueueCard
+          items={pendingQueue}
+          busy={busy}
+          onApplyNow={(reopen) => void handleApplySteamQueueNow(reopen)}
+          onRemoveItem={(id) => void handleRemoveQueueItem(id)}
+        />
 
-          <SrmParsersEditor
-            drafts={parserDrafts}
-            protonTools={protonTools}
-            externalParsersCount={externalParsersCount}
-            srmUserDataDirs={selectedSrmDir ? [selectedSrmDir] : (detection?.srmUserDataDirs ?? [])}
-            disabled={busy}
-            isDirty={isDraftDirty}
-            onChange={handleDraftChange}
-            onAddEmpty={handleAddEmptyDraft}
-            onAddRecomp={handleAddRecompDraft}
-            onPickAndAdd={() => void handlePickAndAddDraft()}
-            onPickForRow={(key, currentDir) => void handlePickForRow(key, currentDir)}
-            onRemove={handleRemoveDraft}
-            onReset={handleResetDrafts}
-          />
-        </section>
+        <DetectedGamesBanner
+          games={detectedGames}
+          mode="section"
+          busy={busy}
+          autoImportEnabled={automationSettings?.autoImportDetectedGames ?? false}
+          onToggleAutoImport={(next) =>
+            void handleUpdateAutomationSetting({ autoImportDetectedGames: next })
+          }
+          onConfigure={(game) => {
+            setConfigureDetectedGame(game);
+            setAddGameOpen(true);
+          }}
+          onDismiss={(id) => void handleDismissDetected(id)}
+        />
 
-        {/* Inline Diff Card (Lime CTA #2 when diff pending) */}
-        <section className={styles.diffCard} aria-label="Revisão de alterações dos parsers">
-          <div className={styles.diffTopRow}>
-            <span className={styles.diffPrompt}>
-              {srmRunning
-                ? "O SRM está aberto. Você pode editar o rascunho agora, mas feche o SRM para revisar e aplicar."
-                : isDraftDirty
-                  ? "Há alterações no rascunho local ainda não gravadas em userConfigurations.json."
-                  : "Revise o diff para confirmar ou aplicar a configuração atual no SRM."}
-            </span>
-            <div className={styles.diffActions}>
-              <Button
-                className={styles.compactBtn}
-                disabled={!canEditParser || draftValidation.errors.length > 0}
-                onClick={() => void handlePreviewParser()}
-              >
-                Revisar alterações
-              </Button>
-              {hasPendingDiff ? (
+        <AutoDesktopLaunchersPanel
+          items={launchersPreview?.items ?? []}
+          pendingQueue={pendingQueue}
+          autoSyncEnabled={automationSettings?.autoSyncDesktopLaunchers ?? true}
+          createOnDesktop={automationSettings?.createDesktopIconsOnDesktop ?? true}
+          cleanOrphans={automationSettings?.cleanOrphanDesktopLaunchers ?? true}
+          lastOrphansRemoved={lastOrphansRemoved}
+          busy={busy}
+          onToggleDesktop={(next) =>
+            void handleUpdateAutomationSetting({ createDesktopIconsOnDesktop: next })
+          }
+          onToggleCleanOrphans={(next) =>
+            void handleUpdateAutomationSetting({ cleanOrphanDesktopLaunchers: next })
+          }
+          onSyncNow={() => void handleSyncLaunchersNow()}
+        />
+
+        {/* Legacy SRM Parsers Editor preserved inside AdvancedDetails */}
+        <AdvancedDetails
+          title={`Parsers do Steam ROM Manager · Modo legado (${readyParsersCount || parserDrafts.length} parser(s) preservado(s))`}
+        >
+          <div className={styles.kpiRow}>
+            <div className={styles.kpiCard}>
+              <span className={styles.kpiEyebrow}>PASTAS CONFIGURADAS</span>
+              <strong className={styles.kpiValue}>
+                {readyParsersCount > 0
+                  ? `${readyParsersCount} parser(s) pronto(s) para exportar`
+                  : `${parserDrafts.length} parser(s) em configuração`}
+              </strong>
+              <span className={styles.kpiPath}>
+                {activeConfigPath ?? (hasSrmDir ? selectedSrmDir : "SRM não detectado neste PC")}
+              </span>
+            </div>
+            <div className={styles.statusStripRight}>
+              {missingLibrarySuggestions.length > 0 ? (
                 <Button
-                  tone="accent"
                   className={styles.compactBtn}
-                  disabled={!canEditParser}
-                  onClick={() => void handleApplyParser()}
+                  disabled={busy}
+                  onClick={handleImportLibrarySuggestions}
                 >
-                  Aplicar parsers
+                  Importar de MemCardLibrary
                 </Button>
               ) : null}
+              <Button
+                className={styles.primaryTopBtn}
+                disabled={busy}
+                onClick={() => void handlePickAndAddDraft()}
+              >
+                + Escolher e adicionar pasta
+              </Button>
             </div>
           </div>
 
-          {parserDiff ? (
-            <div className={styles.diffBox}>
-              <span className={styles.diffMeta}>
-                Ação: <strong>{parserDiff.action}</strong> · Destino: {parserDiff.configPath}
+          <section className={styles.sectionBlock}>
+            <div className={styles.sectionHeading}>
+              <h2>Pastas adicionadas</h2>
+              <p>
+                Cada pasta gera um parser separado. Escolha o tipo de conteúdo para montar as regras
+                corretas.
+              </p>
+            </div>
+
+            <SrmParsersEditor
+              drafts={parserDrafts}
+              protonTools={protonTools}
+              externalParsersCount={externalParsersCount}
+              srmUserDataDirs={selectedSrmDir ? [selectedSrmDir] : (detection?.srmUserDataDirs ?? [])}
+              disabled={busy}
+              isDirty={isDraftDirty}
+              onChange={handleDraftChange}
+              onAddEmpty={handleAddEmptyDraft}
+              onAddRecomp={handleAddRecompDraft}
+              onPickAndAdd={() => void handlePickAndAddDraft()}
+              onPickForRow={(key, currentDir) => void handlePickForRow(key, currentDir)}
+              onRemove={handleRemoveDraft}
+              onReset={handleResetDrafts}
+            />
+          </section>
+
+          <section className={styles.diffCard} aria-label="Revisão de alterações dos parsers">
+            <div className={styles.diffTopRow}>
+              <span className={styles.diffPrompt}>
+                {srmRunning
+                  ? "O SRM está aberto. Você pode editar o rascunho agora, mas feche o SRM para revisar e aplicar."
+                  : isDraftDirty
+                    ? "Há alterações no rascunho local ainda não gravadas em userConfigurations.json."
+                    : "Revise o diff para confirmar ou aplicar a configuração atual no SRM."}
               </span>
-              {parserDiff.backupPreviewPath ? (
-                <span className={styles.diffMetaMuted}>
-                  Backup: {parserDiff.backupPreviewPath}
+              <div className={styles.diffActions}>
+                {(detection?.srmUserDataDirs.length ?? 0) > 1 ? (
+                  <select
+                    aria-label="Perfil userData do SRM"
+                    className={`${styles.stripSelect} ${styles.monoInput}`}
+                    value={selectedSrmDir ?? ""}
+                    disabled={busy}
+                    onChange={(e) => void handleSelectSrmDir(e.target.value)}
+                  >
+                    {(detection?.srmUserDataDirs ?? []).map((dir) => (
+                      <option key={dir} value={dir}>
+                        {dir}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <Button
+                  className={styles.compactBtn}
+                  disabled={!canEditParser || draftValidation.errors.length > 0}
+                  onClick={() => void handlePreviewParser()}
+                >
+                  Revisar alterações
+                </Button>
+                {hasPendingDiff ? (
+                  <Button
+                    tone="accent"
+                    className={styles.compactBtn}
+                    disabled={!canEditParser}
+                    onClick={() => void handleApplyParser()}
+                  >
+                    Aplicar parsers
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {parserDiff ? (
+              <div className={styles.diffBox}>
+                <span className={styles.diffMeta}>
+                  Ação: <strong>{parserDiff.action}</strong> · Destino: {parserDiff.configPath}
                 </span>
-              ) : null}
-              <div className={styles.diffBadgeRow}>
-                {parserDiff.action === "noop" ? (
-                  <Tag tone="success">Sem mudanças pendentes</Tag>
-                ) : (
-                  <Tag tone="warning">
-                    {(parserDiff.createdCount ?? 0) +
-                      (parserDiff.updatedCount ?? 0) +
-                      (parserDiff.removedCount ?? 0) || parserDiff.lines.length}{" "}
-                    alteração(ões) pendente(s)
-                  </Tag>
-                )}
-              </div>
-              {parserDiff.action === "noop" ? (
-                <p className={styles.diffNoopText}>
-                  Nenhuma alteração pendente em <code>userConfigurations.json</code>.
-                </p>
-              ) : null}
-              {parserDiff.lines.map((line, idx) => (
-                <div key={`${line.field}-${idx}`} style={{ color: diffLineColor(line.op) }}>
-                  {line.op} {line.field}: {line.detail}
+                {parserDiff.backupPreviewPath ? (
+                  <span className={styles.diffMetaMuted}>
+                    Backup: {parserDiff.backupPreviewPath}
+                  </span>
+                ) : null}
+                <div className={styles.diffBadgeRow}>
+                  {parserDiff.action === "noop" ? (
+                    <Tag tone="success">Sem mudanças pendentes</Tag>
+                  ) : (
+                    <Tag tone="warning">
+                      {(parserDiff.createdCount ?? 0) +
+                        (parserDiff.updatedCount ?? 0) +
+                        (parserDiff.removedCount ?? 0) || parserDiff.lines.length}{" "}
+                      alteração(ões) pendente(s)
+                    </Tag>
+                  )}
                 </div>
-              ))}
-            </div>
-          ) : parserResult ? (
-            <p className={styles.diffNoopText}>
-              Última aplicação: <strong>{parserResult.parserTitle}</strong> ({parserResult.action}).
-            </p>
-          ) : null}
-        </section>
-
-        {/* .desktop Launchers Table Card (neutral to respect <=2 Lime budget when Apply is visible) */}
-        <section className={styles.desktopCard} aria-label="Atalhos .desktop">
-          <div className={styles.desktopHeader}>
-            <div>
-              <h2 className={styles.desktopTitle}>Atalhos .desktop</h2>
-              {launchersResult ? (
-                <p className={styles.desktopSubtitle}>
-                  {launchersResult.created} criado(s) · {launchersResult.updated} atualizado(s) ·{" "}
-                  {launchersResult.preservedExternal} externo(s) preservado(s)
-                </p>
-              ) : null}
-            </div>
-            <Button
-              tone={hasPendingDiff ? "default" : "accent"}
-              className={styles.compactBtn}
-              disabled={busy || shortcutsCount === 0}
-              onClick={() => void handlePublishLaunchers()}
-            >
-              Criar atalhos .desktop
-            </Button>
-          </div>
-
-          {!launchersPreview || launchersPreview.items.length === 0 ? (
-            <p className={styles.desktopEmpty}>
-              Nenhum atalho detectado ainda. No SRM, execute <strong>Parse</strong> e{" "}
-              <strong>Save to Steam</strong>, depois clique em <strong>Verificar novamente</strong>.
-            </p>
-          ) : (
-            <div className={styles.desktopTable} role="table" aria-label="Atalhos .desktop detectados">
-              <div className={styles.desktopTableHeader} role="row">
-                <span role="columnheader">JOGO</span>
-                <span role="columnheader">APPID / RUNGAMEID</span>
-                <span role="columnheader">ÍCONE</span>
-                <span role="columnheader">DESTINO</span>
-                <span role="columnheader">AÇÃO</span>
-              </div>
-              {launchersPreview.items.map((item) => {
-                const badge = launcherActionLabel(item.action);
-                return (
-                  <div key={item.appId} role="row" className={styles.desktopTableRow}>
-                    <span role="cell" className={styles.desktopGameName}>
-                      {item.name}
-                    </span>
-                    <span role="cell" className={styles.desktopMono}>
-                      {item.appId}
-                      {item.launchId ? ` → ${item.launchId}` : ""}
-                    </span>
-                    <span role="cell">
-                      <Tag tone={item.iconStatus === "local" ? "success" : "warning"}>
-                        {item.iconStatus === "local" ? "Local" : "Ausente"}
-                      </Tag>
-                    </span>
-                    <span role="cell" className={styles.desktopPath} title={item.desktopPath}>
-                      {item.desktopPath}
-                    </span>
-                    <span role="cell" className={styles.desktopActionCell}>
-                      <Tag tone={badge.tone}>{badge.label}</Tag>
-                    </span>
+                {parserDiff.action === "noop" ? (
+                  <p className={styles.diffNoopText}>
+                    Nenhuma alteração pendente em <code>userConfigurations.json</code>.
+                  </p>
+                ) : null}
+                {parserDiff.lines.map((line, idx) => (
+                  <div key={`${line.field}-${idx}`} style={{ color: diffLineColor(line.op) }}>
+                    {line.op} {line.field}: {line.detail}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            ) : parserResult ? (
+              <p className={styles.diffNoopText}>
+                Última aplicação: <strong>{parserResult.parserTitle}</strong> ({parserResult.action}).
+              </p>
+            ) : null}
+          </section>
+        </AdvancedDetails>
       </div>
+
+      {addGameOpen ? (
+        <AddGameSheet
+          steamRunning={steamRunning}
+          libraries={libraries}
+          protonTools={protonTools}
+          createDesktopIconsOnDesktop={automationSettings?.createDesktopIconsOnDesktop ?? true}
+          initialDetectedGame={configureDetectedGame}
+          onClose={() => {
+            setAddGameOpen(false);
+            setConfigureDetectedGame(null);
+          }}
+          onCompleted={(res) => void handlePipelineCompleted(res)}
+        />
+      ) : null}
     </>
   );
 }

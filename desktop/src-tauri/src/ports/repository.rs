@@ -1,7 +1,8 @@
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
-    AppSettingsDto, GamePrefixBindingRecord, LocalAutomationDto, OperationRecordDto,
-    PendingWrapperOpDto, ServerProfileDto, StorageLibraryRecord, WebDavProfileDto,
+    AppSettingsDto, DetectedLibraryGameRecord, GamePrefixBindingRecord, LocalAutomationDto,
+    OperationRecordDto, PendingSteamShortcutRecord, PendingWrapperOpDto, ServerProfileDto,
+    StorageLibraryRecord, WebDavProfileDto,
 };
 
 /// Repositório de persistência local (SQLite).
@@ -46,4 +47,31 @@ pub trait AppRepository: Send + Sync {
     fn upsert_game_prefix_binding(&self, record: &GamePrefixBindingRecord) -> AppResult<()>;
     fn delete_game_prefix_binding(&self, game_key: &str) -> AppResult<()>;
     fn mark_game_prefix_binding_applied(&self, game_key: &str) -> AppResult<()>;
+
+    fn list_detected_library_games(
+        &self,
+        status_filter: Option<&str>,
+    ) -> AppResult<Vec<DetectedLibraryGameRecord>>;
+    fn get_detected_library_game(&self, id: &str) -> AppResult<Option<DetectedLibraryGameRecord>>;
+    fn get_detected_library_game_by_path(
+        &self,
+        folder_path: &str,
+    ) -> AppResult<Option<DetectedLibraryGameRecord>>;
+    fn upsert_detected_library_game(&self, record: &DetectedLibraryGameRecord) -> AppResult<()>;
+    fn set_detected_library_game_status(&self, id: &str, status: &str) -> AppResult<()>;
+    fn delete_detected_library_game(&self, id: &str) -> AppResult<()>;
+
+    fn list_pending_steam_shortcuts(
+        &self,
+        status_filter: Option<&str>,
+    ) -> AppResult<Vec<PendingSteamShortcutRecord>>;
+    fn upsert_pending_steam_shortcut(&self, record: &PendingSteamShortcutRecord) -> AppResult<()>;
+    fn set_pending_steam_shortcut_status(
+        &self,
+        id: &str,
+        status: &str,
+        last_error: Option<&str>,
+    ) -> AppResult<()>;
+    fn remove_pending_steam_shortcut(&self, id: &str) -> AppResult<()>;
+    fn remove_pending_steam_shortcut_by_key(&self, game_key: &str) -> AppResult<()>;
 }

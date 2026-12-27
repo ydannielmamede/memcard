@@ -723,18 +723,27 @@ pub fn preview_desktop_launchers(
         let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
             .map(|id| id.to_string())
             .unwrap_or_else(|| shortcut.entry.app_id.clone());
+        let (effective_icon, icon_source) =
+            resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
             launch_id,
             name: shortcut.entry.name,
-            icon_status: if icon.is_some() {
+            icon_status: if effective_icon.is_some() {
                 "local".to_string()
             } else {
                 "missing".to_string()
             },
-            icon_path: icon.map(|p| p.to_string_lossy().into_owned()),
+            icon_path: effective_icon.map(|p| p.to_string_lossy().into_owned()),
             desktop_path: display_path.to_string_lossy().into_owned(),
             action,
+            icon_source,
+            target_label: if desktop_dir != apps_dir {
+                "Menu + Desktop".to_string()
+            } else {
+                "Menu".to_string()
+            },
+            pending_steam: false,
         });
     }
 
@@ -806,6 +815,201 @@ pub fn apply_desktop_launchers(
         let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
             .map(|id| id.to_string())
             .unwrap_or_else(|| shortcut.entry.app_id.clone());
+        let (effective_icon, icon_source) =
+            resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
+        items.push(DesktopLauncherItemDto {
+            app_id: shortcut.entry.app_id,
+            launch_id,
+            name: shortcut.entry.name,
+            icon_status: if effective_icon.is_some() {
+                "local".to_string()
+            } else {
+                "missing".to_string()
+            },
+            icon_path: effective_icon.map(|p| p.to_string_lossy().into_owned()),
+            desktop_path: display_path.to_string_lossy().into_owned(),
+            action,
+            icon_source,
+            target_label: if desktop_dir != apps_dir {
+                "Menu + Desktop".to_string()
+            } else {
+                "Menu".to_string()
+            },
+            pending_steam: false,
+        });
+    }
+
+    Ok(DesktopLauncherApplyResultDto {
+        created,
+        updated,
+        preserved_external,
+        icons_missing,
+        orphans_removed: 0,
+        items,
+    })
+}
+
+fn resolve_icon_with_source(
+    entry: &ShortcutEntry,
+    icon_dirs: &[PathBuf],
+) -> (Option<PathBuf>, String) {
+    if let Some(local) = find_explicit_local_icon(entry, icon_dirs) {
+        let lower = local.to_string_lossy().to_ascii_lowercase();
+        let src = if lower.contains("librarycache") {
+            "librarycache"
+        } else {
+            "grid"
+        };
+        return (Some(local), src.to_string());
+    }
+    if let Some(cached) =
+        crate::infrastructure::network::sgdb_client::find_cached_sgdb_icon(&entry.app_id)
+    {
+        return (Some(cached), "sgdb_cache".to_string());
+    }
+    (None, "missing".to_string())
+}
+
+fn extract_managed_app_id(content: &str) -> Option<String> {
+    if !content.contains(MANAGED_MARKER) {
+        return None;
+    }
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(&format!("{APP_ID_KEY}=")) {
+            let id = rest.trim();
+            if is_valid_app_id(id) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Remove exclusivamente `.desktop` órfãos que contenham `X-MemCard-SRM=true` e cujo `AppId`
+/// não exista mais em `active_app_ids`. Nunca remove arquivos externos criados pelo usuário.
+pub fn clean_orphan_desktop_launchers(
+    dir: &Path,
+    active_app_ids: &BTreeSet<String>,
+) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(app_id) = extract_managed_app_id(&content) else {
+            continue;
+        };
+        if !active_app_ids.contains(&app_id) && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Sincronização completa de `.desktop` com cascata de ícone real (grid -> librarycache -> SGDB cache),
+/// opção Área de Trabalho e limpeza segura de órfãos marcados com `X-MemCard-SRM=true`.
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_desktop_launchers_with_options(
+    state: &crate::application::state::AppState,
+    steam_roots: &[PathBuf],
+    apps_dir: &Path,
+    desktop_dir: &Path,
+    create_on_desktop: bool,
+    clean_orphans: bool,
+    extra_active_app_ids: &[String],
+    fetch_sgdb_icons: bool,
+) -> AppResult<DesktopLauncherApplyResultDto> {
+    let shortcuts = discover_all_shortcuts(steam_roots)?;
+    let target_dirs = if create_on_desktop && desktop_dir != apps_dir {
+        vec![apps_dir.to_path_buf(), desktop_dir.to_path_buf()]
+    } else {
+        vec![apps_dir.to_path_buf()]
+    };
+    let target_label = if create_on_desktop && desktop_dir != apps_dir {
+        "Menu + Desktop".to_string()
+    } else {
+        "Menu".to_string()
+    };
+
+    let mut active_ids: BTreeSet<String> = shortcuts.iter().map(|s| s.entry.app_id.clone()).collect();
+    for id in extra_active_app_ids {
+        if is_valid_app_id(id) {
+            active_ids.insert(id.clone());
+        }
+    }
+
+    let mut created = 0usize;
+    let mut updated = 0usize;
+    let mut preserved_external = 0usize;
+    let mut icons_missing = 0usize;
+    let mut items = Vec::with_capacity(shortcuts.len());
+
+    for shortcut in shortcuts {
+        let (mut icon, mut icon_source) =
+            resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
+        if icon.is_none() && fetch_sgdb_icons {
+            if let Some(fetched) =
+                crate::infrastructure::network::sgdb_client::resolve_or_fetch_cached_icon(
+                    state,
+                    &shortcut.entry.app_id,
+                    &shortcut.entry.name,
+                )
+                .await
+            {
+                icon = Some(fetched);
+                icon_source = "sgdb_cache".to_string();
+            }
+        }
+        if icon.is_none() {
+            icons_missing += 1;
+        }
+        let content = launcher_contents(&shortcut.entry, icon.as_deref());
+        let filename = format!("memcard-srm-{}.desktop", shortcut.entry.app_id);
+
+        let mut preserved_path: Option<PathBuf> = None;
+        let mut any_update = false;
+
+        for dir in &target_dirs {
+            let target = dir.join(&filename);
+            match inspect_target_file(&target, &content)? {
+                TargetAction::PreserveExternal => {
+                    preserved_external += 1;
+                    if preserved_path.is_none() {
+                        preserved_path = Some(target);
+                    }
+                }
+                TargetAction::Create => {
+                    write_file_atomic(&target, content.as_bytes(), Some(0o755))?;
+                    created += 1;
+                }
+                TargetAction::Update { unchanged } => {
+                    any_update = true;
+                    if !unchanged {
+                        write_file_atomic(&target, content.as_bytes(), Some(0o755))?;
+                        updated += 1;
+                    }
+                }
+            }
+        }
+
+        let (action, display_path) = if let Some(path) = preserved_path {
+            ("preserve_external".to_string(), path)
+        } else {
+            let act = if any_update { "update" } else { "create" };
+            (act.to_string(), target_dirs[target_dirs.len() - 1].join(&filename))
+        };
+
+        let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| shortcut.entry.app_id.clone());
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
             launch_id,
@@ -818,7 +1022,22 @@ pub fn apply_desktop_launchers(
             icon_path: icon.map(|p| p.to_string_lossy().into_owned()),
             desktop_path: display_path.to_string_lossy().into_owned(),
             action,
+            icon_source,
+            target_label: target_label.clone(),
+            pending_steam: false,
         });
+    }
+
+    let mut orphans_removed = 0usize;
+    if clean_orphans {
+        orphans_removed += clean_orphan_desktop_launchers(apps_dir, &active_ids);
+        if desktop_dir != apps_dir {
+            if create_on_desktop {
+                orphans_removed += clean_orphan_desktop_launchers(desktop_dir, &active_ids);
+            } else {
+                orphans_removed += clean_orphan_desktop_launchers(desktop_dir, &BTreeSet::new());
+            }
+        }
     }
 
     Ok(DesktopLauncherApplyResultDto {
@@ -826,6 +1045,7 @@ pub fn apply_desktop_launchers(
         updated,
         preserved_external,
         icons_missing,
+        orphans_removed,
         items,
     })
 }
@@ -856,6 +1076,7 @@ mod tests {
         buf.push(1);
         push_cstring(&mut buf, "icon");
         push_cstring(&mut buf, icon);
+        buf.push(8);
         buf.push(8);
         buf.push(8);
         fs::write(cfg_dir.join("shortcuts.vdf"), buf).expect("write vdf");
@@ -942,5 +1163,33 @@ mod tests {
         );
         assert_eq!(steam_rungameid_64("0"), None);
         assert_eq!(steam_rungameid_64("invalid"), None);
+    }
+
+    #[test]
+    fn clean_orphan_desktop_launchers_only_removes_managed_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        let active_file = dir.path().join("memcard-srm-111.desktop");
+        let orphan_file = dir.path().join("memcard-srm-222.desktop");
+        let external_file = dir.path().join("user-custom.desktop");
+
+        fs::write(
+            &active_file,
+            format!("[Desktop Entry]\nName=Active\n{MANAGED_MARKER}\n{APP_ID_KEY}=111\n"),
+        )
+        .unwrap();
+        fs::write(
+            &orphan_file,
+            format!("[Desktop Entry]\nName=Orphan\n{MANAGED_MARKER}\n{APP_ID_KEY}=222\n"),
+        )
+        .unwrap();
+        fs::write(&external_file, "[Desktop Entry]\nName=User App\n").unwrap();
+
+        let mut active = BTreeSet::new();
+        active.insert("111".to_string());
+        let removed = clean_orphan_desktop_launchers(dir.path(), &active);
+        assert_eq!(removed, 1);
+        assert!(active_file.is_file());
+        assert!(!orphan_file.exists());
+        assert!(external_file.is_file());
     }
 }

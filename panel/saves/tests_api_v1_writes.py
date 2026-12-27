@@ -505,6 +505,51 @@ class ApiV1WritesTests(TestCase):
             self.assertTrue(g["banner_checked"])
             self.assertTrue(g["steamgriddb_configured"])
 
+    def test_sgdb_proxy_endpoints_auth_and_domain_filtering(self):
+        # Sem auth -> 401
+        self.assertEqual(self.client.get("/api/v1/sgdb/search/?q=test").status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/sgdb/assets/123/").status_code, 401)
+
+        # Sem chave configurada -> configured: False (200)
+        with patch("saves.api_v1.get_setting", return_value=""):
+            r = self.client.get("/api/v1/sgdb/search/?q=sample", **self._auth(self.ro_token))
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.json()["configured"])
+            self.assertEqual(r.json()["results"], [])
+
+            ra = self.client.get("/api/v1/sgdb/assets/42/", **self._auth(self.ro_token))
+            self.assertEqual(ra.status_code, 200)
+            self.assertFalse(ra.json()["configured"])
+
+        # Com chave mockada -> retorna candidatos válidos e descarta host externo não permitido
+        def fake_sgdb_get(url, *, headers, params=None):
+            if "search/autocomplete" in url:
+                return {"data": [{"id": 99, "name": "Sample Game", "verified": True}]}
+            if "icons/game/99" in url:
+                return {
+                    "data": [
+                        {"url": "https://cdn2.steamgriddb.com/icon/ok.ico", "thumb": "https://cdn2.steamgriddb.com/icon/ok.ico"},
+                        {"url": "https://evil.example.com/bad.ico", "thumb": "https://evil.example.com/bad.ico"},
+                    ]
+                }
+            return {"data": [{"url": "https://cdn2.steamgriddb.com/grid/ok.png", "thumb": "https://cdn2.steamgriddb.com/thumb/ok.png"}]}
+
+        with (
+            patch("saves.api_v1.get_setting", return_value="sgdb-secret"),
+            patch("saves.services.covers._sgdb_get_json", side_effect=fake_sgdb_get),
+        ):
+            rs = self.client.get("/api/v1/sgdb/search/?q=Sample", **self._auth(self.ro_token))
+            self.assertEqual(rs.status_code, 200)
+            self.assertTrue(rs.json()["configured"])
+            self.assertEqual(rs.json()["results"][0]["id"], 99)
+
+            ra = self.client.get("/api/v1/sgdb/assets/99/", **self._auth(self.ro_token))
+            self.assertEqual(ra.status_code, 200)
+            icons = ra.json()["icons"]
+            self.assertEqual(len(icons), 1)
+            self.assertEqual(icons[0]["url"], "https://cdn2.steamgriddb.com/icon/ok.ico")
+            self.assertNotIn("sgdb-secret", ra.content.decode("utf-8"))
+
     def test_restore_pc_zip_creates_newer_timestamped_archive(self):
         import re
         from datetime import datetime

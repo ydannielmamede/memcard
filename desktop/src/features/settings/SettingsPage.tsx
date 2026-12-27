@@ -14,6 +14,7 @@ import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   AuditEventDto,
+  AutomationSettingsSnapshotDto,
   ServerDeviceDto,
   ServerTokenDto,
   SharedServerSettingsDto,
@@ -56,6 +57,23 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [autoSettings, setAutoSettings] = useState<AutomationSettingsSnapshotDto | null>(null);
+  const [sgdbKeyInput, setSgdbKeyInput] = useState("");
+  const [savingSgdb, setSavingSgdb] = useState(false);
+
+  const loadAutomationSettings = useCallback(async () => {
+    if (!backend.isTauri) return;
+    try {
+      const snap = await tauriClient.automationSettingsGet();
+      if (snap) setAutoSettings(snap);
+    } catch {
+      // ignore on partial mocks
+    }
+  }, [backend.isTauri]);
+
+  useEffect(() => {
+    if (backend.isTauri) void loadAutomationSettings();
+  }, [backend.isTauri, loadAutomationSettings]);
 
   const loadServerData = useCallback(async () => {
     if (!backend.isTauri || !backend.serverProfile) return;
@@ -442,6 +460,98 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                     onChange={(next) => void handleLocalChange({ detectGamesOutsideWrapper: next })}
                   />
                 </div>
+              </div>
+            </Panel>
+
+            <Panel>
+              <div className={styles.row}>
+                <div className={styles.rowInfo}>
+                  <h2 className={styles.sectionTitle}>SteamGridDB (artes e ícones)</h2>
+                  <p className={styles.sectionSubtitle}>
+                    Usada automaticamente ao adicionar jogos e gerar atalhos .desktop com ícone
+                    real. Cascata: cofre local → proxy do servidor → SRM local.
+                  </p>
+                </div>
+                <Tag
+                  tone={
+                    autoSettings?.sgdbActiveSource && autoSettings.sgdbActiveSource !== "none"
+                      ? "success"
+                      : "neutral"
+                  }
+                >
+                  {autoSettings?.sgdbActiveSource === "keyring"
+                    ? "Cofre local"
+                    : autoSettings?.sgdbActiveSource === "server_proxy"
+                      ? "Proxy do servidor conectado"
+                      : autoSettings?.sgdbActiveSource === "srm_local"
+                        ? "Chave local do SRM"
+                        : "Não configurada"}
+                </Tag>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  type="password"
+                  aria-label="Chave API local do SteamGridDB"
+                  placeholder={
+                    autoSettings?.sgdbHasKeyringKey
+                      ? "Chave salva no cofre (digite para substituir)"
+                      : "Cole sua chave API do SteamGridDB (opcional)"
+                  }
+                  value={sgdbKeyInput}
+                  onChange={(e) => setSgdbKeyInput(e.target.value)}
+                  style={{
+                    flex: "1 1 260px",
+                    minHeight: 34,
+                    padding: "6px 10px",
+                    borderRadius: 8,
+                    border: "1px solid var(--border-subtle)",
+                    background: "var(--surface-window)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <Button
+                  disabled={savingSgdb || !sgdbKeyInput.trim()}
+                  onClick={async () => {
+                    setSavingSgdb(true);
+                    setMsg(null);
+                    setErrMsg(null);
+                    try {
+                      const updated = await tauriClient.sgdbKeySet(sgdbKeyInput.trim());
+                      if (updated) setAutoSettings(updated);
+                      setSgdbKeyInput("");
+                      setMsg("Chave SteamGridDB salva com segurança no cofre do sistema.");
+                      toast.success("Chave SteamGridDB salva no cofre!");
+                    } catch (err) {
+                      setErrMsg(normalizeCommandError(err).message);
+                    } finally {
+                      setSavingSgdb(false);
+                    }
+                  }}
+                >
+                  Salvar no cofre
+                </Button>
+                {autoSettings?.sgdbHasKeyringKey ? (
+                  <Button
+                    disabled={savingSgdb}
+                    onClick={async () => {
+                      setSavingSgdb(true);
+                      setMsg(null);
+                      setErrMsg(null);
+                      try {
+                        const updated = await tauriClient.sgdbKeyClear();
+                        if (updated) setAutoSettings(updated);
+                        setMsg("Chave SteamGridDB removida do cofre.");
+                        toast.info("Chave SteamGridDB removida.");
+                      } catch (err) {
+                        setErrMsg(normalizeCommandError(err).message);
+                      } finally {
+                        setSavingSgdb(false);
+                      }
+                    }}
+                  >
+                    Remover chave
+                  </Button>
+                ) : null}
               </div>
             </Panel>
 

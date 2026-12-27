@@ -346,6 +346,41 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
+  const handleQuickChangeProton = async (
+    protonTool: string | null,
+    closeSteamFirst: boolean,
+  ) => {
+    setPrefixBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await tauriClient.prefixSetProtonTool({
+        gameName: localPcGameName,
+        launcher: matchedPcGame?.launcher ?? "steam",
+        appId:
+          gamePrefixCtx?.binding?.appId ??
+          gamePrefixCtx?.activePrefix?.linkedGames[0]?.appId ??
+          null,
+        protonTool,
+        closeSteamFirst,
+      });
+      if (res.queuedForSteamClose) {
+        toast.warning("Steam aberta: versão do Proton enfileirada para aplicar ao fechar a Steam.");
+      } else {
+        toast.success("Versão do Proton atualizada. Prefixo e saves preservados.");
+      }
+      if (res.warnings.length > 0) {
+        toast.warning(res.warnings.join(" · "));
+      }
+      await loadPrefixSnapshot();
+    } catch (err) {
+      const msg = normalizeCommandError(err).message;
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
   const handleOpenPrefixDir = async (prefixPath: string) => {
     try {
       await tauriClient.prefixOpenDir(prefixPath);
@@ -1106,10 +1141,14 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
           isOverride={Boolean(gamePrefixCtx?.isOverride)}
           srmDefaultProton={prefixSnapshot.srmDefaultProton}
+          protonTools={prefixSnapshot.protonTools}
+          currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
+          steamRunning={prefixSnapshot.steamRunning}
           busy={prefixBusy}
           onOpenDir={(p) => void handleOpenPrefixDir(p)}
           onRepair={(p) => void handleRepairPrefix(p)}
           onChangePrefix={() => setPrefixSheetOpen(true)}
+          onQuickChangeProton={handleQuickChangeProton}
         />
       ) : null}
 

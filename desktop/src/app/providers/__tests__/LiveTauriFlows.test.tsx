@@ -940,13 +940,20 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText("Desktop")).toBeInTheDocument();
   });
 
-  it("SteamSrmPage renders unified Biblioteca Steam flow with SegmentedControl", async () => {
+  it("SteamSrmPage renders Central de Automação Steam and legacy SRM parsers inside AdvancedDetails", async () => {
+    const user = userEvent.setup();
     renderLive("/steam-srm");
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Biblioteca Steam" })).toBeInTheDocument(),
     );
+    expect(screen.getByRole("button", { name: "Adicionar jogo" })).toBeInTheDocument();
+    expect(screen.getByText("Engine nativa ativa")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Jogos detectados nas pastas" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Atalhos .desktop automáticos" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Jogos na Steam" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Avançado" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText(/Parsers do Steam ROM Manager/));
     expect(screen.getByText("PASTAS CONFIGURADAS")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ Escolher e adicionar pasta" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Windows (Proton)" })).toHaveAttribute(
@@ -960,7 +967,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   });
 
   it("SteamSrmPage exposes MemCardLibrary suggestion import and parser editor inline", async () => {
+    const user = userEvent.setup();
     renderLive("/steam-srm");
+    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
     expect(await screen.findByText("Pastas adicionadas")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Importar de MemCardLibrary" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revisar alterações" })).toBeInTheDocument();
@@ -969,6 +978,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("SteamSrmPage imports MemCardLibrary suggestions into drafts without auto-applying", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
+    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Importar de MemCardLibrary" }),
@@ -986,6 +996,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {
     const user = userEvent.setup();
     renderLive("/steam-srm");
+    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
     await waitFor(() =>
       expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument(),
     );
@@ -1027,6 +1038,98 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         },
       ],
     });
+  });
+
+  it("PcSyncPage renders pre-registered game status and opens AddGameSheet", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "pc_agent_status") {
+        const base = (await prevImpl?.(cmd, args)) as Record<string, unknown>;
+        return {
+          ...base,
+          games: [
+            {
+              name: "PreReg Title",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: null,
+              accessible: false,
+              preRegistered: true,
+              lastSyncAt: null,
+            },
+          ],
+          wrappedCount: 1,
+        };
+      }
+      if (cmd === "game_list_detected") return [];
+      if (cmd === "steam_list_pending_queue") return [];
+      if (cmd === "storage_list_libraries") return [];
+      if (cmd === "automation_settings_get") {
+        return {
+          autoImportDetectedGames: false,
+          autoSyncDesktopLaunchers: true,
+          createDesktopIconsOnDesktop: true,
+          cleanOrphanDesktopLaunchers: true,
+          sgdbHasKeyringKey: false,
+          sgdbHasServerProxy: false,
+          sgdbHasSrmKey: false,
+          sgdbActiveSource: "none",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/pc-sync");
+    expect(await screen.findByText("PreReg Title")).toBeInTheDocument();
+    expect(screen.getByText("◷ Aguardando 1º save")).toBeInTheDocument();
+    expect(screen.getByText("✓ Auto sync armado")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Adicionar jogo" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("SettingsPage renders SteamGridDB key section and saves to keyring", async () => {
+    const user = userEvent.setup();
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "automation_settings_get") {
+        return {
+          autoImportDetectedGames: false,
+          autoSyncDesktopLaunchers: true,
+          createDesktopIconsOnDesktop: true,
+          cleanOrphanDesktopLaunchers: true,
+          sgdbHasKeyringKey: false,
+          sgdbHasServerProxy: true,
+          sgdbHasSrmKey: false,
+          sgdbActiveSource: "server_proxy",
+        };
+      }
+      if (cmd === "sgdb_key_set") {
+        return {
+          autoImportDetectedGames: false,
+          autoSyncDesktopLaunchers: true,
+          createDesktopIconsOnDesktop: true,
+          cleanOrphanDesktopLaunchers: true,
+          sgdbHasKeyringKey: true,
+          sgdbHasServerProxy: true,
+          sgdbHasSrmKey: false,
+          sgdbActiveSource: "keyring",
+        };
+      }
+      return prevImpl?.(cmd, args);
+    });
+
+    renderLive("/settings");
+    expect(await screen.findByText("SteamGridDB (artes e ícones)")).toBeInTheDocument();
+    expect(screen.getByText("Proxy do servidor conectado")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Chave API local do SteamGridDB"), "sgdb-local-test");
+    await user.click(screen.getByRole("button", { name: "Salvar no cofre" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("sgdb_key_set", { apiKey: "sgdb-local-test" }));
+    expect(await screen.findByText("Cofre local")).toBeInTheDocument();
   });
 
   it("GamesPage fetches real game cover via IPC and renders img element", async () => {

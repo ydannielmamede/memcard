@@ -1555,6 +1555,26 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             "inactive".to_string()
         };
 
+        let pre_registered = obj
+            .get("pre_registered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let custom_save_paths: Vec<String> = obj
+            .get("custom_save_paths")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let app_id = obj
+            .get("app_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
         out.push(PcConfiguredGameDto {
             name: name.to_string(),
             enabled,
@@ -1568,9 +1588,169 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             wrapper_state,
             last_sync_at: None,
             last_error: None,
+            pre_registered,
+            custom_save_paths,
+            app_id,
         });
     }
     Ok(out)
+}
+
+#[derive(Debug, Clone)]
+pub struct PreRegisteredPcGameSpec {
+    pub name: String,
+    pub app_id: String,
+    pub exe_path: String,
+    pub shortcuts_vdf_path: String,
+    pub preferred_prefix_path: Option<String>,
+    pub custom_save_paths: Vec<String>,
+    pub wrapped: bool,
+}
+
+/// Pré-registra ou atualiza um jogo Windows/Proton em `memcard-pc-sync/config.json` antes mesmo do 1º save.
+pub fn upsert_preregistered_pc_game(
+    config_path: &Path,
+    spec: &PreRegisteredPcGameSpec,
+) -> AppResult<()> {
+    let mut root: Value = if config_path.is_file() {
+        let raw = fs::read_to_string(config_path).map_err(|err| {
+            DomainError::Unexpected(format!(
+                "Falha ao ler config do agente PC ({}): {err}",
+                config_path.display()
+            ))
+        })?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "games": [] }))
+    } else {
+        serde_json::json!({ "games": [] })
+    };
+    if !root.is_object() {
+        root = serde_json::json!({ "games": [] });
+    }
+    let root_obj = root.as_object_mut().unwrap();
+    let games_val = root_obj
+        .entry("games".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !games_val.is_array() {
+        *games_val = Value::Array(Vec::new());
+    }
+    let games = games_val.as_array_mut().unwrap();
+
+    let exe_proc = Path::new(&spec.exe_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty());
+
+    let existing_idx = games.iter().position(|item| {
+        item.get("name")
+            .and_then(Value::as_str)
+            .map(|n| n.trim().eq_ignore_ascii_case(spec.name.trim()))
+            .unwrap_or(false)
+    });
+
+    let mut obj = existing_idx
+        .and_then(|i| games[i].as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("name".into(), Value::String(spec.name.trim().to_string()));
+    obj.insert("launcher".into(), Value::String("steam".to_string()));
+    obj.insert("app_id".into(), Value::String(spec.app_id.trim().to_string()));
+    obj.insert("enabled".into(), Value::Bool(true));
+    obj.insert("wrapped".into(), Value::Bool(spec.wrapped));
+    obj.insert("is_non_steam".into(), Value::Bool(true));
+    obj.insert("auto_sync_disabled".into(), Value::Bool(!spec.wrapped));
+    obj.insert("pre_registered".into(), Value::Bool(true));
+    obj.insert("exe_path".into(), Value::String(spec.exe_path.clone()));
+    obj.insert(
+        "shortcuts_vdf_path".into(),
+        Value::String(spec.shortcuts_vdf_path.clone()),
+    );
+    if let Some(ref pfx) = spec
+        .preferred_prefix_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        obj.insert(
+            "preferred_prefix_path".into(),
+            Value::String((*pfx).to_string()),
+        );
+    } else {
+        obj.remove("preferred_prefix_path");
+    }
+    obj.insert(
+        "custom_save_paths".into(),
+        Value::Array(
+            spec.custom_save_paths
+                .iter()
+                .map(|s| Value::String(s.clone()))
+                .collect(),
+        ),
+    );
+    if !obj.contains_key("save_dirs") {
+        obj.insert(
+            "save_dirs".into(),
+            Value::Array(
+                spec.custom_save_paths
+                    .iter()
+                    .map(|s| Value::String(s.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    let mut app_ids: Vec<String> = obj
+        .get("app_ids")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !spec.app_id.trim().is_empty() && !app_ids.iter().any(|x| x == spec.app_id.trim()) {
+        app_ids.push(spec.app_id.trim().to_string());
+    }
+    obj.insert(
+        "app_ids".into(),
+        Value::Array(app_ids.into_iter().map(Value::String).collect()),
+    );
+    if let Some(proc_name) = exe_proc {
+        let mut procs: Vec<String> = obj
+            .get("process_names")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !procs.iter().any(|p| p.eq_ignore_ascii_case(&proc_name)) {
+            procs.push(proc_name);
+        }
+        obj.insert(
+            "process_names".into(),
+            Value::Array(procs.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    if let Some(i) = existing_idx {
+        games[i] = Value::Object(obj);
+    } else {
+        games.push(Value::Object(obj));
+    }
+
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            DomainError::Unexpected(format!(
+                "Falha ao criar pasta de config do agente PC ({}): {err}",
+                parent.display()
+            ))
+        })?;
+    }
+    let json = serde_json::to_vec_pretty(&root).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao serializar config do agente PC: {err}"))
+    })?;
+    atomic_write_bytes(config_path, &json, false)
 }
 
 /// Inspeciona o agente de PC local (instalado ou embutido no AppImage) em modo somente leitura.
@@ -2837,5 +3017,46 @@ mod tests {
         assert_eq!(launcher2.as_deref(), Some("steam"));
         let after2 = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
         assert!(!after2[0].auto_sync_disabled);
+    }
+
+    #[test]
+    fn upsert_preregistered_pc_game_sets_and_clears_preferred_prefix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config.json");
+
+        upsert_preregistered_pc_game(
+            &cfg_path,
+            &PreRegisteredPcGameSpec {
+                name: "Demo Game".into(),
+                app_id: "123456".into(),
+                exe_path: "/games/Demo/Demo.exe".into(),
+                shortcuts_vdf_path: "/steam/shortcuts.vdf".into(),
+                preferred_prefix_path: Some("/mnt/ssd/prefixes/demo".into()),
+                custom_save_paths: vec![],
+                wrapped: true,
+            },
+        )
+        .unwrap();
+        let v1: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(
+            v1["games"][0]["preferred_prefix_path"].as_str(),
+            Some("/mnt/ssd/prefixes/demo")
+        );
+
+        upsert_preregistered_pc_game(
+            &cfg_path,
+            &PreRegisteredPcGameSpec {
+                name: "Demo Game".into(),
+                app_id: "123456".into(),
+                exe_path: "/games/Demo/Demo.exe".into(),
+                shortcuts_vdf_path: "/steam/shortcuts.vdf".into(),
+                preferred_prefix_path: None,
+                custom_save_paths: vec![],
+                wrapped: true,
+            },
+        )
+        .unwrap();
+        let v2: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(v2["games"][0].get("preferred_prefix_path").is_none());
     }
 }

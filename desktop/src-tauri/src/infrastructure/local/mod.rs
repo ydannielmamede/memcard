@@ -1,6 +1,8 @@
 pub mod activity_monitor;
 pub mod app_updater;
 pub mod desktop_integration;
+pub mod game_installer;
+pub mod ludusavi_manifest;
 pub mod overlap_detector;
 pub mod pc_agent;
 pub mod prefix_runtimes;
@@ -10,6 +12,7 @@ pub mod retroarch;
 pub mod save_comparison;
 pub mod srm;
 pub mod srm_parsers;
+pub mod steam_shortcuts_engine;
 pub mod storage_libraries;
 pub mod switch_agent;
 pub mod tools_manager;

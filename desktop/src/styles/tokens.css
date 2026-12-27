@@ -5,6 +5,7 @@
  */
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --surface-window: #0b0c0e;
   --surface-sidebar: #0b0c0e;
   --surface-nav-active: #17191d;
@@ -12,6 +13,8 @@
   --surface-panel: #17191d;
   --surface-panel-elevated: #191c20;
   --surface-input: #17191d;
+  --surface-input-hover: #1e2127;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a9adb7' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --surface-button: #17191d;
   --surface-button-hover: #202329;
   --surface-tag: #1f2228;
@@ -92,6 +95,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --surface-window: #f6f7f9;
   --surface-sidebar: #ffffff;
   --surface-nav-active: #eef0f4;
@@ -99,6 +103,8 @@
   --surface-panel: #ffffff;
   --surface-panel-elevated: #eef0f4;
   --surface-input: #ffffff;
+  --surface-input-hover: #f8f9fb;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23525866' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --surface-button: #f1f3f6;
   --surface-button-hover: #e5e8ee;
   --surface-tag: #eef0f4;

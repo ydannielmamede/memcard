@@ -867,6 +867,102 @@ pub fn list_switch_game_profiles(config_path: &Path, jksv_folder: &str) -> AppRe
     Ok(profiles)
 }
 
+/// Pré-registra um jogo Nativo/Recompilado em `memcard/switch-sync.json` para Auto Sync imediato.
+pub fn upsert_native_recomp_game(
+    config_path: &Path,
+    game_name: &str,
+    jksv_folder: &str,
+    exe_path: &str,
+    custom_save_dir: Option<&str>,
+) -> AppResult<()> {
+    let clean_name = game_name.trim();
+    if clean_name.is_empty() {
+        return Err(DomainError::Validation("Nome do jogo inválido.".into()));
+    }
+    let folder_name = if jksv_folder.trim().is_empty() {
+        clean_name
+    } else {
+        jksv_folder.trim()
+    };
+
+    let mut root: Value = if config_path.is_file() {
+        let raw = fs::read_to_string(config_path).map_err(|err| {
+            DomainError::Unexpected(format!(
+                "Falha ao ler switch-sync.json ({}): {err}",
+                config_path.display()
+            ))
+        })?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "games": [] }))
+    } else {
+        json!({ "games": [] })
+    };
+    if !root.is_object() {
+        root = json!({ "games": [] });
+    }
+    let root_obj = root.as_object_mut().unwrap();
+    let games_val = root_obj
+        .entry("games".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !games_val.is_array() {
+        *games_val = Value::Array(Vec::new());
+    }
+    let games = games_val.as_array_mut().unwrap();
+
+    let exe_dir = Path::new(exe_path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let local_dir = custom_save_dir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(exe_dir);
+    let proc_name = Path::new(exe_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let existing_idx = games.iter().position(|item| {
+        item.get("name")
+            .and_then(Value::as_str)
+            .map(|n| n.trim().eq_ignore_ascii_case(clean_name))
+            .unwrap_or(false)
+    });
+
+    let mut obj = existing_idx
+        .and_then(|i| games[i].as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("name".into(), Value::String(clean_name.to_string()));
+    obj.insert("jksv_folder".into(), Value::String(folder_name.to_string()));
+    obj.insert("local_dir".into(), Value::String(local_dir));
+    obj.insert("source".into(), Value::String("recomp".to_string()));
+    obj.insert("exe_path".into(), Value::String(exe_path.to_string()));
+    if !proc_name.is_empty() {
+        obj.insert("process_names".into(), json!([proc_name]));
+    }
+    obj.insert("enabled".into(), Value::Bool(true));
+    obj.insert("wrapped".into(), Value::Bool(true));
+
+    if let Some(i) = existing_idx {
+        games[i] = Value::Object(obj);
+    } else {
+        games.push(Value::Object(obj));
+    }
+
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            DomainError::Unexpected(format!(
+                "Falha ao criar pasta de config Switch/JKSV ({}): {err}",
+                parent.display()
+            ))
+        })?;
+    }
+    let json = serde_json::to_vec_pretty(&root).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao serializar switch-sync.json: {err}"))
+    })?;
+    atomic_write_bytes(config_path, &json, false)
+}
+
 #[cfg(test)]
 pub fn set_switch_game_profile(
     config_path: &Path,

@@ -73,9 +73,13 @@
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
+  background-color: var(--surface-input);
   color: var(--text-primary);
   font-size: 12px;
+}
+
+.select {
+  padding-right: 34px;
 }
 
 .checkboxRow {
