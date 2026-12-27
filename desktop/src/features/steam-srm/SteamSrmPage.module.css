@@ -859,6 +859,29 @@
   line-height: 1.45;
 }
 
+.protonSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+}
+
+.protonSectionHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.protonSectionNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted-soft);
+  line-height: 1.45;
+}
+
 .diffCard,
 .desktopCard {
   display: flex;

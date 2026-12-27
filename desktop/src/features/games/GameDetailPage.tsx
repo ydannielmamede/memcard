@@ -10,7 +10,15 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
-import type { GameDetailDto, GameSyncComparisonDto } from "../../services/types";
+import type {
+  GameDetailDto,
+  GameSyncComparisonDto,
+  PrefixAssignInputDto,
+  PrefixHubSnapshotDto,
+} from "../../services/types";
+import { GamePrefixCard } from "../prefixes/GamePrefixCard";
+import { PrefixAssignSheet } from "../prefixes/PrefixAssignSheet";
+import { resolveGamePrefixContext } from "../prefixes/prefixFormat";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
 import { HeroMoreMenu } from "./components/HeroMoreMenu";
 import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
@@ -115,6 +123,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [syncComparison, setSyncComparison] = useState<GameSyncComparisonDto | null>(null);
   const [syncComparisonLoading, setSyncComparisonLoading] = useState(false);
   const [syncActionBusy, setSyncActionBusy] = useState(false);
+  const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
+  const [prefixSheetOpen, setPrefixSheetOpen] = useState(false);
+  const [prefixBusy, setPrefixBusy] = useState(false);
   const autoFetchedRef = useRef<Set<string>>(new Set());
 
   const loadDetail = useCallback(async () => {
@@ -273,6 +284,88 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   );
   const canForcePullLocal = Boolean(isPcGame && backend.pcAgent?.installed);
   const localPcGameName = matchedPcGame?.name ?? detail?.name ?? "";
+
+  const loadPrefixSnapshot = useCallback(async () => {
+    if (!backend.isTauri || !isPcGame) return;
+    try {
+      const snap = await tauriClient.prefixListAll();
+      setPrefixSnapshot(snap);
+    } catch {
+      setPrefixSnapshot(null);
+    }
+  }, [backend.isTauri, isPcGame]);
+
+  useEffect(() => {
+    if (backend.isTauri && isPcGame) {
+      void loadPrefixSnapshot();
+    }
+  }, [backend.isTauri, isPcGame, loadPrefixSnapshot]);
+
+  const gamePrefixCtx =
+    isPcGame && prefixSnapshot
+      ? resolveGamePrefixContext(
+          prefixSnapshot,
+          localPcGameName,
+          matchedPcGame?.launcher ?? "steam",
+        )
+      : null;
+
+  const handleAssignPrefix = async (input: PrefixAssignInputDto) => {
+    setPrefixBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await tauriClient.prefixAssignGame(input);
+      if (res.queuedForSteamClose) {
+        toast.warning("Steam aberta: prefixo enfileirado para aplicar ao fechar a Steam.");
+      } else {
+        const parts: string[] = [];
+        if (res.copiedSaveFiles > 0) {
+          parts.push(`${res.copiedSaveFiles} save(s) copiados com backup`);
+        }
+        if (res.runtimeProvisioned) {
+          parts.push("Visual C++ 2015–2022 instalado automaticamente");
+        }
+        toast.success(
+          parts.length > 0
+            ? `Prefixo aplicado (${parts.join(" · ")}).`
+            : "Prefixo aplicado com sucesso.",
+        );
+      }
+      if (res.warnings.length > 0) {
+        toast.warning(res.warnings.join(" · "));
+      }
+      setPrefixSheetOpen(false);
+      await loadPrefixSnapshot();
+      await backend.refreshPcAgent();
+    } catch (err) {
+      const msg = normalizeCommandError(err).message;
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleOpenPrefixDir = async (prefixPath: string) => {
+    try {
+      await tauriClient.prefixOpenDir(prefixPath);
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    }
+  };
+
+  const handleRepairPrefix = async (prefixPath: string) => {
+    setPrefixBusy(true);
+    try {
+      const res = await tauriClient.prefixRepair(prefixPath);
+      toast.success(`Prefixo reparado (${res.preservedFiles} save(s) preservados).`);
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
 
   const versionJksvFolder = detail ? extractJksvFolderFromVersions(detail.versions) : null;
   const matchedSwitchGame = detail
@@ -1006,6 +1099,20 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
         />
       ) : null}
 
+      {detail && isPcGame && backend.isTauri && prefixSnapshot ? (
+        <GamePrefixCard
+          prefix={gamePrefixCtx?.activePrefix ?? null}
+          binding={gamePrefixCtx?.binding ?? null}
+          protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
+          isOverride={Boolean(gamePrefixCtx?.isOverride)}
+          srmDefaultProton={prefixSnapshot.srmDefaultProton}
+          busy={prefixBusy}
+          onOpenDir={(p) => void handleOpenPrefixDir(p)}
+          onRepair={(p) => void handleRepairPrefix(p)}
+          onChangePrefix={() => setPrefixSheetOpen(true)}
+        />
+      ) : null}
+
       {detail ? (
         <div className={styles.detailGrid}>
           <section className={styles.timelineSection}>
@@ -1368,6 +1475,23 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           busy={uploadBusy}
           onClose={() => setUploadDialogOpen(false)}
           onSubmit={handleUploadSubmit}
+        />
+      ) : null}
+
+      {prefixSheetOpen && isPcGame && prefixSnapshot ? (
+        <PrefixAssignSheet
+          game={{
+            gameName: localPcGameName,
+            launcher: matchedPcGame?.launcher ?? "steam",
+            appId: gamePrefixCtx?.binding?.appId ?? gamePrefixCtx?.activePrefix?.linkedGames[0]?.appId ?? null,
+            isNonSteam: Boolean(matchedPcGame?.isNonSteam),
+          }}
+          snapshot={prefixSnapshot}
+          currentPrefix={gamePrefixCtx?.activePrefix ?? null}
+          initialProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
+          busy={prefixBusy}
+          onCancel={() => setPrefixSheetOpen(false)}
+          onSubmit={handleAssignPrefix}
         />
       ) : null}
     </div>

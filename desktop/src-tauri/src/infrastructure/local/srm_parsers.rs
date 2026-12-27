@@ -145,6 +145,7 @@ struct NormalizedSpec {
     config_title: String,
     rom_directory: String,
     parser_kind: String,
+    compat_tool_name: Option<String>,
     disabled: Option<bool>,
 }
 
@@ -218,11 +219,24 @@ fn validate_and_normalize_specs(
             )));
         }
 
+        let compat_tool_name = if let Some(raw_tool) = spec.compat_tool_name.as_deref() {
+            let trimmed = raw_tool.trim();
+            if has_control_chars(trimmed) {
+                return Err(DomainError::Validation(format!(
+                    "A versão do Proton do parser '{title}' contém caracteres inválidos."
+                )));
+            }
+            Some(trimmed.to_string())
+        } else {
+            None
+        };
+
         out.push(NormalizedSpec {
             parser_id,
             config_title: title,
             rom_directory,
             parser_kind,
+            compat_tool_name,
             disabled: spec.disabled,
         });
     }
@@ -491,6 +505,7 @@ fn apply_spec_to_template(
     parser_id: String,
     disabled: bool,
     existing_categories: Option<&Value>,
+    existing_compat_tool: Option<&str>,
 ) -> Map<String, Value> {
     template.insert("configTitle".into(), Value::String(spec.config_title.clone()));
     template.insert(
@@ -499,6 +514,16 @@ fn apply_spec_to_template(
     );
     template.insert("parserId".into(), Value::String(parser_id));
     template.insert("disabled".into(), Value::Bool(disabled));
+    if spec.parser_kind == "switch_recomp" {
+        template.insert("compatToolName".into(), Value::String(String::new()));
+    } else if let Some(ref tool) = spec.compat_tool_name {
+        template.insert("compatToolName".into(), Value::String(tool.clone()));
+    } else if let Some(existing_tool) = existing_compat_tool {
+        template.insert(
+            "compatToolName".into(),
+            Value::String(existing_tool.trim().to_string()),
+        );
+    }
     if let Some(categories) = existing_categories {
         if categories.as_array().is_some_and(|arr| !arr.is_empty()) {
             template.insert("steamCategories".into(), categories.clone());
@@ -566,12 +591,14 @@ fn build_multi_parsers_plan(
                 .disabled
                 .or_else(|| current.get("disabled").and_then(Value::as_bool))
                 .unwrap_or(false);
+            let existing_compat_tool = current.get("compatToolName").and_then(Value::as_str);
             let candidate = apply_spec_to_template(
                 spec_template,
                 spec,
                 parser_id,
                 disabled,
                 current.get("steamCategories"),
+                existing_compat_tool,
             );
 
             let mut changed_fields = Vec::new();
@@ -627,6 +654,7 @@ fn build_multi_parsers_plan(
                 spec,
                 parser_id,
                 disabled,
+                None,
                 None,
             );
             created_count += 1;
@@ -1125,6 +1153,7 @@ mod tests {
                 config_title: "MemCard — Windows (Proton)".into(),
                 rom_directory: "/home/user/hydra-games/".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: Some(false),
             },
             SrmParserSpecDto {
@@ -1132,6 +1161,7 @@ mod tests {
                 config_title: "MemCard — HD2".into(),
                 rom_directory: "/mnt/hd2/games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: Some(false),
             },
         ];
@@ -1173,6 +1203,7 @@ mod tests {
             config_title: "MemCard — Principal".into(),
             rom_directory: "/home/user/hydra-games".into(),
             parser_kind: None,
+            compat_tool_name: None,
                 disabled: Some(false),
         }];
         apply_parser(Some(&user_data), Some(&specs_initial), true).expect("initial apply");
@@ -1186,6 +1217,7 @@ mod tests {
             config_title: "MemCard — Hydra".into(),
             rom_directory: "/home/user/hydra-games".into(),
             parser_kind: None,
+            compat_tool_name: None,
                 disabled: Some(false),
         }];
         let diff = preview_parser_diff(Some(&user_data), Some(&renamed)).expect("rename diff");
@@ -1233,6 +1265,7 @@ mod tests {
             config_title: "MemCard — Principal".into(),
             rom_directory: "/home/user/hydra-games".into(),
             parser_kind: None,
+            compat_tool_name: None,
                 disabled: Some(false),
         }];
         let diff = preview_parser_diff(Some(&user_data), Some(&keep_one)).expect("remove diff");
@@ -1279,6 +1312,7 @@ mod tests {
                 config_title: format!("MemCard — Dir {i}"),
                 rom_directory: format!("/mnt/hd{i}/games"),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             })
             .collect();
@@ -1295,6 +1329,7 @@ mod tests {
             config_title: "Jogos HD2".into(),
             rom_directory: "/mnt/hd2/games".into(),
             parser_kind: None,
+            compat_tool_name: None,
                 disabled: None,
         }];
         assert_eq!(
@@ -1311,6 +1346,7 @@ mod tests {
                 config_title: "MemCard — HD".into(),
                 rom_directory: "/mnt/hd1/games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             },
             SrmParserSpecDto {
@@ -1318,6 +1354,7 @@ mod tests {
                 config_title: "memcard — hd".into(),
                 rom_directory: "/mnt/hd2/games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             },
         ];
@@ -1335,6 +1372,7 @@ mod tests {
                 config_title: "MemCard — A".into(),
                 rom_directory: "/mnt/hd1/games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             },
             SrmParserSpecDto {
@@ -1342,6 +1380,7 @@ mod tests {
                 config_title: "MemCard — B".into(),
                 rom_directory: "/mnt/hd1/games/".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             },
         ];
@@ -1359,6 +1398,7 @@ mod tests {
                 config_title: "MemCard — Bad".into(),
                 rom_directory: bad_dir.into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: None,
             }];
             assert_eq!(
@@ -1377,6 +1417,7 @@ mod tests {
             config_title: "MemCard — Externo".into(),
             rom_directory: "/mnt/hd2".into(),
             parser_kind: None,
+            compat_tool_name: None,
                 disabled: None,
         }];
         assert_eq!(
@@ -1435,6 +1476,7 @@ mod tests {
                 config_title: "Hydra Principal".into(),
                 rom_directory: "/home/user/hydra-games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: Some(false),
             },
             SrmParserSpecDto {
@@ -1442,6 +1484,7 @@ mod tests {
                 config_title: "MemCard — HD2".into(),
                 rom_directory: "/mnt/hd2/games".into(),
                 parser_kind: None,
+                compat_tool_name: None,
                 disabled: Some(false),
             },
         ];
@@ -1468,6 +1511,7 @@ mod tests {
                 config_title: "MemCard — Windows (Proton)".into(),
                 rom_directory: "/mnt/hd500".into(),
                 parser_kind: Some("windows".into()),
+                compat_tool_name: None,
                 disabled: Some(false),
             },
             SrmParserSpecDto {
@@ -1475,6 +1519,7 @@ mod tests {
                 config_title: "MemCard — Nativos / Recompilados".into(),
                 rom_directory: "/mnt/hd500".into(),
                 parser_kind: Some("switch_recomp".into()),
+                compat_tool_name: None,
                 disabled: Some(false),
             },
         ];
@@ -1558,11 +1603,41 @@ mod tests {
             config_title: "MemCard — hd500 (Recomps)".into(),
             rom_directory: "/home/u/hd500/MemCardLibrary/recomps".into(),
             parser_kind: Some("switch_recomp".into()),
+            compat_tool_name: Some("custom_proton".into()),
             disabled: Some(false),
         }];
         apply_parser(Some(&user_data), Some(&specs), true).expect("apply");
         let configs = read_configs(dir.path());
         assert_eq!(configs.len(), 1);
         assert_eq!(configs[0]["compatToolName"], "");
+    }
+
+    #[test]
+    fn windows_parser_sets_custom_or_steam_default_proton_tool() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let user_data = dir.path().to_string_lossy().into_owned();
+        let specs = vec![SrmParserSpecDto {
+            parser_id: None,
+            config_title: "MemCard — Custom".into(),
+            rom_directory: "/games/win".into(),
+            parser_kind: Some("windows".into()),
+            compat_tool_name: Some("custom_proton_tool".into()),
+            disabled: Some(false),
+        }];
+        apply_parser(Some(&user_data), Some(&specs), true).expect("apply custom");
+        let configs = read_configs(dir.path());
+        assert_eq!(configs[0]["compatToolName"], "custom_proton_tool");
+
+        let specs_empty = vec![SrmParserSpecDto {
+            parser_id: Some(configs[0]["parserId"].as_str().unwrap().to_string()),
+            config_title: "MemCard — Custom".into(),
+            rom_directory: "/games/win".into(),
+            parser_kind: Some("windows".into()),
+            compat_tool_name: Some(String::new()),
+            disabled: Some(false),
+        }];
+        apply_parser(Some(&user_data), Some(&specs_empty), true).expect("apply steam default");
+        let configs_after = read_configs(dir.path());
+        assert_eq!(configs_after[0]["compatToolName"], "");
     }
 }

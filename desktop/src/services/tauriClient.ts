@@ -32,8 +32,19 @@ import type {
   ParserDiffDto,
   PcAgentStatusDto,
   PinUpdateResultDto,
+  PrefixAssignInputDto,
+  PrefixAssignResultDto,
+  PrefixCloneInputDto,
+  PrefixCreateInputDto,
+  PrefixEntryDto,
+  PrefixHubSnapshotDto,
+  PrefixRemoveInputDto,
+  PrefixRemoveResultDto,
+  PrefixRepairResultDto,
+  PrefixSizeDto,
   ProtonHealthRepairResultDto,
   ProtonHealthReportDto,
+  ProtonToolDto,
   RetentionUpdateResultDto,
   RetroArchScanResultDto,
   SaveUploadResultDto,
@@ -428,6 +439,24 @@ export const tauriClient = {
     call<SrmLibrarySuggestionDto[]>("storage_srm_suggestions"),
   detectLegacyGameDirs: () =>
     call<LegacyGameDirDto[]>("storage_detect_legacy_dirs"),
+
+  // Prefixos e Compatibilidade (Proton/Wine)
+  prefixListAll: () => call<PrefixHubSnapshotDto>("prefix_list_all"),
+  prefixComputeSizes: (paths?: string[]) =>
+    call<PrefixSizeDto[]>("prefix_compute_sizes", { paths: paths ?? null }),
+  prefixListProtonTools: () => call<ProtonToolDto[]>("prefix_list_proton_tools"),
+  prefixCreate: (input: PrefixCreateInputDto) =>
+    call<PrefixEntryDto>("prefix_create", { input }),
+  prefixAssignGame: (input: PrefixAssignInputDto) =>
+    call<PrefixAssignResultDto>("prefix_assign_game", { input }),
+  prefixClone: (input: PrefixCloneInputDto) =>
+    call<PrefixEntryDto>("prefix_clone", { input }),
+  prefixRepair: (prefixPath: string) =>
+    call<PrefixRepairResultDto>("prefix_repair", { prefixPath }),
+  prefixRemove: (input: PrefixRemoveInputDto) =>
+    call<PrefixRemoveResultDto>("prefix_remove", { input }),
+  prefixOpenDir: (prefixPath: string) =>
+    call<void>("prefix_open_dir", { prefixPath }),
 
   // Auto Sync confiança, Deep Link e Atualizações automáticas
   steamCloseAndApplyWrappers: () =>

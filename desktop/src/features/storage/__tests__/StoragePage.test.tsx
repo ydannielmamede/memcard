@@ -140,20 +140,15 @@ describe("StoragePage", () => {
     expect(within(card).getByText(/2 Windows \(Proton\)/i)).toBeInTheDocument();
   });
 
-  it("provisiona prefixo isolado em biblioteca POSIX online", async () => {
-    const user = userEvent.setup();
+  it("exibe link para gerenciar prefixos na biblioteca POSIX online", () => {
     renderPage();
 
     const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
-    await user.click(within(card).getByRole("button", { name: "Criar prefixo" }));
-    await user.type(
-      within(card).getByLabelText("Nome do jogo Windows (Proton) para o prefixo isolado"),
-      "Hades II",
+    const link = within(card).getByRole("link", { name: "Gerenciar prefixos" });
+    expect(link).toHaveAttribute(
+      "href",
+      expect.stringContaining("/pc-sync?tab=prefixes&library="),
     );
-    await user.click(within(card).getByRole("button", { name: "Provisionar prefixo" }));
-    expect(
-      within(card).getByText(/WINEPREFIX=\/home\/MemCardLibrary\/prefixes\/hades-ii\/pfx/i),
-    ).toBeInTheDocument();
   });
 
   it("detecta pastas legadas em modo somente leitura e exibe destino sugerido", async () => {

@@ -1014,6 +1014,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           configTitle: "MemCard — Windows (Proton)",
           romDirectory: "/home/dannielmamede/hydra-games",
           parserKind: "windows",
+          compatToolName: "proton_experimental",
           disabled: false,
         },
         {
@@ -1021,6 +1022,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           configTitle: "MemCard — Windows (Proton · Jogos)",
           romDirectory: "/mnt/hd2/Jogos",
           parserKind: "windows",
+          compatToolName: "",
           disabled: false,
         },
       ],

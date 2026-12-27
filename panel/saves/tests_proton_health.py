@@ -219,3 +219,62 @@ class ProtonHealthTests(SimpleTestCase):
             notif_titles = " ".join(t for t, _ in notifs)
             self.assertIn("Prefixo Proton reparado", notif_titles)
             self.assertIn("GE-Proton11-19-x86_64", notif_titles)
+
+    def test_wrapper_preserves_steam_compat_data_path_and_preferred_prefix(self) -> None:
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Preservação de STEAM_COMPAT_DATA_PATH (com espaços) + MANGOHUD=1
+            existing_lo = 'STEAM_COMPAT_DATA_PATH="/mnt/ssd/My Prefixes/demo" MANGOHUD=1 "/old/memcard-pc-sync" --game "Demo Game" --wrap -- %command%'
+            new_lo = '"/home/u/.local/bin/memcard-pc-sync" --game "Demo Game" --wrap -- %command%'
+            replaced = mod._replace_memcard_wrapper_value(existing_lo, new_lo, escaped_quotes=False)
+            self.assertEqual(
+                replaced,
+                'STEAM_COMPAT_DATA_PATH="/mnt/ssd/My Prefixes/demo" MANGOHUD=1 "/home/u/.local/bin/memcard-pc-sync" --game "Demo Game" --wrap -- %command%',
+            )
+            stripped = mod._strip_memcard_wrapper_value(replaced, escaped_quotes=False)
+            self.assertEqual(
+                stripped,
+                'STEAM_COMPAT_DATA_PATH="/mnt/ssd/My Prefixes/demo" MANGOHUD=1 %command%',
+            )
+
+            # 2. Escaped quotes (localconfig.vdf)
+            lc = root / "localconfig.vdf"
+            lc.write_text(
+                '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n\t\t\t\t\t"12345"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"STEAM_COMPAT_DATA_PATH=\\"/mnt/ssd/My Prefixes/demo\\" %command%"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+                encoding="utf-8",
+            )
+            sync_bin = root / "memcard-pc-sync"
+            self.assertTrue(mod.wrap_steam_launch_options(lc, app_id="12345", game_name="Demo Game", sync_bin=sync_bin))
+            wrapped_txt = lc.read_text(encoding="utf-8")
+            self.assertIn('STEAM_COMPAT_DATA_PATH=\\"/mnt/ssd/My Prefixes/demo\\"', wrapped_txt)
+            self.assertIn("memcard-pc-sync", wrapped_txt)
+            self.assertTrue(mod.unwrap_steam_launch_options(lc, app_id="12345"))
+            unwrapped_txt = lc.read_text(encoding="utf-8")
+            self.assertIn('STEAM_COMPAT_DATA_PATH=\\"/mnt/ssd/My Prefixes/demo\\"', unwrapped_txt)
+            self.assertNotIn("memcard-pc-sync", unwrapped_txt)
+
+            # 3. Priorização de preferred_prefix_path e STEAM_COMPAT_DATA_PATH
+            pref = root / "isolated"
+            pref_user = pref / "pfx" / "drive_c" / "users" / "steamuser"
+            pref_user.mkdir(parents=True)
+            game = mod.PcGameEntry(
+                name="Demo Game",
+                launcher="steam",
+                app_id="12345",
+                preferred_prefix_path=str(pref),
+            )
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("STEAM_COMPAT_DATA_PATH", None)
+                self.assertEqual(mod._resolve_compat_dir_for_wrap(game), pref)
+                roots = mod._discover_steam_compatdata_user_roots(game)
+                self.assertTrue(roots)
+                self.assertEqual(roots[0], pref_user)
+            env_pfx = root / "env_pfx"
+            env_user = env_pfx / "pfx" / "drive_c" / "users" / "steamuser"
+            env_user.mkdir(parents=True)
+            with patch.dict(os.environ, {"STEAM_COMPAT_DATA_PATH": str(env_pfx)}):
+                self.assertEqual(mod._resolve_compat_dir_for_wrap(game), env_pfx)
+                roots_env = mod._discover_steam_compatdata_user_roots(game)
+                self.assertEqual(roots_env[0], env_user)
+

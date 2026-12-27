@@ -631,6 +631,7 @@ export type SrmParserSpecDto = {
   configTitle: string;
   romDirectory: string;
   parserKind?: SrmParserKind;
+  compatToolName?: string | null;
   disabled?: boolean;
 };
 
@@ -1003,4 +1004,160 @@ export type GameSyncProbeInputDto = {
   latestSize?: number | null;
   latestSha256?: string | null;
   latestDevice?: string | null;
+};
+
+// ---------------------------------------------------------------------------
+// Sistema de Prefixos e Compatibilidade (Proton/Wine)
+// ---------------------------------------------------------------------------
+
+export type PrefixMode = "steam_auto" | "isolated_library" | "shared_existing" | "cloned";
+
+export type PrefixSaveStrategy = "copy_with_backup" | "point_only" | "pull_from_server";
+
+export type GamePrefixBindingDto = {
+  gameKey: string;
+  gameName: string;
+  launcher: string;
+  appId: string | null;
+  mode: "steam_auto" | "isolated_library" | "shared_existing" | string;
+  prefixPath: string | null;
+  libraryId: string | null;
+  protonTool: string | null;
+  pendingApply: boolean;
+  updatedAt: string;
+};
+
+export type ProtonToolDto = {
+  id: string;
+  displayName: string;
+  source: "steam" | "custom" | string;
+  path: string;
+  healthy: boolean;
+  healthReason: string | null;
+  isDefaultRecommended: boolean;
+};
+
+export type PrefixLinkedGameDto = {
+  gameName: string;
+  launcher: string;
+  appId: string | null;
+  mode: string;
+  isActive: boolean;
+  pendingApply: boolean;
+};
+
+export type PrefixEntryDto = {
+  id: string;
+  name: string;
+  path: string;
+  pfxPath: string;
+  origin:
+    | "memcard_library"
+    | "steam_compatdata"
+    | "heroic"
+    | "lutris"
+    | "bottles"
+    | "hydra"
+    | "wine_default"
+    | "custom"
+    | string;
+  originLabel: string;
+  readOnly: boolean;
+  libraryId: string | null;
+  libraryLabel: string | null;
+  filesystem: string | null;
+  supportsPosix: boolean;
+  linkedGames: PrefixLinkedGameDto[];
+  isOrphan: boolean;
+  protonTool: string | null;
+  protonDisplayName: string | null;
+  protonSource: "override" | "srm_default" | "steam_default" | "external" | "unknown" | string;
+  protonHealthy: boolean | null;
+  health: "healthy" | "corrupted" | "missing" | string;
+  healthReason: string | null;
+  saveFileCount: number;
+  sizeBytes: number | null;
+  launchOptionsPreview: string | null;
+  launchOptionsSource: "shortcuts.vdf" | "localconfig.vdf" | string | null;
+};
+
+export type PrefixHubSnapshotDto = {
+  prefixes: PrefixEntryDto[];
+  protonTools: ProtonToolDto[];
+  libraries: StorageLibraryDto[];
+  bindings: GamePrefixBindingDto[];
+  steamRunning: boolean;
+  pendingApplyCount: number;
+  healthReport: ProtonHealthReportDto;
+  srmDefaultProton: string | null;
+};
+
+export type PrefixSizeDto = {
+  path: string;
+  sizeBytes: number;
+};
+
+export type PrefixCreateInputDto = {
+  libraryId: string;
+  name: string;
+  bindGameName?: string | null;
+  bindLauncher?: string | null;
+  bindAppId?: string | null;
+  protonTool?: string | null;
+};
+
+export type PrefixAssignInputDto = {
+  gameName: string;
+  launcher: string;
+  appId?: string | null;
+  isNonSteam?: boolean;
+  mode: PrefixMode;
+  targetLibraryId?: string | null;
+  targetPrefixPath?: string | null;
+  sourcePrefixPath?: string | null;
+  customSlug?: string | null;
+  protonTool?: string | null;
+  saveStrategy: PrefixSaveStrategy;
+  closeSteamFirst?: boolean;
+};
+
+export type PrefixAssignResultDto = {
+  binding: GamePrefixBindingDto;
+  appliedImmediately: boolean;
+  queuedForSteamClose: boolean;
+  copiedSaveFiles: number;
+  backupDir: string | null;
+  ludusaviUpdated: boolean;
+  pcSyncConfigUpdated: boolean;
+  pulledFromServer: boolean;
+  runtimeProvisioned?: boolean;
+  runtimeStatus?: string | null;
+  warnings: string[];
+};
+
+export type PrefixCloneInputDto = {
+  sourcePrefixPath: string;
+  targetLibraryId: string;
+  newName: string;
+};
+
+export type PrefixRepairResultDto = {
+  prefixPath: string;
+  preservedFiles: number;
+  backupDir: string | null;
+  warnings: string[];
+};
+
+export type PrefixRemoveInputDto = {
+  prefixPath: string;
+  action: "quarantine" | "delete";
+  acknowledgeSaves: boolean;
+};
+
+export type PrefixRemoveResultDto = {
+  action: string;
+  originalPath: string;
+  quarantinePath: string | null;
+  backupDir: string | null;
+  backedUpFiles: number;
 };

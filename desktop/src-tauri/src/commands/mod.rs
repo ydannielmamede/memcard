@@ -1,5 +1,6 @@
 pub mod app;
 pub mod local;
+pub mod prefixes;
 pub mod server;
 pub mod server_writes;
 pub mod srm;

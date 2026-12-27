@@ -3,6 +3,8 @@ pub mod app_updater;
 pub mod desktop_integration;
 pub mod overlap_detector;
 pub mod pc_agent;
+pub mod prefix_runtimes;
+pub mod prefixes;
 pub mod proton_health;
 pub mod retroarch;
 pub mod save_comparison;

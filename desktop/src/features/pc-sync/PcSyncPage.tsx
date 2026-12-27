@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
@@ -12,13 +12,25 @@ import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
+import type {
+  PrefixAssignInputDto,
+  PrefixCloneInputDto,
+  PrefixCreateInputDto,
+  PrefixHubSnapshotDto,
+} from "../../services/types";
+import { PrefixesHubPanel } from "../prefixes/PrefixesHubPanel";
+import {
+  PrefixAssignSheet,
+  type PrefixAssignGameTarget,
+} from "../prefixes/PrefixAssignSheet";
+import { resolveGamePrefixContext } from "../prefixes/prefixFormat";
 import { AgentCard } from "./components/AgentCard";
 import { AutomationCard } from "./components/AutomationCard";
 import { ConfiguredGamesCard } from "./components/ConfiguredGamesCard";
 import { SwitchRecompsPanel } from "./components/SwitchRecompsPanel";
 import styles from "./PcSyncPage.module.css";
 
-export type PcSyncTab = "pc" | "recomps";
+export type PcSyncTab = "pc" | "recomps" | "prefixes";
 
 const syncDateFormatter = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -47,11 +59,23 @@ export function PcSyncPage({
   const toast = useOptionalToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
+  const libraryParam = searchParams.get("library");
   const resolvedFromUrl: PcSyncTab =
-    tabParam === "recomps" ? "recomps" : tabParam === "pc" ? "pc" : defaultTab;
+    tabParam === "recomps"
+      ? "recomps"
+      : tabParam === "prefixes"
+        ? "prefixes"
+        : tabParam === "pc"
+          ? "pc"
+          : defaultTab;
   const [activeTab, setActiveTab] = useState<PcSyncTab>(resolvedFromUrl);
 
   const [busy, setBusy] = useState(false);
+  const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
+  const [prefixLoading, setPrefixLoading] = useState(false);
+  const [prefixBusy, setPrefixBusy] = useState(false);
+  const [createPrefixOpen, setCreatePrefixOpen] = useState(false);
+  const [assignGameTarget, setAssignGameTarget] = useState<PrefixAssignGameTarget | null>(null);
   const [confirmPullGame, setConfirmPullGame] = useState<string | null>(null);
   const [expandedGamePath, setExpandedGamePath] = useState<string | null>(null);
   const [confirmEnableWatcher, setConfirmEnableWatcher] = useState(false);
@@ -70,6 +94,42 @@ export function PcSyncPage({
     setActiveTab(resolvedFromUrl);
   }, [resolvedFromUrl]);
 
+  const loadPrefixSnapshot = useCallback(async () => {
+    if (!backend.isTauri) return;
+    setPrefixLoading(true);
+    try {
+      const snap = await tauriClient.prefixListAll();
+      setPrefixSnapshot(snap);
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixLoading(false);
+    }
+  }, [backend.isTauri, toast]);
+
+  useEffect(() => {
+    if (backend.isTauri) {
+      void loadPrefixSnapshot();
+    }
+  }, [backend.isTauri, loadPrefixSnapshot]);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    let unlisten: (() => void) | undefined;
+    void tauriClient
+      .subscribeAutosyncEvents((payload) => {
+        if (payload.appliedPrefixes || payload.repairedProton) {
+          void loadPrefixSnapshot();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [backend.isTauri, loadPrefixSnapshot]);
+
   const selectTab = (next: PcSyncTab) => {
     setActiveTab(next);
     const params = new URLSearchParams(searchParams);
@@ -79,6 +139,7 @@ export function PcSyncPage({
 
   const pcCount = backend.pcAgent?.games.length ?? 0;
   const recompCount = backend.switchAgent?.games.length ?? 0;
+  const prefixCount = prefixSnapshot?.prefixes.length ?? 0;
 
   const tabBar = (
     <div className={styles.tabBar} role="tablist" aria-label="Tipo de jogo no PC">
@@ -114,6 +175,22 @@ export function PcSyncPage({
         <span>Nativos / Recompilados</span>
         {backend.isTauri ? <span className={styles.tabCount}>{recompCount}</span> : null}
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "prefixes"}
+        className={[
+          styles.tabButton,
+          activeTab === "prefixes" ? styles.tabButtonActive : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onClick={() => selectTab("prefixes")}
+      >
+        <ActionIcon name="layers" size={15} />
+        <span>Prefixos</span>
+        {backend.isTauri ? <span className={styles.tabCount}>{prefixCount}</span> : null}
+      </button>
     </div>
   );
 
@@ -129,6 +206,13 @@ export function PcSyncPage({
           {tabBar}
           {activeTab === "recomps" ? (
             <SwitchRecompsPanel />
+          ) : activeTab === "prefixes" ? (
+            <Panel>
+              <p className={styles.sectionDescription}>
+                A inspeção e o gerenciamento de prefixos Wine/Proton estão disponíveis no aplicativo
+                desktop MemCard.
+              </p>
+            </Panel>
           ) : (
             <>
               <AgentCard />
@@ -203,6 +287,141 @@ export function PcSyncPage({
   const handleCloseSteamAndApply = () =>
     runAction(() => tauriClient.steamCloseAndApplyWrappers());
 
+  const handleComputePrefixSizes = async () => {
+    setPrefixBusy(true);
+    try {
+      await tauriClient.prefixComputeSizes();
+      await loadPrefixSnapshot();
+      toast.info("Tamanhos de prefixos atualizados.");
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleRepairProtonHealth = async () => {
+    setPrefixBusy(true);
+    try {
+      const res = await tauriClient.repairProtonHealth();
+      toast.success(
+        `Reparo concluído: ${res.repairedPrefixes.length} prefixo(s) e ${res.quarantinedTools.length} ferramenta(s) corrigidos (${res.preservedUserFiles} save(s) preservados).`,
+      );
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleRepairSinglePrefix = async (prefixPath: string) => {
+    setPrefixBusy(true);
+    try {
+      const res = await tauriClient.prefixRepair(prefixPath);
+      toast.success(`Prefixo reparado (${res.preservedFiles} save(s) preservados).`);
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleOpenPrefixDir = async (prefixPath: string) => {
+    try {
+      await tauriClient.prefixOpenDir(prefixPath);
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    }
+  };
+
+  const handleCreatePrefix = async (input: PrefixCreateInputDto) => {
+    setPrefixBusy(true);
+    try {
+      const created = await tauriClient.prefixCreate(input);
+      toast.success(`Prefixo "${created.name}" criado e registrado no Ludusavi.`);
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleClonePrefix = async (input: PrefixCloneInputDto) => {
+    setPrefixBusy(true);
+    try {
+      const cloned = await tauriClient.prefixClone(input);
+      toast.success(`Prefixo clonado em "${cloned.name}".`);
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleRemovePrefix = async (
+    prefixPath: string,
+    action: "quarantine" | "delete",
+    acknowledgeSaves: boolean,
+  ) => {
+    setPrefixBusy(true);
+    try {
+      const res = await tauriClient.prefixRemove({ prefixPath, action, acknowledgeSaves });
+      toast.success(
+        action === "quarantine"
+          ? `Prefixo movido para quarentena (${res.backedUpFiles} save(s) com backup).`
+          : `Prefixo excluído (${res.backedUpFiles} save(s) com backup).`,
+      );
+      await loadPrefixSnapshot();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const handleAssignGamePrefix = async (input: PrefixAssignInputDto) => {
+    setPrefixBusy(true);
+    try {
+      const res = await tauriClient.prefixAssignGame(input);
+      if (res.queuedForSteamClose) {
+        toast.warning("Steam aberta: alteração enfileirada para aplicar ao fechar a Steam.");
+      } else {
+        const parts: string[] = [];
+        if (res.copiedSaveFiles > 0) {
+          parts.push(`${res.copiedSaveFiles} save(s) copiados com backup`);
+        }
+        if (res.runtimeProvisioned) {
+          parts.push("Visual C++ 2015–2022 instalado automaticamente");
+        }
+        toast.success(
+          parts.length > 0
+            ? `Prefixo aplicado (${parts.join(" · ")}).`
+            : "Prefixo aplicado com sucesso.",
+        );
+      }
+      if (res.warnings.length > 0) {
+        toast.warning(res.warnings.join(" · "));
+      }
+      setAssignGameTarget(null);
+      await loadPrefixSnapshot();
+      await backend.refreshPcAgent();
+    } catch (err) {
+      toast.error(normalizeCommandError(err).message);
+    } finally {
+      setPrefixBusy(false);
+    }
+  };
+
+  const availablePrefixGames: PrefixAssignGameTarget[] = (pc?.games ?? []).map((g) => ({
+    gameName: g.name,
+    launcher: g.launcher,
+    isNonSteam: g.isNonSteam,
+  }));
+
   const runStatusAction = async (
     fn: () => Promise<unknown>,
     successMsg: string,
@@ -226,13 +445,15 @@ export function PcSyncPage({
   };
 
   const pcSubtitle =
-    activeTab === "pc"
-      ? (pc?.games.length ?? 0) > 0
-        ? `${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} com auto sync${
-            pc?.lastSyncAt ? ` · Última sync: ${formatSyncTimestamp(pc.lastSyncAt)}` : ""
-          }`
-        : pc?.message ?? "Gerencie seus jogos Windows / Proton neste computador."
-      : "Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux.";
+    activeTab === "prefixes"
+      ? "Gerencie prefixos Wine/Proton, versões de compatibilidade e vínculos de saves neste PC."
+      : activeTab === "pc"
+        ? (pc?.games.length ?? 0) > 0
+          ? `${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} com auto sync${
+              pc?.lastSyncAt ? ` · Última sync: ${formatSyncTimestamp(pc.lastSyncAt)}` : ""
+            }`
+          : pc?.message ?? "Gerencie seus jogos Windows / Proton neste computador."
+        : "Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux.";
 
   const panelTagTone =
     backend.connectionState === "connected"
@@ -258,7 +479,25 @@ export function PcSyncPage({
         title="Jogos no PC"
         subtitle={pcSubtitle}
         actions={
-          activeTab === "pc" ? (
+          activeTab === "prefixes" ? (
+            <>
+              <Button
+                disabled={prefixBusy || prefixLoading}
+                onClick={() => void loadPrefixSnapshot()}
+              >
+                <ActionIcon name="refresh" />
+                Verificar saúde
+              </Button>
+              <Button
+                tone="accent"
+                disabled={prefixBusy}
+                onClick={() => setCreatePrefixOpen(true)}
+              >
+                <ActionIcon name="plus" />
+                Novo prefixo
+              </Button>
+            </>
+          ) : activeTab === "pc" ? (
             <>
               <Button
                 disabled={busy || !pc?.installed}
@@ -310,6 +549,25 @@ export function PcSyncPage({
 
         {activeTab === "recomps" ? (
           <SwitchRecompsPanel />
+        ) : activeTab === "prefixes" ? (
+          <PrefixesHubPanel
+            snapshot={prefixSnapshot}
+            loading={prefixLoading}
+            busy={prefixBusy}
+            initialLibraryFilter={libraryParam}
+            availableGames={availablePrefixGames}
+            createModalOpen={createPrefixOpen}
+            onCloseCreateModal={() => setCreatePrefixOpen(false)}
+            onComputeSizes={handleComputePrefixSizes}
+            onRepairHealth={handleRepairProtonHealth}
+            onRepairSinglePrefix={handleRepairSinglePrefix}
+            onOpenDir={handleOpenPrefixDir}
+            onCreatePrefix={handleCreatePrefix}
+            onClonePrefix={handleClonePrefix}
+            onRemovePrefix={handleRemovePrefix}
+            onAssignGame={handleAssignGamePrefix}
+            onCloseSteamAndApply={handleCloseSteamAndApply}
+          />
         ) : (
           <>
             {testResult ? (
@@ -408,6 +666,13 @@ export function PcSyncPage({
                   Jogos configurados ({pc?.games.length ?? 0})
                 </h2>
                 <div className={styles.listHeaderLinks}>
+                  <button
+                    type="button"
+                    className={styles.inlineTextLink}
+                    onClick={() => selectTab("prefixes")}
+                  >
+                    Gerenciar todos os prefixos →
+                  </button>
                   <LinkButton to="/steam-srm" className={styles.actionButton}>
                     <ActionIcon name="gamepad" />
                     Biblioteca Steam (SRM)
@@ -440,6 +705,9 @@ export function PcSyncPage({
                     const isPendingSteam =
                       row.wrapperState === "pending_steam_close" ||
                       row.wrapperState === "pending_disable";
+                    const pfxCtx = prefixSnapshot
+                      ? resolveGamePrefixContext(prefixSnapshot, row.name, row.launcher)
+                      : null;
                     return (
                     <Fragment key={`${row.launcher}-${row.name}`}>
                       <div className={styles.divider} aria-hidden="true" />
@@ -454,6 +722,28 @@ export function PcSyncPage({
                                   ? "Steam"
                                   : row.launcher}
                             </span>
+                            {pfxCtx?.activePrefix ? (
+                              <Tag
+                                tone={
+                                  pfxCtx.activePrefix.health === "corrupted"
+                                    ? "warning"
+                                    : pfxCtx.activePrefix.origin === "memcard_library"
+                                      ? "success"
+                                      : "neutral"
+                                }
+                              >
+                                {pfxCtx.activePrefix.origin === "memcard_library"
+                                  ? `Isolado · ${pfxCtx.activePrefix.libraryLabel ?? pfxCtx.activePrefix.name}`
+                                  : pfxCtx.activePrefix.name}
+                              </Tag>
+                            ) : null}
+                            {pfxCtx?.protonLabel ? (
+                              <Tag tone={pfxCtx.isOverride ? "info" : "neutral"}>
+                                {pfxCtx.isOverride
+                                  ? `${pfxCtx.protonLabel} · Sobrescrita`
+                                  : pfxCtx.protonLabel}
+                              </Tag>
+                            ) : null}
                             {row.path ? (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -526,6 +816,24 @@ export function PcSyncPage({
                               Fechar Steam e aplicar
                             </Button>
                           ) : null}
+                          <Button
+                            disabled={prefixBusy || !prefixSnapshot}
+                            aria-label={`Prefixo de ${row.name}`}
+                            onClick={() =>
+                              setAssignGameTarget({
+                                gameName: row.name,
+                                launcher: row.launcher,
+                                appId:
+                                  pfxCtx?.binding?.appId ??
+                                  pfxCtx?.activePrefix?.linkedGames[0]?.appId ??
+                                  null,
+                                isNonSteam: row.isNonSteam,
+                              })
+                            }
+                          >
+                            <ActionIcon name="layers" />
+                            Prefixo…
+                          </Button>
                           <Button
                             disabled={busy || testingGame === row.name}
                             aria-label={`Testar auto sync de ${row.name}`}
@@ -763,6 +1071,30 @@ export function PcSyncPage({
           </>
         )}
       </div>
+
+      {assignGameTarget && prefixSnapshot ? (
+        <PrefixAssignSheet
+          game={assignGameTarget}
+          snapshot={prefixSnapshot}
+          currentPrefix={
+            resolveGamePrefixContext(
+              prefixSnapshot,
+              assignGameTarget.gameName,
+              assignGameTarget.launcher,
+            ).activePrefix
+          }
+          initialProtonTool={
+            resolveGamePrefixContext(
+              prefixSnapshot,
+              assignGameTarget.gameName,
+              assignGameTarget.launcher,
+            ).binding?.protonTool ?? null
+          }
+          busy={prefixBusy}
+          onCancel={() => setAssignGameTarget(null)}
+          onSubmit={handleAssignGamePrefix}
+        />
+      ) : null}
     </>
   );
 }

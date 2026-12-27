@@ -1,7 +1,7 @@
 use crate::domain::errors::AppResult;
 use crate::domain::models::{
-    AppSettingsDto, LocalAutomationDto, OperationRecordDto, PendingWrapperOpDto, ServerProfileDto,
-    StorageLibraryRecord, WebDavProfileDto,
+    AppSettingsDto, GamePrefixBindingRecord, LocalAutomationDto, OperationRecordDto,
+    PendingWrapperOpDto, ServerProfileDto, StorageLibraryRecord, WebDavProfileDto,
 };
 
 /// Repositório de persistência local (SQLite).
@@ -40,4 +40,10 @@ pub trait AppRepository: Send + Sync {
     fn upsert_pending_wrapper_op(&self, game_name: &str, enabled: bool) -> AppResult<()>;
     fn remove_pending_wrapper_op(&self, game_name: &str) -> AppResult<()>;
     fn list_pending_wrapper_ops(&self) -> AppResult<Vec<PendingWrapperOpDto>>;
+
+    fn list_game_prefix_bindings(&self) -> AppResult<Vec<GamePrefixBindingRecord>>;
+    fn get_game_prefix_binding(&self, game_key: &str) -> AppResult<Option<GamePrefixBindingRecord>>;
+    fn upsert_game_prefix_binding(&self, record: &GamePrefixBindingRecord) -> AppResult<()>;
+    fn delete_game_prefix_binding(&self, game_key: &str) -> AppResult<()>;
+    fn mark_game_prefix_binding_applied(&self, game_key: &str) -> AppResult<()>;
 }

@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use std::time::Instant;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::infrastructure::credentials::KeyringCredentialStore;
@@ -27,6 +29,7 @@ pub struct AppState {
     pub downloads_dir: PathBuf,
     pub applications_dir: PathBuf,
     pub desktop_dir: PathBuf,
+    pub prefix_size_cache: RwLock<HashMap<PathBuf, (u64, Instant)>>,
     resource_dir: RwLock<Option<PathBuf>>,
 }
 
@@ -90,6 +93,7 @@ impl AppState {
             downloads_dir,
             applications_dir,
             desktop_dir,
+            prefix_size_cache: RwLock::new(HashMap::new()),
             resource_dir: RwLock::new(None),
         })
     }
@@ -116,6 +120,7 @@ impl AppState {
             downloads_dir: root_dir.join("Downloads").join("MemCard"),
             applications_dir: root_dir.join("applications"),
             desktop_dir: root_dir.join("Desktop"),
+            prefix_size_cache: RwLock::new(HashMap::new()),
             resource_dir: RwLock::new(None),
         }
     }

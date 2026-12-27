@@ -273,4 +273,71 @@ describe("SrmParsersEditor", () => {
       "MemCard — Nativos / Recompilados (hd500)",
     );
   });
+
+  it("shows Proton tool picker for windows parsers and native note for switch_recomp", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+
+    render(
+      <SrmParsersEditor
+        drafts={[
+          {
+            key: "win",
+            parserId: null,
+            configTitle: "MemCard — Windows (Proton)",
+            romDirectory: "/games/win",
+            parserKind: "windows",
+            compatToolName: "proton_experimental",
+            disabled: false,
+          },
+          {
+            key: "recomp",
+            parserId: null,
+            configTitle: "MemCard — Nativos / Recompilados",
+            romDirectory: "/games/recomp",
+            parserKind: "switch_recomp",
+            disabled: false,
+          },
+        ]}
+        protonTools={[
+          {
+            id: "proton_experimental",
+            displayName: "Proton - Experimental",
+            source: "steam",
+            path: "/steam/common/Proton - Experimental",
+            healthy: true,
+            healthReason: null,
+            isDefaultRecommended: true,
+          },
+          {
+            id: "custom_tool",
+            displayName: "Custom Proton Tool",
+            source: "custom",
+            path: "/steam/compatibilitytools.d/custom_tool",
+            healthy: true,
+            healthReason: null,
+            isDefaultRecommended: false,
+          },
+        ]}
+        externalParsersCount={0}
+        srmUserDataDirs={["/home/user/.config/steam-rom-manager/userData"]}
+        disabled={false}
+        isDirty={true}
+        onChange={onChange}
+        onAddEmpty={vi.fn()}
+        onPickAndAdd={vi.fn()}
+        onPickForRow={vi.fn()}
+        onRemove={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Jogos nativos e recompilados rodam diretamente no Linux, sem Proton/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Versão do Proton do parser 1" }));
+    await user.click(screen.getByRole("option", { name: /Custom Proton Tool/i }));
+    expect(onChange).toHaveBeenCalledWith("win", { compatToolName: "custom_tool" });
+  });
 });

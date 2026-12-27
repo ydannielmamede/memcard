@@ -14,7 +14,7 @@ use crate::infrastructure::local::pc_agent::is_steam_running;
 use crate::infrastructure::local::srm::{is_srm_running, write_file_atomic, SRM_CONFIG_FILENAME};
 use crate::infrastructure::local::vdf::parse_shortcuts_file;
 
-fn discover_steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn discover_steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
 
@@ -44,7 +44,7 @@ fn discover_steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-fn extract_vdf_kv<'a>(line: &'a str, target_key: &str) -> Option<String> {
+pub(crate) fn extract_vdf_kv<'a>(line: &'a str, target_key: &str) -> Option<String> {
     let mut rest = line.trim();
     if !rest.starts_with('"') {
         return None;
@@ -61,7 +61,7 @@ fn extract_vdf_kv<'a>(line: &'a str, target_key: &str) -> Option<String> {
     Some(val)
 }
 
-fn parse_quoted_token(input: &str) -> Option<(String, &str)> {
+pub(crate) fn parse_quoted_token(input: &str) -> Option<(String, &str)> {
     let bytes = input.as_bytes();
     if bytes.first() != Some(&b'"') {
         return None;
@@ -132,7 +132,7 @@ fn count_corrupted_entries(dir: &Path) -> (usize, usize) {
     (zero_bytes, broken_symlinks)
 }
 
-fn inspect_windows_dir(windows_dir: &Path) -> (Option<String>, usize, usize) {
+pub(crate) fn inspect_windows_dir(windows_dir: &Path) -> (Option<String>, usize, usize) {
     let system32 = windows_dir.join("system32");
     if !system32.is_dir() {
         return (None, 0, 0);
@@ -153,7 +153,7 @@ fn inspect_windows_dir(windows_dir: &Path) -> (Option<String>, usize, usize) {
     (reason, z, b)
 }
 
-fn choose_preferred_healthy_tool(steam_roots: &[PathBuf]) -> String {
+pub(crate) fn choose_preferred_healthy_tool(steam_roots: &[PathBuf]) -> String {
     for root in steam_roots {
         let exp = root.join("steamapps/common/Proton - Experimental/proton");
         if exp.is_file() {
@@ -218,7 +218,7 @@ fn build_game_name_map(steam_roots: &[PathBuf], libraries: &[PathBuf]) -> BTreeM
     map
 }
 
-fn collect_prefix_user_files(compat_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn collect_prefix_user_files(compat_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let users_dir = compat_dir.join("pfx/drive_c/users");
     if !users_dir.is_dir() {
         return Vec::new();
@@ -263,7 +263,7 @@ fn collect_prefix_user_files(compat_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     files
 }
 
-fn find_compat_tool_mapping_span(text: &str) -> Option<(usize, usize)> {
+pub(crate) fn find_compat_tool_mapping_span(text: &str) -> Option<(usize, usize)> {
     let key = "\"CompatToolMapping\"";
     let key_pos = text.find(key)?;
     let after_key = &text[key_pos + key.len()..];
@@ -296,7 +296,7 @@ fn find_compat_tool_mapping_span(text: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn parse_compat_tool_mappings(config_vdf: &Path) -> Vec<(String, String)> {
+pub(crate) fn parse_compat_tool_mappings(config_vdf: &Path) -> Vec<(String, String)> {
     let Ok(text) = fs::read_to_string(config_vdf) else {
         return Vec::new();
     };
@@ -338,6 +338,141 @@ fn parse_compat_tool_mappings(config_vdf: &Path) -> Vec<(String, String)> {
         }
     }
     mappings
+}
+
+/// Insere, atualiza ou remove a entrada `app_id` em `CompatToolMapping` dentro de `config.vdf`.
+pub(crate) fn set_compat_tool_mapping_in_config_vdf(
+    config_vdf: &Path,
+    app_id: &str,
+    tool_name: Option<&str>,
+) -> AppResult<bool> {
+    let clean_app_id = app_id.trim();
+    if clean_app_id.is_empty() || !clean_app_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(false);
+    }
+    let text = fs::read_to_string(config_vdf).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao ler {}: {err}", config_vdf.display()))
+    })?;
+    let Some((start, end)) = find_compat_tool_mapping_span(&text) else {
+        return Ok(false);
+    };
+    let block = &text[start..end];
+    let desired = tool_name.map(str::trim).filter(|s| !s.is_empty());
+
+    // Localiza o bloco `"<app_id>" { ... }` no nível raiz de CompatToolMapping.
+    let mut entry_span: Option<(usize, usize)> = None;
+    let mut name_line_span: Option<(usize, usize)> = None;
+    let mut current_app: Option<(String, usize)> = None;
+    let mut depth = 0usize;
+    let mut offset = 0usize;
+
+    for segment in block.split_inclusive('\n') {
+        let seg_start = offset;
+        let seg_end = offset + segment.len();
+        offset = seg_end;
+        let trimmed = segment.trim();
+
+        if depth == 0 {
+            if trimmed.starts_with('"') {
+                if let Some((id, _)) = parse_quoted_token(trimmed) {
+                    current_app = Some((id, seg_start));
+                }
+            } else if trimmed == "{" {
+                depth = 1;
+            }
+            continue;
+        }
+        if trimmed == "{" {
+            depth += 1;
+            continue;
+        }
+        if trimmed == "}" {
+            depth -= 1;
+            if depth == 0 {
+                if let Some((ref id, start_idx)) = current_app {
+                    if id == clean_app_id {
+                        entry_span = Some((start_idx, seg_end));
+                        break;
+                    }
+                }
+                current_app = None;
+            }
+            continue;
+        }
+        if depth == 1 {
+            if let Some((ref id, _)) = current_app {
+                if id == clean_app_id && extract_vdf_kv(trimmed, "name").is_some() {
+                    name_line_span = Some((seg_start, seg_end));
+                }
+            }
+        }
+    }
+
+    let updated_block = match (desired, entry_span) {
+        (Some(new_tool), Some((e_start, e_end))) => {
+            if let Some((n_start, n_end)) = name_line_span {
+                let line = &block[n_start..n_end];
+                let old_val = extract_vdf_kv(line.trim(), "name").unwrap_or_default();
+                if old_val == new_tool {
+                    return Ok(false);
+                }
+                let nl = if line.ends_with("\r\n") {
+                    "\r\n"
+                } else if line.ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                };
+                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                let new_line = format!("{indent}\"name\"\t\t\"{new_tool}\"{nl}");
+                let mut buf = String::with_capacity(block.len() + 32);
+                buf.push_str(&block[..n_start]);
+                buf.push_str(&new_line);
+                buf.push_str(&block[n_end..]);
+                buf
+            } else {
+                // Bloco existe mas sem chave "name" — insere logo antes do fechamento.
+                let chunk = &block[e_start..e_end];
+                let close_rel = chunk.rfind('}').unwrap_or(chunk.len());
+                let insert_at = e_start + close_rel;
+                let mut buf = String::with_capacity(block.len() + 48);
+                buf.push_str(&block[..insert_at]);
+                buf.push_str(&format!("\t\t\t\t\t\t\"name\"\t\t\"{new_tool}\"\n"));
+                buf.push_str(&block[insert_at..]);
+                buf
+            }
+        }
+        (Some(new_tool), None) => {
+            let entry = format!(
+                "\t\t\t\t\t\"{clean_app_id}\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"name\"\t\t\"{new_tool}\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}}\n"
+            );
+            let mut buf = String::with_capacity(block.len() + entry.len() + 2);
+            buf.push_str(block);
+            if !buf.ends_with('\n') {
+                buf.push('\n');
+            }
+            buf.push_str(&entry);
+            buf
+        }
+        (None, Some((e_start, e_end))) => {
+            let mut buf = String::with_capacity(block.len());
+            buf.push_str(&block[..e_start]);
+            buf.push_str(&block[e_end..]);
+            buf
+        }
+        (None, None) => return Ok(false),
+    };
+
+    let backup = config_vdf.with_file_name("config.vdf.memcard.bak");
+    if !backup.exists() {
+        let _ = fs::copy(config_vdf, &backup);
+    }
+    let mut updated = String::with_capacity(text.len() + 64);
+    updated.push_str(&text[..start]);
+    updated.push_str(&updated_block);
+    updated.push_str(&text[end..]);
+    write_file_atomic(config_vdf, updated.as_bytes(), Some(0o644))?;
+    Ok(true)
 }
 
 fn remap_compat_tool_in_config_vdf(
@@ -912,5 +1047,33 @@ mod tests {
         // SRM atualizado
         let srm_after: Value = serde_json::from_str(&fs::read_to_string(&srm_cfg).unwrap()).unwrap();
         assert_eq!(srm_after[0]["compatToolName"], "proton_experimental");
+    }
+
+    #[test]
+    fn set_compat_tool_mapping_inserts_updates_and_removes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_vdf = tmp.path().join("config.vdf");
+        fs::write(
+            &cfg_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n\t\t\t\t\t\"100\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"proton_9\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        // Inserir
+        assert!(set_compat_tool_mapping_in_config_vdf(&cfg_vdf, "200", Some("proton_experimental")).unwrap());
+        let mappings = parse_compat_tool_mappings(&cfg_vdf);
+        assert!(mappings.contains(&("200".to_string(), "proton_experimental".to_string())));
+
+        // Atualizar
+        assert!(set_compat_tool_mapping_in_config_vdf(&cfg_vdf, "200", Some("custom_ge")).unwrap());
+        assert!(!set_compat_tool_mapping_in_config_vdf(&cfg_vdf, "200", Some("custom_ge")).unwrap());
+        let mappings2 = parse_compat_tool_mappings(&cfg_vdf);
+        assert!(mappings2.contains(&("200".to_string(), "custom_ge".to_string())));
+
+        // Remover
+        assert!(set_compat_tool_mapping_in_config_vdf(&cfg_vdf, "200", None).unwrap());
+        let mappings3 = parse_compat_tool_mappings(&cfg_vdf);
+        assert!(!mappings3.iter().any(|(id, _)| id == "200"));
+        assert!(mappings3.contains(&("100".to_string(), "proton_9".to_string())));
     }
 }

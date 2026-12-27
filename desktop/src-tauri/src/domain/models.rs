@@ -957,6 +957,8 @@ pub struct SrmParserSpecDto {
     #[serde(default)]
     pub parser_kind: Option<String>,
     #[serde(default)]
+    pub compat_tool_name: Option<String>,
+    #[serde(default)]
     pub disabled: Option<bool>,
 }
 
@@ -1368,4 +1370,214 @@ pub struct GameSyncProbeInputDto {
     pub latest_sha256: Option<String>,
     #[serde(default)]
     pub latest_device: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Sistema de Prefixos e Compatibilidade (Proton/Wine)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GamePrefixBindingRecord {
+    pub game_key: String,
+    pub game_name: String,
+    pub launcher: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    pub mode: String, // "steam_auto" | "isolated_library" | "shared_existing"
+    #[serde(default)]
+    pub prefix_path: Option<String>,
+    #[serde(default)]
+    pub library_id: Option<String>,
+    #[serde(default)]
+    pub proton_tool: Option<String>, // None = herdar parser/Steam; Some("") = padrão global Steam
+    pub pending_apply: bool,
+    pub updated_at: String,
+}
+
+pub type GamePrefixBindingDto = GamePrefixBindingRecord;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtonToolDto {
+    pub id: String,
+    pub display_name: String,
+    pub source: String, // "steam" | "custom"
+    pub path: String,
+    pub healthy: bool,
+    #[serde(default)]
+    pub health_reason: Option<String>,
+    pub is_default_recommended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixLinkedGameDto {
+    pub game_name: String,
+    pub launcher: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    pub mode: String,
+    pub is_active: bool,
+    pub pending_apply: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixEntryDto {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub pfx_path: String,
+    pub origin: String, // "memcard_library" | "steam_compatdata" | "heroic" | "lutris" | "bottles" | "hydra" | "wine_default" | "custom"
+    pub origin_label: String,
+    pub read_only: bool,
+    #[serde(default)]
+    pub library_id: Option<String>,
+    #[serde(default)]
+    pub library_label: Option<String>,
+    #[serde(default)]
+    pub filesystem: Option<String>,
+    pub supports_posix: bool,
+    #[serde(default)]
+    pub linked_games: Vec<PrefixLinkedGameDto>,
+    pub is_orphan: bool,
+    #[serde(default)]
+    pub proton_tool: Option<String>,
+    #[serde(default)]
+    pub proton_display_name: Option<String>,
+    pub proton_source: String, // "override" | "srm_default" | "steam_default" | "external" | "unknown"
+    #[serde(default)]
+    pub proton_healthy: Option<bool>,
+    pub health: String, // "healthy" | "corrupted" | "missing"
+    #[serde(default)]
+    pub health_reason: Option<String>,
+    pub save_file_count: usize,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub launch_options_preview: Option<String>,
+    #[serde(default)]
+    pub launch_options_source: Option<String>, // "shortcuts.vdf" | "localconfig.vdf"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixHubSnapshotDto {
+    pub prefixes: Vec<PrefixEntryDto>,
+    pub proton_tools: Vec<ProtonToolDto>,
+    pub libraries: Vec<StorageLibraryDto>,
+    pub bindings: Vec<GamePrefixBindingDto>,
+    pub steam_running: bool,
+    pub pending_apply_count: usize,
+    pub health_report: ProtonHealthReportDto,
+    #[serde(default)]
+    pub srm_default_proton: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixSizeDto {
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixCreateInputDto {
+    pub library_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub bind_game_name: Option<String>,
+    #[serde(default)]
+    pub bind_launcher: Option<String>,
+    #[serde(default)]
+    pub bind_app_id: Option<String>,
+    #[serde(default)]
+    pub proton_tool: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixAssignInputDto {
+    pub game_name: String,
+    pub launcher: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub is_non_steam: bool,
+    pub mode: String, // "steam_auto" | "isolated_library" | "shared_existing" | "cloned"
+    #[serde(default)]
+    pub target_library_id: Option<String>,
+    #[serde(default)]
+    pub target_prefix_path: Option<String>,
+    #[serde(default)]
+    pub source_prefix_path: Option<String>,
+    #[serde(default)]
+    pub custom_slug: Option<String>,
+    #[serde(default)]
+    pub proton_tool: Option<String>,
+    pub save_strategy: String, // "copy_with_backup" | "point_only" | "pull_from_server"
+    #[serde(default)]
+    pub close_steam_first: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixAssignResultDto {
+    pub binding: GamePrefixBindingDto,
+    pub applied_immediately: bool,
+    pub queued_for_steam_close: bool,
+    pub copied_save_files: usize,
+    #[serde(default)]
+    pub backup_dir: Option<String>,
+    pub ludusavi_updated: bool,
+    pub pc_sync_config_updated: bool,
+    pub pulled_from_server: bool,
+    #[serde(default)]
+    pub runtime_provisioned: bool,
+    #[serde(default)]
+    pub runtime_status: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixCloneInputDto {
+    pub source_prefix_path: String,
+    pub target_library_id: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixRepairResultDto {
+    pub prefix_path: String,
+    pub preserved_files: usize,
+    #[serde(default)]
+    pub backup_dir: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixRemoveInputDto {
+    pub prefix_path: String,
+    pub action: String, // "quarantine" | "delete"
+    #[serde(default)]
+    pub acknowledge_saves: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixRemoveResultDto {
+    pub action: String,
+    pub original_path: String,
+    #[serde(default)]
+    pub quarantine_path: Option<String>,
+    #[serde(default)]
+    pub backup_dir: Option<String>,
+    pub backed_up_files: usize,
 }

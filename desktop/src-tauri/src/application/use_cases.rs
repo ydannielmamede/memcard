@@ -1088,9 +1088,14 @@ pub async fn steam_close_and_apply_wrappers(state: &AppState) -> AppResult<Opera
     }
 
     let (applied, _queued) = reconcile_autosync_wrappers(state, true).await;
+    let prefix_applied =
+        crate::infrastructure::local::prefixes::apply_pending_prefix_bindings(state);
     Ok(guard.complete(
         "Concluído",
-        Some(format!("{applied} jogo(s) atualizado(s) com sucesso.")),
+        Some(format!(
+            "{} jogo(s) atualizado(s) com sucesso.",
+            applied + prefix_applied
+        )),
     ))
 }
 

@@ -14,7 +14,8 @@ export type ActionIconName =
   | "alert"
   | "plus"
   | "trash"
-  | "plug";
+  | "plug"
+  | "layers";
 
 type ActionIconProps = {
   name: ActionIconName;
@@ -119,6 +120,14 @@ export function ActionIcon({ name, size = 14 }: ActionIconProps) {
           <>
             <path d="M9 7v4a3 3 0 0 0 6 0V7" />
             <path d="M10 3v4M14 3v4M12 14v7" />
+          </>
+        );
+      case "layers":
+        return (
+          <>
+            <path d="m12 3 9 5-9 5-9-5 9-5z" />
+            <path d="m3 12 9 5 9-5" />
+            <path d="m3 16 9 5 9-5" />
           </>
         );
     }

@@ -481,6 +481,27 @@
   flex-shrink: 0;
 }
 
+.inlineTextLink {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--text-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inlineTextLink:hover {
+  text-decoration: underline;
+}
+
+.inlineTextLink:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--focus-ring);
+}
+
 @media (max-width: 1040px) {
   .tableHeader,
   .tableRow,

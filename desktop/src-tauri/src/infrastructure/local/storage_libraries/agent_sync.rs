@@ -318,6 +318,15 @@ fn sync_ludusavi(
     libraries: &[StorageLibraryDto],
     config_path: &Path,
 ) -> AppResult<(bool, usize, Option<String>)> {
+    sync_ludusavi_with_extra_prefixes(libraries, &[], config_path)
+}
+
+/// Sincroniza raízes das bibliotecas e prefixos Wine/Proton vinculados no `ludusavi/config.yaml`.
+pub fn sync_ludusavi_with_extra_prefixes(
+    libraries: &[StorageLibraryDto],
+    extra_wine_prefixes: &[String],
+    config_path: &Path,
+) -> AppResult<(bool, usize, Option<String>)> {
     if !config_path.is_file() {
         return Ok((
             false,
@@ -334,7 +343,27 @@ fn sync_ludusavi(
             config_path.display()
         ))
     })?;
-    let desired = collect_ludusavi_managed_roots(libraries);
+    let mut desired = collect_ludusavi_managed_roots(libraries);
+    let mut seen: BTreeSet<(String, String)> = desired.iter().cloned().collect();
+    for raw in extra_wine_prefixes {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        let target = if path.join("pfx").is_dir() {
+            path.join("pfx")
+        } else {
+            path.to_path_buf()
+        };
+        if !target.is_dir() {
+            continue;
+        }
+        let norm = target.to_string_lossy().into_owned();
+        if seen.insert(("otherWine".to_string(), norm.clone())) {
+            desired.push(("otherWine".to_string(), norm));
+        }
+    }
     let (updated, added) = update_ludusavi_yaml(&original, &desired);
     if updated == original {
         return Ok((false, 0, None));

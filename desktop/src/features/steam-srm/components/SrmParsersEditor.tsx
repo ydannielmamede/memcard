@@ -1,7 +1,12 @@
 import { Button } from "../../../components/ui/Button";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Tag } from "../../../components/ui/Tag";
-import type { SrmParserEntryDto, SrmParserKind } from "../../../services/types";
+import type {
+  ProtonToolDto,
+  SrmParserEntryDto,
+  SrmParserKind,
+} from "../../../services/types";
+import { ProtonToolPicker } from "../../prefixes/ProtonToolPicker";
 import styles from "../SteamSrmPage.module.css";
 
 export type SrmParserDraft = {
@@ -10,6 +15,7 @@ export type SrmParserDraft = {
   configTitle: string;
   romDirectory: string;
   parserKind?: SrmParserKind;
+  compatToolName?: string;
   disabled: boolean;
   saved?: SrmParserEntryDto;
 };
@@ -148,8 +154,12 @@ function draftStatus(draft: SrmParserDraft): { label: string; tone: "success" | 
   const sameTitle = draft.configTitle.trim() === draft.saved.configTitle.trim();
   const sameDir = normalizeDirKey(draft.romDirectory) === normalizeDirKey(draft.saved.romDirectory);
   const sameKind = (draft.parserKind ?? "windows") === (draft.saved.parserKind ?? "windows");
+  const sameCompat =
+    (draft.parserKind ?? "windows") === "switch_recomp" ||
+    draft.compatToolName === undefined ||
+    draft.compatToolName.trim() === (draft.saved.compatToolName ?? "").trim();
   const sameDisabled = draft.disabled === draft.saved.disabled;
-  if (sameTitle && sameDir && sameKind && sameDisabled) {
+  if (sameTitle && sameDir && sameKind && sameCompat && sameDisabled) {
     return { label: "Salvo", tone: "success" };
   }
   return { label: "Editado", tone: "warning" };
@@ -157,13 +167,19 @@ function draftStatus(draft: SrmParserDraft): { label: string; tone: "success" | 
 
 type SrmParsersEditorProps = {
   drafts: readonly SrmParserDraft[];
+  protonTools?: readonly ProtonToolDto[];
   externalParsersCount: number;
   srmUserDataDirs: readonly string[];
   disabled: boolean;
   isDirty: boolean;
   onChange: (
     key: string,
-    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "parserKind" | "disabled">>,
+    patch: Partial<
+      Pick<
+        SrmParserDraft,
+        "configTitle" | "romDirectory" | "parserKind" | "compatToolName" | "disabled"
+      >
+    >,
   ) => void;
   onAddEmpty: () => void;
   onAddRecomp?: () => void;
@@ -175,6 +191,7 @@ type SrmParsersEditorProps = {
 
 export function SrmParsersEditor({
   drafts,
+  protonTools = [],
   externalParsersCount,
   srmUserDataDirs,
   disabled,
@@ -292,6 +309,34 @@ export function SrmParsersEditor({
                   onChange={(nextKind) => onChange(draft.key, { parserKind: nextKind })}
                 />
               </div>
+
+              {kind === "windows" ? (
+                <div className={styles.protonSection}>
+                  <div className={styles.protonSectionHeader}>
+                    <span className={styles.contentTypeLabel}>
+                      Versão do Proton padrão deste parser
+                    </span>
+                    <span className={styles.contentTypeHint}>
+                      Jogos desta pasta herdam este Proton. Para isolar ou sobrescrever por jogo,
+                      abra Jogos no PC → Prefixos.
+                    </span>
+                  </div>
+                  <ProtonToolPicker
+                    tools={protonTools}
+                    value={draft.compatToolName ?? draft.saved?.compatToolName ?? ""}
+                    disabled={disabled}
+                    ariaLabel={`Versão do Proton do parser ${index + 1}`}
+                    onChange={(nextTool) =>
+                      onChange(draft.key, { compatToolName: nextTool ?? "" })
+                    }
+                  />
+                </div>
+              ) : (
+                <p className={styles.protonSectionNote}>
+                  Jogos nativos e recompilados rodam diretamente no Linux, sem Proton nem prefixo
+                  Wine.
+                </p>
+              )}
 
               {issues.length > 0 ? (
                 <p role="alert" className={styles.inlineError}>

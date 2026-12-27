@@ -13,6 +13,7 @@ import type {
   ParserApplyResultDto,
   ParserDiffDto,
   ProtonHealthReportDto,
+  ProtonToolDto,
   SrmDetectionDto,
   SrmLibrarySuggestionDto,
   SrmParserEntryDto,
@@ -44,6 +45,7 @@ function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraf
         configTitle: DEFAULT_PARSER_TITLE,
         romDirectory: "",
         parserKind: "windows",
+        compatToolName: "",
         disabled: false,
       },
     ];
@@ -54,6 +56,7 @@ function draftsFromEntries(entries: readonly SrmParserEntryDto[]): SrmParserDraf
     configTitle: entry.configTitle,
     romDirectory: entry.romDirectory,
     parserKind: entry.parserKind ?? "windows",
+    compatToolName: entry.compatToolName ?? "",
     disabled: entry.disabled,
     saved: entry,
   }));
@@ -65,6 +68,10 @@ function specsFromDrafts(drafts: readonly SrmParserDraft[]): SrmParserSpecDto[] 
     configTitle: draft.configTitle.trim(),
     romDirectory: draft.romDirectory.trim(),
     parserKind: draft.parserKind ?? "windows",
+    compatToolName:
+      (draft.parserKind ?? "windows") === "switch_recomp"
+        ? ""
+        : (draft.compatToolName ?? draft.saved?.compatToolName ?? ""),
     disabled: draft.disabled,
   }));
 }
@@ -77,11 +84,16 @@ function areDraftsEqualToSaved(
   return drafts.every((draft, index) => {
     const entry = saved[index];
     if (!entry) return false;
+    const sameCompat =
+      (draft.parserKind ?? "windows") === "switch_recomp" ||
+      (draft.compatToolName ?? entry.compatToolName ?? "").trim() ===
+        (entry.compatToolName ?? "").trim();
     return (
       (draft.parserId ?? "") === entry.parserId &&
       draft.configTitle.trim() === entry.configTitle.trim() &&
       normalizeDirKey(draft.romDirectory) === normalizeDirKey(entry.romDirectory) &&
       (draft.parserKind ?? "windows") === (entry.parserKind ?? "windows") &&
+      sameCompat &&
       draft.disabled === entry.disabled
     );
   });
@@ -137,6 +149,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
   const [launchersPreview, setLaunchersPreview] = useState<DesktopLauncherPreviewDto | null>(null);
   const [launchersResult, setLaunchersResult] = useState<DesktopLauncherApplyResultDto | null>(null);
   const [protonHealth, setProtonHealth] = useState<ProtonHealthReportDto | null>(null);
+  const [protonTools, setProtonTools] = useState<ProtonToolDto[]>([]);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -205,6 +218,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
         } catch {
           setProtonHealth(null);
         }
+
+        try {
+          const tools = await tauriClient.prefixListProtonTools();
+          setProtonTools(Array.isArray(tools) ? tools : []);
+        } catch {
+          setProtonTools([]);
+        }
       } catch (err) {
         setErrorMsg(normalizeCommandError(err).message);
       } finally {
@@ -271,7 +291,12 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
 
   const handleDraftChange = (
     key: string,
-    patch: Partial<Pick<SrmParserDraft, "configTitle" | "romDirectory" | "parserKind" | "disabled">>,
+    patch: Partial<
+      Pick<
+        SrmParserDraft,
+        "configTitle" | "romDirectory" | "parserKind" | "compatToolName" | "disabled"
+      >
+    >,
   ) => {
     updateDrafts((prev) =>
       prev.map((item) => {
@@ -651,6 +676,17 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                       ? "SRM aberto — feche para aplicar"
                       : "SRM fechado · pronto para gravar"}
             </span>
+            {protonTools.length > 0 ? (
+              <>
+                <span className={styles.stripSep}>·</span>
+                <span className={styles.stripHint}>
+                  {`${protonTools.length} versão(ões) de Proton detectada(s)`}
+                  {protonTools.some((t) => !t.healthy)
+                    ? ` (${protonTools.filter((t) => !t.healthy).length} com alerta)`
+                    : ""}
+                </span>
+              </>
+            ) : null}
             {missingLibrarySuggestions.length > 0 ? (
               <>
                 <span className={styles.stripSep}>·</span>
@@ -707,6 +743,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
 
           <SrmParsersEditor
             drafts={parserDrafts}
+            protonTools={protonTools}
             externalParsersCount={externalParsersCount}
             srmUserDataDirs={selectedSrmDir ? [selectedSrmDir] : (detection?.srmUserDataDirs ?? [])}
             disabled={busy}

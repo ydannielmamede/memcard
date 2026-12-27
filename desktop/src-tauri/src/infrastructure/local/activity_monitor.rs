@@ -132,12 +132,14 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
 
         let (startup_applied, startup_queued) =
             crate::application::use_cases::reconcile_autosync_wrappers(&state, false).await;
-        if startup_applied > 0 || startup_queued > 0 {
+        let startup_prefix_applied =
+            crate::infrastructure::local::prefixes::apply_pending_prefix_bindings(&state);
+        if startup_applied > 0 || startup_queued > 0 || startup_prefix_applied > 0 {
             let _ = app.emit(
                 AUTOSYNC_EVENT_NAME,
                 serde_json::json!({
                     "reconciled": true,
-                    "appliedPending": startup_applied,
+                    "appliedPending": startup_applied + startup_prefix_applied,
                     "queuedPending": startup_queued,
                 }),
             );
@@ -173,14 +175,17 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
             if was_steam_running && !steam_now {
                 let (applied, queued) =
                     crate::application::use_cases::reconcile_autosync_wrappers(&state, true).await;
+                let prefix_applied =
+                    crate::infrastructure::local::prefixes::apply_pending_prefix_bindings(&state);
                 last_vdf_mtimes = snapshot_mtimes(&config_path);
                 last_reconcile_at = Instant::now();
-                if applied > 0 || queued > 0 {
+                if applied > 0 || queued > 0 || prefix_applied > 0 {
                     let _ = app.emit(
                         AUTOSYNC_EVENT_NAME,
                         serde_json::json!({
-                            "appliedPending": applied,
+                            "appliedPending": applied + prefix_applied,
                             "queuedPending": queued,
+                            "appliedPrefixes": prefix_applied,
                         }),
                     );
                 }

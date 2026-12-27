@@ -429,6 +429,7 @@ class PcGameEntry:
     is_non_steam: bool = False
     shortcuts_vdf_path: str = ""
     auto_sync_disabled: bool = False
+    preferred_prefix_path: str = ""
 
     @property
     def slug(self) -> str:
@@ -449,6 +450,7 @@ class PcGameEntry:
             "is_non_steam": self.is_non_steam,
             "shortcuts_vdf_path": self.shortcuts_vdf_path,
             "auto_sync_disabled": self.auto_sync_disabled,
+            "preferred_prefix_path": self.preferred_prefix_path,
         }
 
     @classmethod
@@ -480,6 +482,7 @@ class PcGameEntry:
             is_non_steam=bool(raw.get("is_non_steam", False)),
             shortcuts_vdf_path=str(raw.get("shortcuts_vdf_path") or "").strip(),
             auto_sync_disabled=bool(raw.get("auto_sync_disabled", False)),
+            preferred_prefix_path=str(raw.get("preferred_prefix_path") or "").strip(),
         )
 
 
@@ -1026,6 +1029,8 @@ def wrap_steam_shortcut_launch_options(
                 )
             elif existing and "%command%" in existing:
                 new_val = existing.replace("%command%", launch_opt, 1)
+            elif existing and "STEAM_COMPAT_DATA_PATH=" in existing:
+                new_val = f"{existing} {launch_opt}"
             elif existing:
                 new_val = f"{launch_opt} {existing}"
             else:
@@ -1869,6 +1874,8 @@ def wrap_steam_launch_options(
             )
         elif existing.strip() and "%command%" in existing:
             new_val = existing.replace("%command%", launch_opt, 1)
+        elif existing.strip() and "STEAM_COMPAT_DATA_PATH=" in existing:
+            new_val = f"{existing.strip()} {launch_opt}"
         elif existing.strip():
             new_val = f"{launch_opt} {existing.strip()}"
         else:
@@ -3835,10 +3842,15 @@ def repair_corrupted_proton_prefix(
 
 
 def _resolve_compat_dir_for_wrap(game: PcGameEntry) -> Path | None:
-    """Resolve `compatdata/<id>` para o jogo atual durante `--wrap`."""
+    """Resolve o prefixo Wine/Proton para o jogo atual durante `--wrap`."""
     env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
     if env_compat:
         return Path(env_compat)
+    preferred = (getattr(game, "preferred_prefix_path", "") or "").strip()
+    if preferred:
+        pref_path = Path(preferred)
+        if pref_path.is_dir():
+            return pref_path
     if game.launcher != "steam":
         return None
     app_ids = [aid for aid in dict.fromkeys([game.app_id, *game.app_ids]) if aid and aid.isdigit()]
@@ -3896,12 +3908,57 @@ def repair_all_steam_proton_prefixes(
 
 
 def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
-    """Localiza raízes `compatdata/<app_id>/pfx/drive_c/users/steamuser` existentes para o jogo Steam."""
+    """Localiza raízes `drive_c/users/<user>` priorizando prefixo explícito/configurado."""
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add_prefix_users(prefix_dir: Path) -> None:
+        if not prefix_dir.is_dir():
+            return
+        for users_base in (
+            prefix_dir / "pfx" / "drive_c" / "users",
+            prefix_dir / "drive_c" / "users",
+        ):
+            if not users_base.is_dir():
+                continue
+            steamuser = users_base / "steamuser"
+            if steamuser.is_dir():
+                try:
+                    key = str(steamuser.resolve()).casefold()
+                except OSError:
+                    key = str(steamuser).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    found.append(steamuser)
+            try:
+                children = sorted(users_base.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if not child.is_dir():
+                    continue
+                if child.name.lower() in {"public", "default", "default user", "all users", "steamuser"}:
+                    continue
+                try:
+                    key = str(child.resolve()).casefold()
+                except OSError:
+                    key = str(child).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    found.append(child)
+
+    env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
+    if env_compat:
+        _add_prefix_users(Path(env_compat))
+    preferred = (getattr(game, "preferred_prefix_path", "") or "").strip()
+    if preferred:
+        _add_prefix_users(Path(preferred))
+
     if game.launcher != "steam":
-        return []
+        return found
     app_ids = [aid for aid in dict.fromkeys([game.app_id, *game.app_ids]) if aid and aid.isdigit()]
     if not app_ids:
-        return []
+        return found
     home = Path.home()
     steam_roots: list[Path] = []
     for candidate in (
@@ -3935,8 +3992,6 @@ def _discover_steam_compatdata_user_roots(game: PcGameEntry) -> list[Path]:
                 extra_libs.append(lib_path)
 
     all_roots = list(dict.fromkeys([*steam_roots, *extra_libs]))
-    found: list[Path] = []
-    seen: set[str] = set()
     for sr in all_roots:
         for aid in app_ids:
             user_root = sr / "steamapps" / "compatdata" / aid / "pfx" / "drive_c" / "users" / "steamuser"

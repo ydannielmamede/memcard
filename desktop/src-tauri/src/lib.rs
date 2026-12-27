@@ -210,6 +210,16 @@ pub fn run() {
             commands::storage_libraries::storage_provision_prefix,
             commands::storage_libraries::storage_srm_suggestions,
             commands::storage_libraries::storage_detect_legacy_dirs,
+            // prefixes & compatibility
+            commands::prefixes::prefix_list_all,
+            commands::prefixes::prefix_compute_sizes,
+            commands::prefixes::prefix_list_proton_tools,
+            commands::prefixes::prefix_create,
+            commands::prefixes::prefix_assign_game,
+            commands::prefixes::prefix_clone,
+            commands::prefixes::prefix_repair,
+            commands::prefixes::prefix_remove,
+            commands::prefixes::prefix_open_dir,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar o MemCard Desktop");

@@ -1073,13 +1073,13 @@ fn read_text_vdf_quoted(bytes: &[u8], i: &mut usize) -> Option<String> {
     None
 }
 
-fn skip_text_vdf_ws(bytes: &[u8], i: &mut usize) {
+pub(crate) fn skip_text_vdf_ws(bytes: &[u8], i: &mut usize) {
     while *i < bytes.len() && matches!(bytes[*i], b' ' | b'\t' | b'\r' | b'\n') {
         *i += 1;
     }
 }
 
-fn find_matching_text_vdf_brace(bytes: &[u8], open_brace_pos: usize) -> Option<usize> {
+pub(crate) fn find_matching_text_vdf_brace(bytes: &[u8], open_brace_pos: usize) -> Option<usize> {
     if open_brace_pos >= bytes.len() || bytes[open_brace_pos] != b'{' {
         return None;
     }
@@ -1109,7 +1109,7 @@ fn find_matching_text_vdf_brace(bytes: &[u8], open_brace_pos: usize) -> Option<u
     None
 }
 
-fn iter_text_vdf_children(
+pub(crate) fn iter_text_vdf_children(
     bytes: &[u8],
     start: usize,
     end: usize,
@@ -1159,7 +1159,7 @@ fn iter_text_vdf_children(
     out
 }
 
-fn find_text_vdf_child_block(
+pub(crate) fn find_text_vdf_child_block(
     bytes: &[u8],
     start: usize,
     end: usize,
@@ -1250,7 +1250,7 @@ pub fn discover_all_steam_vdf_paths() -> Vec<PathBuf> {
     out
 }
 
-fn discover_steam_vdf_files(file_name: &str, extra_path: Option<&str>) -> Vec<PathBuf> {
+pub(crate) fn discover_steam_vdf_files(file_name: &str, extra_path: Option<&str>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut push_unique = |p: PathBuf| {

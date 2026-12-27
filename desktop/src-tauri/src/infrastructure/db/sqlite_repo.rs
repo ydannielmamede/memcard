@@ -7,7 +7,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    AppSettingsDto, ConnectionStatus, DiskKind, LocalAutomationDto, OperationRecordDto,
+    AppSettingsDto, ConnectionStatus, DiskKind, GamePrefixBindingRecord, LocalAutomationDto,
+    OperationRecordDto,
     OperationStatus, ServerProfileDto, StorageLibraryRecord, StorageLibrarySubdirsDto,
     WebDavProfileDto, AUTOMATION_AGENT_AUTO_UPDATE, AUTOMATION_PERIODIC_DISCOVERY,
     AUTOMATION_SAVE_MONITORING,
@@ -757,6 +758,132 @@ impl AppRepository for SqliteRepository {
         }
         Ok(out)
     }
+
+    fn list_game_prefix_bindings(&self) -> AppResult<Vec<GamePrefixBindingRecord>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT game_key, game_name, launcher, app_id, mode, prefix_path, library_id, proton_tool, pending_apply, updated_at
+                 FROM game_prefix_bindings
+                 ORDER BY updated_at DESC",
+            )
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao listar vínculos de prefixos: {e}"))
+            })?;
+        let rows = stmt
+            .query_map([], row_to_game_prefix_binding)
+            .map_err(|e| {
+                DomainError::Database(format!("Falha ao ler vínculos de prefixos: {e}"))
+            })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| DomainError::Database(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    fn get_game_prefix_binding(
+        &self,
+        game_key: &str,
+    ) -> AppResult<Option<GamePrefixBindingRecord>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        conn.query_row(
+            "SELECT game_key, game_name, launcher, app_id, mode, prefix_path, library_id, proton_tool, pending_apply, updated_at
+             FROM game_prefix_bindings
+             WHERE game_key = ?1",
+            params![game_key],
+            row_to_game_prefix_binding,
+        )
+        .optional()
+        .map_err(|e| DomainError::Database(format!("Falha ao buscar vínculo de prefixo: {e}")))
+    }
+
+    fn upsert_game_prefix_binding(&self, record: &GamePrefixBindingRecord) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        conn.execute(
+            "INSERT INTO game_prefix_bindings (
+               game_key, game_name, launcher, app_id, mode, prefix_path, library_id, proton_tool, pending_apply, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(game_key) DO UPDATE SET
+               game_name = excluded.game_name,
+               launcher = excluded.launcher,
+               app_id = excluded.app_id,
+               mode = excluded.mode,
+               prefix_path = excluded.prefix_path,
+               library_id = excluded.library_id,
+               proton_tool = excluded.proton_tool,
+               pending_apply = excluded.pending_apply,
+               updated_at = excluded.updated_at",
+            params![
+                record.game_key,
+                record.game_name,
+                record.launcher,
+                record.app_id,
+                record.mode,
+                record.prefix_path,
+                record.library_id,
+                record.proton_tool,
+                if record.pending_apply { 1i64 } else { 0i64 },
+                record.updated_at,
+            ],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao salvar vínculo de prefixo: {e}")))?;
+        Ok(())
+    }
+
+    fn delete_game_prefix_binding(&self, game_key: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        conn.execute(
+            "DELETE FROM game_prefix_bindings WHERE game_key = ?1",
+            params![game_key],
+        )
+        .map_err(|e| DomainError::Database(format!("Falha ao remover vínculo de prefixo: {e}")))?;
+        Ok(())
+    }
+
+    fn mark_game_prefix_binding_applied(&self, game_key: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DomainError::Database("Lock do SQLite indisponível.".to_string()))?;
+        conn.execute(
+            "UPDATE game_prefix_bindings SET pending_apply = 0, updated_at = ?2 WHERE game_key = ?1",
+            params![game_key, Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| {
+            DomainError::Database(format!(
+                "Falha ao marcar vínculo de prefixo como aplicado: {e}"
+            ))
+        })?;
+        Ok(())
+    }
+}
+
+fn row_to_game_prefix_binding(r: &rusqlite::Row<'_>) -> rusqlite::Result<GamePrefixBindingRecord> {
+    Ok(GamePrefixBindingRecord {
+        game_key: r.get(0)?,
+        game_name: r.get(1)?,
+        launcher: r.get(2)?,
+        app_id: r.get(3)?,
+        mode: r.get(4)?,
+        prefix_path: r.get(5)?,
+        library_id: r.get(6)?,
+        proton_tool: r.get(7)?,
+        pending_apply: r.get::<_, i64>(8)? != 0,
+        updated_at: r.get(9)?,
+    })
 }
 
 fn row_to_storage_library(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageLibraryRecord> {
