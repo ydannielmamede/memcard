@@ -5,6 +5,7 @@
   if (!root) return;
 
   const DEFAULT_ORIGIN = (root.dataset.defaultOrigin || window.location.origin).replace(/\/+$/, "");
+  const PANEL_ORIGIN = (root.dataset.panelOrigin || window.location.origin).replace(/\/+$/, "");
   const DEFAULT_USER = root.dataset.defaultUser || "memcard";
   const DEEP_LINK_URL = root.dataset.deepLinkUrl || "";
   const REVEAL_URL = root.dataset.revealUrl || "";
@@ -40,6 +41,7 @@
   // Destination tabs (PC | Mobile APK | WebDAV)
   const destButtons = Array.from(root.querySelectorAll("[data-connect-tab]"));
   const destPanels = Array.from(root.querySelectorAll("[data-connect-panel]"));
+  let androidQrAutoLoaded = false;
 
   function selectDest(name) {
     destButtons.forEach((btn) => {
@@ -50,6 +52,13 @@
     destPanels.forEach((panel) => {
       panel.hidden = panel.dataset.connectPanel !== name;
     });
+    if (name === "mobile" && !androidQrAutoLoaded) {
+      const btn = document.getElementById("btn-generate-android-qr");
+      if (btn && !btn.disabled && typeof generateAndroidQr === "function") {
+        androidQrAutoLoaded = true;
+        generateAndroidQr();
+      }
+    }
   }
 
   destButtons.forEach((btn) => {
@@ -62,8 +71,8 @@
 
   if (window.location.hash) {
     const h = window.location.hash.replace(/^#/, "");
-    if (h === "mobile" || h === "webdav" || h === "jksv" || h === "retroarch") {
-      selectDest(h === "mobile" ? "mobile" : "webdav");
+    if (h === "webdav" || h === "jksv" || h === "retroarch") {
+      selectDest("webdav");
     }
   }
 
@@ -157,6 +166,106 @@
         deepLinkBtn.disabled = false;
       }
     });
+  }
+
+  // Android QR Code pairing (local server-rendered SVG, no external calls)
+  const androidQrBtn = document.getElementById("btn-generate-android-qr");
+  const androidQrPanel = document.getElementById("android-qr-panel");
+  const androidQrBox = document.getElementById("android-qr-box");
+  const androidServerInput = document.getElementById("android-server-input");
+  const androidServerUrlEl = document.getElementById("android-server-url");
+  const androidCodeEl = document.getElementById("android-pair-code");
+  const androidExpiryEl = document.getElementById("android-pair-expiry");
+  const androidLocalhostWarnEl = document.getElementById("android-localhost-warn");
+  const androidStatusEl = document.getElementById("android-qr-status");
+  const androidCopyServerBtn = document.getElementById("btn-copy-android-server");
+  const androidCopyBtn = document.getElementById("btn-copy-android-code");
+  let lastAndroidCode = "";
+
+  if (androidCopyServerBtn) {
+    androidCopyServerBtn.addEventListener("click", () => {
+      const val = (androidServerUrlEl && androidServerUrlEl.textContent || "").trim()
+        || (androidServerInput && androidServerInput.value || "").trim();
+      copyText(val, androidCopyServerBtn);
+    });
+  }
+  if (androidCopyBtn) {
+    androidCopyBtn.addEventListener("click", () => copyText(lastAndroidCode, androidCopyBtn));
+  }
+  if (androidServerInput) {
+    androidServerInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        generateAndroidQr();
+      }
+    });
+  }
+
+  async function generateAndroidQr() {
+    if (!androidQrBtn || !DEEP_LINK_URL || androidQrBtn.disabled) return;
+    const requestedServer = androidServerInput ? androidServerInput.value.trim() : "";
+    androidQrBtn.disabled = true;
+    if (androidStatusEl) androidStatusEl.textContent = "Gerando QR Code de uso único…";
+    try {
+      const res = await fetch(DEEP_LINK_URL, {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ kind: "android", server_url: requestedServer }),
+        credentials: "same-origin",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (androidStatusEl) {
+          androidStatusEl.textContent = data && data.error === "invalid_server_url"
+            ? "Endereço inválido ou fora de ALLOWED_HOSTS/rede local."
+            : "Não foi possível gerar o QR Code agora.";
+        }
+        return;
+      }
+      lastAndroidCode = data.code || "";
+      const formatted = lastAndroidCode.length === 8
+        ? lastAndroidCode.slice(0, 4) + "-" + lastAndroidCode.slice(4)
+        : lastAndroidCode;
+      if (data.server) {
+        if (androidServerUrlEl) androidServerUrlEl.textContent = data.server;
+        if (androidServerInput) androidServerInput.value = data.server;
+      }
+      if (androidCodeEl) androidCodeEl.textContent = "Código: " + formatted;
+      if (androidExpiryEl) androidExpiryEl.textContent = "expira em 5 min";
+      if (androidLocalhostWarnEl) {
+        const srv = String(data.server || PANEL_ORIGIN).toLowerCase();
+        androidLocalhostWarnEl.hidden = !(srv.includes("localhost") || srv.includes("127.0.0.1"));
+      }
+      if (androidQrBox && typeof data.qr_svg === "string") {
+        const parsed = new DOMParser().parseFromString(data.qr_svg, "image/svg+xml");
+        const svgEl = parsed.documentElement;
+        androidQrBox.textContent = "";
+        if (svgEl && svgEl.tagName.toLowerCase() === "svg") {
+          svgEl.style.width = "180px";
+          svgEl.style.height = "180px";
+          androidQrBox.appendChild(document.importNode(svgEl, true));
+        }
+      }
+      if (androidQrPanel) androidQrPanel.hidden = false;
+      androidQrBtn.textContent = "Gerar novo QR Code";
+      if (androidStatusEl) androidStatusEl.textContent = "Escaneie o QR Code no app MemCard Android.";
+    } catch (_) {
+      if (androidStatusEl) androidStatusEl.textContent = "Falha de comunicação com o servidor.";
+    } finally {
+      androidQrBtn.disabled = false;
+    }
+  }
+
+  if (androidQrBtn && DEEP_LINK_URL) {
+    androidQrBtn.addEventListener("click", generateAndroidQr);
+  }
+
+  if (window.location.hash && window.location.hash.replace(/^#/, "") === "mobile") {
+    selectDest("mobile");
   }
 
   // Reveal WebDAV password (CSRF-protected)

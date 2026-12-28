@@ -884,10 +884,10 @@ def api_v1_game_conflict_policy(request, game_id: int):
     if body is None:
         return _json_error("invalid_json", "Corpo JSON inválido.", 400)
     policy = str(body.get("conflict_policy") or "").strip().lower()
-    if policy not in {"ask", "prefer_pc", "prefer_switch", "prefer_newest"}:
+    if policy not in {"ask", "prefer_pc", "prefer_switch", "prefer_android", "prefer_newest"}:
         return _json_error(
             "validation_error",
-            "Política inválida (use ask, prefer_pc, prefer_switch ou prefer_newest).",
+            "Política inválida (use ask, prefer_pc, prefer_switch, prefer_android ou prefer_newest).",
             400,
         )
     game = get_object_or_404(Game, pk=game_id)

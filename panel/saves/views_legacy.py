@@ -1817,13 +1817,28 @@ def connect_hub(request):
 
     from saves.services.app_releases import get_app_releases
     from saves.version import get_version_info
+    from saves.views.device_pairing import resolve_panel_pairing_origin
 
     jksv_folders = list_jksv_game_folders()
     jksv_profiles = list_jksv_profiles()
     app_releases = get_app_releases()
+    panel_pairing_origin, _ = resolve_panel_pairing_origin(request)
+    if not panel_pairing_origin:
+        panel_pairing_origin = (
+            f"https://{request.get_host()}"
+            if request.is_secure()
+            else f"http://{request.get_host()}"
+        )
+    panel_loopback_only = str(getattr(settings, "PANEL_BIND_IP", "") or "").strip() in {
+        "127.0.0.1",
+        "localhost",
+        "::1",
+    }
     context = {
         "presets": presets,
         "default_origin": default_origin,
+        "panel_pairing_origin": panel_pairing_origin,
+        "panel_loopback_only": panel_loopback_only,
         "webdav_user": webdav_user,
         "devices_with_webdav": devices_with_webdav,
         "selected_device": selected_device,

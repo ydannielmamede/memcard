@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test lint check build integration ci agents benchmark docs governance coverage appimage
+.PHONY: test lint check build integration ci agents benchmark docs governance coverage appimage android-apk
 
 test:
 	cd panel && uv run --locked python manage.py test saves --verbosity=2
@@ -44,5 +44,8 @@ coverage:
 
 appimage:
 	bash appimage/build.sh
+
+android-apk:
+	bash scripts/build-android-apk.sh
 
 ci: lint check test build integration

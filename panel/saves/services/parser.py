@@ -747,6 +747,27 @@ def parse_save_path(
             device_hint="pc",
         )
 
+    # 3b. Android Nativo: apenas ZIPs versionados fora de .memcard-conflicts.
+    if top == "android":
+        parts_lower = tuple(part.lower() for part in parts)
+        suffix_lower = filename.lower().rsplit(".", 1)[-1].lower() if "." in filename else ""
+        suffix_lower = f".{suffix_lower}" if suffix_lower else ""
+        if ".memcard-conflicts" in parts_lower:
+            return None
+        if suffix_lower != ".zip":
+            return None
+        raw_game = parts[1] if len(parts) >= 3 else filename
+        game_name = clean_game_name(raw_game)
+        return ParsedSavePath(
+            relative_path=norm,
+            game_name=game_name,
+            canonical_key=make_canonical_key(game_name),
+            platform="Android",
+            core="Android",
+            kind=SaveVersion.Kind.ANDROID,
+            device_hint="android",
+        )
+
     # 4. Plan layout: standalone/<emulator>/...
     if top == "standalone":
         emu = parts[1] if len(parts) >= 3 else "Standalone"

@@ -8,6 +8,7 @@
   id="connect-root"
   class="connect-v2"
   data-default-origin="{{ default_origin }}"
+  data-panel-origin="{{ panel_pairing_origin }}"
   data-default-user="{{ webdav_user }}"
   data-deep-link-url="{{ deep_link_url }}"
   data-reveal-url="{% url 'saves:connect_reveal_password' %}"
@@ -41,10 +42,14 @@
         <span class="connect-dest-icon" aria-hidden="true">
           <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>
         </span>
-        <span class="badge">Em breve</span>
+        {% if app_releases.mobile_apk.available %}
+          <span class="badge badge-lime">Disponível</span>
+        {% else %}
+          <span class="badge">Em breve</span>
+        {% endif %}
       </div>
       <div class="connect-dest-title">Mobile (APK)</div>
-      <div class="connect-dest-desc">Android · Publicação automática via GitHub Releases quando disponível.</div>
+      <div class="connect-dest-desc">Android · Pareamento por QR Code local e download direto do APK.</div>
     </button>
 
     <button type="button" role="tab" aria-selected="false" class="connect-dest-card" data-connect-tab="webdav">
@@ -114,7 +119,7 @@
           <div class="connect-fallback-info">
             <div class="muted" style="font-size:0.8rem;">Não abriu automaticamente? Use o endereço e o código de uso único no app:</div>
             <div class="connect-fallback-values">
-              <code class="mono" id="fallback-server-url">{{ default_origin }}</code>
+              <code class="mono" id="fallback-server-url">{{ panel_pairing_origin }}</code>
               <code class="mono connect-code-accent" id="fallback-pair-code">Clique em “Abrir no MemCard Desktop”</code>
               <span class="muted" id="fallback-pair-expiry" style="font-size:0.78rem;"></span>
             </div>
@@ -131,32 +136,102 @@
     </div>
   </section>
 
-  <!-- PAINEL 2: Mobile (APK · Em breve) -->
+  <!-- PAINEL 2: Mobile (Android QR Code + APK) -->
   <section class="connect-panel card" data-connect-panel="mobile" role="tabpanel" hidden>
-    <div class="connect-step-head">
-      <div>
-        <h2 class="card-title">MemCard Mobile (Android APK)</h2>
-        <p class="card-desc">
-          {% if app_releases.mobile_apk.available %}
-            v{{ app_releases.mobile_apk.version }} · {{ app_releases.mobile_apk.size_label }} disponível para download.
-          {% else %}
-            O aplicativo Android está em preparação. Assim que a primeira release <span class="mono">.apk</span> for publicada no GitHub Releases, o botão de download e o pareamento em 1 clique aparecerão automaticamente aqui.
-          {% endif %}
-        </p>
+    <div class="connect-step">
+      <span class="connect-step-badge" aria-hidden="true">1</span>
+      <div class="connect-step-body">
+        <div class="connect-step-head">
+          <div>
+            <h2 class="card-title">Parear Android via QR Code</h2>
+            <p class="card-desc">
+              Gera um QR Code local (sem serviços externos) com <span class="mono">memcard://pair</span> e código de uso único válido por 5 min.
+            </p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-generate-android-qr" {% if user_is_readonly %}disabled title="Conta somente leitura"{% endif %}>
+            Gerar QR Code
+          </button>
+        </div>
+
+        <div class="connect-server-row">
+          <label for="android-server-input" class="connect-server-label">Endereço do servidor (acessível pelo celular)</label>
+          <input
+            id="android-server-input"
+            type="url"
+            class="input mono connect-server-input"
+            value="{{ panel_pairing_origin }}"
+            placeholder="http://192.168.0.52:8000"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </div>
+
+        {% if panel_loopback_only %}
+        <div class="connect-warn-banner" role="alert">
+          Atenção: <span class="mono">PANEL_BIND_IP</span> está restrito ao loopback (<span class="mono">127.0.0.1</span>). Defina <span class="mono">PANEL_BIND_IP=0.0.0.0</span> no <span class="mono">.env</span> e reinicie o painel para que o celular consiga conectar pela rede local.
+        </div>
+        {% endif %}
+
+        <div class="connect-qr-panel" id="android-qr-panel" hidden>
+          <div class="connect-qr-box" id="android-qr-box"></div>
+          <div class="connect-fallback-info">
+            <div class="muted" style="font-size:0.8rem;">Aponte a câmera no app MemCard Android ou digite manualmente:</div>
+            <div class="connect-fallback-values">
+              <code class="mono" id="android-server-url">{{ panel_pairing_origin }}</code>
+              <code class="mono connect-code-accent" id="android-pair-code"></code>
+              <span class="muted" id="android-pair-expiry" style="font-size:0.78rem;"></span>
+            </div>
+            <div id="android-localhost-warn" class="muted" hidden style="font-size:0.78rem;color:var(--warn, #f1c47d);margin-top:0.25rem;">
+              Atenção: este endereço usa <span class="mono">localhost</span>/<span class="mono">127.0.0.1</span>. Para o celular acessar, informe o IP da rede local ou domínio público acima e gere um novo QR Code.
+            </div>
+            <div class="connect-qr-actions">
+              <button type="button" class="btn btn-sm" id="btn-copy-android-server">Copiar endereço</button>
+              <button type="button" class="btn btn-sm" id="btn-copy-android-code">Copiar código</button>
+            </div>
+          </div>
+        </div>
+        <div id="android-qr-status" class="muted" style="font-size:0.8rem;margin-top:0.35rem;" role="status" aria-live="polite"></div>
       </div>
-      {% if app_releases.mobile_apk.available %}
-        <a class="btn btn-primary" href="{% url 'saves:connect_download_app' 'mobile-apk' %}">Baixar APK</a>
-      {% else %}
-        <span class="badge">Em breve</span>
-      {% endif %}
     </div>
 
-    <div class="connect-info-box">
-      <strong>O que muda para melhor</strong>
-      <ul class="connect-clean-list">
-        <li>Sem instalação de Termux ou scripts manuais</li>
-        <li>Verificação SHA-256 e fallback local integrados</li>
-      </ul>
+    <hr class="connect-divider">
+
+    <div class="connect-step">
+      <span class="connect-step-badge" aria-hidden="true">2</span>
+      <div class="connect-step-body">
+        <div class="connect-step-head">
+          <div>
+            <h2 class="card-title">Baixar MemCard Mobile (Android APK)</h2>
+            <p class="card-desc">
+              {% if app_releases.mobile_apk.available %}
+                v{{ app_releases.mobile_apk.version }}
+                · {% if app_releases.mobile_apk.source == 'github' %}GitHub Releases{% else %}Servidor local{% endif %}
+                · {{ app_releases.mobile_apk.size_label }}
+                {% if app_releases.mobile_apk.local_fallback_ready %}· Fallback local pronto{% endif %}
+              {% else %}
+                O aplicativo Android está em preparação. Assim que a primeira release <span class="mono">.apk</span> for publicada no GitHub Releases ou em <span class="mono">data/releases/</span>, o download aparecerá aqui.
+              {% endif %}
+            </p>
+          </div>
+          {% if app_releases.mobile_apk.available %}
+            <a class="btn btn-primary" href="{% url 'saves:connect_download_app' 'mobile-apk' %}">Baixar APK</a>
+          {% else %}
+            <span class="badge">Em breve</span>
+          {% endif %}
+        </div>
+
+        {% if app_releases.mobile_apk.sha256 %}
+        <div class="connect-mono-bar">
+          <code class="mono connect-mono-value" id="mobile-apk-sha256">sha256: {{ app_releases.mobile_apk.sha256 }}</code>
+          <button type="button" class="btn btn-sm" data-copy-text="{{ app_releases.mobile_apk.sha256 }}">Copiar SHA-256</button>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="connect-footnote">
+      <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--ok);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+      <span>Sem instalação de Termux ou scripts manuais · Verificação SHA-256 e fallback local integrados.</span>
     </div>
   </section>
 

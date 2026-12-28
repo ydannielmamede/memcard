@@ -1,0 +1,402 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-28T00:00:00Z",
+  "presets": [
+    {
+      "id": "retroarch",
+      "title": "RetroArch",
+      "category": "retroarch",
+      "package_names": [
+        "com.retroarch",
+        "com.retroarch.aarch64",
+        "com.retroarch.ra32"
+      ],
+      "candidate_paths": [
+        "{storage}/RetroArch/saves",
+        "{storage}/Android/data/{pkg}/files/saves"
+      ],
+      "include_globs": ["*.srm", "*.sav", "*.rtc", "*.eeprom", "*.fla", "*.sra", "*.eep"],
+      "exclude_globs": ["*.tmp", "*.log", "*.bak"],
+      "default_bucket": "retroarch",
+      "cross_save_hints": {
+        "retroarch_cfg_paths": [
+          "{storage}/RetroArch/retroarch.cfg",
+          "{storage}/Android/data/{pkg}/files/retroarch.cfg"
+        ]
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "zelda64-recomp",
+      "title": "Zelda64Recomp (Majora's Mask)",
+      "category": "recomp",
+      "package_names": ["com.zelda64recomp.android"],
+      "candidate_paths": [
+        "{storage}/Zelda64/saves",
+        "{storage}/Android/data/{pkg}/files/saves"
+      ],
+      "include_globs": ["*.bin", "*.fla", "*.sra", "*.eep", "*.sav"],
+      "exclude_globs": ["*.tmp", "*.log", "*.bak"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "Majora's Mask",
+        "retroarch_core": "mupen64plus_next"
+      },
+      "converter": {
+        "type": "n64_raw_srm",
+        "default_region": "flashram",
+        "enabled_by_default": false
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "ship-of-harkinian",
+      "title": "Ship of Harkinian (OoT)",
+      "category": "recomp",
+      "package_names": ["com.dishii.soh"],
+      "candidate_paths": [
+        "{storage}/SOH/Save",
+        "{storage}/Android/data/{pkg}/files/Save"
+      ],
+      "include_globs": ["*.sav", "*.bin", "*.json"],
+      "exclude_globs": ["*.log", "*.tmp", "imgui.ini"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "Ship of Harkinian"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "2ship2harkinian",
+      "title": "2Ship2Harkinian (Majora's Mask)",
+      "category": "recomp",
+      "package_names": ["com.dishii.mm"],
+      "candidate_paths": [
+        "{storage}/2S2H/Save",
+        "{storage}/Android/data/{pkg}/files/Save"
+      ],
+      "include_globs": ["*.sav", "*.bin", "*.json"],
+      "exclude_globs": ["*.log", "*.tmp", "imgui.ini"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "2Ship2Harkinian"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "sm64-render96",
+      "title": "Super Mario 64 (Render96 / CoopDX)",
+      "category": "recomp",
+      "package_names": ["com.sm64ex.coop", "com.render96.sm64"],
+      "candidate_paths": [
+        "{storage}/sm64/saves",
+        "{storage}/Android/data/{pkg}/files/saves"
+      ],
+      "include_globs": ["*.bin", "*.eep", "*.sra", "sm64_save_file*.bin"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "SM64",
+        "retroarch_core": "mupen64plus_next"
+      },
+      "converter": {
+        "type": "n64_raw_srm",
+        "default_region": "eeprom",
+        "enabled_by_default": false
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "sonic-rsdk",
+      "title": "Sonic RSDK (1/2/CD/Mania)",
+      "category": "recomp",
+      "package_names": [
+        "com.sega.sonic1px",
+        "com.sega.sonic2.runner",
+        "com.Rubberduckycooly.SonicMania"
+      ],
+      "candidate_paths": [
+        "{storage}/RSDK/v5",
+        "{storage}/RSDK/v4",
+        "{storage}/Android/data/{pkg}/files"
+      ],
+      "include_globs": ["SaveData.bin", "SData.bin", "*.bin"],
+      "exclude_globs": ["*.rsdk", "*.log", "*.tmp"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "Sonic RSDK"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "openmw",
+      "title": "OpenMW (Morrowind)",
+      "category": "recomp",
+      "package_names": ["is.xyz.omw", "is.xyz.omw_nightly"],
+      "candidate_paths": [
+        "{storage}/omw/saves",
+        "{storage}/Android/data/{pkg}/files/saves"
+      ],
+      "include_globs": ["*.omwsave"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "OpenMW"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "devilutionx",
+      "title": "DevilutionX (Diablo)",
+      "category": "recomp",
+      "package_names": ["org.diasurgical.devilutionx"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files"
+      ],
+      "include_globs": ["*.sv", "*.hsv", "diablo.ini"],
+      "exclude_globs": ["*.mpq", "*.log", "*.tmp"],
+      "default_bucket": "jksv",
+      "cross_save_hints": {
+        "jksv_folder": "DevilutionX"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "ppsspp",
+      "title": "PPSSPP (PSP)",
+      "category": "standalone",
+      "package_names": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
+      "candidate_paths": [
+        "{storage}/PSP/SAVEDATA",
+        "{storage}/Android/data/{pkg}/files/PSP/SAVEDATA"
+      ],
+      "include_globs": ["**/*"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "ppsspp"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "dolphin",
+      "title": "Dolphin (GameCube / Wii)",
+      "category": "standalone",
+      "package_names": ["org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/GC",
+        "{storage}/dolphin-emu/GC"
+      ],
+      "include_globs": ["*.raw", "*.gci", "*.bin"],
+      "exclude_globs": ["*.log", "*.tmp", "StateSaves/*"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "dolphin"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "azahar-citra",
+      "title": "Azahar / Citra / Lime3DS (3DS)",
+      "category": "standalone",
+      "package_names": [
+        "io.github.lime3ds.android",
+        "org.azahar_emu.azahar",
+        "org.citra.citra_emu"
+      ],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/sdmc/Nintendo 3DS",
+        "{storage}/citra-emu/sdmc/Nintendo 3DS"
+      ],
+      "include_globs": ["**/data/**/*", "**/*.sav", "**/*.dat"],
+      "exclude_globs": ["*.log", "*.tmp", "extdata/*"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "citra"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "nethersx2",
+      "title": "NetherSX2 / AetherSX2 (PS2)",
+      "category": "standalone",
+      "package_names": ["xyz.aethersx2.android"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/memcards"
+      ],
+      "include_globs": ["*.ps2"],
+      "exclude_globs": ["*.log", "*.tmp", "sstates/*"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "pcsx2"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "melonds",
+      "title": "melonDS (Nintendo DS)",
+      "category": "standalone",
+      "package_names": ["me.magnum.melonds", "me.magnum.melonds.nightly"],
+      "candidate_paths": [
+        "{storage}/melonDS/saves",
+        "{storage}/Android/data/{pkg}/files/saves"
+      ],
+      "include_globs": ["*.sav", "*.dsv", "*.srm"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "melonds"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "drastic",
+      "title": "DraStic (Nintendo DS)",
+      "category": "standalone",
+      "package_names": ["com.dsemu.drastic"],
+      "candidate_paths": [
+        "{storage}/DraStic/backup",
+        "{storage}/Android/data/{pkg}/files/backup"
+      ],
+      "include_globs": ["*.dsv", "*.sav"],
+      "exclude_globs": ["*.log", "*.tmp", "savestates/*"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "drastic"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "eden-sudachi",
+      "title": "Eden / Sudachi / Citron (Switch)",
+      "category": "standalone",
+      "package_names": [
+        "dev.eden.eden_emulator",
+        "org.sudachi.sudachi_emu",
+        "org.citron.citron_emu"
+      ],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/nand/user/save"
+      ],
+      "include_globs": ["**/*"],
+      "exclude_globs": ["*.log", "*.tmp", "cache/*"],
+      "default_bucket": "standalone",
+      "cross_save_hints": {
+        "standalone_dir": "switch-emu"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "stardew-valley",
+      "title": "Stardew Valley",
+      "category": "native",
+      "package_names": ["com.chucklefish.stardewvalley"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/Saves"
+      ],
+      "include_globs": ["**/*"],
+      "exclude_globs": ["*.log", "*.tmp", "ErrorLogs/*"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Stardew Valley"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "balatro",
+      "title": "Balatro",
+      "category": "native",
+      "package_names": ["com.playstack.balatro.android"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/save/game"
+      ],
+      "include_globs": ["*.jkr"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Balatro"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "dead-cells",
+      "title": "Dead Cells",
+      "category": "native",
+      "package_names": ["com.playdigious.deadcells.mobile"],
+      "candidate_paths": [
+        "/data/user/{uid}/{pkg}/files/save",
+        "{storage}/Android/data/{pkg}/files/save"
+      ],
+      "include_globs": ["user_*.dat", "*.dat"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Dead Cells"
+      },
+      "requires_root_hint": true
+    },
+    {
+      "id": "terraria",
+      "title": "Terraria",
+      "category": "native",
+      "package_names": ["com.and.games505.TerrariaPaid"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/Players",
+        "{storage}/Android/data/{pkg}/Worlds"
+      ],
+      "include_globs": ["*.plr", "*.wld", "*.bak", "*.map"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Terraria"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "slay-the-spire",
+      "title": "Slay the Spire",
+      "category": "native",
+      "package_names": ["com.humble.SlayTheSpire"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/preferences",
+        "{storage}/Android/data/{pkg}/files/runs"
+      ],
+      "include_globs": ["**/*"],
+      "exclude_globs": ["*.log", "*.tmp"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Slay the Spire"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "vampire-survivors",
+      "title": "Vampire Survivors",
+      "category": "native",
+      "package_names": ["com.poncle.vampiresurvivors"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files"
+      ],
+      "include_globs": ["SaveData*.sav", "SaveData*.dat"],
+      "exclude_globs": ["*.log", "*.tmp", "il2cpp/*", "Unity/*"],
+      "default_bucket": "pc",
+      "cross_save_hints": {
+        "pc_folder": "Vampire Survivors"
+      },
+      "requires_root_hint": false
+    },
+    {
+      "id": "minecraft",
+      "title": "Minecraft",
+      "category": "native",
+      "package_names": ["com.mojang.minecraftpe"],
+      "candidate_paths": [
+        "{storage}/Android/data/{pkg}/files/games/com.mojang/minecraftWorlds"
+      ],
+      "include_globs": ["**/*"],
+      "exclude_globs": ["*.lock", "*.log", "*.tmp"],
+      "default_bucket": "android",
+      "requires_root_hint": false
+    }
+  ]
+}

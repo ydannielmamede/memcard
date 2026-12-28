@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
+import re
 import secrets
 from datetime import timedelta
 from urllib.parse import quote, urlparse
@@ -25,11 +27,17 @@ from saves.models import AuditEvent, Device, DevicePairing, UserAccessProfile
 from saves.services.audit import create_api_token, is_user_readonly, record_audit
 from saves.services.htpasswd import htpasswd_file_active, upsert_htpasswd_user
 from saves.services.providers import DEFAULT_WEBDAV_USER
+from saves.services.qr_svg import render_qr_svg
 
 DESKTOP_PAIRING_SCOPES: tuple[str, ...] = ("readonly", "scan", "write", "agent")
 PAIRING_TTL_MINUTES = 5
 PAIRING_CLEANUP_AGE_HOURS = 1
-ALLOWED_PAIRING_KINDS = {DevicePairing.Kind.DESKTOP, DevicePairing.Kind.WEBDAV}
+ALLOWED_PAIRING_KINDS = {
+    DevicePairing.Kind.DESKTOP,
+    DevicePairing.Kind.ANDROID,
+    DevicePairing.Kind.WEBDAV,
+}
+TOKEN_PAIRING_KINDS = {DevicePairing.Kind.DESKTOP, DevicePairing.Kind.ANDROID}
 
 
 def _reply(data, status=200):
@@ -82,6 +90,209 @@ def _validate_trusted_host_and_origin(request) -> tuple[bool, str | None]:
     return False, "untrusted_origin"
 
 
+def _extract_hostname(host_or_netloc: str) -> str:
+    cleaned = (host_or_netloc or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlparse(f"//{cleaned}")
+    except ValueError:
+        return ""
+    return (parsed.hostname or "").strip().lower()
+
+
+def _extract_port(host_or_netloc: str) -> int | None:
+    cleaned = (host_or_netloc or "").strip()
+    if not cleaned:
+        return None
+    try:
+        return urlparse(f"//{cleaned}").port
+    except ValueError:
+        return None
+
+
+def _format_netloc(hostname: str, port: int | None, scheme: str) -> str:
+    host_part = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
+    if port is None:
+        return host_part
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return host_part
+    return f"{host_part}:{port}"
+
+
+def _is_loopback_host(hostname: str) -> bool:
+    h = (hostname or "").strip().lower().strip("[]")
+    return (
+        not h
+        or h == "localhost"
+        or h.endswith(".localhost")
+        or h == "::1"
+        or h == "0.0.0.0"
+        or h == "127.0.0.1"
+        or h.startswith("127.")
+    )
+
+
+def _is_placeholder_or_test_host(hostname: str) -> bool:
+    h = (hostname or "").strip().lower().strip("[]")
+    return (
+        not h
+        or h == "*"
+        or h == "testserver"
+        or "seu-dominio" in h
+        or h == "example.com"
+        or h.endswith(".example.com")
+        or h == "example.test"
+        or h.endswith(".example.test")
+    )
+
+
+def _is_private_or_tailscale_ip(hostname: str) -> bool:
+    h = (hostname or "").strip().strip("[]")
+    if not h:
+        return False
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_unspecified:
+        return False
+    if ip.is_private:
+        return True
+    return ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")
+
+
+def _host_matches_allowed_hosts(hostname: str) -> bool:
+    h = (hostname or "").strip().lower().strip("[]")
+    if not h:
+        return False
+    for raw_entry in getattr(settings, "ALLOWED_HOSTS", []):
+        entry = str(raw_entry or "").strip().lower()
+        if not entry:
+            continue
+        if entry == "*":
+            return True
+        if entry.startswith("."):
+            suffix = entry[1:]
+            if h == suffix or h.endswith(entry):
+                return True
+        elif h == entry:
+            return True
+    return False
+
+
+def _validate_requested_server_url(raw: str, request) -> tuple[str | None, str | None]:
+    cleaned = (raw or "").strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        return None, "invalid_server_url"
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError:
+        return None, "invalid_server_url"
+    scheme = (parsed.scheme or "").lower()
+    hostname = (parsed.hostname or "").strip().lower()
+    if (
+        scheme not in {"http", "https"}
+        or not hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None, "invalid_server_url"
+
+    try:
+        req_hostname = _extract_hostname(request.get_host())
+    except DisallowedHost:
+        req_hostname = ""
+    pub_raw = str(getattr(settings, "PANEL_PUBLIC_URL", "") or "").strip()
+    pub_hostname = (urlparse(pub_raw).hostname or "").strip().lower() if pub_raw else ""
+
+    allowed = (
+        _host_matches_allowed_hosts(hostname)
+        or (bool(req_hostname) and hostname == req_hostname)
+        or (bool(pub_hostname) and hostname == pub_hostname)
+        or _is_private_or_tailscale_ip(hostname)
+    )
+    if not allowed:
+        return None, "invalid_server_url"
+
+    netloc = _format_netloc(hostname, port, scheme)
+    path = (parsed.path or "").rstrip("/")
+    return f"{scheme}://{netloc}{path}", None
+
+
+def resolve_panel_pairing_origin(
+    request, requested_origin: str = ""
+) -> tuple[str | None, str | None]:
+    """Resolve a phone-reachable panel origin for QR codes and deep links."""
+    if requested_origin and requested_origin.strip():
+        return _validate_requested_server_url(requested_origin.strip(), request)
+
+    pub_raw = str(getattr(settings, "PANEL_PUBLIC_URL", "") or "").strip().rstrip("/")
+    if pub_raw:
+        try:
+            pub_parsed = urlparse(pub_raw)
+            pub_port = pub_parsed.port
+        except ValueError:
+            pub_parsed = None
+            pub_port = None
+        if pub_parsed is not None:
+            pub_scheme = (pub_parsed.scheme or "").lower()
+            pub_host = (pub_parsed.hostname or "").strip().lower()
+            if (
+                pub_scheme in {"http", "https"}
+                and pub_host
+                and not pub_parsed.username
+                and not pub_parsed.password
+                and not _is_loopback_host(pub_host)
+                and not _is_placeholder_or_test_host(pub_host)
+            ):
+                pub_netloc = _format_netloc(pub_host, pub_port, pub_scheme)
+                pub_path = (pub_parsed.path or "").rstrip("/")
+                return f"{pub_scheme}://{pub_netloc}{pub_path}", None
+
+    try:
+        host = request.get_host()
+    except DisallowedHost:
+        return None, "invalid_host"
+    scheme = "https" if request.is_secure() else "http"
+    req_hostname = _extract_hostname(host)
+    if not _is_loopback_host(req_hostname):
+        return f"{scheme}://{host}", None
+
+    ip_candidates: list[str] = []
+    host_candidates: list[str] = []
+    for raw_entry in getattr(settings, "ALLOWED_HOSTS", []):
+        entry = str(raw_entry or "").strip().lower()
+        if not entry or "*" in entry or entry.startswith("."):
+            continue
+        if _is_loopback_host(entry) or _is_placeholder_or_test_host(entry):
+            continue
+        try:
+            ip = ipaddress.ip_address(entry.strip("[]"))
+        except ValueError:
+            host_candidates.append(entry)
+        else:
+            if not ip.is_loopback and not ip.is_unspecified:
+                ip_candidates.append(entry.strip("[]"))
+
+    candidates = ip_candidates or host_candidates
+    if candidates:
+        candidate = candidates[0]
+        port = _extract_port(host)
+        if port is None:
+            cfg_port = str(getattr(settings, "PANEL_PORT", "") or "").strip()
+            if cfg_port.isdigit():
+                parsed_cfg_port = int(cfg_port)
+                if parsed_cfg_port not in {80, 443}:
+                    port = parsed_cfg_port
+        return f"http://{_format_netloc(candidate, port, 'http')}", None
+
+    return f"{scheme}://{host}", None
+
+
 def _resolve_webdav_base_url(request) -> str | None:
     base_url = str(getattr(settings, "WEBDAV_PUBLIC_URL", "") or "").strip().rstrip("/")
     if not base_url:
@@ -98,15 +309,26 @@ def _resolve_webdav_base_url(request) -> str | None:
         or parsed.password
     ):
         return None
+    if _is_loopback_host(parsed.hostname or ""):
+        try:
+            req_host = _extract_hostname(request.get_host())
+        except DisallowedHost:
+            req_host = ""
+        if req_host and not _is_loopback_host(req_host):
+            new_netloc = _format_netloc(req_host, parsed.port, parsed.scheme)
+            path = (parsed.path or "").rstrip("/")
+            return f"{parsed.scheme}://{new_netloc}{path}"
     return base_url
 
 
-def _resolve_or_create_device(device_name: str) -> Device:
-    base_name = (device_name or "Desktop").strip()[:50] or "Desktop"
+def _resolve_or_create_device(device_name: str, kind: str = DevicePairing.Kind.DESKTOP) -> Device:
+    is_android = kind == DevicePairing.Kind.ANDROID
+    fallback = "Android" if is_android else "Desktop"
+    base_name = (device_name or fallback).strip()[:50] or fallback
     existing = Device.objects.filter(name__iexact=base_name).first()
     if existing is not None:
         return existing
-    base_slug = slugify(base_name)[:52] or "desktop"
+    base_slug = slugify(base_name)[:52] or fallback.lower()
     slug = base_slug
     idx = 2
     while Device.objects.filter(slug=slug).exists():
@@ -115,18 +337,20 @@ def _resolve_or_create_device(device_name: str) -> Device:
     return Device.objects.create(
         name=base_name,
         slug=slug,
-        notes="MemCard Desktop (pareado)",
+        notes="MemCard Android (pareado)" if is_android else "MemCard Desktop (pareado)",
     )
 
 
-def _provision_webdav_credentials(device: Device | None, fallback_name: str) -> tuple[dict | None, str | None]:
+def _provision_webdav_credentials(
+    device: Device | None, fallback_name: str, *, prefix: str = "desktop"
+) -> tuple[dict | None, str | None]:
     """Provision per-device htpasswd credentials when active, else fallback to .env."""
     if htpasswd_file_active():
-        label = slugify(device.slug if device else fallback_name)[:40] or "desktop"
+        label = slugify(device.slug if device else fallback_name)[:40] or prefix
         username = (
             device.webdav_username
             if device is not None and device.webdav_username
-            else f"desktop-{label}"[:64]
+            else f"{prefix}-{label}"[:64]
         )
         password = secrets.token_urlsafe(24)
         upsert_htpasswd_user(username, password, seed_default=True)
@@ -371,10 +595,11 @@ def device_pairing_poll(request):
         if pairing.approved_at is None:
             return _reply({"ok": True, "status": "pending"}, 202)
 
-        if pairing.kind == DevicePairing.Kind.DESKTOP:
-            device = _resolve_or_create_device(pairing.device_name)
+        if pairing.kind in TOKEN_PAIRING_KINDS:
+            device = _resolve_or_create_device(pairing.device_name, kind=pairing.kind)
+            label_prefix = "Android" if pairing.kind == DevicePairing.Kind.ANDROID else "Desktop"
             token_obj, raw_token = create_api_token(
-                name=f"Desktop: {device.name}",
+                name=f"{label_prefix}: {device.name}",
                 scopes=DESKTOP_PAIRING_SCOPES,
                 created_by=pairing.approved_by,
                 device=device,
@@ -395,7 +620,7 @@ def device_pairing_poll(request):
                 {
                     "ok": True,
                     "status": "paired",
-                    "kind": DevicePairing.Kind.DESKTOP,
+                    "kind": pairing.kind,
                     "device": {
                         "id": device.pk,
                         "name": device.name,
@@ -463,8 +688,15 @@ def device_pairing_webdav(request):
     token_obj = ctx.get("token_obj")
     device = getattr(token_obj, "device", None) if token_obj is not None else None
     fallback_name = ctx.get("user_name") or "desktop"
+    is_android = bool(
+        token_obj is not None
+        and (token_obj.name or "").lower().startswith("android:")
+    ) or bool(
+        device is not None and "android" in (device.notes or "").lower()
+    )
+    user_prefix = "android" if is_android else "desktop"
 
-    creds, err = _provision_webdav_credentials(device, fallback_name)
+    creds, err = _provision_webdav_credentials(device, fallback_name, prefix=user_prefix)
     if err is not None or creds is None:
         return _reply({"ok": False, "error": err or "webdav_not_configured"}, 503)
 
@@ -509,40 +741,68 @@ def connect_desktop_deep_link(request):
     if _rate_limit_hit(rate_key, limit=15, window_seconds=300):
         return _reply({"ok": False, "error": "rate_limited"}, 429)
 
-    try:
-        host = request.get_host()
-    except DisallowedHost:
-        return _reply({"ok": False, "error": "invalid_host"}, 400)
-    origin = f"https://{host}" if request.is_secure() else f"http://{host}"
+    kind = DevicePairing.Kind.DESKTOP
+    server_url = ""
+    content_type = (request.META.get("CONTENT_TYPE") or "").lower()
+    raw_body = (request.body or b"").strip()
+    if raw_body and ("application/json" in content_type or raw_body.startswith(b"{")):
+        try:
+            body = json.loads(raw_body)
+        except (ValueError, UnicodeDecodeError):
+            return _reply({"ok": False, "error": "invalid_json"}, 400)
+        if not isinstance(body, dict):
+            return _reply({"ok": False, "error": "invalid_json"}, 400)
+        req_kind = str(body.get("kind") or DevicePairing.Kind.DESKTOP).strip().lower()
+        if req_kind not in TOKEN_PAIRING_KINDS:
+            return _reply({"ok": False, "error": "invalid_kind"}, 400)
+        kind = req_kind
+        server_url = str(body.get("server_url") or "").strip()
+    elif "kind" in request.POST or "server_url" in request.POST:
+        if "kind" in request.POST:
+            req_kind = str(request.POST.get("kind") or DevicePairing.Kind.DESKTOP).strip().lower()
+            if req_kind not in TOKEN_PAIRING_KINDS:
+                return _reply({"ok": False, "error": "invalid_kind"}, 400)
+            kind = req_kind
+        server_url = str(request.POST.get("server_url") or "").strip()
+
+    origin, origin_err = resolve_panel_pairing_origin(
+        request, requested_origin=server_url
+    )
+    if origin is None:
+        return _reply({"ok": False, "error": origin_err or "invalid_host"}, 400)
 
     _cleanup_stale_pairings()
     code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
     internal_secret = secrets.token_urlsafe(32)
     now = timezone.now()
     expires = now + timedelta(minutes=PAIRING_TTL_MINUTES)
+    device_label = "MemCard Android" if kind == DevicePairing.Kind.ANDROID else "MemCard Desktop"
 
     DevicePairing.objects.create(
-        kind=DevicePairing.Kind.DESKTOP,
+        kind=kind,
         code_hash=_digest(code),
         polling_secret_hash=_digest(internal_secret),
-        device_name="MemCard Desktop",
+        device_name=device_label,
         approved_at=now,
         approved_by=request.user,
         expires_at=expires,
     )
     deep_link = f"memcard://pair?server={quote(origin, safe='')}&code={code}"
+    qr_svg = render_qr_svg(deep_link)
     record_audit(
         request,
         AuditEvent.Action.DEVICE_PAIRING,
         target="pairing:deep-link",
-        detail="Deep link memcard://pair gerado pelo Painel Web",
+        detail=f"Deep link memcard://pair gerado pelo Painel Web (kind={kind})",
     )
     return _reply(
         {
             "ok": True,
+            "kind": kind,
             "server": origin,
             "code": code,
             "deep_link": deep_link,
+            "qr_svg": qr_svg,
             "expires_at": expires.isoformat(),
         },
         201,
@@ -569,7 +829,7 @@ def device_pairing_claim(request):
     if not isinstance(body, dict):
         return _reply({"ok": False, "error": "invalid_json"}, 400)
 
-    code = str(body.get("code") or "").strip().upper().replace("-", "")
+    code = re.sub(r"[\s-]+", "", str(body.get("code") or "").strip().upper())
     if len(code) != 8 or not code.isalnum():
         return _reply({"ok": False, "error": "invalid_code"}, 400)
     device_name = str(body.get("device_name") or "Desktop").strip()[:80] or "Desktop"
@@ -580,7 +840,7 @@ def device_pairing_claim(request):
             DevicePairing.objects.select_for_update()
             .filter(
                 code_hash=_digest(code),
-                kind=DevicePairing.Kind.DESKTOP,
+                kind__in=TOKEN_PAIRING_KINDS,
                 expires_at__gt=now,
                 approved_at__isnull=False,
                 cancelled_at__isnull=True,
@@ -591,9 +851,10 @@ def device_pairing_claim(request):
         if pairing is None:
             return _reply({"ok": False, "error": "invalid_or_expired_code"}, 400)
 
-        device = _resolve_or_create_device(device_name)
+        device = _resolve_or_create_device(device_name, kind=pairing.kind)
+        label_prefix = "Android" if pairing.kind == DevicePairing.Kind.ANDROID else "Desktop"
         token_obj, raw_token = create_api_token(
-            name=f"Desktop: {device.name}",
+            name=f"{label_prefix}: {device.name}",
             scopes=DESKTOP_PAIRING_SCOPES,
             created_by=pairing.approved_by,
             device=device,
@@ -608,7 +869,7 @@ def device_pairing_claim(request):
             request,
             AuditEvent.Action.DEVICE_PAIRING,
             target=f"device:{device.pk}",
-            detail=f"Pareamento 1-clique concluído ({token_obj.prefix}…)",
+            detail=f"Pareamento 1-clique concluído (kind={pairing.kind}, {token_obj.prefix}…)",
             actor=pairing.approved_by,
         )
         webdav_available = bool(settings.WEBDAV_PASS) or htpasswd_file_active()
@@ -616,7 +877,7 @@ def device_pairing_claim(request):
             {
                 "ok": True,
                 "status": "paired",
-                "kind": DevicePairing.Kind.DESKTOP,
+                "kind": pairing.kind,
                 "device": {
                     "id": device.pk,
                     "name": device.name,

@@ -45,6 +45,7 @@ class Game(models.Model):
             ("ask", "Perguntar sempre"),
             ("prefer_pc", "Preferir PC (Windows / Proton)"),
             ("prefer_switch", "Preferir nuvem (Recompilados)"),
+            ("prefer_android", "Preferir Android"),
             ("prefer_newest", "Mais recente (manual)"),
         ],
         default="ask",
@@ -73,6 +74,7 @@ class SaveVersion(models.Model):
         STATE = "state", "Save State"
         JKSV = "jksv", "Nativos / Recompilados"
         PC = "pc", "Windows / PC (Ludusavi)"
+        ANDROID = "android", "Android Nativo"
         STANDALONE = "standalone", "Emulador Standalone"
         DELETED = "deleted", "Cópia preservada (deleted/)"
         OTHER = "other", "Outro"
@@ -175,6 +177,7 @@ class Conflict(models.Model):
         SYNC_CONFLICT = "sync_conflict", "Arquivo de conflito de sincronização"
         SWITCH_CONFLICT = "switch_conflict", "Divergência Nativos / Recompilados"
         PC_CONFLICT = "pc_conflict", "Divergência entre PCs (Ludusavi)"
+        ANDROID_CONFLICT = "android_conflict", "Divergência Android"
 
     game = models.ForeignKey(
         Game, on_delete=models.CASCADE, related_name="conflicts"
@@ -360,6 +363,7 @@ class DevicePairing(models.Model):
 
     class Kind(models.TextChoices):
         DESKTOP = "desktop", "Desktop"
+        ANDROID = "android", "Android"
         WEBDAV = "webdav", "WebDAV"
 
     kind = models.CharField(

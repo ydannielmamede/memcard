@@ -36,6 +36,10 @@ def _repo_appimage_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "appimage"
 
 
+def _repo_android_releases_dir() -> Path:
+    return Path(__file__).resolve().parents[3] / "android" / "releases"
+
+
 def _read_sha256sums(directory: Path) -> dict[str, str]:
     sums: dict[str, str] = {}
     sums_file = directory / "SHA256SUMS"
@@ -67,6 +71,10 @@ def _find_local_asset(platform: str) -> dict[str, Any] | None:
     candidates_dirs = [_releases_dir()]
     if platform == "pc-appimage":
         repo_dir = _repo_appimage_dir()
+        if repo_dir.is_dir():
+            candidates_dirs.append(repo_dir)
+    elif platform == "mobile-apk":
+        repo_dir = _repo_android_releases_dir()
         if repo_dir.is_dir():
             candidates_dirs.append(repo_dir)
     for directory in candidates_dirs:

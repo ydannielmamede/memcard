@@ -89,7 +89,11 @@ class ImprovementsPanelTests(TestCase):
         self.client.force_login(self.user)
 
     def test_connect_page_renders_three_cards_without_self_update_banner(self):
-        with mock.patch.dict(os.environ, {"MEMCARD_DISABLE_RELEASE_FETCH": "1"}):
+        cache.clear()
+        with (
+            mock.patch.dict(os.environ, {"MEMCARD_DISABLE_RELEASE_FETCH": "1"}),
+            mock.patch.object(app_releases, "_repo_android_releases_dir", return_value=Path("/nonexistent-android-releases")),
+        ):
             resp = self.client.get(reverse("saves:connect_hub"))
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
@@ -97,6 +101,8 @@ class ImprovementsPanelTests(TestCase):
         self.assertIn('data-connect-tab="mobile"', html)
         self.assertIn('data-connect-tab="webdav"', html)
         self.assertIn("Em breve", html)
+        self.assertIn("Parear Android via QR Code", html)
+        self.assertIn("btn-generate-android-qr", html)
         self.assertIn("Nintendo Switch (JKSV)", html)
         self.assertIn("RetroArch", html)
         self.assertNotIn("--self-update", html)
@@ -165,7 +171,10 @@ class ImprovementsPanelTests(TestCase):
                 }
             ],
         }
-        with mock.patch.object(app_releases, "_fetch_github_latest_release", return_value=fake_gh):
+        with (
+            mock.patch.object(app_releases, "_fetch_github_latest_release", return_value=fake_gh),
+            mock.patch.object(app_releases, "_repo_android_releases_dir", return_value=Path("/nonexistent-android-releases")),
+        ):
             res = app_releases.get_app_releases(force_refresh=True)
         self.assertEqual(res["pc_appimage"]["source"], "github")
         self.assertEqual(res["pc_appimage"]["version"], "2.8.0")

@@ -54,3 +54,11 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/src-tauri/resources/tools/*
 !desktop/src-tauri/resources/tools/.gitkeep
+
+# Android (Gradle + build outputs)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/releases/*.apk
+android/releases/SHA256SUMS

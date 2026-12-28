@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import shutil
 from pathlib import Path
@@ -122,6 +123,7 @@ def api_v1_index(request):
                 "storage_prune": "POST /api/v1/storage/prune/ (escopos: write, admin)",
                 "agents": "GET /api/v1/agents/",
                 "jobs": "GET /api/v1/jobs/",
+                "android_presets": "GET /api/v1/presets/android/",
                 "devices": "GET|POST /api/v1/devices/ (POST: admin)",
                 "tokens": "GET /api/v1/tokens/ (admin)",
                 "token_revoke": "POST /api/v1/tokens/<id>/revoke/ (admin)",
@@ -775,3 +777,28 @@ def api_v1_sgdb_assets(request, sgdb_game_id: int):
             "icons": _filter_sgdb_asset_list((icons_payload or {}).get("data")),
         }
     )
+
+
+_ANDROID_PRESETS_PATH = Path(__file__).resolve().parent / "presets" / "android-presets.json"
+
+
+@require_GET
+@_api_v1_required
+def api_v1_android_presets(request):
+    """Retorna o catálogo mestre android-presets.json com ETag SHA-256 (suporta 304)."""
+    if not _ANDROID_PRESETS_PATH.is_file():
+        return JsonResponse(
+            {"ok": False, "error": "presets_not_found", "detail": "android-presets.json ausente."},
+            status=404,
+        )
+    raw_bytes = _ANDROID_PRESETS_PATH.read_bytes()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    etag = f'"{digest}"'
+    inm = (request.META.get("HTTP_IF_NONE_MATCH") or "").strip()
+    if inm and (inm == etag or inm == f"W/{etag}" or inm == digest):
+        resp = HttpResponse(status=304)
+        resp["ETag"] = etag
+        return resp
+    resp = HttpResponse(raw_bytes, content_type="application/json; charset=utf-8")
+    resp["ETag"] = etag
+    return resp

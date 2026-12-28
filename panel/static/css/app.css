@@ -3570,6 +3570,65 @@ details.advanced-box > .advanced-box-body {
   flex-wrap: wrap;
 }
 
+.connect-server-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+}
+
+.connect-server-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.connect-server-input {
+  width: 100%;
+  max-width: 420px;
+}
+
+.connect-warn-banner {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid rgba(241, 196, 125, 0.35);
+  background: rgba(241, 196, 125, 0.1);
+  color: var(--warn, #f1c47d);
+  font-size: 0.8rem;
+}
+
+.connect-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.connect-qr-panel {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  margin-top: 0.75rem;
+}
+
+.connect-qr-panel[hidden] {
+  display: none;
+}
+
+.connect-qr-box {
+  background: #ffffff;
+  padding: 10px;
+  border-radius: 12px;
+  line-height: 0;
+  width: fit-content;
+  flex-shrink: 0;
+}
+
 .connect-mono-value {
   font-size: 0.78rem;
   color: var(--text-secondary);
