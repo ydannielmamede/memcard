@@ -16,6 +16,8 @@
   justify-content: center;
   padding: 16px;
   background: var(--surface-scrim);
+  backdrop-filter: blur(4px);
+  animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
 }
 
 .dialog {
@@ -33,6 +35,7 @@
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-dialog);
   color: var(--text-primary);
+  animation: mc-modal-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
 .dialog:focus {

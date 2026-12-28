@@ -7,6 +7,12 @@
   justify-content: center;
   padding: 20px;
   background: var(--surface-scrim);
+  backdrop-filter: blur(4px);
+  animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
+}
+
+.backdropExit {
+  animation: mc-modal-backdrop-out 160ms var(--ease-exit, ease-in) forwards;
 }
 
 .dialog {
@@ -19,6 +25,11 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: mc-modal-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
+}
+
+.dialogExit {
+  animation: mc-modal-out 160ms var(--ease-exit, ease-in) forwards;
 }
 
 .header {

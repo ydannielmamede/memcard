@@ -4,6 +4,7 @@ import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { Collapsible } from "../../components/ui/Collapsible";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -333,31 +334,31 @@ export function StoragePage(_props: { variant?: string }) {
                                   {isOpen ? "Ocultar execuções" : "Expandir execuções agrupadas"}
                                 </span>
                               </div>
-                              {isOpen
-                                ? group.jobs.map((job) => (
-                                    <div
-                                      key={job.id}
-                                      className={styles.tableRow}
-                                      role="row"
-                                      style={{
-                                        gridTemplateColumns: "minmax(180px, 1.4fr) minmax(130px, 0.9fr) minmax(120px, 0.8fr) minmax(180px, 1.4fr)",
-                                        paddingLeft: 18,
-                                        opacity: 0.85,
-                                      }}
-                                    >
-                                      <span className={styles.cell} role="cell">{job.label}</span>
-                                      <span className={styles.cell} role="cell">
-                                        {formatDateTime(job.finishedAt ?? job.startedAt ?? job.createdAt) || "—"}
-                                      </span>
-                                      <span className={styles.cell} role="cell">
-                                        <StatusBadge tone="neutral" label="Sem alterações" />
-                                      </span>
-                                      <span className={styles.cell} role="cell">
-                                        {job.resultSummary || job.progressMessage || "—"}
-                                      </span>
-                                    </div>
-                                  ))
-                                : null}
+                              <Collapsible open={isOpen} unmountWhenClosed>
+                                {group.jobs.map((job) => (
+                                  <div
+                                    key={job.id}
+                                    className={styles.tableRow}
+                                    role="row"
+                                    style={{
+                                      gridTemplateColumns: "minmax(180px, 1.4fr) minmax(130px, 0.9fr) minmax(120px, 0.8fr) minmax(180px, 1.4fr)",
+                                      paddingLeft: 18,
+                                      opacity: 0.85,
+                                    }}
+                                  >
+                                    <span className={styles.cell} role="cell">{job.label}</span>
+                                    <span className={styles.cell} role="cell">
+                                      {formatDateTime(job.finishedAt ?? job.startedAt ?? job.createdAt) || "—"}
+                                    </span>
+                                    <span className={styles.cell} role="cell">
+                                      <StatusBadge tone="neutral" label="Sem alterações" />
+                                    </span>
+                                    <span className={styles.cell} role="cell">
+                                      {job.resultSummary || job.progressMessage || "—"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </Collapsible>
                             </Fragment>
                           );
                         }

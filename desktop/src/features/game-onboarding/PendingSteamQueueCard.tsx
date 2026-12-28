@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
+import { Collapsible } from "../../components/ui/Collapsible";
 import { Tag } from "../../components/ui/Tag";
 import type { PendingSteamShortcutDto } from "../../services/types";
 import styles from "./PendingSteamQueueCard.module.css";
@@ -60,7 +61,7 @@ export function PendingSteamQueueCard({
         </div>
       </div>
 
-      {expanded ? (
+      <Collapsible open={expanded} unmountWhenClosed>
         <div className={styles.queueList}>
           {items.map((item) => (
             <div key={item.id} className={styles.queueItem}>
@@ -87,7 +88,7 @@ export function PendingSteamQueueCard({
             <span>Reabrir a Steam automaticamente após aplicar a fila</span>
           </label>
         </div>
-      ) : null}
+      </Collapsible>
     </section>
   );
 }

@@ -11,18 +11,12 @@
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.45;
-  animation: callout-enter 160ms ease-out;
+  animation: mc-banner-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
-@keyframes callout-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.exiting {
+  pointer-events: none;
+  animation: mc-banner-out 170ms var(--ease-exit, ease-in) forwards;
 }
 
 .success {

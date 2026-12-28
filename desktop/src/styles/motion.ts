@@ -86,5 +86,13 @@ export function usePresence(
 
   useEffect(() => clearTimer, [clearTimer]);
 
+  if (!shouldAnimateExit()) {
+    return {
+      mounted: open,
+      state: open ? "entered" : "exiting",
+      onAnimationEnd,
+    };
+  }
+
   return { mounted, state, onAnimationEnd };
 }

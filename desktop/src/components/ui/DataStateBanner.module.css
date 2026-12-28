@@ -11,6 +11,7 @@
   background: var(--surface-panel);
   font-size: 13px;
   color: var(--text-primary);
+  animation: mc-banner-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
 .info {

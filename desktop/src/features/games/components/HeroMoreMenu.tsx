@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { usePresence } from "../../../styles/motion";
 import { TimelineIcon } from "./TimelineIcons";
 import styles from "./HeroMoreMenu.module.css";
 
@@ -50,6 +51,7 @@ export function HeroMoreMenu({
   onDeleteAllSaves,
 }: HeroMoreMenuProps) {
   const [open, setOpen] = useState(false);
+  const presence = usePresence(open, 140);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -94,8 +96,15 @@ export function HeroMoreMenu({
         <TimelineIcon name="more-horizontal" size={16} />
       </button>
 
-      {open ? (
-        <div className={styles.menu} role="menu" aria-label="Mais ações">
+      {presence.mounted ? (
+        <div
+          className={[styles.menu, presence.state === "exiting" ? styles.menuExit : ""]
+            .filter(Boolean)
+            .join(" ")}
+          role="menu"
+          aria-label="Mais ações"
+          onAnimationEnd={presence.onAnimationEnd}
+        >
           {showForcePull && onForcePull ? (
             <button
               type="button"

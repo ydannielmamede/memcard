@@ -3,6 +3,7 @@ import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { Tag } from "../../../components/ui/Tag";
 import { normalizeCommandError } from "../../../services/tauriClient";
+import { usePresence } from "../../../styles/motion";
 import type {
   StorageLibraryCreateInputDto,
   StorageLibrarySubdirsDto,
@@ -56,6 +57,7 @@ export function AddLibraryDialog({
   });
   const [allowIncompatiblePrefixes, setAllowIncompatiblePrefixes] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const presence = usePresence(open, 160);
 
   useEffect(() => {
     if (!open) return;
@@ -88,7 +90,7 @@ export function AddLibraryDialog({
     }
   }, [open, disks, selectedMount, useCustom]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const selectedDisk = !useCustom
     ? (disks.find((d) => d.mountPoint === selectedMount) ?? null)
@@ -155,12 +157,21 @@ export function AddLibraryDialog({
   };
 
   return (
-    <div className={styles.modalBackdrop} role="presentation" onClick={onClose}>
+    <div
+      className={[styles.modalBackdrop, presence.state === "exiting" ? styles.modalBackdropExit : ""]
+        .filter(Boolean)
+        .join(" ")}
+      role="presentation"
+      onClick={onClose}
+    >
       <div
-        className={styles.modalDialog}
+        className={[styles.modalDialog, presence.state === "exiting" ? styles.modalDialogExit : ""]
+          .filter(Boolean)
+          .join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-library-dialog-title"
+        onAnimationEnd={presence.onAnimationEnd}
         onClick={(e) => e.stopPropagation()}
       >
         <div className={styles.modalHeader}>

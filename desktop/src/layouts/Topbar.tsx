@@ -4,6 +4,7 @@ import { useBackend, type LiveConnectionState } from "../app/providers/BackendCo
 import { LinkButton, Button } from "../components/ui/Button";
 import { formatDateTime, formatTimeOnly } from "../services/formatters";
 import { Tag, type TagTone } from "../components/ui/Tag";
+import { usePresence } from "../styles/motion";
 import { profileLabel, topbarStates, type SessionState } from "./topbarStates";
 import styles from "./Topbar.module.css";
 
@@ -65,6 +66,7 @@ export const Topbar = memo(function Topbar({
   const backend = useBackend();
   const location = useLocation();
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverPresence = usePresence(popoverOpen, 140);
   const [retrying, setRetrying] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -148,11 +150,17 @@ export const Topbar = memo(function Topbar({
             </Tag>
           </button>
 
-          {popoverOpen ? (
+          {popoverPresence.mounted ? (
             <div
-              className={styles.popover}
+              className={[
+                styles.popover,
+                popoverPresence.state === "exiting" ? styles.popoverExit : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               role="dialog"
               aria-label="Estado da conexão"
+              onAnimationEnd={popoverPresence.onAnimationEnd}
             >
               <div className={styles.popoverHeader}>
                 <span className={styles.popoverTitle}>Estado da conexão</span>

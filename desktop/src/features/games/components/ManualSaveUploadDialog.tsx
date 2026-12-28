@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
+import { usePresence } from "../../../styles/motion";
 import { TimelineIcon } from "./TimelineIcons";
 import styles from "./ManualSaveUploadDialog.module.css";
 
@@ -26,6 +27,7 @@ export function ManualSaveUploadDialog({
   const [targetPath, setTargetPath] = useState(initialTargetPath);
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const presence = usePresence(open, 160);
 
   useEffect(() => {
     if (!open) return;
@@ -44,7 +46,7 @@ export function ManualSaveUploadDialog({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, busy, onClose]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const handlePickFile = async () => {
     setPicking(true);
@@ -74,16 +76,17 @@ export function ManualSaveUploadDialog({
 
   return (
     <div
-      className={styles.backdrop}
+      className={[styles.backdrop, presence.state === "exiting" ? styles.backdropExit : ""].filter(Boolean).join(" ")}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <div
-        className={styles.dialog}
+        className={[styles.dialog, presence.state === "exiting" ? styles.dialogExit : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby="manual-upload-title"
+        onAnimationEnd={presence.onAnimationEnd}
       >
         <div className={styles.header}>
           <div className={styles.titleBlock}>

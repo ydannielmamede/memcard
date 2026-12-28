@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePresence } from "../../styles/motion";
 import styles from "./ActionMenu.module.css";
 
 export type ActionMenuItem = {
@@ -36,6 +37,7 @@ export function ActionMenu({
   className,
 }: ActionMenuProps) {
   const [open, setOpen] = useState(false);
+  const presence = usePresence(open, 140);
   const [coords, setCoords] = useState<MenuCoords>({ top: -9999, left: -9999, flipped: false });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -135,14 +137,24 @@ export function ActionMenu({
         {triggerLabel}
       </button>
 
-      {open && typeof document !== "undefined"
+      {presence.mounted && typeof document !== "undefined"
         ? createPortal(
             <div
               ref={menuRef}
               role="menu"
               aria-label={ariaLabel}
-              className={styles.portalMenu}
-              style={{ top: coords.top, left: coords.left }}
+              className={[
+                styles.portalMenu,
+                presence.state === "exiting" ? styles.portalMenuExit : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={{
+                top: coords.top,
+                left: coords.left,
+                transformOrigin: coords.flipped ? "bottom right" : "top right",
+              }}
+              onAnimationEnd={presence.onAnimationEnd}
               onClick={(e) => e.stopPropagation()}
             >
               {visibleItems.map((item) => (

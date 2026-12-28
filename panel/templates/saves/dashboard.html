@@ -279,8 +279,13 @@
   const filterDrawer = document.getElementById("filters-drawer");
   if (filterBtn && filterDrawer) {
     filterBtn.addEventListener("click", function () {
-      filterDrawer.hidden = !filterDrawer.hidden;
-      filterBtn.setAttribute("aria-expanded", filterDrawer.hidden ? "false" : "true");
+      const show = filterDrawer.hidden;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.setVisible(filterDrawer, show);
+      } else {
+        filterDrawer.hidden = !show;
+      }
+      filterBtn.setAttribute("aria-expanded", show ? "true" : "false");
     });
   }
 
@@ -304,7 +309,14 @@
   function refreshBulkBar() {
     const chosen = selectBoxes.filter((c) => c.checked).map((c) => c.value);
     if (bulkCount) bulkCount.textContent = String(chosen.length);
-    if (bulkBar) bulkBar.hidden = chosen.length === 0;
+    if (bulkBar) {
+      const show = chosen.length > 0;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.setVisible(bulkBar, show);
+      } else {
+        bulkBar.hidden = !show;
+      }
+    }
   }
   selectBoxes.forEach((c) => c.addEventListener("change", refreshBulkBar));
   const btnAll = document.getElementById("btn-bulk-select-all");

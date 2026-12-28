@@ -45,6 +45,13 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transform-origin: top right;
+  animation: mc-popover-in var(--dur-fast, 150ms) var(--ease-out-expo, ease-out) both;
+}
+
+.menuExit {
+  pointer-events: none;
+  animation: mc-popover-out 130ms var(--ease-exit, ease-in) forwards;
 }
 
 .item {

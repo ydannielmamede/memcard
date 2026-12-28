@@ -59,9 +59,15 @@
 }
 
 .statusChevron {
+  display: inline-block;
   margin-left: 2px;
   font-size: 10px;
   line-height: 1;
+  transition: transform var(--dur-normal, 240ms) var(--ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1));
+}
+
+.statusButton[aria-expanded="true"] .statusChevron {
+  transform: rotate(180deg);
 }
 
 .popover {
@@ -78,18 +84,13 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  animation: popoverFadeIn 150ms ease-out;
+  transform-origin: top right;
+  animation: mc-popover-in var(--dur-fast, 150ms) var(--ease-out-expo, ease-out) both;
 }
 
-@keyframes popoverFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.popoverExit {
+  pointer-events: none;
+  animation: mc-popover-out 130ms var(--ease-exit, ease-in) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

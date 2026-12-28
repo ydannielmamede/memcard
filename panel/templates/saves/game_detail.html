@@ -429,7 +429,12 @@
   const managePanel = document.getElementById("manage-game-panel");
   if (manageBtn && managePanel) {
     manageBtn.addEventListener("click", function () {
-      managePanel.hidden = !managePanel.hidden;
+      const show = managePanel.hidden;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.setVisible(managePanel, show);
+      } else {
+        managePanel.hidden = !show;
+      }
       if (actionsMenu) actionsMenu.open = false;
     });
   }
@@ -612,7 +617,11 @@
   if (pickerBtn && pickerPanel) {
     pickerBtn.addEventListener("click", function () {
       const opening = pickerPanel.hidden;
-      pickerPanel.hidden = !pickerPanel.hidden;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.setVisible(pickerPanel, opening);
+      } else {
+        pickerPanel.hidden = !opening;
+      }
       if (actionsMenu) actionsMenu.open = false;
       if (opening && gridEl && !gridEl.children.length) loadCovers();
     });

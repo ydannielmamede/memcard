@@ -8,6 +8,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
+  animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
 }
 
 .sheet {
@@ -22,6 +23,7 @@
   flex-direction: column;
   gap: 16px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  animation: mc-modal-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
 .header {

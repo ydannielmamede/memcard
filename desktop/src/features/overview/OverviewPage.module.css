@@ -36,11 +36,14 @@
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
   flex-wrap: wrap;
+  animation: mc-banner-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
+  transition: box-shadow var(--dur-slow, 360ms) var(--ease-smooth, ease-out);
 }
 
 .attentionConflict {
   border-color: var(--border-error);
   background: var(--surface-error);
+  box-shadow: var(--glow-danger);
 }
 
 .attentionWarn {
@@ -51,6 +54,7 @@
 .attentionInfo {
   border-color: var(--border-info);
   background: var(--surface-info);
+  box-shadow: var(--glow-info);
 }
 
 .attentionIcon {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePresence } from "../../styles/motion";
 import { Button } from "./Button";
 import styles from "./ConfirmDialog.module.css";
 
@@ -35,6 +36,7 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const [typed, setTyped] = useState("");
+  const presence = usePresence(open, 160);
 
   useEffect(() => {
     if (!open) setTyped("");
@@ -52,24 +54,25 @@ export function ConfirmDialog({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [busy, onCancel, open]);
 
-  if (!open || typeof document === "undefined") return null;
+  if (!presence.mounted || typeof document === "undefined") return null;
 
   const keywordOk =
     !requireKeyword || typed.trim().toUpperCase() === requireKeyword.trim().toUpperCase();
 
   return createPortal(
     <div
-      className={styles.backdrop}
+      className={[styles.backdrop, presence.state === "exiting" ? styles.backdropExit : ""].filter(Boolean).join(" ")}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel();
       }}
     >
       <div
-        className={styles.dialog}
+        className={[styles.dialog, presence.state === "exiting" ? styles.dialogExit : ""].filter(Boolean).join(" ")}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="memcard-confirm-title"
         aria-describedby="memcard-confirm-desc"
+        onAnimationEnd={presence.onAnimationEnd}
       >
         <h2 id="memcard-confirm-title" className={styles.title}>
           {title}

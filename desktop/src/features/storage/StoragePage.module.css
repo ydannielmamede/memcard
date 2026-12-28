@@ -373,10 +373,16 @@
   inset: 0;
   z-index: 60;
   background: var(--surface-scrim);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
+  animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
+}
+
+.modalBackdropExit {
+  animation: mc-modal-backdrop-out 160ms var(--ease-exit, ease-in) forwards;
 }
 
 .modalDialog {
@@ -391,6 +397,11 @@
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
   box-shadow: var(--shadow-dialog);
+  animation: mc-modal-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
+}
+
+.modalDialogExit {
+  animation: mc-modal-out 160ms var(--ease-exit, ease-in) forwards;
 }
 
 .modalHeader {

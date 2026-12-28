@@ -144,6 +144,16 @@
   background: var(--surface-panel);
   border: 1px solid var(--border-info, rgba(125, 211, 252, 0.28));
   flex-wrap: wrap;
+  animation: mc-banner-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both, detected-glow 1.8s var(--ease-smooth, ease-out) 1;
+}
+
+@keyframes detected-glow {
+  0% {
+    box-shadow: var(--glow-info);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 
 .compactText {

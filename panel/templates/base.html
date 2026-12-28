@@ -181,7 +181,14 @@
     function setSidebarOpen(open) {
       if (!sidebar || !sbBackdrop) return;
       sidebar.classList.toggle("is-open", open);
-      sbBackdrop.hidden = !open;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.setVisible(sbBackdrop, open, {
+          keyframes: open ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
+          duration: open ? 200 : 150,
+        });
+      } else {
+        sbBackdrop.hidden = !open;
+      }
     }
     if (openSbBtn) openSbBtn.addEventListener("click", () => setSidebarOpen(true));
     if (closeSbBtn) closeSbBtn.addEventListener("click", () => setSidebarOpen(false));
@@ -240,13 +247,27 @@
 
     function openPalette() {
       setSidebarOpen(false);
-      backdrop.hidden = false;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.animateShow(backdrop, {
+          keyframes: [{ opacity: 0 }, { opacity: 1 }],
+          duration: 180,
+        });
+      } else {
+        backdrop.hidden = false;
+      }
       input.value = "";
       input.focus();
       fetchResults("");
     }
     function closePalette() {
-      backdrop.hidden = true;
+      if (window.MemCardMotion) {
+        window.MemCardMotion.animateHide(backdrop, null, {
+          keyframes: [{ opacity: 1 }, { opacity: 0 }],
+          duration: 140,
+        });
+      } else {
+        backdrop.hidden = true;
+      }
     }
     function highlight(newIdx) {
       if (!items.length) return;
@@ -340,15 +361,49 @@
     document.querySelectorAll("[data-dismiss-alert]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const alert = btn.closest(".alert");
-        if (alert) alert.remove();
+        if (!alert) return;
+        if (window.MemCardMotion) {
+          window.MemCardMotion.collapseAndRemove(alert, 190);
+        } else {
+          alert.remove();
+        }
       });
     });
     document.querySelectorAll(".alert-success, .alert-info").forEach(function (alert) {
-      let timer = setTimeout(function () {
-        alert.classList.add("is-fading");
-        setTimeout(() => alert.remove(), 220);
-      }, 6500);
-      alert.addEventListener("mouseenter", () => clearTimeout(timer));
+      const ttl = 6500;
+      let remaining = ttl;
+      let startedAt = Date.now();
+      const barEl = document.createElement("span");
+      barEl.className = "alert-progress";
+      barEl.setAttribute("aria-hidden", "true");
+      barEl.style.animationDuration = ttl + "ms";
+      alert.appendChild(barEl);
+
+      function removeAlert() {
+        if (window.MemCardMotion) {
+          window.MemCardMotion.collapseAndRemove(alert, 190);
+        } else {
+          alert.classList.add("is-fading");
+          setTimeout(() => alert.remove(), 220);
+        }
+      }
+
+      let timer = setTimeout(removeAlert, ttl);
+      alert.addEventListener("mouseenter", () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+          remaining = Math.max(0, remaining - (Date.now() - startedAt));
+        }
+        alert.classList.add("is-paused");
+      });
+      alert.addEventListener("mouseleave", () => {
+        alert.classList.remove("is-paused");
+        if (remaining > 0) {
+          startedAt = Date.now();
+          timer = setTimeout(removeAlert, remaining);
+        }
+      });
     });
   })();
   </script>
