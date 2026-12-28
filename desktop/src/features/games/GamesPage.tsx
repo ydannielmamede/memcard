@@ -29,6 +29,21 @@ import {
 } from "./mocks/catalog";
 import styles from "./GamesPage.module.css";
 
+const GRID_CARD_MIN_WIDTH = 172;
+const GRID_COLUMN_GAP = 18;
+
+function computeGridCols(containerWidth: number): number {
+  if (containerWidth <= 0) return 4;
+  return Math.max(
+    1,
+    Math.floor((containerWidth + GRID_COLUMN_GAP) / (GRID_CARD_MIN_WIDTH + GRID_COLUMN_GAP)),
+  );
+}
+
+type UnifiedGameItem =
+  | { kind: "local"; local: LocalOnlyGame }
+  | { kind: "server"; game: GameSummaryDto };
+
 /**
  * Catálogo de jogos — Figma frame `3:133` (Obsidian + Electric Lime).
  */
@@ -50,6 +65,7 @@ export function GamesPage({ variant }: { variant?: string }) {
     activeVariant === "table" ? "table" : "cards",
   );
   const [page, setPage] = useState(1);
+  const [gridCols, setGridCols] = useState(4);
   const [data, setData] = useState<GamesPageDto | null>(null);
   const [fullServerCatalog, setFullServerCatalog] = useState<GameSummaryDto[] | null>(null);
   const [syncStatusMap, setSyncStatusMap] = useState<Record<number, GameSyncComparisonDto>>({});
@@ -57,6 +73,21 @@ export function GamesPage({ variant }: { variant?: string }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const loadGamesSeqRef = useRef(0);
   const hasLoadedCatalogIndexRef = useRef(false);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const nextCols = computeGridCols(el.clientWidth);
+      setGridCols((prev) => (prev === nextCols ? prev : nextCols));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [backend.isTauri]);
 
   useEffect(() => {
     setPlatform(activeVariant === "platform-pc" ? "PC" : "");
@@ -65,10 +96,11 @@ export function GamesPage({ variant }: { variant?: string }) {
     setPage(1);
   }, [activeVariant]);
 
+  const rowsPerPage = Math.max(4, Math.ceil(28 / gridCols));
+  const itemsPerPage = viewMode === "table" ? 24 : rowsPerPage * gridCols;
+
   const hasActiveServerFilters = Boolean(query.trim() || platform.trim() || favoritesOnly);
-  const needsFullCatalogIndex = Boolean(
-    backend.isTauri && data && (data.numPages > 1 || hasActiveServerFilters),
-  );
+  const needsFullCatalogIndex = Boolean(backend.isTauri && data && hasActiveServerFilters);
 
   const loadFullServerCatalog = useCallback(async () => {
     if (!backend.isTauri) return;
@@ -99,17 +131,45 @@ export function GamesPage({ variant }: { variant?: string }) {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await tauriClient.listGames({
+      const first = await tauriClient.listGames({
         query: query.trim() || undefined,
         platform: platform.trim() || undefined,
         favoritesOnly,
-        page,
-        perPage: 24,
+        page: 1,
+        perPage: 100,
       });
+      const collected = [...(first.games ?? [])];
+      const maxPages = Math.min(Math.max(1, first.numPages ?? 1), 20);
+      if (maxPages > 1) {
+        const restPages = await Promise.all(
+          Array.from({ length: maxPages - 1 }, (_, i) =>
+            tauriClient.listGames({
+              query: query.trim() || undefined,
+              platform: platform.trim() || undefined,
+              favoritesOnly,
+              page: i + 2,
+              perPage: 100,
+            }),
+          ),
+        );
+        for (const p of restPages) {
+          collected.push(...(p.games ?? []));
+        }
+      }
       if (seq !== loadGamesSeqRef.current) return;
-      setData(res);
-      if (!res.fromCache) {
-        backend.recordServerContact(res.fetchedAt);
+      const merged: GamesPageDto = {
+        ...first,
+        games: collected,
+        page: 1,
+        numPages: 1,
+      };
+      setData(merged);
+      if (!hasActiveServerFilters) {
+        setFullServerCatalog(collected);
+        hasLoadedCatalogIndexRef.current = true;
+      }
+      if (!first.fromCache) {
+        backend.recordServerContact(first.fetchedAt);
       }
     } catch (err) {
       if (seq !== loadGamesSeqRef.current) return;
@@ -119,7 +179,7 @@ export function GamesPage({ variant }: { variant?: string }) {
         setLoading(false);
       }
     }
-  }, [backend.isTauri, favoritesOnly, page, platform, query]);
+  }, [backend.isTauri, favoritesOnly, hasActiveServerFilters, platform, query]);
 
   useEffect(() => {
     if (!backend.isTauri) return;
@@ -133,44 +193,6 @@ export function GamesPage({ variant }: { variant?: string }) {
     if (!needsFullCatalogIndex || hasLoadedCatalogIndexRef.current) return;
     void loadFullServerCatalog();
   }, [needsFullCatalogIndex, loadFullServerCatalog]);
-
-  useEffect(() => {
-    if (!backend.isTauri || !data || data.games.length === 0) {
-      return;
-    }
-    let active = true;
-    const probes = data.games.map((g) => ({
-      gameId: g.id,
-      name: g.name,
-      platform: g.platform,
-      openConflicts: g.openConflicts,
-      latestVersionId: g.latestVersionId ?? null,
-      latestFilename: g.latestFilename ?? null,
-      latestRelativePath: g.latestRelativePath ?? null,
-      latestModifiedAt: g.lastModified,
-      latestSize: g.latestSize ?? null,
-      latestSha256: g.latestSha256 ?? null,
-      latestDevice: g.latestDevice ?? null,
-    }));
-    void tauriClient
-      .getGamesLocalSyncStatuses(probes)
-      .then((results) => {
-        if (!active || !Array.isArray(results)) return;
-        const next: Record<number, GameSyncComparisonDto> = {};
-        for (const item of results) {
-          if (item && typeof item.gameId === "number") {
-            next[item.gameId] = item;
-          }
-        }
-        setSyncStatusMap(next);
-      })
-      .catch(() => {
-        // Falha não-fatal: catálogo segue exibindo estado do servidor.
-      });
-    return () => {
-      active = false;
-    };
-  }, [backend.isTauri, data]);
 
   const filteredGames = useMemo(
     () => (backend.isTauri ? [] : filterCatalogGames(activeVariant, query)),
@@ -256,10 +278,72 @@ export function GamesPage({ variant }: { variant?: string }) {
     return base;
   }, [conflictsOnly, data, pendingOnly, syncStatusMap]);
 
-  const displayedLocalGames = useMemo(
-    () => (page === 1 ? filteredLocalOnlyGames : []),
-    [filteredLocalOnlyGames, page],
+  const unifiedItems = useMemo<UnifiedGameItem[]>(() => {
+    const locals: UnifiedGameItem[] = filteredLocalOnlyGames.map((local) => ({
+      kind: "local",
+      local,
+    }));
+    const servers: UnifiedGameItem[] = displayedLiveGames.map((game) => ({
+      kind: "server",
+      game,
+    }));
+    return [...locals, ...servers];
+  }, [displayedLiveGames, filteredLocalOnlyGames]);
+
+  const totalPages = Math.max(1, Math.ceil(unifiedItems.length / itemsPerPage));
+  const safePage = Math.min(page, totalPages);
+
+  const pageItems = useMemo(
+    () => unifiedItems.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage),
+    [itemsPerPage, safePage, unifiedItems],
   );
+
+  const pageServerGames = useMemo<GameSummaryDto[]>(() => {
+    if (pendingOnly) return data?.games ?? [];
+    const games: GameSummaryDto[] = [];
+    for (const item of pageItems) {
+      if (item.kind === "server") games.push(item.game);
+    }
+    return games;
+  }, [data?.games, pageItems, pendingOnly]);
+
+  useEffect(() => {
+    if (!backend.isTauri || pageServerGames.length === 0) {
+      return;
+    }
+    let active = true;
+    const probes = pageServerGames.map((g) => ({
+      gameId: g.id,
+      name: g.name,
+      platform: g.platform,
+      openConflicts: g.openConflicts,
+      latestVersionId: g.latestVersionId ?? null,
+      latestFilename: g.latestFilename ?? null,
+      latestRelativePath: g.latestRelativePath ?? null,
+      latestModifiedAt: g.lastModified,
+      latestSize: g.latestSize ?? null,
+      latestSha256: g.latestSha256 ?? null,
+      latestDevice: g.latestDevice ?? null,
+    }));
+    void tauriClient
+      .getGamesLocalSyncStatuses(probes)
+      .then((results) => {
+        if (!active || !Array.isArray(results)) return;
+        const next: Record<number, GameSyncComparisonDto> = {};
+        for (const item of results) {
+          if (item && typeof item.gameId === "number") {
+            next[item.gameId] = item;
+          }
+        }
+        setSyncStatusMap((prev) => ({ ...prev, ...next }));
+      })
+      .catch(() => {
+        // Falha não-fatal: catálogo segue exibindo estado do servidor.
+      });
+    return () => {
+      active = false;
+    };
+  }, [backend.isTauri, pageServerGames]);
 
   const getSwitchProfileBadge = useCallback(
     (gameName: string, platformName: string): string | null => {
@@ -357,7 +441,7 @@ export function GamesPage({ variant }: { variant?: string }) {
           />
         }
       />
-      <div className={styles.content}>
+      <div className={styles.content} ref={gridContainerRef}>
         {deletedBanner ? (
           <Callout tone="success" onDismiss={() => setDeletedBanner(null)}>
             {deletedBanner}
@@ -449,13 +533,12 @@ export function GamesPage({ variant }: { variant?: string }) {
           </div>
         </div>
 
-        {loading && !data && displayedLocalGames.length === 0 ? (
-          <GameCardSkeletonGrid count={12} />
+        {loading && !data && unifiedItems.length === 0 ? (
+          <GameCardSkeletonGrid count={itemsPerPage} />
         ) : !loading &&
         !errorMsg &&
         (data || localOnlyGames.length === 0) &&
-        displayedLiveGames.length === 0 &&
-        displayedLocalGames.length === 0 ? (
+        unifiedItems.length === 0 ? (
           <Panel>
             <h2 className={styles.emptyTitle}>Nenhum jogo encontrado</h2>
             <p className={styles.emptyBody}>
@@ -471,159 +554,167 @@ export function GamesPage({ variant }: { variant?: string }) {
               <span role="columnheader">MODIFICADO</span>
               <span role="columnheader">ESTADO</span>
             </div>
-            {displayedLocalGames.map((local) => {
-              const monogram =
-                local.name
-                  .split(/\s+/)
-                  .filter(Boolean)
-                  .slice(0, 2)
-                  .map((w) => w[0]?.toUpperCase() ?? "")
-                  .join("") || "PC";
-              return (
-                <Link
-                  key={`local-${local.kind}-${local.slug}`}
-                  to={`/games/local/${local.slug}`}
-                  role="row"
-                  className={styles.listRow}
-                >
-                  <span role="cell" style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                    <span
-                      className={styles.liveThumb}
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: "var(--text-info)",
-                        background: "linear-gradient(145deg, #1d2433 0%, #111318 100%)",
-                      }}
-                    >
-                      {monogram}
+            {pageItems.map((item) => {
+              if (item.kind === "local") {
+                const { local } = item;
+                const monogram =
+                  local.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase() ?? "")
+                    .join("") || "PC";
+                return (
+                  <Link
+                    key={`local-${local.kind}-${local.slug}`}
+                    to={`/games/local/${local.slug}`}
+                    role="row"
+                    className={styles.listRow}
+                  >
+                    <span role="cell" style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                      <span
+                        className={styles.liveThumb}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "var(--text-primary)",
+                          background: "var(--surface-panel-elevated)",
+                        }}
+                      >
+                        {monogram}
+                      </span>
+                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {local.name}
+                      </span>
                     </span>
-                    <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {local.name}
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                      {local.kind === "recomp" ? "Nativo / Recomp" : "PC"}
                     </span>
-                  </span>
-                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                    {local.kind === "recomp" ? "Nativo / Recomp" : "PC"}
-                  </span>
-                  <span role="cell">0</span>
-                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                    —
-                  </span>
-                  <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    <StatusBadge
-                      tone={local.accessible ? "info" : "warning"}
-                      label={local.accessible ? "Aguardando 1º save" : "Pasta ausente"}
-                    />
-                  </span>
-                </Link>
-              );
-            })}
-            {displayedLiveGames.map((game) => (
-              <Fragment key={game.id}>
-                <Link to={`/games/${game.id}`} role="row" className={styles.listRow}>
-                  <span role="cell" style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                    <span className={styles.liveThumb}>
-                      <GameCover
-                        gameId={game.id}
-                        name={game.name}
-                        platform={game.platform}
-                        fit="cover"
-                        hasMedia={game.hasCover ?? true}
+                    <span role="cell">0</span>
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                      —
+                    </span>
+                    <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <StatusBadge
+                        tone={local.accessible ? "info" : "warning"}
+                        label={local.accessible ? "Aguardando 1º save" : "Pasta ausente"}
                       />
                     </span>
-                    <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {game.isFavorite ? "★ " : ""}
-                      {game.name}
+                  </Link>
+                );
+              }
+
+              const { game } = item;
+              return (
+                <Fragment key={game.id}>
+                  <Link to={`/games/${game.id}`} role="row" className={styles.listRow}>
+                    <span role="cell" style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                      <span className={styles.liveThumb}>
+                        <GameCover
+                          gameId={game.id}
+                          name={game.name}
+                          platform={game.platform}
+                          fit="cover"
+                          hasMedia={game.hasCover ?? true}
+                        />
+                      </span>
+                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {game.isFavorite ? "★ " : ""}
+                        {game.name}
+                      </span>
                     </span>
-                  </span>
-                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                    {formatPlatformLabel(game.platform)}
-                  </span>
-                  <span role="cell">{game.versionCount}</span>
-                  <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                    {formatDateTime(game.lastModified) || "—"}
-                  </span>
-                  <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {(() => {
-                      const cmp = syncStatusMap[game.id];
-                      if (cmp) {
-                        if (cmp.state === "synced") return null;
-                        return <SyncOriginBadge state={cmp.state} />;
-                      }
-                      if (game.openConflicts > 0) {
-                        return (
-                          <span className={styles.statusDotRow}>
-                            <span className={styles.dotDanger} aria-hidden="true" />
-                            <span style={{ fontSize: 13, color: "var(--text-error)" }}>
-                              {pluralize(game.openConflicts, "conflito", "conflitos")}
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                      {formatPlatformLabel(game.platform)}
+                    </span>
+                    <span role="cell">{game.versionCount}</span>
+                    <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
+                      {formatDateTime(game.lastModified) || "—"}
+                    </span>
+                    <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {(() => {
+                        const cmp = syncStatusMap[game.id];
+                        if (cmp) {
+                          if (cmp.state === "synced") return null;
+                          return <SyncOriginBadge state={cmp.state} />;
+                        }
+                        if (game.openConflicts > 0) {
+                          return (
+                            <span className={styles.statusDotRow}>
+                              <span className={styles.dotDanger} aria-hidden="true" />
+                              <span style={{ fontSize: 13, color: "var(--text-error)" }}>
+                                {pluralize(game.openConflicts, "conflito", "conflitos")}
+                              </span>
                             </span>
-                          </span>
-                        );
-                      }
-                      return null;
-                    })()}
-                    {(() => {
-                      const prof = getSwitchProfileBadge(game.name, game.platform);
-                      return prof ? <Tag tone="neutral">{prof}</Tag> : null;
-                    })()}
-                  </span>
-                </Link>
-              </Fragment>
-            ))}
+                          );
+                        }
+                        return null;
+                      })()}
+                      {(() => {
+                        const prof = getSwitchProfileBadge(game.name, game.platform);
+                        return prof ? <Tag tone="neutral">{prof}</Tag> : null;
+                      })()}
+                    </span>
+                  </Link>
+                </Fragment>
+              );
+            })}
           </div>
         ) : (
           <div className={styles.liveCards}>
-            {displayedLocalGames.map((local) => {
-              const monogram =
-                local.name
-                  .split(/\s+/)
-                  .filter(Boolean)
-                  .slice(0, 2)
-                  .map((w) => w[0]?.toUpperCase() ?? "")
-                  .join("") || "PC";
-              return (
-                <Link
-                  key={`local-${local.kind}-${local.slug}`}
-                  to={`/games/local/${local.slug}`}
-                  title={local.name}
-                  aria-label={local.name}
-                  className={styles.liveCard}
-                >
-                  <div
-                    className={styles.liveCoverFrame}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "flex-end",
-                      padding: 14,
-                      gap: 4,
-                      background: "var(--surface-panel-elevated)",
-                      borderColor: "var(--border-default)",
-                    }}
+            {pageItems.map((item, idx) => {
+              if (item.kind === "local") {
+                const { local } = item;
+                const monogram =
+                  local.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase() ?? "")
+                    .join("") || "PC";
+                return (
+                  <Link
+                    key={`local-${local.kind}-${local.slug}`}
+                    to={`/games/local/${local.slug}`}
+                    title={local.name}
+                    aria-label={local.name}
+                    className={styles.liveCard}
                   >
-                    <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.1 }}>
-                      {monogram}
-                    </span>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.25 }}>
-                      {local.name}
-                    </span>
-                    <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}>
-                      {local.kind === "recomp" ? "PC · Nativo / Recomp" : "PC · Local"}
-                    </span>
-                  </div>
-                  <div className={styles.liveStatusLine}>
-                    <StatusBadge
-                      tone={local.accessible ? "info" : "warning"}
-                      label={local.accessible ? "Aguardando 1º save" : "Pasta ausente"}
-                    />
-                  </div>
-                </Link>
-              );
-            })}
-            {displayedLiveGames.map((game, idx) => {
+                    <div
+                      className={styles.liveCoverFrame}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "flex-end",
+                        padding: 14,
+                        gap: 4,
+                        background: "var(--surface-panel-elevated)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.1 }}>
+                        {monogram}
+                      </span>
+                      <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.25 }}>
+                        {local.name}
+                      </span>
+                      <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}>
+                        {local.kind === "recomp" ? "PC · Nativo / Recomp" : "PC · Local"}
+                      </span>
+                    </div>
+                    <div className={styles.liveStatusLine}>
+                      <StatusBadge
+                        tone={local.accessible ? "info" : "warning"}
+                        label={local.accessible ? "Aguardando 1º save" : "Pasta ausente"}
+                      />
+                    </div>
+                  </Link>
+                );
+              }
+
+              const { game } = item;
               const hasConflict = game.openConflicts > 0;
               const isPlaying =
                 Boolean(backend.pcAgent?.activeGame) &&
@@ -712,21 +803,27 @@ export function GamesPage({ variant }: { variant?: string }) {
           </div>
         )}
 
-        {data && data.numPages > 1 ? (
+        {totalPages > 1 ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
             <span className={styles.summary}>
-              Página {data.page} de {Math.max(1, data.numPages)}
+              Página {safePage} de {totalPages}
             </span>
             <div style={{ display: "flex", gap: 8 }}>
               <Button
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={safePage <= 1 || loading}
+                onClick={() => {
+                  setPage((p) => Math.max(1, p - 1));
+                  window.scrollTo?.({ top: 0, behavior: "smooth" });
+                }}
               >
                 ← Anterior
               </Button>
               <Button
-                disabled={page >= data.numPages || loading}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={safePage >= totalPages || loading}
+                onClick={() => {
+                  setPage((p) => Math.min(totalPages, p + 1));
+                  window.scrollTo?.({ top: 0, behavior: "smooth" });
+                }}
               >
                 Próxima →
               </Button>

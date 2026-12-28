@@ -439,7 +439,99 @@ describe("Unified Games catalog & per-game sync controls", () => {
 
     expect(await screen.findByText("Ultrakill")).toBeInTheDocument();
     expect(await screen.findByText("Only Local Game")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Hollow Knight/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Stardew Valley/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Only Local Game" })).toHaveAttribute(
+      "href",
+      "/games/local/only-local-game",
+    );
+    expect(screen.getByRole("link", { name: "Hollow Knight" })).toHaveAttribute(
+      "href",
+      "/games/10",
+    );
+    expect(screen.getByRole("link", { name: "Stardew Valley" })).toHaveAttribute(
+      "href",
+      "/games/11",
+    );
+  });
+
+  it("GamesPage aligns unified local + server cards to full grid rows across pages", async () => {
+    const user = userEvent.setup();
+    const baseImpl = invokeMock.getMockImplementation()!;
+    const serverGames = Array.from({ length: 30 }, (_, idx) => ({
+      id: 100 + idx,
+      name: `Server Game ${idx + 1}`,
+      canonicalKey: `server-game-${idx + 1}`,
+      platform: "SNES",
+      core: "Snes9x",
+      versionCount: 1,
+      openConflicts: 0,
+      isFavorite: false,
+      retentionKeepOverride: null,
+      lastModified: "2026-12-28T15:00:00Z",
+      hasCover: false,
+    }));
+    const localGames = Array.from({ length: 5 }, (_, idx) => ({
+      name: `Local Game ${idx + 1}`,
+      enabled: true,
+      wrapped: true,
+      launcher: "steam",
+      path: `/saves/local-${idx + 1}`,
+      accessible: true,
+      wrapperState: "active",
+      autoSyncDisabled: false,
+      lastSyncAt: null,
+    }));
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "server_list_games") {
+        return {
+          games: serverGames,
+          page: 1,
+          numPages: 1,
+          total: serverGames.length,
+          fromCache: false,
+          fetchedAt: "2026-12-28T15:00:00Z",
+        };
+      }
+      if (cmd === "pc_agent_status") {
+        const base = (await baseImpl(cmd, args)) as Record<string, unknown>;
+        return { ...base, games: localGames };
+      }
+      return baseImpl(cmd, args);
+    });
+
+    renderWithProviders("/games");
+
+    expect(await screen.findByText("Página 1 de 2")).toBeInTheDocument();
+    const page1Cards = screen.getAllByRole("link").filter((el) => {
+      const href = el.getAttribute("href") ?? "";
+      return href.startsWith("/games/");
+    });
+    expect(page1Cards).toHaveLength(28);
+    expect(screen.getByRole("link", { name: "Local Game 1" })).toHaveAttribute(
+      "href",
+      "/games/local/local-game-1",
+    );
+    expect(screen.getByRole("link", { name: "Server Game 23" })).toHaveAttribute(
+      "href",
+      "/games/122",
+    );
+    expect(screen.queryByRole("link", { name: "Server Game 24" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Próxima →" }));
+
+    expect(await screen.findByText("Página 2 de 2")).toBeInTheDocument();
+    const page2Cards = screen.getAllByRole("link").filter((el) => {
+      const href = el.getAttribute("href") ?? "";
+      return href.startsWith("/games/");
+    });
+    expect(page2Cards).toHaveLength(7);
+    expect(screen.getByRole("link", { name: "Server Game 24" })).toHaveAttribute(
+      "href",
+      "/games/123",
+    );
+    expect(screen.getByRole("link", { name: "Server Game 30" })).toHaveAttribute(
+      "href",
+      "/games/129",
+    );
   });
 });
