@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { pluralize } from "../../services/formatters";
@@ -21,16 +22,17 @@ export function PrefixRemoveDialog({
   const [action, setAction] = useState<"quarantine" | "delete">("quarantine");
   const [acknowledged, setAcknowledged] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
   const hasSaves = prefix.saveFileCount > 0;
   const canConfirm = !busy && (!hasSaves || acknowledged);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onCancel]);
+  useFocusTrap(dialogRef, {
+    active: true,
+    onEscape: onCancel,
+    disableEscape: busy,
+    autoFocus: true,
+  });
 
   return (
     <div
@@ -41,13 +43,15 @@ export function PrefixRemoveDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={styles.dialog}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="prefix-remove-title"
+        aria-labelledby={titleId}
       >
         <div className={styles.header}>
-          <h2 id="prefix-remove-title" className={styles.title}>
+          <h2 id={titleId} className={styles.title}>
             Remover prefixo — {prefix.name}
           </h2>
           <p className={styles.subtitle}>

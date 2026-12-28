@@ -23,6 +23,60 @@
   flex: 1 0 0;
 }
 
+.searchTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: min(340px, 42vw);
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  color: var(--text-muted-soft);
+  font-size: 13px;
+  transition: border-color var(--dur-fast, 150ms) ease-out,
+    background-color var(--dur-fast, 150ms) ease-out,
+    color var(--dur-fast, 150ms) ease-out;
+}
+
+.searchTrigger:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-input-hover);
+  color: var(--text-secondary);
+}
+
+.searchTriggerText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchTriggerKbd {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-tag);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 760px) {
+  .searchTrigger {
+    width: auto;
+  }
+  .searchTriggerText,
+  .searchTriggerKbd {
+    display: none;
+  }
+}
+
 .freshness {
   font-size: 12.5px;
   line-height: 16px;

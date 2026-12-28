@@ -123,6 +123,8 @@ class SaveVersion(models.Model):
             models.Index(fields=["relative_path", "-modified_at"]),
             models.Index(fields=["origin_path", "-modified_at"]),
             models.Index(fields=["relative_path", "sha256"]),
+            models.Index(fields=["game", "-modified_at", "-id"]),
+            models.Index(fields=["relative_path", "is_deleted_copy", "-detected_at"]),
         ]
 
     @property
@@ -210,6 +212,9 @@ class Conflict(models.Model):
         ordering = ["resolved_at", "-detected_at"]
         verbose_name = "Conflito"
         verbose_name_plural = "Conflitos"
+        indexes = [
+            models.Index(fields=["resolved_at", "-detected_at"]),
+        ]
 
     @property
     def is_open(self) -> bool:
@@ -568,6 +573,9 @@ class BackgroundJob(models.Model):
         ordering = ["-created_at", "-id"]
         verbose_name = "Job em Segundo Plano"
         verbose_name_plural = "Jobs em Segundo Plano"
+        indexes = [
+            models.Index(fields=["status", "created_at"]),
+        ]
 
     def __str__(self) -> str:
         return f"Job #{self.pk} [{self.job_type}] ({self.status})"

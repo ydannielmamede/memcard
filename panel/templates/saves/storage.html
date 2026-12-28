@@ -78,7 +78,7 @@
     </label>
     <div style="display:flex;gap:0.5rem;">
       <button type="submit" name="mode" value="dry_run" formnovalidate class="btn btn-sm">Simular limpeza (dry-run)</button>
-      <button type="submit" name="mode" value="apply" class="btn btn-danger btn-sm" onclick="return confirm('Executar a limpeza de snapshots antigos e blobs órfãos agora?');">
+      <button type="submit" name="mode" value="apply" class="btn btn-danger btn-sm" data-confirm="Executar a limpeza de snapshots antigos e arquivos órfãos agora?" data-confirm-title="Aplicar limpeza?" data-confirm-cta="Limpar agora" data-confirm-danger="true">
         Executar limpeza agora
       </button>
     </div>
@@ -144,7 +144,7 @@
         <input type="hidden" name="dry_run" value="1">
         <button type="submit" class="btn btn-sm">Simular compressão</button>
       </form>
-      <form method="post" action="{% url 'saves:storage_compress_snapshots' %}" onsubmit="return confirm('Comprimir snapshots antigos não comprimidos agora? Downloads e restaurações continuam transparentes.');">
+      <form method="post" action="{% url 'saves:storage_compress_snapshots' %}" data-confirm="Comprimir snapshots antigos não comprimidos agora? Downloads e restaurações continuam transparentes." data-confirm-title="Comprimir snapshots?" data-confirm-cta="Comprimir" data-confirm-danger="false">
         {% csrf_token %}
         <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.8rem;margin-right:0.4rem;">
           <input type="checkbox" name="confirm_destructive" value="1" required>

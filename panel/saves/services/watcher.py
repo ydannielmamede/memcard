@@ -4,14 +4,14 @@ import ctypes
 import ctypes.util
 import logging
 import os
-import select
+import selectors
 import struct
 import threading
 import time
 from pathlib import Path
 from typing import Callable
 
-from saves.services.parser import is_ignored_file
+from saves.services.parser import LUDUSAVI_HIDDEN_DIRS, is_ignored_file
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ IN_CREATE = 0x00000100
 IN_DELETE = 0x00000200
 IN_DELETE_SELF = 0x00000400
 IN_MOVE_SELF = 0x00000800
+IN_Q_OVERFLOW = 0x00004000
 IN_ISDIR = 0x40000000
 IN_NONBLOCK = 0o0004000
 IN_CLOEXEC = 0o2000000
@@ -57,6 +58,9 @@ class InotifyTreeWatcher:
             )
         self._wd_to_path: dict[int, Path] = {}
         self._path_to_wd: dict[Path, int] = {}
+        self._selector = selectors.DefaultSelector()
+        self._selector.register(self._fd, selectors.EVENT_READ)
+        self.overflowed = False
         self._add_tree(self.root)
 
     @staticmethod
@@ -99,14 +103,32 @@ class InotifyTreeWatcher:
         self._wd_to_path[wd] = resolved
         self._path_to_wd[resolved] = wd
 
+    def _is_watched_hidden_dir(name: str) -> bool:
+        low = name.lower()
+        return low == ".memcard-conflicts" or low in LUDUSAVI_HIDDEN_DIRS
+
     def _add_tree(self, base: Path) -> None:
         if not base.is_dir():
             return
         self._add_watch(base)
         for dirpath, dirnames, _ in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if not d.startswith(".") or self._is_watched_hidden_dir(d)
+            )
             for dname in dirnames:
                 self._add_watch(Path(dirpath) / dname)
+
+    def _remove_tree_watches(self, target_dir: Path) -> None:
+        resolved = target_dir.resolve(strict=False)
+        stale_wds = [
+            wd
+            for wd, path in self._wd_to_path.items()
+            if path == resolved or resolved in path.parents
+        ]
+        for wd in stale_wds:
+            self._remove_watch(wd)
 
     def _remove_watch(self, wd: int) -> None:
         path = self._wd_to_path.pop(wd, None)
@@ -123,8 +145,8 @@ class InotifyTreeWatcher:
 
     def poll_events(self, timeout: float) -> list[str]:
         """Aguarda eventos por até `timeout` segundos e retorna caminhos relativos relevantes."""
-        ready, _, _ = select.select([self._fd], [], [], max(0.0, timeout))
-        if not ready:
+        events = self._selector.select(timeout=max(0.0, timeout))
+        if not events:
             return []
 
         raw = bytearray()
@@ -146,22 +168,40 @@ class InotifyTreeWatcher:
             name_bytes = bytes(raw[offset : offset + length]).rstrip(b"\x00")
             offset += length
 
+            if mask & IN_Q_OVERFLOW or wd == -1:
+                logger.warning("Fila inotify estourou (IN_Q_OVERFLOW); agendando varredura completa.")
+                self.overflowed = True
+                changed_paths.append("*")
+                continue
+
             base_dir = self._wd_to_path.get(wd)
             if mask & (IN_DELETE_SELF | IN_MOVE_SELF):
+                removed_path = base_dir
                 self._remove_watch(wd)
+                if removed_path == self.root and self.root.is_dir():
+                    self._add_tree(self.root)
+                    changed_paths.append("*")
                 continue
             if base_dir is None:
                 continue
 
             name = os.fsdecode(name_bytes) if name_bytes else ""
-            if not name or name.startswith("."):
+            if not name:
+                continue
+            if name.startswith(".") and not self._is_watched_hidden_dir(name):
                 continue
 
             full_path = base_dir / name
             if mask & IN_ISDIR:
                 if mask & (IN_CREATE | IN_MOVED_TO):
                     self._add_tree(full_path)
-                    # Diretório novo pode já conter arquivos copiados antes do watch
+                    try:
+                        rel_dir = full_path.relative_to(self.root).as_posix()
+                        changed_paths.append(rel_dir)
+                    except ValueError:
+                        pass
+                elif mask & (IN_DELETE | IN_MOVED_FROM):
+                    self._remove_tree_watches(full_path)
                     try:
                         rel_dir = full_path.relative_to(self.root).as_posix()
                         changed_paths.append(rel_dir)
@@ -184,6 +224,10 @@ class InotifyTreeWatcher:
         return changed_paths
 
     def close(self) -> None:
+        try:
+            self._selector.close()
+        except Exception:
+            pass
         if self._fd >= 0:
             try:
                 os.close(self._fd)

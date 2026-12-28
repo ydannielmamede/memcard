@@ -31,10 +31,10 @@ describe("OverviewPage & Shell", () => {
     document.documentElement.dataset.compact = "false";
   });
 
-  it("renders default overview KPI cards, conflict banner, recent activity, and links", () => {
+  it("renders default overview KPI cards, conflict banner, recent activity, and links", async () => {
     renderAt("/overview");
 
-    expect(screen.getByRole("heading", { level: 1, name: "Visão geral" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Visão geral" })).toBeInTheDocument();
     expect(screen.getAllByText("Jogos").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("128")).toBeInTheDocument();
     expect(screen.getByText("1.904")).toBeInTheDocument();
@@ -55,7 +55,7 @@ describe("OverviewPage & Shell", () => {
     const user = userEvent.setup();
     renderAt("/overview");
 
-    await user.click(screen.getByRole("button", { name: "Verificar agora" }));
+    await user.click(await screen.findByRole("button", { name: "Verificar agora" }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-dialog-id", "2:2810");
   });
 
@@ -63,8 +63,8 @@ describe("OverviewPage & Shell", () => {
     const user = userEvent.setup();
     renderAt("/overview/offline");
 
+    expect(await screen.findByText("△ Modo offline · Mostrando dados de há 12 min")).toBeInTheDocument();
     expect(screen.getByText("Desconectado")).toBeInTheDocument();
-    expect(screen.getByText("△ Modo offline · Mostrando dados de há 12 min")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Testar conexão · No servidor" })).toHaveAttribute("href", "/connect");
 
     expect(screen.queryByRole("link", { name: "Modo offline" })).not.toBeInTheDocument();
@@ -78,8 +78,8 @@ describe("OverviewPage & Shell", () => {
     const user = userEvent.setup();
     renderAt("/overview/expired");
 
+    expect(await screen.findByRole("link", { name: "Reconectar · No servidor" })).toHaveAttribute("href", "/connect");
     expect(screen.getAllByText("Sessão expirada").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole("link", { name: "Reconectar · No servidor" })).toHaveAttribute("href", "/connect");
     expect(screen.getByRole("link", { name: "Modo offline" })).toHaveAttribute("href", "/overview/offline");
 
     await user.click(screen.getByRole("button", { name: "Verificar agora" }));
@@ -90,7 +90,7 @@ describe("OverviewPage & Shell", () => {
     const user = userEvent.setup();
     renderAt("/settings");
 
-    await user.click(screen.getByRole("button", { name: "Claro" }));
+    await user.click(await screen.findByRole("button", { name: "Claro" }));
     expect(document.documentElement.dataset.theme).toBe("light");
 
     const compactSwitch = screen.getByRole("switch", { name: "Layout compacto" });

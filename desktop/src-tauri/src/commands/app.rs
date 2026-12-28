@@ -53,10 +53,13 @@ pub fn operation_cancel(
 }
 
 #[tauri::command]
-pub fn app_export_diagnostics(
+pub async fn app_export_diagnostics(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DiagnosticsExportResultDto, CommandErrorDto> {
-    use_cases::app_export_diagnostics(&state).map_err(Into::into)
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || use_cases::app_export_diagnostics(&state).map_err(Into::into))
+        .await
+        .map_err(|e| crate::domain::errors::DomainError::Unexpected(e.to_string()).to_dto())?
 }
 
 #[tauri::command]

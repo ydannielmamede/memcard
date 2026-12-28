@@ -6125,7 +6125,7 @@ def run_wrapped_game(
         )
     else:
         send_desktop_notification(
-            f"Save atualizado · pronto para jogar",
+            "Save atualizado · pronto para jogar",
             f"{game.name} em dia. Bom jogo.",
             enabled=config.notify_on_sync,
             icon="emblem-default",

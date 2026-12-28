@@ -164,12 +164,14 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const overviewRef = useRef<OverviewSnapshotDto | null>(overview);
   overviewRef.current = overview;
   const inFlightProbeRef = useRef(false);
+  const probeEpochRef = useRef(0);
   const retryAttemptRef = useRef(0);
   const lastFocusProbeAtRef = useRef(0);
 
   const probeServer = useCallback(
     async (profile: ServerProfileDto | null, hasCachedOverview = false) => {
       if (!profile) {
+        probeEpochRef.current += 1;
         setWhoAmI(null);
         setOverview(null);
         setConnectionState("disconnected");
@@ -178,6 +180,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       }
       if (inFlightProbeRef.current) return;
       inFlightProbeRef.current = true;
+      const myEpoch = ++probeEpochRef.current;
 
       let liveResolved = false;
       if (connectionStateRef.current !== "connected") {
@@ -188,7 +191,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         void tauriClient
           .getCachedOverview()
           .then((cached) => {
-            if (!liveResolved && cached) {
+            if (!liveResolved && myEpoch === probeEpochRef.current && cached) {
               setOverview((prev) => prev ?? cached);
             }
           })
@@ -201,13 +204,18 @@ export function BackendProvider({ children }: { children: ReactNode }) {
           tauriClient.getOverview(true),
         ]);
         liveResolved = true;
+        if (myEpoch !== probeEpochRef.current) return;
         setWhoAmI(me);
         setOverview(ov);
         setConnectionState(ov.fromCache ? "offline" : "connected");
+        if (!ov.fromCache) {
+          recordServerContact(ov.fetchedAt);
+        }
         setLastError(null);
         retryAttemptRef.current = 0;
       } catch (err) {
         liveResolved = true;
+        if (myEpoch !== probeEpochRef.current) return;
         const normalized = normalizeCommandError(err);
         setLastError(normalized);
         setWhoAmI(null);
@@ -228,16 +236,18 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         if (!overviewRef.current) {
           try {
             const cached = await tauriClient.getCachedOverview();
-            if (cached) setOverview(cached);
+            if (myEpoch === probeEpochRef.current && cached) setOverview(cached);
           } catch {
             // Sem cache disponível; mantém apenas o estado classificado.
           }
         }
       } finally {
-        inFlightProbeRef.current = false;
+        if (myEpoch === probeEpochRef.current) {
+          inFlightProbeRef.current = false;
+        }
       }
     },
-    [],
+    [recordServerContact],
   );
 
   const revalidateServer = useCallback(async () => {
@@ -305,7 +315,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [isTauri],
+    [automations, isTauri],
   );
 
   const refreshPcAgent = useCallback(async (): Promise<PcAgentStatusDto | null> => {
@@ -334,6 +344,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(
     async (next: AppSettingsDto): Promise<AppSettingsDto | null> => {
+      const prevSettings = settings;
       applyPrefs({ theme: next.theme, compact: next.compact });
       setSettings(next);
       if (!isTauri) return next;
@@ -343,31 +354,28 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         applyPrefs({ theme: saved.theme, compact: saved.compact });
         return saved;
       } catch (err) {
+        setSettings(prevSettings);
+        applyPrefs({ theme: prevSettings.theme, compact: prevSettings.compact });
         setLastError(normalizeCommandError(err));
         return null;
       }
     },
-    [applyPrefs, isTauri],
+    [applyPrefs, isTauri, settings],
   );
 
   const testServerConnection = useCallback(
     async (baseUrl: string, token: string, allowInsecureLocalHttp: boolean) => {
-      setConnectionState("connecting");
       try {
         const res = await tauriClient.testServerConnection(baseUrl, token, allowInsecureLocalHttp);
-        setConnectionState(
-          res.ok ? "connected" : deriveConnectionState(serverProfile, whoAmI, overview),
-        );
         setLastError(null);
         return res;
       } catch (err) {
         const normalized = normalizeCommandError(err);
         setLastError(normalized);
-        setConnectionState(deriveConnectionState(serverProfile, whoAmI, overview));
         throw normalized;
       }
     },
-    [overview, serverProfile, whoAmI],
+    [],
   );
 
   const connectServer = useCallback(
@@ -380,30 +388,38 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         const normalized = normalizeCommandError(err);
         setLastError(normalized);
-        setConnectionState(deriveConnectionState(serverProfile, whoAmI, overview));
+        setConnectionState(deriveConnectionState(serverProfileRef.current, whoAmI, overviewRef.current));
         throw normalized;
       }
     },
-    [overview, refresh, serverProfile, whoAmI],
+    [refresh, whoAmI],
   );
 
   const disconnectServer = useCallback(async () => {
     if (!isTauri) return;
-    await tauriClient.disconnectServer();
-    setWhoAmI(null);
-    setOverview(null);
-    setConnectionState("disconnected");
-    setAppStatus((prev) => (prev ? { ...prev, server: null, hasCachedOverview: false } : prev));
-    setLastError(null);
+    probeEpochRef.current += 1;
+    inFlightProbeRef.current = false;
+    try {
+      await tauriClient.disconnectServer();
+      setWhoAmI(null);
+      setOverview(null);
+      setConnectionState("disconnected");
+      setAppStatus((prev) => (prev ? { ...prev, server: null, hasCachedOverview: false } : prev));
+      setLastError(null);
+    } catch (err) {
+      setLastError(normalizeCommandError(err));
+    }
   }, [isTauri]);
 
   useEffect(() => {
     if (!isTauri) return;
     void refresh();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     let unlistenAutoSync: (() => void) | undefined;
     void tauriClient
       .subscribeOperationProgress((event) => {
+        if (disposed) return;
         setActiveProgress(event);
         if (
           event.status === "completed" ||
@@ -424,16 +440,22 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         }
       })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     void tauriClient
       .subscribeAutosyncEvents(() => {
+        if (disposed) return;
         void refreshPcAgent();
       })
       .then((fn) => {
-        unlistenAutoSync = fn;
-      });
+        if (disposed) fn();
+        else unlistenAutoSync = fn;
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
       if (unlistenAutoSync) unlistenAutoSync();
     };
@@ -475,16 +497,14 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const setAutomation = useCallback(
     async (key: string, enabled: boolean): Promise<LocalAutomationDto | null> => {
       if (!isTauri) {
-        let updated: LocalAutomationDto | null = null;
-        setAutomations((prev) =>
-          prev.map((item) => {
-            if (item.key === key) {
-              updated = { ...item, enabled, updatedAt: new Date().toISOString() };
-              return updated;
-            }
-            return item;
-          }),
-        );
+        const existing = automations.find((item) => item.key === key);
+        if (!existing) return null;
+        const updated: LocalAutomationDto = {
+          ...existing,
+          enabled,
+          updatedAt: new Date().toISOString(),
+        };
+        setAutomations((prev) => prev.map((item) => (item.key === key ? updated : item)));
         return updated;
       }
       try {
@@ -496,7 +516,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [isTauri],
+    [automations, isTauri],
   );
 
   const clearError = useCallback(() => setLastError(null), []);

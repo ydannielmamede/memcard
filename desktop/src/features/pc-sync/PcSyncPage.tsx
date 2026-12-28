@@ -157,26 +157,34 @@ export function PcSyncPage({
 
   useEffect(() => {
     if (!backend.isTauri) return;
+    let disposed = false;
     let unlistenAutosync: (() => void) | undefined;
     let unlistenDetected: (() => void) | undefined;
     void tauriClient
       .subscribeAutosyncEvents((payload) => {
+        if (disposed) return;
         if (payload.appliedPrefixes || payload.repairedProton || payload.appliedShortcuts) {
           void loadPrefixSnapshot();
           void loadEnvironmentData();
         }
       })
       .then((fn) => {
-        unlistenAutosync = fn;
-      });
+        if (disposed) fn();
+        else unlistenAutosync = fn;
+      })
+      .catch(() => {});
     void tauriClient
       .subscribeGameDetected(() => {
+        if (disposed) return;
         void loadEnvironmentData();
       })
       .then((fn) => {
-        unlistenDetected = fn;
-      });
+        if (disposed) fn();
+        else unlistenDetected = fn;
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       if (unlistenAutosync) unlistenAutosync();
       if (unlistenDetected) unlistenDetected();
     };

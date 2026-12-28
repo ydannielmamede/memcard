@@ -142,13 +142,17 @@ pub fn scan_libraries_for_new_games(
 
                 let sig = quick_folder_signature(&path);
                 if let Some(ref mut map) = tracker {
-                    let entry_state = map.entry(path_str.clone()).or_insert((sig, 0));
-                    if entry_state.0 == sig {
-                        entry_state.1 = entry_state.1.saturating_add(1);
+                    if let Some(entry_state) = map.get_mut(&path_str) {
+                        if entry_state.0 == sig {
+                            entry_state.1 = entry_state.1.saturating_add(1);
+                        } else {
+                            *entry_state = (sig, 0);
+                        }
+                        if entry_state.1 < 1 {
+                            continue;
+                        }
                     } else {
-                        *entry_state = (sig, 0);
-                    }
-                    if entry_state.1 < 1 {
+                        map.insert(path_str.clone(), (sig, 0));
                         continue;
                     }
                 }
@@ -217,30 +221,66 @@ fn snapshot_mtimes(config_path: &Path) -> HashMap<PathBuf, Option<SystemTime>> {
     map
 }
 
-fn find_running_game_names_light(games: &[(String, Vec<String>)]) -> HashSet<String> {
-    let mut running = HashSet::new();
-    if games.is_empty() {
-        return running;
-    }
+fn collect_running_proc_names() -> (bool, HashSet<String>) {
+    let mut steam_running = false;
+    let mut names: HashSet<String> = HashSet::new();
     let Ok(entries) = fs::read_dir("/proc") else {
-        return running;
+        return (false, names);
     };
-    let mut comms: HashSet<String> = HashSet::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if !name_str.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
+        let proc_dir = entry.path();
+        if let Ok(comm) = fs::read_to_string(proc_dir.join("comm")) {
             let trimmed = comm.trim().to_lowercase();
             if !trimmed.is_empty() {
-                comms.insert(trimmed);
+                if trimmed == "steam" || trimmed == "steamwebhelper" {
+                    steam_running = true;
+                }
+                names.insert(trimmed.clone());
+                // Kernel truncates /proc/<pid>/comm to 15 bytes; fall back to cmdline basename
+                if trimmed.len() >= 15 {
+                    if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
+                        for arg in cmdline.split(|b| *b == 0) {
+                            if arg.is_empty() {
+                                continue;
+                            }
+                            let arg_str = String::from_utf8_lossy(arg);
+                            let base = arg_str
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_lowercase();
+                            if !base.is_empty() {
+                                names.insert(base);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+    (steam_running, names)
+}
+
+fn find_running_game_names_from_set(
+    games: &[(String, Vec<String>)],
+    procs_seen: &HashSet<String>,
+) -> HashSet<String> {
+    let mut running = HashSet::new();
+    if games.is_empty() || procs_seen.is_empty() {
+        return running;
+    }
     for (game_name, procs) in games {
-        if procs.iter().any(|p| comms.contains(&p.to_lowercase())) {
+        if procs.iter().any(|p| {
+            let low = p.to_lowercase();
+            procs_seen.contains(&low)
+                || low.strip_suffix(".exe").is_some_and(|s| procs_seen.contains(s))
+        }) {
             running.insert(game_name.clone());
         }
     }
@@ -430,6 +470,9 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
 
         let mut last_status_mtime = file_mtime(&status_path);
         let mut last_events_mtime = file_mtime(&events_path);
+        let mut last_config_mtime: Option<SystemTime> = None;
+        let mut cached_candidates: Vec<(String, Vec<String>)> = Vec::new();
+        let mut cached_pending_names: HashSet<String> = HashSet::new();
         let mut last_vdf_mtimes = snapshot_mtimes(&config_path);
         let mut last_reconcile_at = Instant::now();
         let mut last_library_scan_at = Instant::now();
@@ -438,7 +481,7 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let mut active_unwrapped: HashSet<String> = HashSet::new();
 
         loop {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
 
             // 1. Live status/events mtime check (tiny stat syscall only).
             let cur_status_mtime = file_mtime(&status_path);
@@ -451,19 +494,24 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 let _ = app.emit(AUTOSYNC_EVENT_NAME, serde_json::json!({ "status": status_label }));
             }
 
-            // 2. Reconcile Auto Sync wrappers on Steam state transitions and VDF changes.
-            let mut steam_now = is_steam_running();
+            // 2. Single unified /proc pass (steam + unwrapped games) offloaded to spawn_blocking.
+            let (mut steam_now, proc_names) = tokio::task::spawn_blocking(collect_running_proc_names)
+                .await
+                .unwrap_or_else(|_| (false, HashSet::new()));
             if was_steam_running && !steam_now {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
-                steam_now = is_steam_running();
+                let (steam_recheck, _) = tokio::task::spawn_blocking(collect_running_proc_names)
+                    .await
+                    .unwrap_or_else(|_| (false, HashSet::new()));
+                steam_now = steam_recheck;
             }
             if was_steam_running && !steam_now {
                 let (applied_shortcuts, _) =
                     crate::infrastructure::local::steam_shortcuts_engine::apply_pending_steam_shortcuts(&state);
-                let det_dedup = crate::infrastructure::local::srm::detect_steam_env(&[]);
-                for sc in det_dedup.shortcuts_files {
+                let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
+                for sc in &det.shortcuts_files {
                     let _ = crate::infrastructure::local::vdf::deduplicate_shortcuts_in_vdf(
-                        Path::new(&sc),
+                        Path::new(sc),
                     );
                 }
                 let _ = crate::infrastructure::local::prefixes::cleanup_stale_duplicate_prefix_bindings(&state);
@@ -475,7 +523,6 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 if settings.auto_sync_desktop_launchers
                     && (applied_shortcuts > 0 || applied > 0 || prefix_applied > 0)
                 {
-                    let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
                     let steam_roots: Vec<PathBuf> =
                         det.steam_roots.into_iter().map(PathBuf::from).collect();
                     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
@@ -707,7 +754,7 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 }
             }
 
-            // 3. Lightweight `/proc/<pid>/comm` check for unwrapped (or pending-enable) games (zero save I/O while running).
+            // 3. Reuses the unified /proc pass and mtime-cached config.json (zero save I/O while running).
             let detect_outside = state
                 .repo
                 .get_settings()
@@ -722,8 +769,16 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                     .filter(|op| op.enabled)
                     .map(|op| op.game_name.to_lowercase())
                     .collect();
-                let candidates = load_configured_process_names(&config_path, &pending_enable_names);
-                let running_now = find_running_game_names_light(&candidates);
+                let cur_cfg_mtime = file_mtime(&config_path);
+                if cur_cfg_mtime != last_config_mtime || pending_enable_names != cached_pending_names
+                {
+                    last_config_mtime = cur_cfg_mtime;
+                    cached_pending_names = pending_enable_names.clone();
+                    cached_candidates =
+                        load_configured_process_names(&config_path, &pending_enable_names);
+                }
+                let running_now =
+                    find_running_game_names_from_set(&cached_candidates, &proc_names);
                 for started in running_now.difference(&active_unwrapped) {
                     update_tray_state(&app, &format!("Jogando: {started}"));
                 }

@@ -30,8 +30,8 @@
         <div style="display:flex;align-items:center;gap:0.4rem;">
           <form method="post" action="{% url 'saves:game_toggle_favorite' game.pk %}" style="margin:0;">
             {% csrf_token %}
-            <button type="submit" class="btn btn-sm {% if game.is_favorite %}btn-primary{% endif %}" title="Marcar/desmarcar como Jogando agora">
-              {% if game.is_favorite %}★ Jogando agora{% else %}☆ Favoritar{% endif %}
+            <button type="submit" class="btn btn-sm {% if game.is_favorite %}btn-primary{% endif %}" title="{% if game.is_favorite %}Remover dos favoritos{% else %}Adicionar aos favoritos{% endif %}">
+              {% if game.is_favorite %}★ Favorito{% else %}☆ Favoritar{% endif %}
             </button>
           </form>
 
@@ -146,7 +146,7 @@
       </form>
 
       {% if merge_candidates %}
-      <form method="post" action="{% url 'saves:game_merge' game.pk %}" class="manage-box" onsubmit="return confirm('Mesclar todas as versões e conflitos deste jogo no jogo escolhido?');">
+      <form method="post" action="{% url 'saves:game_merge' game.pk %}" class="manage-box" data-confirm="Mesclar todas as versões e conflitos deste jogo no jogo escolhido?" data-confirm-title="Mesclar jogos?" data-confirm-cta="Mesclar" data-confirm-danger="true">
         {% csrf_token %}
         <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Mesclar em outro jogo</strong>
         <div class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;">Move versões para o destino e cria alias.</div>
@@ -183,7 +183,7 @@
       </form>
 
       {% if allow_restore and active_save_paths %}
-      <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" onsubmit="return confirm('Substituir o save ativo selecionado? A versão atual será arquivada antes.');">
+      <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" data-confirm="Substituir o save ativo selecionado? A versão atual será arquivada antes." data-confirm-title="Substituir save ativo?" data-confirm-cta="Substituir" data-confirm-danger="true">
         {% csrf_token %}
         <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Enviar save manual</strong>
         <select name="target_path" class="select" style="width:100%;margin-bottom:0.45rem;" required>
@@ -362,7 +362,7 @@
               {% else %}
                 <a class="btn btn-sm" href="{% url 'saves:version_download' ver.pk %}">Baixar</a>
                 {% if allow_restore %}
-                <form method="post" action="{% url 'saves:version_restore' ver.pk %}" onsubmit="return confirm('Restaurar esta versão para {{ ver.canonical_target_path|escapejs }}?');">
+                <form method="post" action="{% url 'saves:version_restore' ver.pk %}" data-confirm="Restaurar esta versão para {{ ver.canonical_target_path }}?" data-confirm-title="Restaurar versão?" data-confirm-cta="Restaurar" data-confirm-danger="true">
                   {% csrf_token %}
                   <button type="submit" class="btn btn-ok btn-sm">Restaurar</button>
                 </form>
@@ -375,7 +375,7 @@
                     <form method="post" action="{% url 'saves:version_update_pin' ver.pk %}" style="margin:0;">
                       {% csrf_token %}
                       <input type="hidden" name="action" value="toggle">
-                      <button type="submit" class="action-menu-item">{% if ver.pinned %}Desfixar versão{% else %}📌 Fixar versão{% endif %}</button>
+                      <button type="submit" class="action-menu-item">{% if ver.pinned %}Desafixar versão{% else %}📌 Fixar versão{% endif %}</button>
                     </form>
                     {% if ver.is_zip %}
                     <button type="button" class="action-menu-item js-inspect-zip" data-url="{% url 'saves:version_inspect_zip' ver.pk %}" data-target="zip-inspect-{{ ver.pk }}">Inspecionar .zip</button>
@@ -387,8 +387,8 @@
                       {% csrf_token %}
                       <input type="hidden" name="action" value="note">
                       <div class="input-row">
-                        <input type="text" name="note" class="input" value="{{ ver.note }}" placeholder="Nota..." maxlength="240" style="font-size:0.76rem;padding:0.24rem 0.4rem;">
-                        <button type="submit" class="btn btn-primary btn-sm">OK</button>
+                        <input type="text" name="note" class="input" aria-label="Nota desta versão" value="{{ ver.note }}" placeholder="Nota..." maxlength="240" style="font-size:0.76rem;padding:0.24rem 0.4rem;">
+                        <button type="submit" class="btn btn-primary btn-sm">Salvar nota</button>
                       </div>
                     </form>
                   </div>

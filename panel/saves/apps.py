@@ -15,6 +15,15 @@ def _configure_sqlite(sender, connection, **kwargs):
                 cursor.execute("PRAGMA synchronous=NORMAL;")
             except Exception:
                 pass
+            for pragma in (
+                "PRAGMA cache_size=-32000;",
+                "PRAGMA temp_store=MEMORY;",
+                "PRAGMA mmap_size=134217728;",
+            ):
+                try:
+                    cursor.execute(pragma)
+                except Exception:
+                    pass
 
 
 class SavesConfig(AppConfig):

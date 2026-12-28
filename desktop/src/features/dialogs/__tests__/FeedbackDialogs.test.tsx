@@ -32,6 +32,7 @@ const ACTION_IDS = [
 ] as const;
 
 const FEEDBACK_IDS = [
+  "2:3114",
   "2:3155",
   "2:3165",
   "2:3173",
@@ -92,19 +93,19 @@ function renderDialog(
 }
 
 describe("feedbackDialogs registry", () => {
-  it("registers all 21 Wave 2 feedback/filter dialogs", () => {
-    expect(Object.keys(feedbackDialogs)).toHaveLength(21);
+  it("registers all 22 Wave 2 feedback/filter dialogs", () => {
+    expect(Object.keys(feedbackDialogs)).toHaveLength(22);
     for (const id of FEEDBACK_IDS) {
       expect(feedbackDialogs[id]).toBeDefined();
       expect(getDialogSpec(id)).toBeDefined();
     }
   });
 
-  it("ensures complete 42-dialog registry (21 action + 21 feedback, no missing IDs)", () => {
+  it("ensures complete 43-dialog registry (21 action + 22 feedback, no missing IDs)", () => {
     const allIds = [...ACTION_IDS, ...FEEDBACK_IDS];
     expect(Object.keys(actionDialogs)).toHaveLength(21);
-    expect(Object.keys(feedbackDialogs)).toHaveLength(21);
-    expect(Object.keys(dialogRegistry)).toHaveLength(42);
+    expect(Object.keys(feedbackDialogs)).toHaveLength(22);
+    expect(Object.keys(dialogRegistry)).toHaveLength(43);
     for (const id of allIds) {
       expect(dialogRegistry[id]).toBeDefined();
       expect(getDialogSpec(id)).toBeDefined();
@@ -189,6 +190,7 @@ describe("feedbackDialogs interactions and navigation transitions", () => {
   );
 
   it.each([
+    "2:3114",
     "2:3165",
     "2:3183",
     "2:3191",

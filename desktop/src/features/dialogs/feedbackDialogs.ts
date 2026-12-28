@@ -86,6 +86,16 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
       "A API encontrada é v0.9. O cliente precisa de v1.8 ou superior. Atualize o servidor, depois teste novamente.",
     actions: [closeAction],
   },
+  "2:3114": {
+    id: "2:3114",
+    name: "Diálogo · Restauração protegida pelo servidor",
+    scope: "No servidor",
+    tone: "warning",
+    title: "Restauração protegida pelo servidor",
+    description:
+      "O servidor bloqueou a restauração ou o envio direto de saves. Habilite a restauração em Configurações do Painel Web para continuar.",
+    actions: [closeAction],
+  },
   "2:3199": {
     id: "2:3199",
     name: "Diálogo · △ Rede local sem HTTPS",

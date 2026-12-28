@@ -6,7 +6,7 @@ import { formatDateTime, formatTimeOnly } from "../services/formatters";
 import { Tag, type TagTone } from "../components/ui/Tag";
 import { usePresence } from "../styles/motion";
 import { LiveGamePill } from "./LiveGamePill";
-import { profileLabel, topbarStates, type SessionState } from "./topbarStates";
+import { topbarStates, type SessionState } from "./topbarStates";
 import styles from "./Topbar.module.css";
 
 function mapLiveStatus(state: LiveConnectionState): { label: string; tone: TagTone; dot: boolean } {
@@ -60,9 +60,11 @@ function describeConnectionReason(
 export const Topbar = memo(function Topbar({
   session,
   profileLabelOverride,
+  onOpenSearch,
 }: {
   session: SessionState;
   profileLabelOverride?: string;
+  onOpenSearch?: () => void;
 }) {
   const backend = useBackend();
   const location = useLocation();
@@ -127,6 +129,22 @@ export const Topbar = memo(function Topbar({
 
     return (
       <header className={styles.topbar}>
+        {onOpenSearch ? (
+          <button
+            type="button"
+            className={styles.searchTrigger}
+            onClick={onOpenSearch}
+            aria-label="Buscar jogos, conflitos ou ações (Ctrl+K)"
+            title="Busca rápida (Ctrl+K ou /)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span className={styles.searchTriggerText}>Buscar jogos, conflitos ou ações…</span>
+            <span className={styles.searchTriggerKbd}>Ctrl+K</span>
+          </button>
+        ) : null}
         <LiveGamePill />
         <span className={styles.spacer} />
         {showProfilePill && liveProfile ? (
@@ -205,6 +223,21 @@ export const Topbar = memo(function Topbar({
   const displayLabel = content.statusLabel.replace(/^[✓○◌△●]\s*/, "");
   return (
     <header className={styles.topbar}>
+      {onOpenSearch ? (
+        <button
+          type="button"
+          className={styles.searchTrigger}
+          onClick={onOpenSearch}
+          aria-label="Buscar jogos, conflitos ou ações (Ctrl+K)"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <span className={styles.searchTriggerText}>Buscar jogos, conflitos ou ações…</span>
+          <span className={styles.searchTriggerKbd}>Ctrl+K</span>
+        </button>
+      ) : null}
       <span className={styles.spacer} />
       {profileLabelOverride ? (
         <Link to="/settings" className={styles.profile}>
@@ -212,7 +245,7 @@ export const Topbar = memo(function Topbar({
         </Link>
       ) : null}
       {content.statusInteractive === false ? (
-        <div className={styles.statusLink} aria-label={profileLabel}>
+        <div className={styles.statusLink} aria-label={displayLabel}>
           <Tag tone={content.statusTone} dot>
             {displayLabel}
           </Tag>

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
@@ -182,12 +183,15 @@ export function AddGameSheet({
     };
   }, [iconSource, previewCacheRef]);
 
+  const fetchedThumbsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!showArtPicker || !sgdbBundle?.verticalGrids.length) return;
     let active = true;
     for (const g of sgdbBundle.verticalGrids) {
       const src = g.thumb || g.url;
-      if (!src || thumbPreviews[g.url]) continue;
+      if (!src || fetchedThumbsRef.current.has(g.url)) continue;
+      fetchedThumbsRef.current.add(g.url);
       const cached = previewCacheRef.get(src);
       if (cached) {
         setThumbPreviews((prev) => ({ ...prev, [g.url]: cached }));
@@ -201,13 +205,13 @@ export function AddGameSheet({
           setThumbPreviews((prev) => ({ ...prev, [g.url]: dataUrl }));
         })
         .catch(() => {
-          // keep fallback tile without broken img
+          fetchedThumbsRef.current.delete(g.url);
         });
     }
     return () => {
       active = false;
     };
-  }, [showArtPicker, sgdbBundle, previewCacheRef, thumbPreviews]);
+  }, [showArtPicker, sgdbBundle, previewCacheRef]);
 
   const gameInstallLibrary = useMemo(() => {
     const movingIntoTarget =
@@ -251,24 +255,30 @@ export function AddGameSheet({
     targetLibraryId,
   ]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  useFocusTrap(sheetRef, {
+    active: true,
+    onEscape: onClose,
+    disableEscape: busy,
+    autoFocus: true,
+  });
 
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void tauriClient
       .subscribeInstallProgress((payload) => {
+        if (disposed) return;
         setProgress(payload);
       })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -599,17 +609,19 @@ export function AddGameSheet({
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         className={styles.sheet}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="add-game-sheet-title"
+        aria-labelledby={titleId}
       >
         <div className={styles.header}>
           <div className={styles.headerText}>
             <span className={styles.stepPill}>
               {step === 1 ? "Passo 1 de 2 · Origem e preparação" : "Passo 2 de 2 · Revisão inteligente"}
             </span>
-            <h2 id="add-game-sheet-title" className={styles.title}>
+            <h2 id={titleId} className={styles.title}>
               {step === 1 ? "Adicionar jogo" : `Revisar e finalizar — ${gameName || "Novo jogo"}`}
             </h2>
             <p className={styles.subtitle}>

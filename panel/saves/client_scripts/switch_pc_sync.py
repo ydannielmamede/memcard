@@ -4011,6 +4011,8 @@ def install_desktop_wrappers(
             f"--wrap -- {current_exec}"
         )
         report = _replace_desktop_exec_line(desk_path, new_exec, dry_run=dry_run)
+        if report:
+            wrapped_reports.append(report)
     return wrapped_reports
 
 

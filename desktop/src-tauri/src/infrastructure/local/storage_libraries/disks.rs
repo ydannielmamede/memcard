@@ -186,20 +186,18 @@ fn resolve_dm_slave(dev_name: &str, sys_block_root: &Path, depth: usize) -> Opti
     }
     let slaves_dir = sys_block_root.join(dev_name).join("slaves");
     let entries = fs::read_dir(slaves_dir).ok()?;
-    for entry in entries.flatten() {
-        let slave_name = entry.file_name().to_string_lossy().into_owned();
-        if slave_name.starts_with("dm-") {
-            if let Some(inner) = resolve_dm_slave(&slave_name, sys_block_root, depth + 1) {
-                return Some(inner);
-            }
+    let entry = entries.flatten().next()?;
+    let slave_name = entry.file_name().to_string_lossy().into_owned();
+    if slave_name.starts_with("dm-") {
+        if let Some(inner) = resolve_dm_slave(&slave_name, sys_block_root, depth + 1) {
+            return Some(inner);
         }
-        let base = strip_partition_suffix(&slave_name);
-        if sys_block_root.join(&base).exists() {
-            return Some(base);
-        }
-        return Some(slave_name);
     }
-    None
+    let base = strip_partition_suffix(&slave_name);
+    if sys_block_root.join(&base).exists() {
+        return Some(base);
+    }
+    Some(slave_name)
 }
 
 pub fn resolve_base_block_device(device: &str, sys_block_root: &Path) -> Option<String> {

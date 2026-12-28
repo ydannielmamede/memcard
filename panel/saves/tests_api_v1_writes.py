@@ -12,7 +12,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from saves.models import ApiToken, Conflict, Device, Game, SaveVersion, UserAccessProfile
+from saves.models import Conflict, Device, Game, SaveVersion, UserAccessProfile
 from saves.services.audit import create_api_token
 
 
@@ -841,3 +841,67 @@ class ApiV1WritesTests(TestCase):
             scan_saves(wait_for_lock=True)
         self.assertFalse(Game.objects.filter(name="Hades").exists())
         self.assertFalse(Game.objects.filter(name="Chrono Trigger").exists())
+
+    def test_api_v1_requires_totp_for_2fa_session(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        u = User.objects.create_user(username="totp_user", password="pw")
+        UserAccessProfile.objects.update_or_create(
+            user=u, defaults={"role": UserAccessProfile.Role.ADMIN, "totp_enabled": True}
+        )
+        c = Client()
+        c.force_login(u)
+        self.assertEqual(c.get("/api/v1/games/").status_code, 401)
+        resp_post = c.post(
+            f"/api/v1/games/{self.game.pk}/favorite/",
+            data=json.dumps({"is_favorite": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_post.status_code, 401)
+        self.assertEqual(resp_post.json().get("error"), "totp_required")
+
+    def test_api_v1_games_index_and_parse_bool(self):
+        resp = self.client.get("/api/v1/games/index/", **self._auth(self.ro_token))
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["ok"])
+        self.assertGreaterEqual(payload["total"], 1)
+        self.assertTrue(any(g["id"] == self.game.pk for g in payload["games"]))
+
+        # String "false" must NOT evaluate to True
+        self.game.is_favorite = True
+        self.game.save(update_fields=["is_favorite"])
+        fav_resp = self.client.post(
+            f"/api/v1/games/{self.game.pk}/favorite/",
+            data=json.dumps({"is_favorite": "false"}),
+            content_type="application/json",
+            **self._auth(self.wr_token),
+        )
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertFalse(fav_resp.json()["is_favorite"])
+
+    def test_device_pairing_webdav_rejects_readonly_session(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        ro_u = User.objects.create_user(username="ro_pair", password="pw")
+        UserAccessProfile.objects.update_or_create(
+            user=ro_u, defaults={"role": UserAccessProfile.Role.READONLY}
+        )
+        c = Client(enforce_csrf_checks=True)
+        c.force_login(ro_u)
+        resp = c.post("/api/v1/device-pairings/webdav/")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_read_blob_bytes_zst_without_zstandard_raises(self):
+        from unittest.mock import patch
+
+        from saves.services import archive
+
+        zst_file = Path(self.tmpdir.name) / "sample.zst"
+        zst_file.write_bytes(b"\x28\xb5\x2f\xfdFAKE")
+        with patch.object(archive, "_zstd", None):
+            with self.assertRaises(RuntimeError):
+                archive.read_blob_bytes(zst_file)
+

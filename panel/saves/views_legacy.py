@@ -529,8 +529,20 @@ def dashboard(request):
     connected_clients = read_all_client_statuses()
     steam_cloud_map = build_steam_cloud_game_map(connected_clients)
 
+    page_game_ids = [g.pk for g in page_obj.object_list]
+    jksv_folders: dict[int, str] = {}
+    if page_game_ids:
+        for game_id, rel in SaveVersion.objects.filter(
+            game_id__in=page_game_ids, relative_path__istartswith="jksv/"
+        ).values_list("game_id", "relative_path"):
+            if game_id in jksv_folders:
+                continue
+            parts = [p for p in str(rel).split("/") if p]
+            if len(parts) >= 2 and not parts[1].startswith("."):
+                jksv_folders[game_id] = parts[1]
+
     for g in page_obj.object_list:
-        jksv_folder = resolve_game_jksv_folder(g)
+        jksv_folder = jksv_folders.get(g.pk)
         sc_info = steam_cloud_map.get(jksv_folder.lower()) if jksv_folder else None
         if sc_info is None:
             sc_info = steam_cloud_map.get(g.name.lower())
@@ -3029,22 +3041,30 @@ def activity_feed(request):
 
     paginator = Paginator(qs, 40)
     page_obj = paginator.get_page(request.GET.get("page"))
+    # Calcula variação de tamanho em 1 única query (sem N+1 por versão)
     items = list(page_obj.object_list)
+    if items:
+        from django.db.models import OuterRef, Subquery
 
-    # Calcula variação de tamanho em relação à versão imediatamente anterior do mesmo caminho
-    for ver in items:
-        prev = (
+        item_ids = [ver.pk for ver in items]
+        prev_size_subq = (
             SaveVersion.objects.filter(
-                relative_path=ver.relative_path,
-                modified_at__lt=ver.modified_at,
+                relative_path=OuterRef("relative_path"),
+                modified_at__lt=OuterRef("modified_at"),
             )
             .order_by("-modified_at", "-id")
-            .only("size")
-            .first()
+            .values("size")[:1]
         )
-        ver.size_delta_label = (
-            _format_size_delta(ver.size - prev.size) if prev is not None else "1ª versão"
+        prev_sizes = dict(
+            SaveVersion.objects.filter(pk__in=item_ids)
+            .annotate(prev_size=Subquery(prev_size_subq))
+            .values_list("pk", "prev_size")
         )
+        for ver in items:
+            prev_sz = prev_sizes.get(ver.pk)
+            ver.size_delta_label = (
+                _format_size_delta(ver.size - prev_sz) if prev_sz is not None else "1ª versão"
+            )
 
     # Estatísticas por plataforma
     plat_rows = list(

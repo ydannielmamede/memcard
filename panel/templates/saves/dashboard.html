@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% load saves_extras %}
 
-{% block title %}Catálogo — MemCard{% endblock %}
+{% block title %}Jogos — MemCard{% endblock %}
 
 {% block content %}
 <header class="page-header">
   <div>
-    <h1 class="page-title">Seus jogos</h1>
+    <h1 class="page-title">Jogos</h1>
     <div class="page-subtitle">
       {{ stats.total_games }} jogo{% if stats.total_games != 1 %}s{% endif %}
       · {% if last_scan %}última atualização {{ last_scan.finished_at|default:last_scan.started_at|date:"d/m H:i" }}{% else %}nenhuma varredura ainda{% endif %}
@@ -156,7 +156,7 @@
           <a href="{% url 'saves:game_detail' game.pk %}" style="display:flex;align-items:center;gap:12px;color:var(--text);font-weight:600;">
             <span class="list-thumb">
               {% if game.cover %}
-                <img src="{% url 'saves:game_cover' game.pk %}" alt="" loading="lazy">
+                <img src="{% url 'saves:game_cover' game.pk %}" alt="" loading="lazy" decoding="async" width="44" height="58">
               {% else %}
                 {{ game.name|slice:":2"|upper }}
               {% endif %}
@@ -183,7 +183,7 @@
   {% csrf_token %}
   <input type="hidden" name="bulk_action" id="games-bulk-action-input" value="">
   <div id="games-bulk-bar" class="bulk-bar" hidden>
-    <span><strong id="games-selected-count">0</strong> jogo(s) selecionado(s)</span>
+    <span><strong id="games-selected-count">0</strong> selecionado(s)</span>
     <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
       <button type="button" class="btn btn-sm" id="btn-bulk-select-all">Selecionar página</button>
       <button type="button" class="btn btn-sm" id="btn-bulk-clear">Limpar</button>
@@ -212,8 +212,9 @@
         <button
           type="submit"
           class="fav-star-btn {% if game.is_favorite %}is-fav{% endif %}"
-          title="{% if game.is_favorite %}Remover dos favoritos{% else %}Favoritar{% endif %}"
-          aria-label="Favoritar {{ game.name }}"
+          title="{% if game.is_favorite %}Remover dos favoritos{% else %}Adicionar aos favoritos{% endif %}"
+          aria-label="{% if game.is_favorite %}Remover {{ game.name }} dos favoritos{% else %}Adicionar {{ game.name }} aos favoritos{% endif %}"
+          data-game-name="{{ game.name }}"
         >{% if game.is_favorite %}★{% else %}☆{% endif %}</button>
       </form>
     </div>
@@ -328,17 +329,31 @@
       const chosen = selectBoxes.filter((c) => c.checked).map((c) => c.value);
       if (!chosen.length || !bulkForm || !bulkActionInput || !bulkHiddenIds) return;
       const confirmMsg = btn.getAttribute("data-confirm");
-      if (confirmMsg && !window.confirm(confirmMsg)) return;
-      bulkActionInput.value = btn.getAttribute("data-action") || "";
-      bulkHiddenIds.innerHTML = "";
-      chosen.forEach(function (id) {
-        const inp = document.createElement("input");
-        inp.type = "hidden";
-        inp.name = "game_ids";
-        inp.value = id;
-        bulkHiddenIds.appendChild(inp);
-      });
-      bulkForm.submit();
+      function submitBulk() {
+        bulkActionInput.value = btn.getAttribute("data-action") || "";
+        bulkHiddenIds.innerHTML = "";
+        chosen.forEach(function (id) {
+          const inp = document.createElement("input");
+          inp.type = "hidden";
+          inp.name = "game_ids";
+          inp.value = id;
+          bulkHiddenIds.appendChild(inp);
+        });
+        bulkForm.submit();
+      }
+      if (confirmMsg) {
+        window.memcardConfirm({
+          title: "Confirmar ação em lote",
+          message: confirmMsg,
+          cta: "Confirmar",
+          danger: true,
+        }).then(function (ok) {
+          if (!ok) return;
+          submitBulk();
+        });
+        return;
+      }
+      submitBulk();
     });
   });
 
@@ -358,6 +373,14 @@
             const isFav = Boolean(data.is_favorite);
             btn.classList.toggle("is-fav", isFav);
             btn.textContent = isFav ? "★" : "☆";
+            const gameName = btn.dataset.gameName || "jogo";
+            btn.title = isFav ? "Remover dos favoritos" : "Adicionar aos favoritos";
+            btn.setAttribute(
+              "aria-label",
+              isFav
+                ? "Remover " + gameName + " dos favoritos"
+                : "Adicionar " + gameName + " aos favoritos",
+            );
             btn.classList.remove("is-popping");
             void btn.offsetWidth;
             btn.classList.add("is-popping");

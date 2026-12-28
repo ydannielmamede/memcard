@@ -43,26 +43,28 @@ const allRoutes = [
 ] as const;
 
 describe("AppNavigation integration", () => {
-  it.each(allRoutes)("renders route %s with heading %s", (path, heading) => {
+  it.each(allRoutes)("renders route %s with heading %s", async (path, heading) => {
     renderApp(path);
-    expect(screen.getByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
   });
 
-  it("switches Topbar session state and profile label across routes", () => {
+  it("switches Topbar session state and profile label across routes", async () => {
     const { unmount } = renderApp("/overview/offline");
-    expect(screen.getByText("Desconectado")).toBeInTheDocument();
+    expect(await screen.findByText("Desconectado")).toBeInTheDocument();
     unmount();
 
     const { unmount: unmount2 } = renderApp("/overview/expired");
-    expect(screen.getAllByText("Sessão expirada").length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText("Sessão expirada")).length).toBeGreaterThanOrEqual(1);
     unmount2();
 
     const { unmount: unmount3 } = renderApp("/overview");
-    expect(screen.getByText("Conectado")).toBeInTheDocument();
+    expect(await screen.findByText("Conectado")).toBeInTheDocument();
     unmount3();
 
     renderApp("/settings/read-only");
-    expect(screen.getByRole("link", { name: /Rafa Lima\s+·\s+Somente leitura/ })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: /Somente leitura/ }),
+    ).toBeInTheDocument();
   });
 
   it("toggles theme, compact mode, and sidebar navigation", async () => {
@@ -70,7 +72,7 @@ describe("AppNavigation integration", () => {
     renderApp("/settings");
 
     expect(document.documentElement.dataset.theme).toBe("dark");
-    await user.click(screen.getByRole("button", { name: "Claro" }));
+    await user.click(await screen.findByRole("button", { name: "Claro" }));
     expect(document.documentElement.dataset.theme).toBe("light");
     await user.click(screen.getByRole("button", { name: "Escuro" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
@@ -81,18 +83,18 @@ describe("AppNavigation integration", () => {
     await user.click(screen.getByRole("switch", { name: "Layout compacto" }));
 
     await user.click(screen.getByRole("link", { name: /Armazenamento/ }));
-    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
   });
 
   it("navigates from a dialog action across routes", async () => {
     const user = userEvent.setup();
     renderApp("/overview");
 
-    await user.click(screen.getByRole("button", { name: "Verificar agora" }));
+    await user.click(await screen.findByRole("button", { name: "Verificar agora" }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-dialog-id", "2:2810");
     await user.click(screen.getByRole("button", { name: "Aplicar" }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-dialog-id", "2:3155");
     await user.click(screen.getByRole("button", { name: "Ver fila" }));
-    expect(screen.getByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Armazenamento" })).toBeInTheDocument();
   });
 });

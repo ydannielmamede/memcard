@@ -223,3 +223,17 @@
   --topbar-gap: 10px;
   --page-padding: 24px 28px;
 }
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="dark"] {
+    --border-default: #555c6a;
+    --border-hover: #7b8394;
+    --text-muted-soft: #c2c6cf;
+  }
+  [data-theme="light"] {
+    --border-default: #6a7282;
+    --border-hover: #464c59;
+    --text-muted-soft: #3b404d;
+  }
+}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useFocusTrap } from "../../../hooks/useFocusTrap";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { Tag } from "../../../components/ui/Tag";
@@ -58,15 +59,15 @@ export function AddLibraryDialog({
   const [allowIncompatiblePrefixes, setAllowIncompatiblePrefixes] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const presence = usePresence(open, 160);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useFocusTrap(dialogRef, {
+    active: open,
+    onEscape: onClose,
+    disableEscape: submitting,
+    autoFocus: true,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -165,17 +166,19 @@ export function AddLibraryDialog({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={[styles.modalDialog, presence.state === "exiting" ? styles.modalDialogExit : ""]
           .filter(Boolean)
           .join(" ")}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="add-library-dialog-title"
+        aria-labelledby={titleId}
         onAnimationEnd={presence.onAnimationEnd}
         onClick={(e) => e.stopPropagation()}
       >
         <div className={styles.modalHeader}>
-          <h2 id="add-library-dialog-title" className={styles.sectionTitle}>
+          <h2 id={titleId} className={styles.sectionTitle}>
             Adicionar disco ou pasta como biblioteca
           </h2>
           <Button className={styles.compactAction} onClick={onClose}>

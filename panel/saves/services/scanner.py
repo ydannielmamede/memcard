@@ -869,7 +869,10 @@ def _scan_saves_locked(
                         files_skipped += 1
                         continue
 
-                    sha256 = compute_sha256(full_path)
+                    try:
+                        sha256 = compute_sha256(full_path)
+                    except OSError:
+                        continue
                     files_hashed += 1
                     bytes_processed += stat.st_size
                     modified_at = datetime.fromtimestamp(
@@ -1043,4 +1046,7 @@ def _scan_saves_locked(
             },
         )
 
+    from saves.services.storage import invalidate_storage_summary_cache
+
+    invalidate_storage_summary_cache()
     return run

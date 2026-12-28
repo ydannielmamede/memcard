@@ -1478,7 +1478,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         confirmText: "CONFIRMAR",
       });
     });
-    expect(await screen.findByText(/tombstone gravado para sincronização/)).toBeInTheDocument();
+    expect(await screen.findByText(/registro de exclusão gravado para sincronização/)).toBeInTheDocument();
   });
 
   it("deletes an entire game with CONFIRMAR and redirects to /games with banner", async () => {
@@ -1510,7 +1510,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     await user.click(await screen.findByRole("button", { name: "Mais ações" }));
     await user.click(screen.getByRole("menuitem", { name: "Apagar todos os saves…" }));
     await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
-    await user.click(screen.getByRole("button", { name: "Apagar tudo permanentemente" }));
+    await user.click(screen.getByRole("button", { name: "Excluir definitivamente" }));
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("server_delete_game", {

@@ -103,6 +103,19 @@ def is_api_token_revoked(raw_token: str) -> bool:
         return False
 
 
+TOKEN_LAST_USED_THROTTLE_SECONDS = 300
+
+
+def _touch_token_last_used(token_obj: ApiToken) -> None:
+    now = timezone.now()
+    if (
+        token_obj.last_used_at is not None
+        and (now - token_obj.last_used_at).total_seconds() < TOKEN_LAST_USED_THROTTLE_SECONDS
+    ):
+        return
+    ApiToken.objects.filter(pk=token_obj.pk).update(last_used_at=now)
+
+
 def authenticate_api_token(raw_token: str, required_scope: str) -> ApiToken | None:
     cleaned = (raw_token or "").strip()
     if not cleaned:
@@ -117,7 +130,7 @@ def authenticate_api_token(raw_token: str, required_scope: str) -> ApiToken | No
         return None
     if token_obj is None or not token_obj.has_scope(required_scope):
         return None
-    ApiToken.objects.filter(pk=token_obj.pk).update(last_used_at=timezone.now())
+    _touch_token_last_used(token_obj)
     return token_obj
 
 
@@ -147,7 +160,7 @@ def authenticate_api_token_any(
     token_scopes = set(token_obj.scope_list)
     if normalized_required and not (token_scopes & normalized_required):
         return token_obj, False
-    ApiToken.objects.filter(pk=token_obj.pk).update(last_used_at=timezone.now())
+    _touch_token_last_used(token_obj)
     return token_obj, True
 
 

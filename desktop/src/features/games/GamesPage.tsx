@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
@@ -55,6 +55,15 @@ export function GamesPage({ variant }: { variant?: string }) {
   const [syncStatusMap, setSyncStatusMap] = useState<Record<number, GameSyncComparisonDto>>({});
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const loadGamesSeqRef = useRef(0);
+  const hasLoadedCatalogIndexRef = useRef(false);
+
+  useEffect(() => {
+    setPlatform(activeVariant === "platform-pc" ? "PC" : "");
+    setFavoritesOnly(activeVariant === "favorites");
+    setViewMode(activeVariant === "table" ? "table" : "cards");
+    setPage(1);
+  }, [activeVariant]);
 
   const hasActiveServerFilters = Boolean(query.trim() || platform.trim() || favoritesOnly);
   const needsFullCatalogIndex = Boolean(
@@ -78,6 +87,7 @@ export function GamesPage({ variant }: { variant?: string }) {
         }
       }
       setFullServerCatalog(collected);
+      hasLoadedCatalogIndexRef.current = true;
     } catch {
       // Falha não-fatal: mantém o estado atual sem piscar falsos "PC · Local".
     }
@@ -85,6 +95,7 @@ export function GamesPage({ variant }: { variant?: string }) {
 
   const loadGames = useCallback(async () => {
     if (!backend.isTauri) return;
+    const seq = ++loadGamesSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -95,14 +106,18 @@ export function GamesPage({ variant }: { variant?: string }) {
         page,
         perPage: 24,
       });
+      if (seq !== loadGamesSeqRef.current) return;
       setData(res);
       if (!res.fromCache) {
         backend.recordServerContact(res.fetchedAt);
       }
     } catch (err) {
+      if (seq !== loadGamesSeqRef.current) return;
       setErrorMsg(normalizeCommandError(err).message);
     } finally {
-      setLoading(false);
+      if (seq === loadGamesSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [backend.isTauri, favoritesOnly, page, platform, query]);
 
@@ -115,9 +130,9 @@ export function GamesPage({ variant }: { variant?: string }) {
   }, [backend.isTauri, loadGames]);
 
   useEffect(() => {
-    if (!needsFullCatalogIndex) return;
+    if (!needsFullCatalogIndex || hasLoadedCatalogIndexRef.current) return;
     void loadFullServerCatalog();
-  }, [needsFullCatalogIndex, data?.total, data?.numPages, loadFullServerCatalog]);
+  }, [needsFullCatalogIndex, loadFullServerCatalog]);
 
   useEffect(() => {
     if (!backend.isTauri || !data || data.games.length === 0) {
@@ -129,8 +144,13 @@ export function GamesPage({ variant }: { variant?: string }) {
       name: g.name,
       platform: g.platform,
       openConflicts: g.openConflicts,
-      latestVersionId: g.versionCount > 0 ? g.id : null,
+      latestVersionId: g.latestVersionId ?? null,
+      latestFilename: g.latestFilename ?? null,
+      latestRelativePath: g.latestRelativePath ?? null,
       latestModifiedAt: g.lastModified,
+      latestSize: g.latestSize ?? null,
+      latestSha256: g.latestSha256 ?? null,
+      latestDevice: g.latestDevice ?? null,
     }));
     void tauriClient
       .getGamesLocalSyncStatuses(probes)
@@ -580,8 +600,8 @@ export function GamesPage({ variant }: { variant?: string }) {
                       justifyContent: "flex-end",
                       padding: 14,
                       gap: 4,
-                      background: "linear-gradient(155deg, #14222c 0%, #0f1419 100%)",
-                      borderColor: "#2a4d63",
+                      background: "var(--surface-panel-elevated)",
+                      borderColor: "var(--border-default)",
                     }}
                   >
                     <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.1 }}>

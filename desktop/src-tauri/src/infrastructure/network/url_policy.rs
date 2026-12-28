@@ -195,11 +195,31 @@ pub(crate) fn build_http_client(
     connect_timeout: Duration,
     request_timeout: Duration,
 ) -> AppResult<Client> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CLIENT_POOL: OnceLock<Mutex<HashMap<(String, bool, u64, u64), Client>>> =
+        OnceLock::new();
+
     let origin = base_url.origin().ascii_serialization();
+    let key = (
+        origin.clone(),
+        allow_insecure_local_http,
+        connect_timeout.as_millis() as u64,
+        request_timeout.as_millis() as u64,
+    );
+    let pool = CLIENT_POOL.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = pool.lock() {
+        if let Some(cached) = guard.get(&key) {
+            return Ok(cached.clone());
+        }
+    }
+
     let policy = build_redirect_policy(&origin, allow_insecure_local_http);
 
-    Client::builder()
+    let client = Client::builder()
         .use_rustls_tls()
+        .pool_max_idle_per_host(12)
         .connect_timeout(connect_timeout)
         .timeout(request_timeout)
         .user_agent(USER_AGENT)
@@ -210,7 +230,15 @@ pub(crate) fn build_http_client(
                 "Falha ao inicializar cliente HTTP/TLS: {}",
                 redact_secrets(&err.to_string())
             ))
-        })
+        })?;
+
+    if let Ok(mut guard) = pool.lock() {
+        if guard.len() > 24 {
+            guard.clear();
+        }
+        guard.insert(key, client.clone());
+    }
+    Ok(client)
 }
 
 pub(crate) fn parse_retry_after_secs(headers: &HeaderMap) -> Option<u64> {

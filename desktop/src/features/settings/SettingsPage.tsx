@@ -81,26 +81,28 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   const loadServerData = useCallback(async () => {
     if (!backend.isTauri || !backend.serverProfile) return;
     setErrMsg(null);
-    try {
-      const [devList, sharedCfg, auditList] = await Promise.all([
-        tauriClient.listServerDevices(),
-        tauriClient.getSharedServerSettings(),
-        tauriClient.listAuditEvents(),
-      ]);
-      setDevices(devList);
+    const results = await Promise.allSettled([
+      tauriClient.listServerDevices(),
+      tauriClient.getSharedServerSettings(),
+      tauriClient.listAuditEvents(),
+      backend.isAdminSession ? tauriClient.listServerTokens() : Promise.resolve([]),
+    ]);
+    const errors: string[] = [];
+    if (results[0].status === "fulfilled") setDevices(results[0].value);
+    else errors.push(normalizeCommandError(results[0].reason).message);
+    if (results[1].status === "fulfilled") {
+      const sharedCfg = results[1].value;
       setShared(sharedCfg);
       setKeepSaves(String(sharedCfg.retentionKeepSaves));
       setPolicy(sharedCfg.retentionPolicy);
-      setAudit(auditList);
-      if (backend.isAdminSession) {
-        const tokList = await tauriClient.listServerTokens();
-        setTokens(tokList);
-      } else {
-        setTokens([]);
-      }
-    } catch (err) {
-      setErrMsg(normalizeCommandError(err).message);
+    } else {
+      errors.push(normalizeCommandError(results[1].reason).message);
     }
+    if (results[2].status === "fulfilled") setAudit(results[2].value);
+    else errors.push(normalizeCommandError(results[2].reason).message);
+    if (results[3].status === "fulfilled") setTokens(results[3].value);
+    else if (backend.isAdminSession) errors.push(normalizeCommandError(results[3].reason).message);
+    if (errors.length > 0) setErrMsg(errors[0]);
   }, [backend.isAdminSession, backend.isTauri, backend.serverProfile]);
 
   useEffect(() => {
@@ -176,6 +178,10 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     if (saved) {
       setMsg("Preferência salva neste computador.");
       toast.success("Preferência salva!");
+    } else {
+      const err = "Não foi possível salvar a preferência. Tente novamente.";
+      setErrMsg(err);
+      toast.error(err);
     }
   };
 
@@ -387,7 +393,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                       setErrMsg(null);
                       try {
                         const res = await tauriClient.exportDiagnostics();
-                        setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
+                        setMsg(`Diagnóstico anonimizado exportado em ${res.path} (${res.bytes} bytes).`);
                         toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
                       } catch (err) {
                         setErrMsg(normalizeCommandError(err).message);
@@ -630,7 +636,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 </div>
                 {backend.whoAmI ? (
                   <Tag tone={backend.whoAmI.allowRestore ? "success" : "warning"} dot>
-                    ALLOW_RESTORE: {backend.whoAmI.allowRestore ? "habilitado" : "desativado"}
+                    {backend.whoAmI.allowRestore ? "Restauração habilitada" : "Restauração protegida"}
                   </Tag>
                 ) : null}
               </div>
@@ -694,6 +700,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                         <input
                           type="text"
+                          aria-label="Nome do novo dispositivo"
                           placeholder="Nome do novo dispositivo"
                           value={newDeviceName}
                           onChange={(e) => setNewDeviceName(e.target.value)}

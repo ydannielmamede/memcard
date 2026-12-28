@@ -20,22 +20,26 @@ pub async fn switch_agent_status(
 }
 
 #[tauri::command]
-pub fn switch_agent_set_watcher_controls(
+pub async fn switch_agent_set_watcher_controls(
     paused: bool,
     pause_minutes: Option<u64>,
     pause_during_gameplay: bool,
     sync_on_game_close: bool,
 ) -> Result<crate::domain::models::WatcherControlStatusDto, CommandErrorDto> {
-    let state_dir =
-        crate::infrastructure::local::switch_agent::default_switch_agent_state_dir();
-    crate::infrastructure::local::pc_agent::set_watcher_controls(
-        &state_dir,
-        paused,
-        pause_minutes,
-        pause_during_gameplay,
-        sync_on_game_close,
-    )
-    .map_err(Into::into)
+    tokio::task::spawn_blocking(move || {
+        let state_dir =
+            crate::infrastructure::local::switch_agent::default_switch_agent_state_dir();
+        crate::infrastructure::local::pc_agent::set_watcher_controls(
+            &state_dir,
+            paused,
+            pause_minutes,
+            pause_during_gameplay,
+            sync_on_game_close,
+        )
+        .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(e.to_string()).to_dto())?
 }
 
 #[tauri::command]

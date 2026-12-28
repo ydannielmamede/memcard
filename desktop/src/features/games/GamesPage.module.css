@@ -197,13 +197,12 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: var(--radius-pill);
-  background: rgba(11, 12, 14, 0.86);
-  border: 1px solid rgba(185, 244, 120, 0.55);
-  color: var(--text-accent);
+  background: #14251c;
+  border: 1px solid #2e4a3f;
+  color: #b9f478;
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
-  backdrop-filter: blur(6px);
   pointer-events: none;
 }
 
@@ -211,8 +210,7 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: var(--surface-accent);
-  animation: mc-pulse-dot 1.4s ease-in-out infinite;
+  background: #b9f478;
 }
 
 .liveCoverScrim {

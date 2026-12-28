@@ -76,6 +76,25 @@ export function SegmentedControl<T extends string>({
       ) : null}
       {options.map((opt, idx) => {
         const active = opt.value === value;
+        const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+          if (mode !== "tablist") return;
+          const enabledIndices = options
+            .map((o, i) => (o.disabled ? -1 : i))
+            .filter((i) => i >= 0);
+          if (enabledIndices.length === 0) return;
+          const pos = enabledIndices.indexOf(idx);
+          let nextIdx: number | null = null;
+          if (e.key === "ArrowRight") nextIdx = enabledIndices[(pos + 1) % enabledIndices.length];
+          else if (e.key === "ArrowLeft")
+            nextIdx = enabledIndices[(pos - 1 + enabledIndices.length) % enabledIndices.length];
+          else if (e.key === "Home") nextIdx = enabledIndices[0];
+          else if (e.key === "End") nextIdx = enabledIndices[enabledIndices.length - 1];
+          if (nextIdx !== null) {
+            e.preventDefault();
+            onChange(options[nextIdx].value);
+            itemRefs.current[nextIdx]?.focus();
+          }
+        };
         return (
           <button
             key={opt.value}
@@ -86,9 +105,11 @@ export function SegmentedControl<T extends string>({
             role={mode === "tablist" ? "tab" : undefined}
             aria-selected={mode === "tablist" ? active : undefined}
             aria-pressed={mode === "group" ? active : undefined}
+            tabIndex={mode === "tablist" ? (active ? 0 : -1) : undefined}
             disabled={opt.disabled}
             className={[styles.item, active ? styles.itemActive : ""].filter(Boolean).join(" ")}
             onClick={() => onChange(opt.value)}
+            onKeyDown={onKeyDown}
           >
             {opt.label}
             {typeof opt.count === "number" ? (

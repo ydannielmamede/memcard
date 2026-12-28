@@ -800,8 +800,11 @@ fn extract_external_archive<R: Runtime>(
         fs::metadata(archive_path).map(|m| m.len()).unwrap_or(0)
     };
 
-    let mut cmd = if (format == "7z" || format == "rar") && find_host_binary("7z").is_some() {
-        let mut c = Command::new(find_host_binary("7z").unwrap());
+    let mut cmd = if let Some(seven_z) = (format == "7z" || format == "rar")
+        .then(|| find_host_binary("7z"))
+        .flatten()
+    {
+        let mut c = Command::new(seven_z);
         c.args(["x", "-y", &format!("-o{}", staging_dir.display()), "--"])
             .arg(archive_path);
         c

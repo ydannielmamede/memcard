@@ -13,13 +13,12 @@
   <link rel="manifest" href="{% url 'saves:pwa_manifest' %}">
   <link rel="icon" type="image/svg+xml" href="{% static 'icons/icon.svg' %}">
   <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <script src="{% static 'js/motion.js' %}" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
   <div id="top-activity-bar" class="top-activity-bar" hidden aria-hidden="true"></div>
   <div id="pwa-update-banner" class="pwa-update-banner" hidden role="status" aria-live="polite">
     <span>Nova versão da interface web disponível — o cache antigo será substituído automaticamente.</span>
@@ -54,7 +53,7 @@
 
       <nav class="sidebar-nav">
         <a class="nav-link {% if current == 'dashboard' or current == 'game_detail' %}active{% endif %}" href="{% url 'saves:dashboard' %}">
-          <span>Catálogo</span>
+          <span>Jogos</span>
         </a>
 
         <a class="nav-link {% if 'conflict' in current %}active{% endif %}" href="{% url 'saves:conflict_list' %}">
@@ -137,7 +136,7 @@
   {% endwith %}
   {% endif %}
 
-      <main class="{% block main_class %}container{% endblock %}">
+      <main id="main-content" tabindex="-1" class="{% block main_class %}container{% endblock %}">
         {% if messages %}
         <div class="messages">
           {% for message in messages %}
@@ -405,6 +404,130 @@
         }
       });
     });
+  })();
+  </script>
+  <div id="mc-confirm-backdrop" class="quick-search-backdrop" hidden role="alertdialog" aria-modal="true" aria-labelledby="mc-confirm-title" aria-describedby="mc-confirm-desc">
+    <div class="mc-confirm-modal" tabindex="-1">
+      <div class="mc-confirm-head">
+        <span class="mc-confirm-icon" aria-hidden="true">⚠</span>
+        <h2 id="mc-confirm-title" class="mc-confirm-title">Confirmar ação</h2>
+      </div>
+      <p id="mc-confirm-desc" class="mc-confirm-desc"></p>
+      <div class="mc-confirm-actions">
+        <button type="button" class="btn" id="mc-confirm-cancel">Cancelar</button>
+        <button type="button" class="btn btn-danger" id="mc-confirm-ok">Confirmar</button>
+      </div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    const cBackdrop = document.getElementById("mc-confirm-backdrop");
+    const cModal = cBackdrop ? cBackdrop.querySelector(".mc-confirm-modal") : null;
+    const cTitle = document.getElementById("mc-confirm-title");
+    const cDesc = document.getElementById("mc-confirm-desc");
+    const cCancel = document.getElementById("mc-confirm-cancel");
+    const cOk = document.getElementById("mc-confirm-ok");
+    let resolver = null;
+    let lastFocus = null;
+
+    function closeConfirm(result) {
+      if (!cBackdrop || !resolver) return;
+      const done = resolver;
+      resolver = null;
+      cBackdrop.hidden = true;
+      if (lastFocus && typeof lastFocus.focus === "function") {
+        lastFocus.focus();
+      }
+      lastFocus = null;
+      done(result);
+    }
+
+    window.memcardConfirm = function (opts) {
+      if (!cBackdrop || !cTitle || !cDesc || !cCancel || !cOk) {
+        return Promise.resolve(false);
+      }
+      const cfg = typeof opts === "string" ? { message: opts } : (opts || {});
+      lastFocus = document.activeElement;
+      cTitle.textContent = cfg.title || "Confirmar ação";
+      cDesc.textContent = cfg.message || "Deseja continuar?";
+      cOk.textContent = cfg.cta || "Confirmar";
+      cOk.className = cfg.danger === false ? "btn btn-primary" : "btn btn-danger";
+      cBackdrop.hidden = false;
+      cCancel.focus();
+      return new Promise(function (resolve) {
+        resolver = resolve;
+      });
+    };
+
+    if (cBackdrop && cCancel && cOk && cModal) {
+      cCancel.addEventListener("click", () => closeConfirm(false));
+      cOk.addEventListener("click", () => closeConfirm(true));
+      cBackdrop.addEventListener("click", (ev) => {
+        if (ev.target === cBackdrop) closeConfirm(false);
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (!resolver) return;
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          closeConfirm(false);
+        } else if (ev.key === "Tab") {
+          const focusables = [cCancel, cOk];
+          const idx = focusables.indexOf(document.activeElement);
+          ev.preventDefault();
+          if (ev.shiftKey) {
+            focusables[(idx <= 0 ? focusables.length : idx) - 1].focus();
+          } else {
+            focusables[(idx + 1) % focusables.length].focus();
+          }
+        }
+      });
+    }
+
+    document.addEventListener("submit", function (ev) {
+      const form = ev.target;
+      if (!form || !form.matches || !form.matches("form[data-confirm]")) return;
+      if (form.dataset.confirmAccepted === "1") {
+        delete form.dataset.confirmAccepted;
+        return;
+      }
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      window.memcardConfirm({
+        title: form.dataset.confirmTitle || "Confirmar ação",
+        message: form.dataset.confirm,
+        cta: form.dataset.confirmCta || "Confirmar",
+        danger: form.dataset.confirmDanger !== "false",
+      }).then(function (ok) {
+        if (!ok) return;
+        form.dataset.confirmAccepted = "1";
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          form.submit();
+        }
+      });
+    }, true);
+
+    document.addEventListener("click", function (ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-confirm], a[data-confirm]") : null;
+      if (!btn || btn.classList.contains("js-bulk-submit")) return;
+      if (btn.dataset.confirmAccepted === "1") {
+        delete btn.dataset.confirmAccepted;
+        return;
+      }
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      window.memcardConfirm({
+        title: btn.dataset.confirmTitle || "Confirmar ação",
+        message: btn.dataset.confirm,
+        cta: btn.dataset.confirmCta || "Confirmar",
+        danger: btn.dataset.confirmDanger !== "false",
+      }).then(function (ok) {
+        if (!ok) return;
+        btn.dataset.confirmAccepted = "1";
+        btn.click();
+      });
+    }, true);
   })();
   </script>
   {% block extra_scripts %}{% endblock %}

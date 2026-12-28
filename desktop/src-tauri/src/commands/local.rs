@@ -137,21 +137,25 @@ pub async fn tools_install_or_repair(
 }
 
 #[tauri::command]
-pub fn pc_agent_set_watcher_controls(
+pub async fn pc_agent_set_watcher_controls(
     paused: bool,
     pause_minutes: Option<u64>,
     pause_during_gameplay: bool,
     sync_on_game_close: bool,
 ) -> Result<WatcherControlStatusDto, CommandErrorDto> {
-    use crate::infrastructure::local::pc_agent::{default_pc_agent_state_dir, set_watcher_controls};
-    set_watcher_controls(
-        &default_pc_agent_state_dir(),
-        paused,
-        pause_minutes,
-        pause_during_gameplay,
-        sync_on_game_close,
-    )
-    .map_err(Into::into)
+    tokio::task::spawn_blocking(move || {
+        use crate::infrastructure::local::pc_agent::{default_pc_agent_state_dir, set_watcher_controls};
+        set_watcher_controls(
+            &default_pc_agent_state_dir(),
+            paused,
+            pause_minutes,
+            pause_during_gameplay,
+            sync_on_game_close,
+        )
+        .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(e.to_string()).to_dto())?
 }
 
 #[tauri::command]

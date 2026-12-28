@@ -47,12 +47,13 @@
         {% for dev in devices %}
         <tr>
           <td data-label="Nome" class="mobile-cell-stack">
-            <form method="post" action="{% url 'saves:device_update' dev.pk %}" id="dev-form-{{ dev.pk }}" style="display:flex;gap:0.4rem;align-items:center;width:100%;">
+            <form method="post" action="{% url 'saves:device_update' dev.pk %}" id="dev-form-{{ dev.pk }}" hidden>
               {% csrf_token %}
-              <input type="text" name="name" value="{{ dev.name }}" maxlength="50" class="input" style="padding:0.3rem 0.5rem;width:100%;" required>
+            </form>
+            <input type="text" name="name" form="dev-form-{{ dev.pk }}" value="{{ dev.name }}" maxlength="50" class="input" aria-label="Nome do dispositivo {{ dev.name }}" style="padding:0.3rem 0.5rem;width:100%;" required>
           </td>
           <td data-label="Observações" class="mobile-cell-stack">
-              <input type="text" name="notes" value="{{ dev.notes }}" maxlength="200" class="input" style="padding:0.3rem 0.5rem;width:100%;" placeholder="Sem observações">
+            <input type="text" name="notes" form="dev-form-{{ dev.pk }}" value="{{ dev.notes }}" maxlength="200" class="input" aria-label="Observações de {{ dev.name }}" style="padding:0.3rem 0.5rem;width:100%;" placeholder="Sem observações">
           </td>
           <td data-label="Acesso Desktop" class="mobile-cell-stack">
             {% if dev.active_api_tokens %}
@@ -110,10 +111,9 @@
           <td data-label="Ações">
             <div style="display:flex;gap:0.4rem;flex-wrap:wrap;justify-content:flex-end;">
               <button type="submit" form="dev-form-{{ dev.pk }}" class="btn btn-primary btn-sm">Salvar</button>
-            </form>
-              <form method="post" action="{% url 'saves:device_delete' dev.pk %}" onsubmit="return confirm('Remover o dispositivo {{ dev.name|escapejs }}? Os saves vinculados continuam intactos.');">
+              <form method="post" action="{% url 'saves:device_delete' dev.pk %}" data-confirm="Excluir o dispositivo {{ dev.name }}? Os saves vinculados continuam intactos." data-confirm-title="Excluir dispositivo?" data-confirm-cta="Excluir" data-confirm-danger="true">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-danger btn-sm">Remover</button>
+                <button type="submit" class="btn btn-danger btn-sm">Excluir</button>
               </form>
             </div>
           </td>
@@ -129,8 +129,8 @@
 
 {% for dev in devices %}
 <form method="post" action="{% url 'saves:device_webdav_upsert' dev.pk %}" id="wd-form-{{ dev.pk }}" hidden>{% csrf_token %}</form>
-<form method="post" action="{% url 'saves:device_webdav_revoke' dev.pk %}" id="wd-rev-{{ dev.pk }}" hidden onsubmit="return confirm('Revogar a credencial WebDAV de {{ dev.name|escapejs }}?');">{% csrf_token %}</form>
-<form method="post" action="{% url 'saves:device_revoke_access' dev.pk %}" id="dev-rev-{{ dev.pk }}" hidden onsubmit="return confirm('Revogar todos os tokens API e credencial WebDAV de {{ dev.name|escapejs }}?');">{% csrf_token %}</form>
+<form method="post" action="{% url 'saves:device_webdav_revoke' dev.pk %}" id="wd-rev-{{ dev.pk }}" hidden data-confirm="Revogar a credencial WebDAV de {{ dev.name }}?" data-confirm-title="Revogar credencial WebDAV?" data-confirm-cta="Revogar" data-confirm-danger="true">{% csrf_token %}</form>
+<form method="post" action="{% url 'saves:device_revoke_access' dev.pk %}" id="dev-rev-{{ dev.pk }}" hidden data-confirm="Revogar todos os tokens de acesso e credencial WebDAV de {{ dev.name }}?" data-confirm-title="Revogar acesso?" data-confirm-cta="Revogar acesso" data-confirm-danger="true">{% csrf_token %}</form>
 {% endfor %}
 
 <details class="advanced-box" id="sec-htpasswd">
@@ -169,7 +169,7 @@
           <td><span class="badge">{{ u.scheme }}</span></td>
           <td>
             {% if not user_is_readonly %}
-            <form method="post" action="{% url 'saves:webdav_user_delete' %}" onsubmit="return confirm('Remover {{ u.username|escapejs }} do webdav.htpasswd?');">
+            <form method="post" action="{% url 'saves:webdav_user_delete' %}" data-confirm="Excluir {{ u.username }} das credenciais WebDAV?" data-confirm-title="Excluir usuário WebDAV?" data-confirm-cta="Excluir" data-confirm-danger="true">
               {% csrf_token %}
               <input type="hidden" name="username" value="{{ u.username }}">
               <button type="submit" class="btn btn-danger btn-sm">Remover</button>

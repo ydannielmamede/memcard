@@ -385,11 +385,24 @@ export function StoragePage(_props: { variant?: string }) {
                               <span className={styles.cell} role="cell">
                                 <StatusBadge
                                   tone={stTone}
-                                  label={
-                                    job.progressPct !== null
-                                      ? `${job.status} (${job.progressPct}%)`
-                                      : job.status
-                                  }
+                                  label={(() => {
+                                    const labelMap: Record<string, string> = {
+                                      done: "Concluído",
+                                      ok: "Concluído",
+                                      success: "Concluído",
+                                      completed: "Concluído",
+                                      running: "Em andamento",
+                                      pending: "Pendente",
+                                      queued: "Na fila",
+                                      failed: "Falhou",
+                                      error: "Falhou",
+                                      cancelled: "Cancelado",
+                                    };
+                                    const text = labelMap[stLower] ?? job.status;
+                                    return job.progressPct !== null
+                                      ? `${text} (${job.progressPct}%)`
+                                      : text;
+                                  })()}
                                 />
                               </span>
                               <span className={styles.cell} role="cell">

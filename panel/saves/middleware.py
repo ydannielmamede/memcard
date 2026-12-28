@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import threading
 import time
 from urllib.parse import urlencode
 
@@ -17,6 +18,25 @@ from saves.services.runtime_settings import get_setting
 logger = logging.getLogger(__name__)
 
 TOTP_SESSION_KEY = "memcard_totp_verified_user_id"
+_RATE_LIMIT_LOCK = threading.Lock()
+
+
+def is_session_totp_satisfied(request) -> bool:
+    """Retorna True se o usuário autenticado por sessão não tem 2FA ou já validou o TOTP."""
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if request.session.get(TOTP_SESSION_KEY) == user.pk:
+        return True
+    try:
+        from saves.models import UserAccessProfile
+
+        has_totp = UserAccessProfile.objects.filter(
+            user=user, totp_enabled=True
+        ).exists()
+    except (OperationalError, ProgrammingError):
+        has_totp = False
+    return not has_totp
 
 
 def _parse_trusted_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -117,46 +137,57 @@ class RateLimitMiddleware:
         client_ip = get_client_ip(request)
         cache_key = f"memcard:rl:{bucket}:{client_ip}"
         now = time.time()
-        entry = cache.get(cache_key) or {"count": 0, "reset_at": now + window_sec}
+        with _RATE_LIMIT_LOCK:
+            entry = cache.get(cache_key)
+            if not entry or now >= entry.get("reset_at", 0):
+                entry = {"count": 0, "reset_at": now + window_sec}
 
-        if now >= entry["reset_at"]:
-            entry = {"count": 0, "reset_at": now + window_sec}
+            if entry["count"] >= max_attempts:
+                retry_after = max(1, int(entry["reset_at"] - now))
+                logger.warning(
+                    "Rate limit atingido (%s) para IP %s (retry_after=%ss)",
+                    bucket,
+                    client_ip,
+                    retry_after,
+                )
+                if is_json:
+                    resp = JsonResponse(
+                        {
+                            "status": "rate_limited",
+                            "detail": f"Muitas tentativas. Aguarde {retry_after}s e tente novamente.",
+                            "retry_after": retry_after,
+                        },
+                        status=429,
+                    )
+                else:
+                    resp = HttpResponse(
+                        f"Muitas tentativas de autenticação. Aguarde {retry_after} segundos e tente novamente.",
+                        status=429,
+                        content_type="text/plain; charset=utf-8",
+                    )
+                resp["Retry-After"] = str(retry_after)
+                return resp
 
-        if entry["count"] >= max_attempts:
-            retry_after = max(1, int(entry["reset_at"] - now))
-            logger.warning(
-                "Rate limit atingido (%s) para IP %s (retry_after=%ss)",
-                bucket,
-                client_ip,
-                retry_after,
-            )
-            if is_json:
-                resp = JsonResponse(
-                    {
-                        "status": "rate_limited",
-                        "detail": f"Muitas tentativas. Aguarde {retry_after}s e tente novamente.",
-                        "retry_after": retry_after,
-                    },
-                    status=429,
-                )
-            else:
-                resp = HttpResponse(
-                    f"Muitas tentativas de autenticação. Aguarde {retry_after} segundos e tente novamente.",
-                    status=429,
-                    content_type="text/plain; charset=utf-8",
-                )
-            resp["Retry-After"] = str(retry_after)
-            return resp
+            # Reserva slot atomicamente antes de executar a view para evitar bypass concorrente
+            if bucket not in {"login", "totp"}:
+                entry["count"] += 1
+                ttl = max(1, int(entry["reset_at"] - now))
+                cache.set(cache_key, entry, timeout=ttl)
 
         response = self.get_response(request)
 
-        # No login/2FA, sucesso (redirect 302) limpa o contador; falha (200) incrementa
-        if bucket in {"login", "totp"} and response.status_code == 302:
-            cache.delete(cache_key)
-        else:
-            entry["count"] += 1
-            ttl = max(1, int(entry["reset_at"] - now))
-            cache.set(cache_key, entry, timeout=ttl)
+        # No login/2FA, sucesso (redirect 302) limpa o contador; falha incrementa atomicamente
+        if bucket in {"login", "totp"}:
+            with _RATE_LIMIT_LOCK:
+                if response.status_code == 302:
+                    cache.delete(cache_key)
+                else:
+                    cur = cache.get(cache_key)
+                    if not cur or time.time() >= cur.get("reset_at", 0):
+                        cur = {"count": 0, "reset_at": time.time() + window_sec}
+                    cur["count"] += 1
+                    ttl = max(1, int(cur["reset_at"] - time.time()))
+                    cache.set(cache_key, cur, timeout=ttl)
 
         return response
 
@@ -189,19 +220,7 @@ class TwoFactorAuthMiddleware:
         if any(path.startswith(prefix) for prefix in self.EXEMPT_PREFIXES):
             return self.get_response(request)
 
-        if request.session.get(TOTP_SESSION_KEY) == user.pk:
-            return self.get_response(request)
-
-        try:
-            from saves.models import UserAccessProfile
-
-            has_totp = UserAccessProfile.objects.filter(
-                user=user, totp_enabled=True
-            ).exists()
-        except (OperationalError, ProgrammingError):
-            has_totp = False
-
-        if not has_totp:
+        if is_session_totp_satisfied(request):
             return self.get_response(request)
 
         verify_url = reverse("saves:totp_verify")

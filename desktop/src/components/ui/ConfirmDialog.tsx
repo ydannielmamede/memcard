@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { usePresence } from "../../styles/motion";
 import { Button } from "./Button";
 import styles from "./ConfirmDialog.module.css";
@@ -37,22 +38,20 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [typed, setTyped] = useState("");
   const presence = usePresence(open, 160);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  const descId = useId();
 
   useEffect(() => {
     if (!open) setTyped("");
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [busy, onCancel, open]);
+  useFocusTrap(dialogRef, {
+    active: open,
+    onEscape: onCancel,
+    disableEscape: busy,
+    autoFocus: true,
+  });
 
   if (!presence.mounted || typeof document === "undefined") return null;
 
@@ -67,17 +66,19 @@ export function ConfirmDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={[styles.dialog, presence.state === "exiting" ? styles.dialogExit : ""].filter(Boolean).join(" ")}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="memcard-confirm-title"
-        aria-describedby="memcard-confirm-desc"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
         onAnimationEnd={presence.onAnimationEnd}
       >
-        <h2 id="memcard-confirm-title" className={styles.title}>
+        <h2 id={titleId} className={styles.title}>
           {title}
         </h2>
-        <p id="memcard-confirm-desc" className={styles.description}>
+        <p id={descId} className={styles.description}>
           {description}
         </p>
         {consequence ? (

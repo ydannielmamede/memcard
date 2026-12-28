@@ -1,17 +1,32 @@
 {% with current=request.resolver_match.url_name|default:"" %}
-<nav class="settings-tabs" aria-label="Seções de configurações">
-  <a class="settings-tab {% if current == 'settings_hub' %}is-active{% endif %}" href="{% url 'saves:settings_hub' %}">Preferências</a>
-  <a class="settings-tab {% if 'device' in current %}is-active{% endif %}" href="{% url 'saves:device_list' %}">Dispositivos</a>
-  <a class="settings-tab {% if 'storage' in current %}is-active{% endif %}" href="{% url 'saves:storage_dashboard' %}">Armazenamento</a>
-  <a class="settings-tab {% if current == 'backup_hub' %}is-active{% endif %}" href="{% url 'saves:backup_hub' %}">Backup</a>
-  <a class="settings-tab {% if current == 'updates_hub' %}is-active{% endif %}" href="{% url 'saves:updates_hub' %}">Atualizações</a>
-  <a class="settings-tab {% if current == 'scan_history' %}is-active{% endif %}" href="{% url 'saves:scan_history' %}">Varreduras</a>
-  {% if not user_is_readonly %}
-  <a class="settings-tab {% if current == 'operations_dashboard' %}is-active{% endif %}" href="{% url 'saves:operations_dashboard' %}">Saúde</a>
-  {% endif %}
-  <a class="settings-tab {% if current == 'security_hub' %}is-active{% endif %}" href="{% url 'saves:security_hub' %}">Segurança</a>
-  {% if user.is_staff %}
-  <a class="settings-tab" href="{% url 'admin:index' %}">Admin</a>
-  {% endif %}
+<nav class="settings-groups-nav" aria-label="Seções de configurações">
+  <div class="settings-nav-group">
+    <span class="settings-nav-group-label">Geral</span>
+    <div class="settings-nav-group-items">
+      <a class="settings-tab {% if current == 'settings_hub' %}is-active{% endif %}" href="{% url 'saves:settings_hub' %}">Preferências</a>
+      <a class="settings-tab {% if 'device' in current %}is-active{% endif %}" href="{% url 'saves:device_list' %}">Dispositivos</a>
+      <a class="settings-tab {% if current == 'security_hub' %}is-active{% endif %}" href="{% url 'saves:security_hub' %}">Segurança</a>
+    </div>
+  </div>
+  <div class="settings-nav-group">
+    <span class="settings-nav-group-label">Dados</span>
+    <div class="settings-nav-group-items">
+      <a class="settings-tab {% if 'storage' in current %}is-active{% endif %}" href="{% url 'saves:storage_dashboard' %}">Armazenamento</a>
+      <a class="settings-tab {% if current == 'backup_hub' %}is-active{% endif %}" href="{% url 'saves:backup_hub' %}">Backup</a>
+    </div>
+  </div>
+  <div class="settings-nav-group">
+    <span class="settings-nav-group-label">Sistema</span>
+    <div class="settings-nav-group-items">
+      {% if not user_is_readonly %}
+      <a class="settings-tab {% if current == 'operations_dashboard' %}is-active{% endif %}" href="{% url 'saves:operations_dashboard' %}">Saúde</a>
+      {% endif %}
+      <a class="settings-tab {% if current == 'scan_history' %}is-active{% endif %}" href="{% url 'saves:scan_history' %}">Varreduras</a>
+      <a class="settings-tab {% if current == 'updates_hub' %}is-active{% endif %}" href="{% url 'saves:updates_hub' %}">Atualizações</a>
+      {% if user.is_staff %}
+      <a class="settings-tab" href="{% url 'admin:index' %}">Admin</a>
+      {% endif %}
+    </div>
+  </div>
 </nav>
 {% endwith %}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useFocusTrap } from "../../../hooks/useFocusTrap";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
@@ -28,6 +29,8 @@ export function ManualSaveUploadDialog({
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const presence = usePresence(open, 160);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -35,16 +38,12 @@ export function ManualSaveUploadDialog({
     setPickerNotice(null);
   }, [open, initialTargetPath]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onClose]);
+  useFocusTrap(dialogRef, {
+    active: open,
+    onEscape: onClose,
+    disableEscape: busy,
+    autoFocus: true,
+  });
 
   if (!presence.mounted) return null;
 
@@ -82,16 +81,18 @@ export function ManualSaveUploadDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={[styles.dialog, presence.state === "exiting" ? styles.dialogExit : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="manual-upload-title"
+        aria-labelledby={titleId}
         onAnimationEnd={presence.onAnimationEnd}
       >
         <div className={styles.header}>
           <div className={styles.titleBlock}>
             <span className={styles.eyebrow}>ENVIO SOB DEMANDA · {gameName}</span>
-            <h2 id="manual-upload-title" className={styles.title}>
+            <h2 id={titleId} className={styles.title}>
               Enviar save manual
             </h2>
           </div>

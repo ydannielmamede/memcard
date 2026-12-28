@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::AppUpdateStatusDto;
-use crate::infrastructure::filesystem::atomic::atomic_write_bytes;
 
 pub const DEFAULT_GITHUB_REPO: &str = "dannielmamede/memcard";
 
@@ -208,6 +207,24 @@ pub async fn check_app_update(repo_override: Option<&str>) -> AppResult<AppUpdat
     })
 }
 
+const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024;
+
+pub fn is_allowed_update_host(asset_url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(asset_url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com"
+        || host == "github-releases.githubusercontent.com"
+}
+
 pub async fn download_and_apply_app_update(
     asset_url: &str,
     expected_sha256: &str,
@@ -215,6 +232,11 @@ pub async fn download_and_apply_app_update(
     if !asset_url.starts_with("https://") {
         return Err(DomainError::TlsRequired(
             "URL de atualização precisa usar HTTPS.".to_string(),
+        ));
+    }
+    if !is_allowed_update_host(asset_url) {
+        return Err(DomainError::Validation(
+            "Origem da atualização não permitida. Use apenas releases oficiais do GitHub.".to_string(),
         ));
     }
     if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -234,11 +256,23 @@ pub async fn download_and_apply_app_update(
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error(std::io::Error::other("Muitos redirecionamentos."));
+            }
+            if !is_allowed_update_host(attempt.url().as_str()) {
+                return attempt.error(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Redirecionamento para host não permitido.",
+                ));
+            }
+            attempt.follow()
+        }))
         .user_agent("MemCard-Desktop")
         .build()
         .map_err(|e| DomainError::Unexpected(format!("Falha HTTP: {e}")))?;
 
-    let resp = client
+    let mut resp = client
         .get(asset_url)
         .send()
         .await
@@ -249,20 +283,57 @@ pub async fn download_and_apply_app_update(
             resp.status().as_u16()
         )));
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| DomainError::Network(format!("Erro ao ler download: {e}")))?;
+    if let Some(len) = resp.content_length() {
+        if len > MAX_UPDATE_BYTES {
+            return Err(DomainError::Validation(
+                "Arquivo de atualização excede o limite de 512 MB.".to_string(),
+            ));
+        }
+    }
 
-    let got_sha = hex::encode(Sha256::digest(&bytes));
+    let tmp_dest = appimage_path.with_extension("AppImage.new");
+    let mut out_file = fs::File::create(&tmp_dest).map_err(|e| {
+        DomainError::Unexpected(format!("Falha ao criar arquivo temporário: {e}"))
+    })?;
+    let mut hasher = Sha256::new();
+    let mut total_bytes: u64 = 0;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+                if total_bytes > MAX_UPDATE_BYTES {
+                    drop(out_file);
+                    let _ = fs::remove_file(&tmp_dest);
+                    return Err(DomainError::Validation(
+                        "Arquivo de atualização excede o limite de 512 MB.".to_string(),
+                    ));
+                }
+                hasher.update(&chunk);
+                if let Err(e) = std::io::Write::write_all(&mut out_file, &chunk) {
+                    drop(out_file);
+                    let _ = fs::remove_file(&tmp_dest);
+                    return Err(DomainError::Unexpected(format!(
+                        "Falha ao gravar atualização: {e}"
+                    )));
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                drop(out_file);
+                let _ = fs::remove_file(&tmp_dest);
+                return Err(DomainError::Network(format!("Erro ao ler download: {e}")));
+            }
+        }
+    }
+    drop(out_file);
+
+    let got_sha = hex::encode(hasher.finalize());
     if !got_sha.eq_ignore_ascii_case(expected_sha256) {
+        let _ = fs::remove_file(&tmp_dest);
         return Err(DomainError::IntegrityMismatch(
             "SHA-256 da atualização não confere. Arquivo descartado.".to_string(),
         ));
     }
-
-    let tmp_dest = appimage_path.with_extension("AppImage.new");
-    atomic_write_bytes(&tmp_dest, &bytes, false)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -283,7 +354,7 @@ pub async fn download_and_apply_app_update(
             .map(|n| n.to_string_lossy().into_owned()),
         asset_url: Some(asset_url.to_string()),
         sha256: Some(got_sha),
-        size_bytes: bytes.len() as u64,
+        size_bytes: total_bytes,
         published_at: None,
         can_self_update: true,
         status: "downloaded".to_string(),
@@ -311,5 +382,19 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string())
         );
         assert_eq!(parse_sha256_for_asset(sample, "other.AppImage"), None);
+    }
+
+    #[test]
+    fn update_host_allowlist_permits_only_github_releases() {
+        assert!(is_allowed_update_host(
+            "https://github.com/dannielmamede/memcard/releases/download/v0.2.0/MemCard.AppImage"
+        ));
+        assert!(is_allowed_update_host(
+            "https://objects.githubusercontent.com/github-production-release-asset-123/file"
+        ));
+        assert!(!is_allowed_update_host(
+            "http://github.com/dannielmamede/memcard/releases/download/v0.2.0/MemCard.AppImage"
+        ));
+        assert!(!is_allowed_update_host("https://evil.example.com/MemCard.AppImage"));
     }
 }

@@ -55,6 +55,35 @@ pub fn detect_retroarch_saves_dir(custom_path: Option<&str>) -> Option<PathBuf> 
 const MAX_HASH_FILE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
 
 fn sha256_file_hex(path: &Path) -> AppResult<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::UNIX_EPOCH;
+
+    static HASH_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u128, String)>>> = OnceLock::new();
+
+    let meta_pre = fs::metadata(path).map_err(|err| {
+        DomainError::Unexpected(format!(
+            "Falha ao inspecionar save {}: {err}",
+            path.display()
+        ))
+    })?;
+    let size_pre = meta_pre.len();
+    let mtime_pre = meta_pre
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    let cache = HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cs, cm, ch)) = guard.get(path) {
+            if *cs == size_pre && *cm == mtime_pre {
+                return Ok(ch.clone());
+            }
+        }
+    }
+
     let mut file = File::open(path).map_err(|err| match err.kind() {
         std::io::ErrorKind::PermissionDenied => DomainError::PermissionDenied(format!(
             "Permissão negada ao ler save {}: {err}",
@@ -86,7 +115,20 @@ fn sha256_file_hex(path: &Path) -> AppResult<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hex::encode(hasher.finalize()))
+    let digest = hex::encode(hasher.finalize());
+    let mtime_post = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 4096 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), (meta.len(), mtime_post, digest.clone()));
+    }
+    Ok(digest)
 }
 
 fn to_relative_slash_path(root: &Path, path: &Path) -> String {

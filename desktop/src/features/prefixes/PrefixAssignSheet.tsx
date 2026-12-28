@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
@@ -132,13 +133,14 @@ export function PrefixAssignSheet({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onCancel]);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  useFocusTrap(sheetRef, {
+    active: true,
+    onEscape: onCancel,
+    disableEscape: busy,
+    autoFocus: true,
+  });
 
   const selectedLibrary = useMemo(
     () => snapshot.libraries.find((l) => l.id === targetLibraryId) ?? null,
@@ -271,15 +273,17 @@ export function PrefixAssignSheet({
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         className={styles.sheet}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="prefix-assign-title"
+        aria-labelledby={titleId}
       >
         <div className={styles.header}>
           <div className={styles.headerText}>
             <div className={styles.titleRow}>
-              <h2 id="prefix-assign-title" className={styles.title}>
+              <h2 id={titleId} className={styles.title}>
                 Prefixo e compatibilidade — {game.gameName}
               </h2>
               <Tag tone="neutral">

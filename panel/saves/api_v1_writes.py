@@ -163,6 +163,14 @@ def _authorize_v1(
 
     user = getattr(request, "user", None)
     if user is not None and getattr(user, "is_authenticated", False):
+        from saves.middleware import is_session_totp_satisfied
+
+        if not is_session_totp_satisfied(request):
+            return None, _json_error(
+                "totp_required",
+                "Verificação de dois fatores (2FA) pendente nesta sessão.",
+                401,
+            )
         if require_write or require_admin:
             # Garante proteção CSRF em POST autenticado por cookie de sessão
             csrf_failure = CsrfViewMiddleware(lambda _req: None).process_view(
@@ -344,7 +352,7 @@ def api_v1_game_favorite(request, game_id: int):
         return _json_error("invalid_json", "Corpo JSON inválido.", 400)
     game = get_object_or_404(Game, pk=game_id)
     if "is_favorite" in body and body["is_favorite"] is not None:
-        game.is_favorite = bool(body["is_favorite"])
+        game.is_favorite = _parse_bool(body["is_favorite"], default=game.is_favorite)
     else:
         game.is_favorite = not game.is_favorite
     game.save(update_fields=["is_favorite", "updated_at"])
@@ -456,6 +464,9 @@ def api_v1_game_upload_save(request, game_id: int):
     try:
         upload_save_to_active(game, target_rel, uploaded, max_bytes=MAX_UPLOAD_BYTES)
         scan_saves(wait_for_lock=True)
+        from .services.storage import invalidate_storage_summary_cache
+
+        invalidate_storage_summary_cache()
     except PermissionError as exc:
         return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
     except ValueError as exc:
@@ -497,7 +508,7 @@ def api_v1_version_pin(request, version_id: int):
         return _json_error("invalid_json", "Corpo JSON inválido.", 400)
     version = get_object_or_404(SaveVersion.objects.select_related("game"), pk=version_id)
     if "pinned" in body and body["pinned"] is not None:
-        version.pinned = bool(body["pinned"])
+        version.pinned = _parse_bool(body["pinned"], default=version.pinned)
     elif "note" not in body:
         version.pinned = not version.pinned
     if "note" in body:
@@ -663,13 +674,21 @@ def api_v1_conflict_resolve(request, conflict_id: int):
     if body is None:
         return _json_error("invalid_json", "Corpo JSON inválido.", 400)
     conflict = get_object_or_404(Conflict.objects.select_related("game"), pk=conflict_id)
-    chosen_id = body.get("chosen_version_id")
+    chosen_id_raw = body.get("chosen_version_id")
+    try:
+        chosen_id = int(chosen_id_raw)
+    except (TypeError, ValueError):
+        return _json_error(
+            "validation_error",
+            "Informe um identificador numérico válido em 'chosen_version_id'.",
+            400,
+        )
     action = str(body.get("action") or "mark").strip().lower()
     if action not in {"mark", "restore"}:
         return _json_error("validation_error", "Ação inválida (use 'mark' ou 'restore').", 400)
     note = str(body.get("note") or "").strip()[:300]
     reason = str(body.get("resolution_reason") or "manual").strip()[:40]
-    cleanup_sync = bool(body.get("cleanup_sync_conflicts", False))
+    cleanup_sync = _parse_bool(body.get("cleanup_sync_conflicts"), default=False)
     confirm_text = str(body.get("confirm_text") or "").strip().upper()
     confirmed = confirm_text == "CONFIRMAR"
 
@@ -729,8 +748,12 @@ def api_v1_conflict_resolve(request, conflict_id: int):
     cleaned_count = 0
     if cleanup_sync and settings.ALLOW_RESTORE:
         cleaned_count = cleanup_sync_conflict_files(conflict)
+    scan_warning = ""
     if action == "restore":
-        scan_saves(wait_for_lock=True)
+        try:
+            scan_saves(wait_for_lock=True)
+        except Exception as exc:
+            scan_warning = f"Restauração aplicada, mas a reindexação imediata falhou: {redact_sensitive_text(exc)}"
 
     return _no_store(
         JsonResponse(
@@ -744,6 +767,7 @@ def api_v1_conflict_resolve(request, conflict_id: int):
                 "directive_published": directive_published,
                 "convergence_status": conflict.convergence_status,
                 "can_undo": bool(conflict.pre_restore_snapshot),
+                **({"scan_warning": scan_warning} if scan_warning else {}),
             }
         )
     )
@@ -832,7 +856,11 @@ def api_v1_conflict_undo(request, conflict_id: int):
         target=conflict.relative_path,
         detail=f"API v1 ({ctx['user_name']}) desfez restauração do conflito #{conflict.pk}",
     )
-    scan_saves(wait_for_lock=True)
+    scan_warning = ""
+    try:
+        scan_saves(wait_for_lock=True)
+    except Exception as exc:
+        scan_warning = f"Reversão aplicada, mas a reindexação imediata falhou: {redact_sensitive_text(exc)}"
     return _no_store(
         JsonResponse(
             {
@@ -840,6 +868,7 @@ def api_v1_conflict_undo(request, conflict_id: int):
                 "conflict_id": conflict.pk,
                 "convergence_status": conflict.convergence_status,
                 "is_open": conflict.is_open,
+                **({"scan_warning": scan_warning} if scan_warning else {}),
             }
         )
     )
@@ -884,7 +913,7 @@ def api_v1_storage_prune(request):
     body = _parse_json_body(request)
     if body is None:
         return _json_error("invalid_json", "Corpo JSON inválido.", 400)
-    dry_run = bool(body.get("dry_run", True))
+    dry_run = _parse_bool(body.get("dry_run"), default=True)
     if not dry_run:
         confirm_text = str(body.get("confirm_text") or "").strip().upper()
         if confirm_text != "CONFIRMAR":

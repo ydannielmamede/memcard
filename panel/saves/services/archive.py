@@ -54,7 +54,11 @@ def read_blob_bytes(path: Path) -> bytes:
     if name_low.endswith(".gz"):
         with gzip.open(path, "rb") as fh:
             return fh.read()
-    if name_low.endswith(".zst") and _zstd is not None:
+    if name_low.endswith(".zst"):
+        if _zstd is None:
+            raise RuntimeError(
+                "Suporte a compressão zstandard indisponível para ler este snapshot."
+            )
         dctx = _zstd.ZstdDecompressor()
         with path.open("rb") as fh:
             return dctx.decompress(fh.read())
@@ -80,6 +84,14 @@ def store_snapshot(source_path: Path, sha256: str) -> str:
             return existing_rel
 
     raw_bytes = source_path.read_bytes()
+    actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    if actual_sha256 != sha256:
+        # Evita envenenar um blob content-addressed quando o arquivo muda durante a varredura
+        sha256 = actual_sha256
+        for existing_suffix in (".zst", ".gz", ""):
+            existing_rel = snapshot_relpath_for_hash(sha256, suffix=existing_suffix)
+            if (archive_root / existing_rel).is_file():
+                return existing_rel
     mode = _active_compression_mode()
     payload = raw_bytes
     suffix = ""

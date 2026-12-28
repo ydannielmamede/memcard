@@ -37,11 +37,11 @@ export type NavGroup = { label?: string; items: NavItem[] };
 /** Destinos unificados (Conectar foi fundido em Conexões). */
 export const navGroups: NavGroup[] = [
   {
-    label: "MEUS JOGOS",
+    label: "JOGOS",
     items: [
       { id: "nav1", label: "Visão geral", to: "/overview", icon: navOverview },
       { id: "nav2", label: "Jogos", to: "/games", icon: navGames },
-      { id: "nav3", label: "Conflitos", to: "/conflicts", icon: navConflicts, badge: "2" },
+      { id: "nav3", label: "Conflitos", to: "/conflicts", icon: navConflicts },
     ],
   },
   {

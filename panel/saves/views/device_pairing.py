@@ -451,7 +451,7 @@ def device_pairing_webdav(request):
         return _reply({"ok": False, "error": "rate_limited"}, 429)
 
     ctx, err_resp = _authorize_v1(
-        request, ("agent", "write", "admin"), allow_query_token=False, require_write=False
+        request, ("agent", "write", "admin"), allow_query_token=False, require_write=True
     )
     if err_resp is not None:
         return err_resp

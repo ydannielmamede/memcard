@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
@@ -9,6 +9,7 @@ import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { formatBytes, formatDateTime } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { ConflictDetailDto, ConflictsListDto } from "../../services/types";
 import { CandidateCard } from "./components/CandidateCard";
@@ -70,15 +71,19 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     }
   }, [backend.isTauri, statusFilter]);
 
+  const detailSeqRef = useRef(0);
   const loadDetail = useCallback(
     async (conflictId: number) => {
       if (!backend.isTauri) return;
+      const seq = ++detailSeqRef.current;
       setErrorMsg(null);
       try {
         const det = await tauriClient.getConflictDetail(conflictId);
+        if (seq !== detailSeqRef.current) return;
         setDetail(det);
         setChosenVersionId(det.candidates[0]?.id ?? null);
       } catch (err) {
+        if (seq !== detailSeqRef.current) return;
         setErrorMsg(normalizeCommandError(err).message);
       }
     },
@@ -323,8 +328,10 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                           Dispositivo: {cand.device ?? "desconhecido"}
                           {cand.profile ? ` · Perfil: ${cand.profile}` : ""}
                           {"\n"}
-                          {cand.modifiedAt ?? cand.detectedAt ?? "horário desconhecido"} ·{" "}
-                          {cand.size} bytes
+                          {cand.modifiedAt || cand.detectedAt
+                            ? formatDateTime(cand.modifiedAt ?? cand.detectedAt ?? "")
+                            : "horário desconhecido"}{" "}
+                          · {formatBytes(cand.size)}
                         </p>
                         <div className={styles.divider} />
                         <div>
@@ -401,11 +408,12 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                         <p className={styles.decisionDescription}>
                           {canRestore
                             ? "Substitui o save ativo no servidor. Digite CONFIRMAR para habilitar."
-                            : "Restauração direta bloqueada (ALLOW_RESTORE=False ou sessão somente leitura)."}
+                            : "Restauração direta protegida pelo servidor ou sessão somente leitura."}
                         </p>
                         {canRestore ? (
                           <input
                             type="text"
+                            aria-label="Digite CONFIRMAR para restaurar a versão escolhida"
                             placeholder="CONFIRMAR"
                             value={confirmText}
                             onChange={(e) => setConfirmText(e.target.value)}
@@ -436,7 +444,13 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                             detail.convergenceStatus === "converged" ? "success" : "warning"
                           }
                         >
-                          Convergência: {detail.convergenceStatus}
+                          Convergência:{" "}
+                          {({
+                            open: "Aberto",
+                            pending: "Aguardando convergência",
+                            converged: "Convergido",
+                            reverted: "Desfeito",
+                          } as Record<string, string>)[detail.convergenceStatus] ?? detail.convergenceStatus}
                         </Tag>
                       ) : null}
                     </div>

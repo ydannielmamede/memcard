@@ -14,7 +14,7 @@
   <div class="page-actions">
     {% if override_count %}
       <span class="badge badge-accent">{{ override_count }} personalizado(s)</span>
-      <form method="post" action="{% url 'saves:settings_hub' %}" onsubmit="return confirm('Voltar todas as configurações para os valores padrão?');">
+      <form method="post" action="{% url 'saves:settings_hub' %}" data-confirm="Voltar todas as configurações para os valores padrão?" data-confirm-title="Restaurar padrões?" data-confirm-cta="Restaurar padrões" data-confirm-danger="true">
         {% csrf_token %}
         <input type="hidden" name="action" value="reset_all">
         <button type="submit" class="btn btn-danger btn-sm">Restaurar padrões</button>

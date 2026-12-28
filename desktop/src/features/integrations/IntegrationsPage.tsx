@@ -378,7 +378,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
               </div>
               <p className={styles.rowDescription}>{backend.pcAgent?.message ?? "Verificando…"}</p>
             </div>
-            <LinkButton to="/pc-sync">Abrir</LinkButton>
+            <LinkButton to="/pc-sync">Abrir Este PC</LinkButton>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
@@ -411,7 +411,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
                 Procurar jogos
               </LinkButton>
             ) : (
-              <LinkButton to="/pc-sync?expand=recomps">Abrir</LinkButton>
+              <LinkButton to="/pc-sync?expand=recomps">Abrir Nativos / Recompilados</LinkButton>
             )}
           </div>
 
@@ -451,7 +451,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
                   : "Instalação da Steam ainda não detectada automaticamente."}
               </p>
             </div>
-            <LinkButton to="/pc-sync">Abrir</LinkButton>
+            <LinkButton to="/pc-sync">Abrir Este PC</LinkButton>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />

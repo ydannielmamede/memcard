@@ -76,7 +76,7 @@
     <p class="muted" style="font-size:0.86rem;margin:0.35rem 0 0.75rem;">
       Ativado em {{ profile.totp_confirmed_at|date:"d/m/Y H:i"|default:"—" }}. Novos logins exigirão código TOTP ou código de recuperação.
     </p>
-    <form method="post" action="{% url 'saves:totp_disable' %}" onsubmit="return confirm('Desativar 2FA (TOTP) na sua conta?');">
+    <form method="post" action="{% url 'saves:totp_disable' %}" data-confirm="Desativar autenticação de dois fatores (2FA) na sua conta?" data-confirm-title="Desativar 2FA?" data-confirm-cta="Desativar" data-confirm-danger="true">
       {% csrf_token %}
       <button type="submit" class="btn btn-danger btn-sm">Desativar 2FA</button>
     </form>
@@ -209,7 +209,7 @@
           </td>
           <td>
             {% if tok.is_active %}
-            <form method="post" action="{% url 'saves:api_token_revoke' tok.pk %}" onsubmit="return confirm('Revogar o token {{ tok.name|escapejs }}?');">
+            <form method="post" action="{% url 'saves:api_token_revoke' tok.pk %}" data-confirm="Revogar o token {{ tok.name }}?" data-confirm-title="Revogar token?" data-confirm-cta="Revogar" data-confirm-danger="true">
               {% csrf_token %}
               <button type="submit" class="btn btn-danger btn-sm">Revogar</button>
             </form>
@@ -281,7 +281,7 @@
                   {% if entry.role == "readonly" %}Promover a Admin{% else %}Tornar Somente leitura{% endif %}
                 </button>
               </form>
-              <form method="post" action="{% url 'saves:panel_user_delete' entry.user.pk %}" onsubmit="return confirm('Remover o usuário {{ entry.user.username|escapejs }}?');">
+              <form method="post" action="{% url 'saves:panel_user_delete' entry.user.pk %}" data-confirm="Excluir o usuário {{ entry.user.username }}?" data-confirm-title="Excluir usuário?" data-confirm-cta="Excluir" data-confirm-danger="true">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-danger btn-sm">Remover</button>
               </form>

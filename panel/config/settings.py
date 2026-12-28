@@ -125,6 +125,7 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": DB_PATH,
+            "CONN_MAX_AGE": 0 if _RUNNING_TESTS else int(os.environ.get("DB_CONN_MAX_AGE", "60")),
             "OPTIONS": {
                 "timeout": 30,
             },

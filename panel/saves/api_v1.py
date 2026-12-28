@@ -12,8 +12,9 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
+from .middleware import is_session_totp_satisfied
 from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun
-from .services.audit import authenticate_api_token
+from .services.audit import authenticate_api_token, authenticate_api_token_any
 from .services.jobs import is_scanner_worker_alive, scanner_heartbeat_age_seconds
 from .services.maintenance import read_backup_status, read_snapshot_verify_status
 from .services.observability import (
@@ -39,13 +40,15 @@ def _extract_api_token(request) -> str:
 def _is_api_v1_authorized(request) -> bool:
     user = getattr(request, "user", None)
     if user is not None and user.is_authenticated:
-        return True
+        return is_session_totp_satisfied(request)
     raw = _extract_api_token(request)
     if not raw:
         return False
-    for scope in ("readonly", "scan", "agent", "write", "admin"):
-        if authenticate_api_token(raw, scope) is not None:
-            return True
+    _tok, allowed = authenticate_api_token_any(
+        raw, ("readonly", "scan", "agent", "write", "admin")
+    )
+    if allowed:
+        return True
     legacy = str(get_setting("SCAN_WEBHOOK_TOKEN", "") or "")
     return bool(legacy and hmac.compare_digest(raw, legacy))
 
@@ -96,6 +99,7 @@ def api_v1_index(request):
                 "index": "/api/v1/",
                 "me": "GET /api/v1/me/",
                 "games": "GET /api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
+                "games_index": "GET /api/v1/games/index/",
                 "game_detail": "GET /api/v1/games/<id>/",
                 "game_cover": "GET /api/v1/games/<id>/cover/",
                 "game_banner": "GET /api/v1/games/<id>/banner/",
@@ -129,6 +133,46 @@ def api_v1_index(request):
             },
         }
     )
+
+
+@require_GET
+@_api_v1_required
+def api_v1_games_index(request):
+    """Índice leve completo do catálogo para deduplicação e busca rápida no Desktop."""
+    latest_ver = SaveVersion.objects.filter(game=OuterRef("pk")).order_by("-modified_at", "-id")
+    qs = Game.objects.annotate(
+        version_count=Count("versions", distinct=True),
+        last_modified=Max("versions__modified_at"),
+        open_conflicts_count=Count(
+            "conflicts", filter=Q(conflicts__resolved_at__isnull=True), distinct=True
+        ),
+        latest_version_id=Subquery(latest_ver.values("pk")[:1]),
+        latest_device=Subquery(latest_ver.values("device__name")[:1]),
+        latest_sha256=Subquery(latest_ver.values("sha256")[:1]),
+        latest_size=Subquery(latest_ver.values("size")[:1]),
+        latest_relative_path=Subquery(latest_ver.values("relative_path")[:1]),
+    ).order_by("-is_favorite", "-last_modified", "name")
+    items = [
+        {
+            "id": g.pk,
+            "name": g.name,
+            "platform": g.platform,
+            "is_favorite": g.is_favorite,
+            "version_count": g.version_count,
+            "open_conflicts": g.open_conflicts_count,
+            "last_modified": g.last_modified.isoformat() if g.last_modified else None,
+            "latest_version_id": g.latest_version_id,
+            "latest_device": g.latest_device,
+            "latest_sha256": g.latest_sha256,
+            "latest_size": g.latest_size,
+            "latest_relative_path": g.latest_relative_path,
+            "latest_filename": (
+                Path(g.latest_relative_path).name if g.latest_relative_path else None
+            ),
+        }
+        for g in qs
+    ]
+    return JsonResponse({"ok": True, "total": len(items), "games": items})
 
 
 @require_GET

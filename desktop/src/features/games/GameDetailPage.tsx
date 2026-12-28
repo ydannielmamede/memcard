@@ -109,7 +109,6 @@ export function GameDetailPage({
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [deleteVersionId, setDeleteVersionId] = useState<number | null>(null);
   const [showGameDeleteConfirm, setShowGameDeleteConfirm] = useState(false);
-  const [gameDeleteConfirmText, setGameDeleteConfirmText] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [applyToPcAfterRestore, setApplyToPcAfterRestore] = useState(true);
   const [confirmLocalPull, setConfirmLocalPull] = useState(false);
@@ -168,15 +167,15 @@ export function GameDetailPage({
       setRetentionInput(
         res.retentionKeepOverride !== null ? String(res.retentionKeepOverride) : "",
       );
-      if (res.versions.length > 0 && !uploadTarget) {
-        setUploadTarget(res.versions[0].relativePath);
+      if (res.versions.length > 0) {
+        setUploadTarget((prev) => prev || res.versions[0].relativePath);
       }
     } catch (err) {
       setErrorMsg(normalizeCommandError(err).message);
     } finally {
       setLoading(false);
     }
-  }, [backend.isTauri, numericId, uploadTarget]);
+  }, [backend.isTauri, numericId]);
 
   useEffect(() => {
     if (backend.isTauri && numericId) {
@@ -216,84 +215,6 @@ export function GameDetailPage({
     if (!backend.isTauri || !detail) return;
     void loadSyncComparison(detail);
   }, [backend.isTauri, detail, loadSyncComparison]);
-
-  if (!backend.isTauri) {
-    const game = findGameBySlug(slug);
-    if (!game) {
-      return (
-        <>
-          <PageHeader
-            eyebrow="BIBLIOTECA  /  JOGOS"
-            title="Jogo não encontrado"
-            subtitle="O endereço solicitado não corresponde a nenhum jogo catalogado."
-          />
-          <div className={styles.content}>
-            <div className={styles.actions}>
-              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
-            </div>
-            <Panel>
-              <h2 className={styles.notFoundTitle}>Entrada inexistente no catálogo</h2>
-              <p className={styles.notFoundBody}>
-                Não encontramos saves catalogados para o identificador &ldquo;{slug ?? ""}&rdquo;. Retorne ao
-                catálogo para consultar um dos jogos disponíveis.
-              </p>
-            </Panel>
-          </div>
-        </>
-      );
-    }
-
-    const metaLine = game.slotLabel
-      ? `${game.platformsLabel} · ${game.slotLabel} · ${game.lastActivityDetail}`
-      : `${game.platformsLabel} · ${game.lastActivityDetail}`;
-
-    return (
-      <>
-        <div className={styles.topBar}>
-          <LinkButton to="/games">← Voltar aos jogos</LinkButton>
-          <Tag tone="neutral">No servidor</Tag>
-        </div>
-        <PageHeader
-          eyebrow="BIBLIOTECA / JOGOS"
-          title={game.title}
-          subtitle="Consultar o histórico não inicia o jogo nem altera seus arquivos."
-        />
-        <div className={styles.content}>
-          <Panel className={styles.hero}>
-            <div className={styles.heroRow}>
-              <div
-                className={styles.coverFrame}
-                style={game.coverBg ? { background: game.coverBg } : undefined}
-              >
-                <img className={styles.cover} src={game.cover} alt={`Capa de ${game.title}`} />
-              </div>
-              <div className={styles.heroInfo}>
-                <p className={styles.gameEyebrow}>{game.eyebrow}</p>
-                <h2 className={styles.versionsTitle}>{game.versionsDetailTitle}</h2>
-                <p className={styles.meta}>{metaLine}</p>
-                <span className={styles.infoPill}>ⓘ Consulta sem alterações</span>
-              </div>
-            </div>
-          </Panel>
-          <div className={styles.detailGrid}>
-            <VersionTimeline
-              entries={game.history}
-              onPinClick={() =>
-                openDialog(readOnly ? GAMES_DIALOG_IDS.restrictedAction : GAMES_DIALOG_IDS.pinVersion)
-              }
-            />
-            <Panel className={styles.policyCard}>
-              <h2 className={styles.versionsTitle}>Política deste jogo</h2>
-              <p className={styles.meta}>
-                Manter versões recentes e snapshots protegidos contra limpeza automática.
-              </p>
-              <span className={styles.infoPill}>Retenção padrão do servidor</span>
-            </Panel>
-          </div>
-        </div>
-      </>
-    );
-  }
 
   const localOnlyTarget = (() => {
     if (!localOnly || !slug) return null;
@@ -613,6 +534,84 @@ export function GameDetailPage({
     }
   }, [backend.isTauri, canWrite, detail, fetchMediaFromSgdb]);
 
+  if (!backend.isTauri) {
+    const game = findGameBySlug(slug);
+    if (!game) {
+      return (
+        <>
+          <PageHeader
+            eyebrow="BIBLIOTECA  /  JOGOS"
+            title="Jogo não encontrado"
+            subtitle="O endereço solicitado não corresponde a nenhum jogo catalogado."
+          />
+          <div className={styles.content}>
+            <div className={styles.actions}>
+              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+            </div>
+            <Panel>
+              <h2 className={styles.notFoundTitle}>Entrada inexistente no catálogo</h2>
+              <p className={styles.notFoundBody}>
+                Não encontramos saves catalogados para o identificador &ldquo;{slug ?? ""}&rdquo;. Retorne ao
+                catálogo para consultar um dos jogos disponíveis.
+              </p>
+            </Panel>
+          </div>
+        </>
+      );
+    }
+
+    const metaLine = game.slotLabel
+      ? `${game.platformsLabel} · ${game.slotLabel} · ${game.lastActivityDetail}`
+      : `${game.platformsLabel} · ${game.lastActivityDetail}`;
+
+    return (
+      <>
+        <div className={styles.topBar}>
+          <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+          <Tag tone="neutral">No servidor</Tag>
+        </div>
+        <PageHeader
+          eyebrow="BIBLIOTECA / JOGOS"
+          title={game.title}
+          subtitle="Consultar o histórico não inicia o jogo nem altera seus arquivos."
+        />
+        <div className={styles.content}>
+          <Panel className={styles.hero}>
+            <div className={styles.heroRow}>
+              <div
+                className={styles.coverFrame}
+                style={game.coverBg ? { background: game.coverBg } : undefined}
+              >
+                <img className={styles.cover} src={game.cover} alt={`Capa de ${game.title}`} />
+              </div>
+              <div className={styles.heroInfo}>
+                <p className={styles.gameEyebrow}>{game.eyebrow}</p>
+                <h2 className={styles.versionsTitle}>{game.versionsDetailTitle}</h2>
+                <p className={styles.meta}>{metaLine}</p>
+                <span className={styles.infoPill}>ⓘ Consulta sem alterações</span>
+              </div>
+            </div>
+          </Panel>
+          <div className={styles.detailGrid}>
+            <VersionTimeline
+              entries={game.history}
+              onPinClick={() =>
+                openDialog(readOnly ? GAMES_DIALOG_IDS.restrictedAction : GAMES_DIALOG_IDS.pinVersion)
+              }
+            />
+            <Panel className={styles.policyCard}>
+              <h2 className={styles.versionsTitle}>Política deste jogo</h2>
+              <p className={styles.meta}>
+                Manter versões recentes e snapshots protegidos contra limpeza automática.
+              </p>
+              <span className={styles.infoPill}>Retenção padrão do servidor</span>
+            </Panel>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   const handleActionError = (err: unknown) => {
     const normalized = normalizeCommandError(err);
     setErrorMsg(normalized.message);
@@ -882,7 +881,7 @@ export function GameDetailPage({
         pluralize(res.deletedSnapshots, "snapshot", "snapshots"),
       ];
       if (res.manifestUpdated) parts.push("manifesto atualizado");
-      if (res.tombstoneWritten) parts.push("tombstone gravado para sincronização");
+      if (res.tombstoneWritten) parts.push("registro de exclusão gravado para sincronização");
       if (res.localDetails.length > 0) parts.push(...res.localDetails);
       const summary = `${parts.join(" · ")}.`;
       setFeedback(
@@ -905,9 +904,8 @@ export function GameDetailPage({
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const res = await tauriClient.deleteGame(detail.id, gameDeleteConfirmText.trim());
+      const res = await tauriClient.deleteGame(detail.id, "CONFIRMAR");
       setShowGameDeleteConfirm(false);
-      setGameDeleteConfirmText("");
       invalidateGameMedia(detail.id, "cover");
       invalidateGameMedia(detail.id, "banner");
       await refreshAfterDelete();
@@ -1172,8 +1170,8 @@ export function GameDetailPage({
         <section
           className={styles.steamHero}
           style={{
-            background: "linear-gradient(90deg, var(--surface-panel) 0%, #14222c 100%)",
-            borderColor: "#2a4d63",
+            background: "var(--surface-panel)",
+            borderColor: "var(--border-default)",
           }}
         >
           <div className={styles.steamHeroInner}>
@@ -1207,13 +1205,14 @@ export function GameDetailPage({
                 style={{
                   flexDirection: "column",
                   gap: 6,
-                  background: "linear-gradient(145deg, #1d2433 0%, #111318 100%)",
+                  background: "var(--surface-panel-elevated)",
+                  borderColor: "var(--border-default)",
                 }}
               >
-                <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-info)" }}>
+                <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)" }}>
                   {monogram}
                 </span>
-                <span style={{ fontSize: 10.5, fontWeight: 500, color: "var(--text-muted-soft)" }}>
+                <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}>
                   Sem capa
                 </span>
               </div>
@@ -1457,7 +1456,6 @@ export function GameDetailPage({
                   onOpenLocalDir={() => void handleOpenLocalSaveDir()}
                   onDeleteAllSaves={() => {
                     setShowGameDeleteConfirm((v) => !v);
-                    setGameDeleteConfirmText("");
                     setDeleteVersionId(null);
                     setRestoreVersionId(null);
                   }}
@@ -1527,7 +1525,7 @@ export function GameDetailPage({
                     disabled={!canRestore || deleteBusy || restoreBusy}
                     title={
                       !canRestore
-                        ? "Upload direto bloqueado: requer escopo write/admin e ALLOW_RESTORE=True no servidor."
+                        ? "Upload direto protegido: requer permissão de escrita e restauração habilitada no servidor."
                         : "Enviar arquivo de save manualmente para o servidor"
                     }
                     onClick={() => setUploadDialogOpen(true)}
@@ -1589,81 +1587,25 @@ export function GameDetailPage({
         </Panel>
       ) : null}
 
-      {showGameDeleteConfirm && detail ? (
-        <Panel>
-          <div
-            role="region"
-            aria-label={`Confirmar exclusão completa de ${detail.name}`}
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              borderLeft: "3px solid var(--danger, #e5484d)",
-              paddingLeft: 12,
-            }}
-          >
-            <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>
-              Apagar todos os saves de &ldquo;{detail.name}&rdquo;
-            </h3>
-            <p className={styles.meta}>
-              Esta ação é permanente: remove {pluralize(detail.versions.length, "versão", "versões")} do banco de dados,
-              arquivos ativos no servidor, snapshots, conflitos, manifestos e cópias/estado de
-              sincronização locais neste PC. Um tombstone será gravado para evitar que outros
-              dispositivos reenviem o save.
-            </p>
-            {detail.versions.some((v) => v.pinned) ? (
-              <Callout tone="warning">
-                Atenção: este jogo possui{" "}
-                {pluralize(detail.versions.filter((v) => v.pinned).length, "versão fixada", "versões fixadas")} que também
-                serão apagadas permanentemente.
-              </Callout>
-            ) : null}
-            <p className={styles.meta}>
-              Digite <code>CONFIRMAR</code> para apagar todos os saves deste jogo de todo o sistema.
-            </p>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <input
-                type="text"
-                autoFocus
-                placeholder="CONFIRMAR"
-                value={gameDeleteConfirmText}
-                onChange={(e) => setGameDeleteConfirmText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    gameDeleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
-                    !deleteBusy
-                  ) {
-                    void handleDeleteGameConfirm();
-                  }
-                }}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  border: "1px solid var(--border-default)",
-                  background: "var(--surface-panel)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              <Button
-                tone="danger"
-                disabled={deleteBusy || gameDeleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"}
-                onClick={() => void handleDeleteGameConfirm()}
-              >
-                {deleteBusy ? "Apagando..." : "Apagar tudo permanentemente"}
-              </Button>
-              <Button
-                disabled={deleteBusy}
-                onClick={() => {
-                  setShowGameDeleteConfirm(false);
-                  setGameDeleteConfirmText("");
-                }}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </div>
-        </Panel>
+      {detail ? (
+        <ConfirmDialog
+          open={showGameDeleteConfirm}
+          title={`Excluir "${detail.name}" e todos os saves?`}
+          description="Esta ação é permanente: remove o jogo do catálogo, versões do banco de dados, snapshots, conflitos e cria um registro de exclusão para sincronizar com outros dispositivos."
+          consequence={
+            detail.versions.some((v) => v.pinned)
+              ? `Atenção: ${pluralize(detail.versions.length, "versão", "versões")} (${pluralize(detail.versions.filter((v) => v.pinned).length, "fixada", "fixadas")}) serão excluídas definitivamente. Os arquivos originais do jogo neste PC não são apagados.`
+              : `${pluralize(detail.versions.length, "versão", "versões")} serão excluídas definitivamente. Os arquivos originais do jogo neste PC não são apagados.`
+          }
+          confirmLabel="Excluir definitivamente"
+          tone="danger"
+          requireKeyword="CONFIRMAR"
+          busy={deleteBusy}
+          onCancel={() => {
+            setShowGameDeleteConfirm(false);
+          }}
+          onConfirm={() => void handleDeleteGameConfirm()}
+        />
       ) : null}
 
       {errorMsg || detail?.fromCache ? (
@@ -1963,6 +1905,7 @@ export function GameDetailPage({
                           <input
                             type="text"
                             autoFocus
+                            aria-label="Digite CONFIRMAR para aplicar restauração"
                             placeholder="CONFIRMAR"
                             value={confirmText}
                             onChange={(e) => setConfirmText(e.target.value)}

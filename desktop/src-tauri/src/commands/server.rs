@@ -49,8 +49,11 @@ pub async fn server_connect(
 }
 
 #[tauri::command]
-pub fn server_disconnect(state: State<'_, Arc<AppState>>) -> Result<(), CommandErrorDto> {
-    use_cases::server_disconnect(&state).map_err(Into::into)
+pub async fn server_disconnect(state: State<'_, Arc<AppState>>) -> Result<(), CommandErrorDto> {
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || use_cases::server_disconnect(&state).map_err(Into::into))
+        .await
+        .map_err(|e| crate::domain::errors::DomainError::Unexpected(e.to_string()).to_dto())?
 }
 
 #[tauri::command]
@@ -141,36 +144,55 @@ pub async fn server_claim_deep_link_pairing(
     allow_insecure_local_http: Option<bool>,
 ) -> Result<ServerPairingPollResultDto, CommandErrorDto> {
     let allow_http = allow_insecure_local_http.unwrap_or(false);
-    let clean_url = server_url.trim().trim_end_matches('/').to_string();
-    if !(clean_url.starts_with("https://") || (allow_http && clean_url.starts_with("http://"))) {
-        return Err(CommandErrorDto::from(
-            crate::domain::errors::DomainError::TlsRequired(
-                "Servidor HTTP local requer permitir HTTP local nas configurações.".to_string(),
-            ),
-        ));
-    }
-    let claim_url = format!("{clean_url}/api/v1/device-pairings/claim/");
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(6))
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Unexpected(e.to_string())))?;
+    let validated = crate::infrastructure::network::url_policy::validate_base_url(
+        &server_url,
+        allow_http,
+    )
+    .map_err(CommandErrorDto::from)?;
+    let clean_url = validated.as_str().trim_end_matches('/').to_string();
+    let claim_url = validated
+        .join("api/v1/device-pairings/claim/")
+        .map_err(|e| {
+            CommandErrorDto::from(crate::domain::errors::DomainError::Validation(format!(
+                "URL de pareamento inválida: {e}"
+            )))
+        })?;
+    let client = crate::infrastructure::network::url_policy::build_http_client(
+        &validated,
+        allow_http,
+        std::time::Duration::from_secs(6),
+        std::time::Duration::from_secs(12),
+    )
+    .map_err(CommandErrorDto::from)?;
 
     let resp = client
-        .post(&claim_url)
+        .post(claim_url)
         .json(&serde_json::json!({
             "code": code.trim().to_ascii_uppercase().replace('-', ""),
             "device_name": device_name.trim(),
         }))
         .send()
         .await
-        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::Network(format!("Falha ao conectar: {e}"))))?;
+        .map_err(|e| {
+            CommandErrorDto::from(crate::infrastructure::network::url_policy::map_reqwest_error(
+                e,
+                "pareamento por link",
+            ))
+        })?;
 
     let status = resp.status();
-    let payload: serde_json::Value = resp
-        .json()
+    let body_bytes = crate::infrastructure::network::url_policy::read_body_limited(
+        resp,
+        1024 * 1024,
+        "/api/v1/device-pairings/claim/",
+    )
         .await
-        .map_err(|e| CommandErrorDto::from(crate::domain::errors::DomainError::ServerIncompatible(format!("Resposta inválida: {e}"))))?;
+        .map_err(CommandErrorDto::from)?;
+    let payload: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|e| {
+        CommandErrorDto::from(crate::domain::errors::DomainError::ServerIncompatible(format!(
+            "Resposta inválida: {e}"
+        )))
+    })?;
 
     if !status.is_success() || !payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         let msg = payload

@@ -197,7 +197,7 @@
           Aceita extensões (<span class="mono">.bsv</span>), pastas (<span class="mono">retroarch/custom/</span>) ou globs (<span class="mono">*.bak</span>). A próxima varredura remove automaticamente do histórico arquivos que passaram a ser ignorados.
         </div>
       </div>
-      <form method="post" action="{% url 'saves:cleanup_ignored' %}" onsubmit="return confirm('Remover do banco todas as versões, conflitos e jogos órfãos que correspondem às regras ignoradas?');">
+      <form method="post" action="{% url 'saves:cleanup_ignored' %}" data-confirm="Excluir do banco todas as versões, conflitos e jogos órfãos que correspondem às regras ignoradas?" data-confirm-title="Limpar registros ignorados?" data-confirm-cta="Excluir" data-confirm-danger="true">
         {% csrf_token %}
         <button type="submit" class="btn btn-sm btn-danger">Limpar ignorados do banco</button>
       </form>

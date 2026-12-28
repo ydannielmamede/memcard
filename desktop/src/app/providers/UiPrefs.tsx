@@ -23,6 +23,10 @@ type UiPrefs = {
   reducedMotion: boolean;
   toggleReducedMotion: () => void;
   setReducedMotion: (next: boolean) => void;
+  sidebarCollapsed: boolean;
+  isAutoCollapsed: boolean;
+  toggleSidebarCollapsed: () => void;
+  setSidebarCollapsed: (next: boolean) => void;
   applyPrefs: (next: { theme?: ThemeMode; compact?: boolean; reducedMotion?: boolean }) => void;
 };
 
@@ -68,6 +72,26 @@ function readStoredReducedMotion(): boolean {
   }
 }
 
+function readStoredSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("memcard.sidebarCollapsed") === "true";
+  } catch {
+    return false;
+  }
+}
+
+function detectNarrowViewport(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  try {
+    return window.matchMedia("(max-width: 899px)").matches;
+  } catch {
+    return false;
+  }
+}
+
 function pulseThemeTransition() {
   if (typeof document === "undefined" || typeof window === "undefined") return;
   if (document.documentElement.dataset.reducedMotion === "true") return;
@@ -83,6 +107,23 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
   const [systemTheme, setSystemTheme] = useState<Theme>(detectSystemTheme);
   const [compact, setCompact] = useState<boolean>(readStoredCompact);
   const [reducedMotion, setReducedMotionState] = useState<boolean>(readStoredReducedMotion);
+  const [manualCollapsed, setManualCollapsed] = useState<boolean>(readStoredSidebarCollapsed);
+  const [isAutoCollapsed, setIsAutoCollapsed] = useState<boolean>(detectNarrowViewport);
+  const sidebarCollapsed = isAutoCollapsed || manualCollapsed;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    let media: MediaQueryList | null = null;
+    try {
+      media = window.matchMedia("(max-width: 899px)");
+      const onChange = (event: MediaQueryListEvent) => setIsAutoCollapsed(event.matches);
+      setIsAutoCollapsed(media.matches);
+      media.addEventListener("change", onChange);
+      return () => media?.removeEventListener("change", onChange);
+    } catch {
+      return undefined;
+    }
+  }, []);
 
   const followsSystem = themeMode === "system";
   const theme: Theme = themeMode === "system" ? systemTheme : themeMode;
@@ -211,6 +252,27 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setSidebarCollapsed = useCallback((next: boolean) => {
+    setManualCollapsed(next);
+    try {
+      window.localStorage.setItem("memcard.sidebarCollapsed", String(next));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setManualCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("memcard.sidebarCollapsed", String(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
   const applyPrefs = useCallback(
     (next: { theme?: ThemeMode; compact?: boolean; reducedMotion?: boolean }) => {
       if (next.theme === "dark" || next.theme === "light" || next.theme === "system") {
@@ -234,6 +296,10 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
       reducedMotion,
       toggleReducedMotion,
       setReducedMotion,
+      sidebarCollapsed,
+      isAutoCollapsed,
+      toggleSidebarCollapsed,
+      setSidebarCollapsed,
       applyPrefs,
     }),
     [
@@ -247,6 +313,10 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
       reducedMotion,
       toggleReducedMotion,
       setReducedMotion,
+      sidebarCollapsed,
+      isAutoCollapsed,
+      toggleSidebarCollapsed,
+      setSidebarCollapsed,
       applyPrefs,
     ],
   );

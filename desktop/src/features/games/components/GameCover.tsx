@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { isTauriRuntime, tauriClient } from "../../../services/tauriClient";
 import styles from "./GameCover.module.css";
 
+const MAX_MEDIA_CACHE_ENTRIES = 150;
 const mediaCache = new Map<string, string | null>();
+const mediaGen = new Map<string, number>();
 const objectUrlKeys = new Set<string>();
 const inflight = new Map<string, Promise<string | null>>();
 
@@ -50,9 +52,23 @@ export function clearGameMediaCache() {
 
 export function invalidateGameMedia(gameId: number, kind: "cover" | "banner") {
   const key = `${kind}:${gameId}`;
+  mediaGen.set(key, (mediaGen.get(key) ?? 0) + 1);
   revokeCachedObjectUrl(key);
   mediaCache.delete(key);
   inflight.delete(key);
+}
+
+function setCacheLru(key: string, value: string | null) {
+  if (mediaCache.has(key)) {
+    mediaCache.delete(key);
+  }
+  mediaCache.set(key, value);
+  while (mediaCache.size > MAX_MEDIA_CACHE_ENTRIES) {
+    const oldestKey = mediaCache.keys().next().value;
+    if (!oldestKey) break;
+    revokeCachedObjectUrl(oldestKey);
+    mediaCache.delete(oldestKey);
+  }
 }
 
 function initialsFor(name: string): string {
@@ -68,21 +84,31 @@ function initialsFor(name: string): string {
 function fetchMediaCached(gameId: number, kind: "cover" | "banner"): Promise<string | null> {
   const key = `${kind}:${gameId}`;
   if (mediaCache.has(key)) {
-    return Promise.resolve(mediaCache.get(key) ?? null);
+    const hit = mediaCache.get(key) ?? null;
+    // Promote LRU recency
+    mediaCache.delete(key);
+    mediaCache.set(key, hit);
+    return Promise.resolve(hit);
   }
   const existing = inflight.get(key);
   if (existing) return existing;
 
+  const gen = mediaGen.get(key) ?? 0;
   const promise = tauriClient
     .getGameMedia(gameId, kind)
     .then((dataUrl) => {
+      if ((mediaGen.get(key) ?? 0) !== gen) {
+        return null;
+      }
       const resolved = maybeToBlobUrl(key, dataUrl);
-      mediaCache.set(key, resolved);
+      setCacheLru(key, resolved);
       inflight.delete(key);
       return resolved;
     })
     .catch(() => {
-      inflight.delete(key);
+      if ((mediaGen.get(key) ?? 0) === gen) {
+        inflight.delete(key);
+      }
       return null;
     });
   inflight.set(key, promise);
@@ -104,7 +130,7 @@ export type GameCoverProps = {
  * Exibe capa (padrão `contain` 2:3 sem distorção) ou banner (`cover`) real do jogo
  * via IPC `server_get_game_media` (data URL compatível com CSP estrita) e cache em memória.
  */
-export function GameCover({
+export const GameCover = memo(function GameCover({
   gameId,
   name,
   platform,
@@ -161,4 +187,4 @@ export function GameCover({
       {platform ? <span className={styles.platform}>{platform}</span> : null}
     </div>
   );
-}
+});

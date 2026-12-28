@@ -5,36 +5,69 @@ import { useUiPrefs } from "../app/providers/UiPrefs";
 import { navGroups, shellIcons, shellIconsLight } from "./navigation";
 import styles from "./Sidebar.module.css";
 
-/** Barra lateral Obsidian + Electric Lime (240px, 4 grupos, contador coral sem caixa). */
+/** Barra lateral retrátil Obsidian + Electric Lime (240px ↔ rail 64px abaixo de 900px ou manual). */
 export const Sidebar = memo(function Sidebar() {
-  const { theme } = useUiPrefs();
+  const { theme, sidebarCollapsed, isAutoCollapsed, toggleSidebarCollapsed } = useUiPrefs();
   const backend = useBackend();
   const brandIcon = theme === "light" ? shellIconsLight.brandMemory : shellIcons.brandMemory;
   const openConflictsCount = backend.overview?.openConflicts ?? 0;
 
   return (
-    <nav className={styles.sidebar} aria-label="Navegação principal">
+    <nav
+      className={[styles.sidebar, sidebarCollapsed ? styles.collapsed : ""].filter(Boolean).join(" ")}
+      aria-label="Navegação principal"
+      data-collapsed={sidebarCollapsed ? "true" : "false"}
+    >
       <div className={styles.top}>
         <div className={styles.brand}>
-          <div className={styles.brandMark}>
-            <img src={brandIcon} width={28} height={28} alt="" />
+          <div className={styles.brandIdentity}>
+            <div className={styles.brandMark}>
+              <img src={brandIcon} width={28} height={28} alt="" />
+            </div>
+            {!sidebarCollapsed ? <p className={styles.brandName}>MemCard</p> : null}
           </div>
-          <p className={styles.brandName}>MemCard</p>
+          {!isAutoCollapsed ? (
+            <button
+              type="button"
+              className={styles.collapseBtn}
+              onClick={toggleSidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+              title={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+              aria-expanded={!sidebarCollapsed}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {sidebarCollapsed ? (
+                  <path d="m13 17 5-5-5-5M6 17l5-5-5-5" />
+                ) : (
+                  <path d="m11 17-5-5 5-5M18 17l-5-5 5-5" />
+                )}
+              </svg>
+            </button>
+          ) : null}
         </div>
         <div className={styles.destinations}>
           {navGroups.map((group, gi) => (
             <div key={gi} className={styles.group}>
-              {group.label ? <p className={styles.groupLabel}>{group.label}</p> : null}
+              {group.label && !sidebarCollapsed ? (
+                <p className={styles.groupLabel}>{group.label}</p>
+              ) : null}
               {group.items.map((item) => {
-                const badge = backend.isTauri
-                  ? item.id === "nav3" && openConflictsCount > 0
+                const badge =
+                  item.id === "nav3" && openConflictsCount > 0
                     ? String(openConflictsCount)
-                    : undefined
-                  : item.badge;
+                    : undefined;
                 return (
                   <NavLink
                     key={item.id}
                     to={item.to}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-label={
+                      sidebarCollapsed
+                        ? badge
+                          ? `${item.label} (${badge})`
+                          : item.label
+                        : undefined
+                    }
                     className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
                   >
                     <span
@@ -45,8 +78,14 @@ export const Sidebar = memo(function Sidebar() {
                       }}
                       aria-hidden="true"
                     />
-                    <span className={styles.itemLabel}>{item.label}</span>
-                    {badge ? <span className={styles.badge}>{badge}</span> : null}
+                    {!sidebarCollapsed ? (
+                      <>
+                        <span className={styles.itemLabel}>{item.label}</span>
+                        {badge ? <span className={styles.badge}>{badge}</span> : null}
+                      </>
+                    ) : badge ? (
+                      <span className={styles.railDot} aria-hidden="true" />
+                    ) : null}
                   </NavLink>
                 );
               })}

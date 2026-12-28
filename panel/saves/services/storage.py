@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Count, Sum
 
 from saves.models import Game, SaveVersion
+
+STORAGE_SUMMARY_CACHE_TTL_SECONDS = 120
 
 
 @dataclass
@@ -68,7 +71,23 @@ def get_disk_usage(path: Path) -> dict[str, int | float] | None:
     }
 
 
-def compute_storage_summary() -> dict:
+def _storage_summary_cache_key() -> str:
+    return (
+        f"memcard:storage_summary:"
+        f"{settings.SAVES_ROOT}:{settings.SNAPSHOT_ARCHIVE_DIR}:{settings.MEDIA_ROOT}:{settings.DB_PATH}"
+    )
+
+
+def invalidate_storage_summary_cache() -> None:
+    cache.delete(_storage_summary_cache_key())
+
+
+def compute_storage_summary(*, use_cache: bool = True) -> dict:
+    cache_key = _storage_summary_cache_key()
+    if use_cache:
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            return cached
     saves_usage = measure_directory(Path(settings.SAVES_ROOT))
     snapshots_usage = measure_directory(Path(settings.SNAPSHOT_ARCHIVE_DIR))
     media_usage = measure_directory(Path(settings.MEDIA_ROOT))
@@ -93,7 +112,7 @@ def compute_storage_summary() -> dict:
         .order_by("-total_size")
     )
 
-    return {
+    result = {
         "saves_usage": saves_usage,
         "snapshots_usage": snapshots_usage,
         "media_usage": media_usage,
@@ -103,3 +122,5 @@ def compute_storage_summary() -> dict:
         "top_games": top_games,
         "by_platform": by_platform,
     }
+    cache.set(cache_key, result, timeout=STORAGE_SUMMARY_CACHE_TTL_SECONDS)
+    return result

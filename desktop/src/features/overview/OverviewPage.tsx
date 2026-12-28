@@ -130,7 +130,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
   }, [backend.isTauri, backend.serverProfile, backend.overview?.fetchedAt, loadFeed]);
 
   useEffect(() => {
-    if (!backend.isTauri || !backend.settings.autoCheckUpdates) return;
+    if (!backend.isTauri || !(backend.settings.autoCheckUpdates ?? true)) return;
     let active = true;
     void tauriClient
       .checkAppUpdate()
@@ -256,8 +256,13 @@ export function OverviewPage({ variant }: { variant?: string }) {
     setRefreshing(true);
     setActionErr(null);
     setFeedbackMsg(null);
-    await Promise.all([backend.revalidateServer(), loadFeed()]);
-    setRefreshing(false);
+    try {
+      await Promise.all([backend.revalidateServer(), loadFeed()]);
+    } catch (err) {
+      setActionErr(normalizeCommandError(err).message);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleQuickPull = async (game: GameSummaryDto, cmp: GameSyncComparisonDto | undefined) => {
@@ -348,12 +353,12 @@ export function OverviewPage({ variant }: { variant?: string }) {
       const msg = `${pluralize(okCount, "jogo sincronizado", "jogos sincronizados")} com sucesso.`;
       setFeedbackMsg(msg);
       toast.success(msg);
-      await Promise.all([backend.refreshPcAgent(), backend.refreshOverview(true), loadFeed()]);
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setActionErr(normalized.message);
       toast.error(normalized.message);
     } finally {
+      await Promise.all([backend.refreshPcAgent(), backend.refreshOverview(true), loadFeed()]).catch(() => {});
       setSyncingPending(false);
     }
   };
