@@ -303,6 +303,22 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                     onChange={(next) => void handleLocalChange({ compact: next })}
                   />
                 </div>
+
+                {uiPrefs ? (
+                  <div className={styles.prefRow}>
+                    <div className={styles.prefCopy}>
+                      <span className={styles.prefTitle}>Reduzir animações</span>
+                      <span className={styles.prefDesc}>
+                        Desativa transições e efeitos de movimento em toda a interface.
+                      </span>
+                    </div>
+                    <ToggleSwitch
+                      ariaLabel="Reduzir animações"
+                      checked={uiPrefs.reducedMotion}
+                      onChange={(next) => uiPrefs.setReducedMotion(next)}
+                    />
+                  </div>
+                ) : null}
               </div>
             </Panel>
 

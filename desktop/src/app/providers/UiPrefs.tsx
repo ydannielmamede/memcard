@@ -20,7 +20,10 @@ type UiPrefs = {
   toggleTheme: () => void;
   compact: boolean;
   toggleCompact: () => void;
-  applyPrefs: (next: { theme?: ThemeMode; compact?: boolean }) => void;
+  reducedMotion: boolean;
+  toggleReducedMotion: () => void;
+  setReducedMotion: (next: boolean) => void;
+  applyPrefs: (next: { theme?: ThemeMode; compact?: boolean; reducedMotion?: boolean }) => void;
 };
 
 const UiPrefsContext = createContext<UiPrefs | null>(null);
@@ -56,10 +59,30 @@ function readStoredCompact(): boolean {
   }
 }
 
+function readStoredReducedMotion(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("memcard.reducedMotion") === "true";
+  } catch {
+    return false;
+  }
+}
+
+function pulseThemeTransition() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (document.documentElement.dataset.reducedMotion === "true") return;
+  const root = document.documentElement;
+  root.dataset.themeTransition = "true";
+  window.setTimeout(() => {
+    delete root.dataset.themeTransition;
+  }, 260);
+}
+
 export function UiPrefsProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredThemeMode);
   const [systemTheme, setSystemTheme] = useState<Theme>(detectSystemTheme);
   const [compact, setCompact] = useState<boolean>(readStoredCompact);
+  const [reducedMotion, setReducedMotionState] = useState<boolean>(readStoredReducedMotion);
 
   const followsSystem = themeMode === "system";
   const theme: Theme = themeMode === "system" ? systemTheme : themeMode;
@@ -127,7 +150,12 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.compact = String(compact);
   }, [compact]);
 
+  useEffect(() => {
+    document.documentElement.dataset.reducedMotion = String(reducedMotion);
+  }, [reducedMotion]);
+
   const setThemeMode = useCallback((mode: ThemeMode) => {
+    pulseThemeTransition();
     setThemeModeState(mode);
     try {
       window.localStorage.setItem("memcard.theme", mode);
@@ -137,6 +165,7 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleTheme = useCallback(() => {
+    pulseThemeTransition();
     setThemeModeState((prev) => {
       const current = prev === "system" ? detectSystemTheme() : prev;
       const next: Theme = current === "dark" ? "light" : "dark";
@@ -161,12 +190,37 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const applyPrefs = useCallback((next: { theme?: ThemeMode; compact?: boolean }) => {
-    if (next.theme === "dark" || next.theme === "light" || next.theme === "system") {
-      setThemeModeState(next.theme);
+  const setReducedMotion = useCallback((next: boolean) => {
+    setReducedMotionState(next);
+    try {
+      window.localStorage.setItem("memcard.reducedMotion", String(next));
+    } catch {
+      /* ignore */
     }
-    if (typeof next.compact === "boolean") setCompact(next.compact);
   }, []);
+
+  const toggleReducedMotion = useCallback(() => {
+    setReducedMotionState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("memcard.reducedMotion", String(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const applyPrefs = useCallback(
+    (next: { theme?: ThemeMode; compact?: boolean; reducedMotion?: boolean }) => {
+      if (next.theme === "dark" || next.theme === "light" || next.theme === "system") {
+        setThemeModeState(next.theme);
+      }
+      if (typeof next.compact === "boolean") setCompact(next.compact);
+      if (typeof next.reducedMotion === "boolean") setReducedMotionState(next.reducedMotion);
+    },
+    [],
+  );
 
   const value = useMemo(
     () => ({
@@ -177,9 +231,24 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
       toggleTheme,
       compact,
       toggleCompact,
+      reducedMotion,
+      toggleReducedMotion,
+      setReducedMotion,
       applyPrefs,
     }),
-    [theme, themeMode, followsSystem, setThemeMode, toggleTheme, compact, toggleCompact, applyPrefs],
+    [
+      theme,
+      themeMode,
+      followsSystem,
+      setThemeMode,
+      toggleTheme,
+      compact,
+      toggleCompact,
+      reducedMotion,
+      toggleReducedMotion,
+      setReducedMotion,
+      applyPrefs,
+    ],
   );
   return <UiPrefsContext.Provider value={value}>{children}</UiPrefsContext.Provider>;
 }
