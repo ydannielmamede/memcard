@@ -4,6 +4,12 @@
   flex-direction: column;
   background: var(--surface-selection);
   border-bottom: 1px solid var(--border-selection);
+  animation: mc-banner-in var(--dur-fast, 150ms) var(--ease-out-expo, ease-out) both;
+}
+
+.exiting {
+  pointer-events: none;
+  animation: mc-banner-out 180ms var(--ease-exit, ease-in) forwards;
 }
 
 .track {
@@ -60,6 +66,7 @@
   border-radius: 999px;
   background: var(--surface-accent);
   flex-shrink: 0;
+  animation: mc-pulse-dot 1.2s ease-in-out infinite;
 }
 
 .text {

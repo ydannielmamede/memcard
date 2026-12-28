@@ -30,7 +30,11 @@ export function AppShell() {
               <Topbar session={session} profileLabelOverride={profileLabel} />
               <ActivityProgressBar />
               <main className={styles.scroll}>
-                <div className={styles.page} data-page-width={isNarrow ? "narrow" : "wide"}>
+                <div
+                  key={location.pathname}
+                  className={styles.page}
+                  data-page-width={isNarrow ? "narrow" : "wide"}
+                >
                   <Outlet />
                 </div>
               </main>

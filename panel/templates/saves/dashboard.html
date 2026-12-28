@@ -355,8 +355,16 @@
         .then((r) => r.json())
         .then((data) => {
           if (data && data.ok && btn) {
-            btn.classList.toggle("is-fav", Boolean(data.is_favorite));
-            btn.textContent = data.is_favorite ? "★" : "☆";
+            const isFav = Boolean(data.is_favorite);
+            btn.classList.toggle("is-fav", isFav);
+            btn.textContent = isFav ? "★" : "☆";
+            btn.classList.remove("is-popping");
+            void btn.offsetWidth;
+            btn.classList.add("is-popping");
+            window.setTimeout(() => btn.classList.remove("is-popping"), 360);
+            if (window.MemCardToast) {
+              window.MemCardToast.success(isFav ? "Adicionado aos favoritos." : "Removido dos favoritos.", 2600);
+            }
           }
         })
         .catch(() => form.submit());

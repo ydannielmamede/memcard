@@ -40,13 +40,24 @@
   height: 18px;
   border-radius: 9999px;
   background: var(--switch-off-thumb);
-  transition: transform 160ms ease-out, background-color 160ms ease-out;
+  transition:
+    transform var(--dur-normal, 240ms) var(--ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)),
+    width var(--dur-fast, 150ms) var(--ease-smooth, ease-out),
+    background-color var(--dur-fast, 150ms) ease-out;
   transform: translateX(0);
+}
+
+.switch:active:not(:disabled) .thumb {
+  width: 22px;
 }
 
 .checked .thumb {
   background: var(--switch-on-thumb);
   transform: translateX(18px);
+}
+
+.checked:active:not(:disabled) .thumb {
+  transform: translateX(14px);
 }
 
 .pill {

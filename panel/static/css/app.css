@@ -3733,3 +3733,158 @@ details.advanced-box > .advanced-box-body {
     grid-template-columns: 1fr auto;
   }
 }
+
+/* ==========================================================================
+   Ambient Life & Micro-interactions — Obsidian Alive (Phase 4)
+   ========================================================================== */
+@keyframes mc-pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.92); }
+}
+
+@keyframes mc-pulse-ring {
+  0% { opacity: 0.65; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.2); }
+}
+
+@keyframes mc-star-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.38) rotate(-10deg); }
+  75% { transform: scale(0.92) rotate(4deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+@keyframes mc-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.status-dot.online {
+  position: relative;
+}
+
+.status-dot.online::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: currentColor;
+  animation: mc-pulse-ring 2.2s var(--ease-out-expo) infinite;
+}
+
+.nav-conflict-count {
+  animation: mc-pulse-dot 2s ease-in-out infinite;
+}
+
+.sidebar .nav-link {
+  position: relative;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-instant) ease;
+}
+
+.sidebar .nav-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: scaleY(0);
+  opacity: 0;
+  transition:
+    transform var(--dur-normal) var(--ease-spring),
+    opacity var(--dur-fast) ease;
+}
+
+.sidebar .nav-link.active::before {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.sidebar .nav-link:active {
+  transform: scale(0.985);
+}
+
+#games-grid .game-card {
+  animation: mc-fade-up var(--dur-normal) var(--ease-out-expo) both;
+  animation-delay: calc(var(--stagger-idx, 0) * 28ms);
+}
+
+.game-card .game-cover {
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-normal) var(--ease-out-expo),
+    box-shadow var(--dur-normal) var(--ease-smooth);
+}
+
+.game-card:hover .game-cover {
+  border-color: var(--accent-border);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+}
+
+.game-card:hover .game-cover img {
+  transform: scale(1.035);
+}
+
+.game-card:active .game-cover {
+  transform: scale(0.98);
+  transition-duration: var(--dur-instant);
+}
+
+.game-status-dot.is-conflict {
+  animation: mc-pulse-dot 1.6s ease-in-out infinite;
+}
+
+.fav-star-btn.is-popping {
+  animation: mc-star-pop 340ms var(--ease-spring);
+}
+
+.stat-card {
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-normal) var(--ease-out-expo),
+    box-shadow var(--dur-normal) var(--ease-smooth);
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.filter-pill,
+.view-toggle a {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-instant) ease;
+}
+
+.filter-pill:active,
+.view-toggle a:active {
+  transform: scale(0.96);
+}
+
+.top-activity-bar:not([hidden]) {
+  animation: mc-backdrop-in var(--dur-fast) ease-out both;
+}
+
+.mc-skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(
+    90deg,
+    var(--surface) 20%,
+    var(--surface-hover) 50%,
+    var(--surface) 80%
+  );
+  background-size: 200% 100%;
+  animation: mc-shimmer 1.4s ease-in-out infinite;
+}

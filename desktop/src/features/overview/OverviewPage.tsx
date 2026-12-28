@@ -438,7 +438,9 @@ export function OverviewPage({ variant }: { variant?: string }) {
                 disabled={refreshing}
                 onClick={() => void handleRefresh()}
               >
-                <TimelineIcon name="sync" size={14} />
+                <span className={refreshing ? styles.spinning : undefined} aria-hidden="true">
+                  <TimelineIcon name="sync" size={14} />
+                </span>
                 {refreshing ? "Atualizando…" : "Atualizar"}
               </Button>
             ) : null}

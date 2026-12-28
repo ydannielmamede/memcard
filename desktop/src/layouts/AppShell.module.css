@@ -27,6 +27,7 @@
   max-width: var(--page-max-width, 1440px);
   width: 100%;
   margin: 0 auto;
+  animation: mc-page-enter var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
 .page[data-page-width="narrow"] {

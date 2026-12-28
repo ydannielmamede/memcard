@@ -1,4 +1,5 @@
 .container {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -8,7 +9,24 @@
   border: 1px solid var(--border-default);
 }
 
+.thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-button-hover);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform var(--dur-normal, 240ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)),
+    width var(--dur-normal, 240ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
 .item {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -20,7 +38,14 @@
   line-height: 1.25;
   color: var(--text-secondary);
   white-space: nowrap;
-  transition: background-color 140ms ease-out, color 140ms ease-out;
+  transition:
+    background-color var(--dur-fast, 150ms) ease-out,
+    color var(--dur-fast, 150ms) ease-out,
+    transform var(--dur-instant, 90ms) ease-out;
+}
+
+.item:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .item:hover:not(:disabled) {
@@ -32,6 +57,11 @@
   background: var(--surface-button-hover);
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.hasThumb .itemActive,
+.hasThumb .itemActive:hover:not(:disabled) {
+  background: transparent;
 }
 
 .item:disabled {

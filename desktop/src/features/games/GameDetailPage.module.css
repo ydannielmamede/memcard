@@ -165,6 +165,10 @@
   z-index: 2;
   padding: 22px 26px;
   min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
 }
 
 .steamHeroMain .liveCoverFrame {
@@ -173,11 +177,6 @@
 
 .steamHeroMain .heroInfo {
   animation: mc-page-enter 320ms var(--ease-out-expo, ease-out) 60ms both;
-}
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 18px;
 }
 
 .steamHeroTopBar {

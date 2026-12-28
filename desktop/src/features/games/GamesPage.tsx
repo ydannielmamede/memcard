@@ -7,6 +7,7 @@ import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { GameCardSkeletonGrid } from "../../components/ui/Skeleton";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
 import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
@@ -378,7 +379,9 @@ export function GamesPage({ variant }: { variant?: string }) {
           </div>
         </div>
 
-        {!loading &&
+        {loading && !data && displayedLocalGames.length === 0 ? (
+          <GameCardSkeletonGrid count={12} />
+        ) : !loading &&
         !errorMsg &&
         (data || localOnlyGames.length === 0) &&
         displayedLiveGames.length === 0 &&
@@ -550,7 +553,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                 </Link>
               );
             })}
-            {displayedLiveGames.map((game) => {
+            {displayedLiveGames.map((game, idx) => {
               const hasConflict = game.openConflicts > 0;
               const isPlaying =
                 Boolean(backend.pcAgent?.activeGame) &&
@@ -566,6 +569,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                   viewTransition
                   title={game.name}
                   aria-label={game.name}
+                  style={{ animationDelay: `${Math.min(idx, 11) * 28}ms` }}
                   className={[
                     styles.liveCard,
                     hasConflict ? styles.liveCardConflict : "",

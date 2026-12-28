@@ -11,12 +11,23 @@
 }
 
 .clickable {
-  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+  transition:
+    border-color var(--dur-fast, 150ms) ease-out,
+    background-color var(--dur-fast, 150ms) ease-out,
+    transform var(--dur-normal, 240ms) var(--ease-out-expo, ease-out),
+    box-shadow var(--dur-normal, 240ms) var(--ease-smooth, ease-out);
 }
 
 .clickable:hover {
   border-color: var(--border-hover);
   background: var(--surface-panel-elevated);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+
+.clickable:active {
+  transform: scale(0.985);
+  transition-duration: var(--dur-instant, 90ms);
 }
 
 .clickable:focus-visible {
@@ -34,6 +45,12 @@
 .arrow {
   font-size: 13px;
   color: var(--text-muted-soft);
+  transition: transform var(--dur-fast, 150ms) var(--ease-smooth, ease-out), color var(--dur-fast, 150ms) ease-out;
+}
+
+.clickable:hover .arrow {
+  transform: translateX(3px);
+  color: var(--text-accent);
 }
 
 .label {

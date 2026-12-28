@@ -34,12 +34,17 @@
 
 .success .dot {
   background: var(--status-ok);
+  box-shadow: 0 0 0 2px rgba(101, 221, 161, 0.18);
 }
 
 .warning {
   background: var(--surface-warning);
   border-color: var(--border-warning);
   color: var(--text-warning);
+}
+
+.warning .dot {
+  animation: mc-pulse-dot 2s ease-in-out infinite;
 }
 
 .error {
@@ -50,12 +55,17 @@
 
 .error .dot {
   background: var(--status-danger);
+  animation: mc-pulse-dot 1.6s ease-in-out infinite;
 }
 
 .info {
   background: var(--surface-info);
   border-color: var(--border-info);
   color: var(--text-info);
+}
+
+.info .dot {
+  animation: mc-pulse-dot 1.3s ease-in-out infinite;
 }
 
 .pinned {

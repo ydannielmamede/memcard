@@ -14,12 +14,21 @@
   overflow: hidden;
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
-  transition: border-color 140ms ease-out, transform 140ms ease-out;
+  transition:
+    border-color var(--dur-fast, 150ms) ease-out,
+    transform var(--dur-normal, 240ms) var(--ease-out-expo, ease-out),
+    box-shadow var(--dur-normal, 240ms) var(--ease-smooth, ease-out);
 }
 
 .card:hover .coverFrame {
   border-color: var(--border-hover);
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+}
+
+.card:active .coverFrame {
+  transform: scale(0.98);
+  transition-duration: var(--dur-instant, 90ms);
 }
 
 .conflict .coverFrame,
@@ -32,6 +41,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform var(--dur-slow, 360ms) var(--ease-out-expo, ease-out);
+}
+
+.card:hover .cover {
+  transform: scale(1.035);
 }
 
 .scrim {

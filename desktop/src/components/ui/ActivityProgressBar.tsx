@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
+import { usePresence } from "../../styles/motion";
 import styles from "./ActivityProgressBar.module.css";
 
 export type ActivityProgressBarProps = {
@@ -27,7 +29,7 @@ export function ActivityProgressBar({
     ) || backend.connectionState === "connecting";
 
   const active = activeProp ?? isBackendBusy;
-  if (!active) return null;
+  const presence = usePresence(active, 180);
 
   const pct =
     progressProp !== undefined
@@ -42,19 +44,37 @@ export function ActivityProgressBar({
       ? [progress.stage, progress.message].filter(Boolean).join(" — ")
       : "Conectando ao servidor MemCard…");
 
+  const lastSnapshotRef = useRef<{ pct: number | null; label: string }>({ pct, label });
+  if (active) {
+    lastSnapshotRef.current = { pct, label };
+  }
+  const shown = active ? { pct, label } : lastSnapshotRef.current;
+
+  if (!presence.mounted) return null;
+
   return (
-    <div className={styles.wrapper} role="progressbar" aria-label={label} aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+    <div
+      className={[styles.wrapper, presence.state === "exiting" ? styles.exiting : ""]
+        .filter(Boolean)
+        .join(" ")}
+      role="progressbar"
+      aria-label={shown.label}
+      aria-valuenow={shown.pct ?? undefined}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      onAnimationEnd={presence.onAnimationEnd}
+    >
       <div className={styles.track}>
-        {pct !== null ? (
-          <div className={styles.fill} style={{ width: `${Math.min(100, Math.max(4, pct))}%` }} />
+        {shown.pct !== null ? (
+          <div className={styles.fill} style={{ width: `${Math.min(100, Math.max(4, shown.pct))}%` }} />
         ) : (
           <div className={styles.indeterminate} />
         )}
       </div>
-      {label ? (
+      {shown.label ? (
         <div className={styles.caption}>
           <span className={styles.dot} aria-hidden="true" />
-          <span className={styles.text}>{label}</span>
+          <span className={styles.text}>{shown.label}</span>
         </div>
       ) : null}
     </div>
