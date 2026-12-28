@@ -858,14 +858,16 @@ pub fn append_auto_sync_event(
 }
 
 fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
-    if let Some(save_dirs) = item.get("save_dirs").and_then(Value::as_array) {
-        if let Some(first) = save_dirs
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .find(|s| !s.is_empty())
-        {
-            return Some(first.to_string());
+    for key in ["save_dirs", "custom_save_paths"] {
+        if let Some(arr) = item.get(key).and_then(Value::as_array) {
+            if let Some(first) = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+            {
+                return Some(first.to_string());
+            }
         }
     }
     if let Some(path) = item
@@ -881,6 +883,185 @@ fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+fn dir_or_file_has_real_file(raw_path: &str) -> bool {
+    let p = expand_tilde(raw_path);
+    let Ok(meta) = fs::symlink_metadata(&p) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    if meta.is_file() {
+        return meta.len() > 0;
+    }
+    if meta.is_dir() {
+        let mut stack = vec![(p, 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let child = entry.path();
+                let Ok(cm) = fs::symlink_metadata(&child) else {
+                    continue;
+                };
+                if cm.file_type().is_symlink() {
+                    continue;
+                }
+                if cm.is_file() && cm.len() > 0 {
+                    return true;
+                }
+                if cm.is_dir() && depth < 4 {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Hidrata `save_dirs` e `custom_save_paths` para jogos Non-Steam cujo save fica dentro
+/// da pasta de instalação (mapeados via `<root>/steamapps/common/...` ou `<base>/...` no manifesto Ludusavi).
+pub fn hydrate_install_dir_save_paths_in_config_with_manifest(
+    config_path: &Path,
+    manifest_path: Option<&Path>,
+) -> AppResult<usize> {
+    if !config_path.is_file() {
+        return Ok(0);
+    }
+    let meta = fs::metadata(config_path).map_err(|e| {
+        DomainError::Unexpected(format!(
+            "Falha ao inspecionar config do agente PC ({}): {e}",
+            config_path.display()
+        ))
+    })?;
+    if meta.len() > MAX_CONFIG_BYTES {
+        return Ok(0);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::Unexpected(format!(
+            "Falha ao ler config do agente PC ({}): {e}",
+            config_path.display()
+        ))
+    })?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| {
+        DomainError::Validation(format!("Configuração PC Sync inválida: {e}"))
+    })?;
+    let Some(games) = doc.get_mut("games").and_then(Value::as_array_mut) else {
+        return Ok(0);
+    };
+
+    let mut target_indices: Vec<usize> = Vec::new();
+    let mut queries: Vec<(String, String)> = Vec::new();
+
+    for (idx, val) in games.iter().enumerate() {
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let exe_path = obj
+            .get("exe_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if name.is_empty() || exe_path.is_empty() || !expand_tilde(exe_path).is_file() {
+            continue;
+        }
+        let has_existing_save_path = ["save_dirs", "custom_save_paths"].iter().any(|k| {
+            obj.get(*k)
+                .and_then(Value::as_array)
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .any(|s| !s.is_empty() && expand_tilde(s).exists())
+                })
+        });
+        if has_existing_save_path {
+            continue;
+        }
+        target_indices.push(idx);
+        queries.push((name.to_string(), exe_path.to_string()));
+    }
+
+    if queries.is_empty() {
+        return Ok(0);
+    }
+
+    let resolved_batch = match manifest_path {
+        Some(mp) => crate::infrastructure::local::ludusavi_manifest::resolve_install_dir_save_paths_batch_in_manifest(
+            mp,
+            &queries,
+            true,
+        ),
+        None => crate::infrastructure::local::ludusavi_manifest::resolve_install_dir_save_paths_batch(
+            &queries,
+            true,
+        ),
+    };
+
+    let mut hydrated = 0usize;
+    for (qi, found_paths) in resolved_batch.into_iter().enumerate() {
+        if found_paths.is_empty() {
+            continue;
+        }
+        let g_idx = target_indices[qi];
+        let Some(obj) = games[g_idx].as_object_mut() else {
+            continue;
+        };
+        let mut changed = false;
+        for key in ["save_dirs", "custom_save_paths"] {
+            let mut list: Vec<String> = obj
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            for fp in &found_paths {
+                if !list.iter().any(|x| x == fp) {
+                    list.push(fp.clone());
+                    changed = true;
+                }
+            }
+            obj.insert(
+                key.to_string(),
+                Value::Array(list.into_iter().map(Value::String).collect()),
+            );
+        }
+        let has_real_file = found_paths.iter().any(|p| dir_or_file_has_real_file(p));
+        if has_real_file && obj.get("pre_registered").and_then(Value::as_bool) == Some(true) {
+            obj.insert("pre_registered".to_string(), Value::Bool(false));
+            changed = true;
+        }
+        if changed {
+            hydrated += 1;
+        }
+    }
+
+    if hydrated > 0 {
+        let serialized = serde_json::to_string_pretty(&doc).map_err(|e| {
+            DomainError::Unexpected(format!("Falha ao serializar config do agente PC: {e}"))
+        })?;
+        atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
+    }
+
+    Ok(hydrated)
+}
+
+pub fn hydrate_install_dir_save_paths_in_config(config_path: &Path) -> AppResult<usize> {
+    hydrate_install_dir_save_paths_in_config_with_manifest(config_path, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2402,6 +2583,19 @@ pub fn upsert_preregistered_pc_game(
         }
         None => spec.name.trim().to_string(),
     };
+    let mut resolved_custom_paths = spec.custom_save_paths.clone();
+    if resolved_custom_paths.is_empty() && expand_tilde(&spec.exe_path).is_file() {
+        resolved_custom_paths =
+            crate::infrastructure::local::ludusavi_manifest::resolve_install_dir_save_paths(
+                &chosen_name,
+                &spec.exe_path,
+                true,
+            );
+    }
+    let has_real_save_file = resolved_custom_paths
+        .iter()
+        .any(|p| dir_or_file_has_real_file(p));
+
     obj.insert("name".into(), Value::String(chosen_name));
     obj.insert("launcher".into(), Value::String("steam".to_string()));
     obj.insert("app_id".into(), Value::String(spec.app_id.trim().to_string()));
@@ -2409,7 +2603,7 @@ pub fn upsert_preregistered_pc_game(
     obj.insert("wrapped".into(), Value::Bool(spec.wrapped));
     obj.insert("is_non_steam".into(), Value::Bool(true));
     obj.insert("auto_sync_disabled".into(), Value::Bool(!spec.wrapped));
-    obj.insert("pre_registered".into(), Value::Bool(true));
+    obj.insert("pre_registered".into(), Value::Bool(!has_real_save_file));
     obj.insert("exe_path".into(), Value::String(spec.exe_path.clone()));
     obj.insert(
         "shortcuts_vdf_path".into(),
@@ -2431,17 +2625,21 @@ pub fn upsert_preregistered_pc_game(
     obj.insert(
         "custom_save_paths".into(),
         Value::Array(
-            spec.custom_save_paths
+            resolved_custom_paths
                 .iter()
                 .map(|s| Value::String(s.clone()))
                 .collect(),
         ),
     );
-    if !obj.contains_key("save_dirs") {
+    let existing_save_dirs_empty = obj
+        .get("save_dirs")
+        .and_then(Value::as_array)
+        .is_none_or(|a| a.is_empty());
+    if existing_save_dirs_empty {
         obj.insert(
             "save_dirs".into(),
             Value::Array(
-                spec.custom_save_paths
+                resolved_custom_paths
                     .iter()
                     .map(|s| Value::String(s.clone()))
                     .collect(),
@@ -4091,5 +4289,61 @@ mod tests {
             .unwrap()
             .iter()
             .any(|v| v.as_str() == Some("222")));
+    }
+
+    #[test]
+    fn hydrate_install_dir_save_paths_heals_ultrakill_style_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let game_root = dir.path().join("MemCardLibrary/pc-games/ULTRAKILL");
+        let slot_dir = game_root.join("Saves/Slot1");
+        fs::create_dir_all(&slot_dir).unwrap();
+        let exe_path = game_root.join("ULTRAKILL.exe");
+        fs::write(&exe_path, b"MZ").unwrap();
+        fs::write(slot_dir.join("generalprogress.bepis"), b"progress-data").unwrap();
+
+        let manifest_path = dir.path().join("manifest.yaml");
+        fs::write(
+            &manifest_path,
+            "---\nUltrakill:\n  files:\n    \"<root>/steamapps/common/ULTRAKILL/Saves\":\n      tags:\n        - save\n      when:\n        - os: windows\n          store: steam\n",
+        )
+        .unwrap();
+
+        let cfg_path = dir.path().join("config.json");
+        let initial = serde_json::json!({
+            "games": [{
+                "name": "Ultrakill",
+                "launcher": "steam",
+                "app_id": "2288937755",
+                "save_dirs": [],
+                "custom_save_paths": [],
+                "pre_registered": true,
+                "wrapped": true,
+                "exe_path": exe_path.to_string_lossy()
+            }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        let count = hydrate_install_dir_save_paths_in_config_with_manifest(
+            &cfg_path,
+            Some(&manifest_path),
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+
+        let parsed = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed[0].accessible);
+        assert!(!parsed[0].pre_registered);
+        let expected_saves = game_root.join("Saves").to_string_lossy().into_owned();
+        assert_eq!(parsed[0].path.as_deref(), Some(expected_saves.as_str()));
+        assert_eq!(parsed[0].custom_save_paths, vec![expected_saves]);
+
+        // Second call is idempotent
+        let second = hydrate_install_dir_save_paths_in_config_with_manifest(
+            &cfg_path,
+            Some(&manifest_path),
+        )
+        .unwrap();
+        assert_eq!(second, 0);
     }
 }

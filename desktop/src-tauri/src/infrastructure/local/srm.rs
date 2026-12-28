@@ -497,7 +497,77 @@ fn discover_all_shortcuts(steam_roots: &[PathBuf]) -> AppResult<Vec<DiscoveredSh
         }
     }
 
-    Ok(by_id.into_values().collect())
+    let mut all: Vec<DiscoveredShortcut> = by_id.into_values().collect();
+    if all.len() <= 1 {
+        return Ok(all);
+    }
+
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, sc) in all.iter().enumerate() {
+        let canon = crate::domain::game_name::canonical_game_key(&sc.entry.name);
+        if !canon.is_empty() {
+            groups.entry(canon).or_default().push(idx);
+        }
+    }
+
+    let score_sc = |sc: &DiscoveredShortcut, idx: usize| -> (i64, std::cmp::Reverse<usize>) {
+        let exe_clean = sc.entry.exe.trim().trim_matches('"').trim();
+        let mut score = 0i64;
+        if !exe_clean.is_empty() && Path::new(exe_clean).is_file() {
+            score += 2000;
+        }
+        if !sc.entry.name.trim().is_empty()
+            && !crate::domain::game_name::has_release_noise(&sc.entry.name)
+        {
+            score += 1000;
+        }
+        if sc.entry.launch_options.contains("memcard-pc-sync") {
+            score += 100;
+        }
+        if !sc.entry.icon.trim().is_empty() && Path::new(sc.entry.icon.trim()).is_file() {
+            score += 50;
+        }
+        (score, std::cmp::Reverse(idx))
+    };
+
+    let norm_exe = |raw: &str| -> String {
+        raw.trim()
+            .trim_matches('"')
+            .trim()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+    };
+
+    let mut drop_indices = BTreeSet::new();
+    for (_canon, mut idxs) in groups {
+        if idxs.len() <= 1 {
+            continue;
+        }
+        idxs.sort_by(|&a, &b| score_sc(&all[b], b).cmp(&score_sc(&all[a], a)));
+        let winner_exe = norm_exe(&all[idxs[0]].entry.exe);
+        for &loser_idx in &idxs[1..] {
+            let loser = &all[loser_idx].entry;
+            let exe_clean = loser.exe.trim().trim_matches('"').trim();
+            let exe_exists = !exe_clean.is_empty() && Path::new(exe_clean).is_file();
+            let noisy = crate::domain::game_name::has_release_noise(&loser.name);
+            let same_exe = !winner_exe.is_empty() && norm_exe(exe_clean) == winner_exe;
+            if !exe_exists || noisy || same_exe {
+                drop_indices.insert(loser_idx);
+            }
+        }
+    }
+
+    if !drop_indices.is_empty() {
+        let mut kept = Vec::with_capacity(all.len() - drop_indices.len());
+        for (idx, sc) in all.drain(..).enumerate() {
+            if !drop_indices.contains(&idx) {
+                kept.push(sc);
+            }
+        }
+        all = kept;
+    }
+
+    Ok(all)
 }
 
 fn unique_target_dirs(apps_dir: &Path, desktop_dir: &Path) -> Vec<PathBuf> {
@@ -1055,5 +1125,64 @@ mod tests {
         assert!(!orphan_file.exists());
         assert!(!legacy_orphan_file.exists());
         assert!(external_file.is_file());
+    }
+
+    #[test]
+    fn discover_all_shortcuts_suppresses_stale_noisy_duplicate_and_marks_desktop_orphan() {
+        let dir = tempfile::tempdir().unwrap();
+        let steam_root = dir.path().join("Steam");
+        let sc_path = steam_root.join("userdata/42/config/shortcuts.vdf");
+        fs::create_dir_all(sc_path.parent().unwrap()).unwrap();
+
+        let uk_exe = dir.path().join("ULTRAKILL/ULTRAKILL.exe");
+        fs::create_dir_all(uk_exe.parent().unwrap()).unwrap();
+        fs::write(&uk_exe, b"MZ").unwrap();
+
+        crate::infrastructure::local::vdf::upsert_shortcut_in_vdf(
+            &sc_path,
+            &crate::infrastructure::local::vdf::ShortcutUpsertSpec {
+                app_id: 3400058245,
+                app_name: "ULTRAKILL SteamRIP com".into(),
+                exe: dir.path().join("missing/ULTRAKILL.exe").to_string_lossy().into_owned(),
+                start_dir: String::new(),
+                icon: String::new(),
+                launch_options: "memcard-pc-sync".into(),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        crate::infrastructure::local::vdf::upsert_shortcut_in_vdf(
+            &sc_path,
+            &crate::infrastructure::local::vdf::ShortcutUpsertSpec {
+                app_id: 2288937755,
+                app_name: "ULTRAKILL".into(),
+                exe: uk_exe.to_string_lossy().into_owned(),
+                start_dir: String::new(),
+                icon: String::new(),
+                launch_options: "memcard-pc-sync".into(),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let apps_dir = dir.path().join("apps");
+        let desktop_dir = dir.path().join("desktop");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::create_dir_all(&desktop_dir).unwrap();
+        let stale_desktop = desktop_dir.join("memcard-srm-3400058245.desktop");
+        fs::write(
+            &stale_desktop,
+            format!("[Desktop Entry]\nName=ULTRAKILL SteamRIP com\n{MANAGED_MARKER}\n{APP_ID_KEY}=3400058245\n"),
+        )
+        .unwrap();
+
+        let preview = preview_desktop_launchers(&[steam_root], &apps_dir, &desktop_dir).unwrap();
+        assert_eq!(preview.items.len(), 1);
+        assert_eq!(preview.items[0].app_id, "2288937755");
+
+        let active_ids: BTreeSet<String> = preview.items.into_iter().map(|i| i.app_id).collect();
+        let removed = clean_orphan_desktop_launchers(&desktop_dir, &active_ids);
+        assert_eq!(removed, 1);
+        assert!(!stale_desktop.exists());
     }
 }

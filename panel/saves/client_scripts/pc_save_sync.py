@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import ctypes
+import fnmatch
 import hashlib
 import json
 import logging
@@ -53,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.8"
+AGENT_VERSION = "1.3.9"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -1104,7 +1105,7 @@ def hash_ludusavi_game_dir(game_dir: Path) -> str:
         name_low = p.name.lower()
         if (
             name_low.startswith(".memcard-")
-            or name_low == "mapping.yaml"
+            or name_low in {"mapping.yaml", "custom_mapping.json"}
             or _is_ignored_backup_path(rel)
         ):
             continue
@@ -1130,7 +1131,7 @@ def check_backup_sanity(game_dir: Path) -> str | None:
         p
         for p in game_dir.rglob("*")
         if p.is_file()
-        and p.name.lower() != "mapping.yaml"
+        and p.name.lower() not in {"mapping.yaml", "custom_mapping.json"}
         and not p.name.lower().startswith(".memcard-")
         and not _is_ignored_backup_path(p.relative_to(game_dir).as_posix())
     ]
@@ -4943,11 +4944,367 @@ def _prune_extra_local_files_after_restore(
     return removed
 
 
+_INSTALL_DIR_CONTAINER_NAMES = frozenset(
+    {
+        "pc-games",
+        "recomps",
+        "prefixes",
+        "memcardlibrary",
+        "steamapps",
+        "common",
+        "games",
+        "downloads",
+        "desktop",
+        "documents",
+    }
+)
+
+
+def _unquote_yaml_scalar(raw: str) -> str:
+    s = (raw or "").strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return s[1:-1].replace("\\\\", "\\").replace('\\"', '"')
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
+        return s[1:-1].replace("''", "'")
+    return s
+
+
+def _find_manifest_in_dir(base: Path) -> Path | None:
+    if not base.is_dir():
+        return None
+    primary = base / "manifest.yaml"
+    if primary.is_file():
+        return primary
+    for cand in sorted(base.glob("*.yaml")):
+        if "manifest" in cand.name.lower() and cand.is_file():
+            return cand
+    return None
+
+
+def default_ludusavi_manifest_path() -> Path | None:
+    """Localiza o `manifest.yaml` local do Ludusavi (priorizando ~/.config/ludusavi no Linux)."""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        return _find_manifest_in_dir(base / "ludusavi")
+    if sys.platform == "darwin":
+        return _find_manifest_in_dir(Path.home() / "Library" / "Application Support" / "ludusavi")
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME")
+    cfg_dir = (Path(xdg_cfg) if xdg_cfg else Path.home() / ".config") / "ludusavi"
+    found = _find_manifest_in_dir(cfg_dir)
+    if found is not None:
+        return found
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    cache_dir = (Path(xdg_cache) if xdg_cache else Path.home() / ".cache") / "ludusavi"
+    return _find_manifest_in_dir(cache_dir)
+
+
+def _extract_install_relative_subpath(manifest_file_path: str) -> str | None:
+    norm = manifest_file_path.replace("\\", "/")
+    low = norm.lower()
+    if low.startswith("<root>/steamapps/common/"):
+        after = low[len("<root>/steamapps/common/") :]
+        slash_idx = after.find("/")
+        if slash_idx < 0:
+            return None
+        rest = norm[len("<root>/steamapps/common/") + slash_idx + 1 :]
+    elif low.startswith("<base>/"):
+        rest = norm[len("<base>/") :]
+    else:
+        return None
+    clean = rest.strip().strip("/")
+    if not clean or clean == ".":
+        return None
+    parts = clean.split("/")
+    if any(part == ".." or "\x00" in part for part in parts):
+        return None
+    return clean
+
+
+def _collect_candidate_install_roots(exe_path: str) -> list[Path]:
+    clean = (exe_path or "").strip().strip('"').strip()
+    if not clean:
+        return []
+    cur = _expand_path(clean).parent
+    try:
+        home_resolved = Path.home().resolve()
+    except OSError:
+        home_resolved = Path.home()
+    roots: list[Path] = []
+    for _ in range(4):
+        if cur == cur.parent:
+            break
+        if cur.name.lower() in _INSTALL_DIR_CONTAINER_NAMES:
+            break
+        try:
+            if cur.resolve() == home_resolved:
+                break
+        except OSError:
+            if cur == Path.home():
+                break
+        roots.append(cur)
+        cur = cur.parent
+    return roots
+
+
+def _resolve_segment_ci(parent: Path, segment: str) -> Path | None:
+    exact = parent / segment
+    try:
+        if exact.exists() and not exact.is_symlink():
+            return exact
+        if exact.is_symlink():
+            return None
+    except OSError:
+        return None
+    want = segment.lower()
+    try:
+        for child in parent.iterdir():
+            if child.name.lower() == want and not child.is_symlink():
+                return child
+    except OSError:
+        return None
+    return None
+
+
+def _is_within_root_safe(root: Path, candidate: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _has_glob_wildcard(text: str) -> bool:
+    return any(ch in text for ch in "*?[")
+
+
+def _resolve_subpath_under_root(root: Path, raw_subpath: str, *, existing_only: bool) -> list[str]:
+    sub = raw_subpath.replace("\\", "/").strip().strip("/")
+    if not sub or sub in {".", "*", "**"}:
+        return []
+    stripped_dir_glob = False
+    while sub.endswith("/**") or sub.endswith("/*"):
+        sub = sub[:-3] if sub.endswith("/**") else sub[:-2]
+        sub = sub.rstrip("/")
+        stripped_dir_glob = True
+    if not sub or sub in {".", "*", "**"}:
+        return []
+
+    segments = [s for s in sub.split("/") if s and s != "."]
+    if not segments or ".." in segments:
+        return []
+
+    if not _has_glob_wildcard(sub):
+        cur = root
+        found = True
+        for seg in segments:
+            nxt = _resolve_segment_ci(cur, seg)
+            if nxt is None:
+                found = False
+                break
+            cur = nxt
+        if found and _is_within_root_safe(root, cur) and (cur.is_dir() or cur.is_file()):
+            return [str(cur)]
+        if not existing_only and not stripped_dir_glob and root.is_dir():
+            joined = root.joinpath(*segments)
+            if joined != root:
+                return [str(joined)]
+        return []
+
+    last_seg = segments[-1]
+    parent_segs = segments[:-1]
+    if any(_has_glob_wildcard(s) for s in parent_segs) or not root.is_dir():
+        return []
+    parent = root
+    for seg in parent_segs:
+        nxt = _resolve_segment_ci(parent, seg)
+        if nxt is None:
+            return []
+        parent = nxt
+    if not parent.is_dir() or not _is_within_root_safe(root, parent):
+        return []
+    out: list[str] = []
+    last_low = last_seg.lower()
+    try:
+        for child in sorted(parent.iterdir()):
+            if (
+                not child.is_symlink()
+                and child.is_file()
+                and fnmatch.fnmatchcase(child.name.lower(), last_low)
+                and _is_within_root_safe(root, child)
+            ):
+                out.append(str(child))
+    except OSError:
+        return []
+    return out
+
+
+def _extract_manifest_install_subpaths(manifest_path: Path, game_name: str) -> list[str]:
+    exact_target = (game_name or "").strip().lower()
+    canon_target = canonical_game_key(game_name)
+    if not exact_target and not canon_target:
+        return []
+
+    subpaths: list[str] = []
+    matched = False
+    in_files = False
+    files_indent = 0
+    entry_indent: int | None = None
+    pending_path = ""
+    pending_in_tags = False
+    pending_tags: list[str] = []
+
+    def _flush_pending() -> None:
+        nonlocal pending_path, pending_in_tags, pending_tags
+        if pending_path:
+            keep = not pending_tags or any(t.lower() == "save" for t in pending_tags)
+            if keep:
+                sub = _extract_install_relative_subpath(pending_path)
+                if sub and all(s.lower() != sub.lower() for s in subpaths):
+                    subpaths.append(sub)
+        pending_path = ""
+        pending_in_tags = False
+        pending_tags = []
+
+    try:
+        with manifest_path.open("r", encoding="utf-8", errors="ignore") as fh:
+            for raw_line in fh:
+                line = raw_line.rstrip("\r\n")
+                if not line or line.startswith("#") or not line.strip():
+                    continue
+                indent = len(line) - len(line.lstrip(" "))
+                trimmed = line.strip()
+
+                if indent == 0 and not line.startswith("-") and not line.startswith("\t"):
+                    if matched:
+                        _flush_pending()
+                    in_files = False
+                    entry_indent = None
+                    if not trimmed.endswith(":"):
+                        matched = False
+                        continue
+                    title = _unquote_yaml_scalar(trimmed[:-1])
+                    if not title or title.startswith("http"):
+                        matched = False
+                        continue
+                    matched = (
+                        title.strip().lower() == exact_target
+                        or (bool(canon_target) and canonical_game_key(title) == canon_target)
+                    )
+                    continue
+
+                if not matched:
+                    continue
+
+                if in_files and indent <= files_indent:
+                    _flush_pending()
+                    in_files = False
+                    entry_indent = None
+
+                if not in_files:
+                    if indent == 2 and trimmed == "files:":
+                        in_files = True
+                        files_indent = indent
+                        entry_indent = None
+                    continue
+
+                if entry_indent is None:
+                    entry_indent = indent
+                if indent == entry_indent and trimmed.endswith(":") and not trimmed.startswith("-"):
+                    _flush_pending()
+                    pending_path = _unquote_yaml_scalar(trimmed[:-1])
+                    continue
+
+                if pending_path and indent > entry_indent:
+                    if trimmed == "tags:":
+                        pending_in_tags = True
+                    elif trimmed.startswith("tags:"):
+                        pending_in_tags = False
+                        inline = trimmed[len("tags:") :].strip()
+                        if inline.startswith("[") and inline.endswith("]"):
+                            for item in inline[1:-1].split(","):
+                                tok = _unquote_yaml_scalar(item)
+                                if tok:
+                                    pending_tags.append(tok)
+                    elif pending_in_tags and trimmed.startswith("-"):
+                        tok = _unquote_yaml_scalar(trimmed[1:])
+                        if tok:
+                            pending_tags.append(tok)
+                    elif trimmed.endswith(":") and not trimmed.startswith("-"):
+                        pending_in_tags = False
+        if matched:
+            _flush_pending()
+    except OSError:
+        return []
+    return subpaths
+
+
+def resolve_install_dir_save_paths(
+    game_name: str,
+    exe_path: str,
+    *,
+    manifest_path: Path | None = None,
+    existing_only: bool = True,
+) -> list[str]:
+    """Resolve subpastas de save (`<root>/steamapps/common/...` ou `<base>/...`) a partir do `exe_path`."""
+    if not (game_name or "").strip() or not (exe_path or "").strip():
+        return []
+    mpath = manifest_path or default_ludusavi_manifest_path()
+    if mpath is None or not mpath.is_file():
+        return []
+    subpaths = _extract_manifest_install_subpaths(mpath, game_name)
+    if not subpaths:
+        return []
+    candidate_roots = _collect_candidate_install_roots(exe_path)
+    if not candidate_roots:
+        return []
+    resolved: list[str] = []
+    for sp in subpaths:
+        matched_existing = False
+        for root in candidate_roots:
+            hits = _resolve_subpath_under_root(root, sp, existing_only=True)
+            if hits:
+                matched_existing = True
+                for h in hits:
+                    if h not in resolved:
+                        resolved.append(h)
+                break
+        if not matched_existing and not existing_only:
+            for h in _resolve_subpath_under_root(candidate_roots[0], sp, existing_only=False):
+                if h not in resolved:
+                    resolved.append(h)
+    return resolved
+
+
+def _hydrate_install_dir_saves_for_game(
+    game: PcGameEntry,
+    *,
+    manifest_path: Path | None = None,
+) -> list[str]:
+    if not game.exe_path.strip() or not _expand_path(game.exe_path).is_file():
+        return []
+    if any(_expand_path(p).exists() for p in game.custom_save_paths if p.strip()):
+        return []
+    found = resolve_install_dir_save_paths(
+        game.name,
+        game.exe_path,
+        manifest_path=manifest_path,
+        existing_only=True,
+    )
+    if not found:
+        return []
+    for p in found:
+        if p not in game.custom_save_paths:
+            game.custom_save_paths.append(p)
+        if p not in game.save_dirs:
+            game.save_dirs.append(p)
+    return found
+
+
 def _stage_custom_save_paths(game: PcGameEntry, local_game_dir: Path) -> int:
     """Copia arquivos de `custom_save_paths` para o staging local quando o Ludusavi ainda não capturou."""
     if not game.custom_save_paths:
         return 0
-    mapping: dict[str, dict[str, dict]] = {}
+    mapping: dict[str, dict[str, object]] = {}
     copied = 0
     custom_root = local_game_dir / "custom_saves"
     for idx, raw_path in enumerate(game.custom_save_paths):
@@ -4955,23 +5312,34 @@ def _stage_custom_save_paths(game: PcGameEntry, local_game_dir: Path) -> int:
         if not src.exists():
             continue
         bucket = custom_root / str(idx)
-        if src.is_file():
+        if src.is_file() and not src.is_symlink():
             dst = bucket / src.name
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             rel_key = f"custom_saves/{idx}/{src.name}"
-            mapping[rel_key] = {"original": str(src), "size": src.stat().st_size}
+            mapping[rel_key] = {
+                "original": str(src),
+                "size": src.stat().st_size,
+                "root_index": idx,
+                "rel": src.name,
+            }
             copied += 1
         elif src.is_dir():
-            for child in src.rglob("*"):
+            for child in sorted(src.rglob("*")):
                 if not child.is_file() or child.is_symlink():
                     continue
                 rel = child.relative_to(src)
                 dst = bucket / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(child, dst)
-                rel_key = f"custom_saves/{idx}/{rel.as_posix()}"
-                mapping[rel_key] = {"original": str(child), "size": child.stat().st_size}
+                rel_posix = rel.as_posix()
+                rel_key = f"custom_saves/{idx}/{rel_posix}"
+                mapping[rel_key] = {
+                    "original": str(child),
+                    "size": child.stat().st_size,
+                    "root_index": idx,
+                    "rel": rel_posix,
+                }
                 copied += 1
     if copied > 0:
         local_game_dir.mkdir(parents=True, exist_ok=True)
@@ -4983,7 +5351,7 @@ def _stage_custom_save_paths(game: PcGameEntry, local_game_dir: Path) -> int:
 
 
 def _restore_custom_save_paths(game: PcGameEntry, remote_game_dir: Path) -> tuple[int, list[str]]:
-    """Restaura arquivos salvos via `custom_save_paths` de volta para os caminhos originais."""
+    """Restaura arquivos salvos via `custom_save_paths` de volta para a pasta local do jogo ou original."""
     manifest_path = remote_game_dir / "custom_mapping.json"
     if not manifest_path.is_file():
         return 0, []
@@ -4994,9 +5362,17 @@ def _restore_custom_save_paths(game: PcGameEntry, remote_game_dir: Path) -> tupl
     files_map = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(files_map, dict):
         return 0, []
+
+    local_roots: list[str] = [p for p in game.custom_save_paths if (p or "").strip()]
+    if not local_roots and game.exe_path.strip():
+        local_roots = resolve_install_dir_save_paths(
+            game.name, game.exe_path, existing_only=False
+        )
+
     restored_files = 0
     restored_dirs: list[str] = []
     seen_dirs: set[str] = set()
+    remote_resolved = remote_game_dir.resolve()
     for rel_key, meta in files_map.items():
         if not isinstance(meta, dict):
             continue
@@ -5005,12 +5381,45 @@ def _restore_custom_save_paths(game: PcGameEntry, remote_game_dir: Path) -> tupl
             continue
         staged_file = (remote_game_dir / rel_key).resolve()
         try:
-            staged_file.relative_to(remote_game_dir.resolve())
+            staged_file.relative_to(remote_resolved)
         except ValueError:
             continue
         if not staged_file.is_file():
             continue
-        dest = _expand_path(orig_raw)
+
+        dest: Path | None = None
+        root_idx = meta.get("root_index")
+        rel_str = str(meta.get("rel") or "").replace("\\", "/").strip()
+        if (
+            isinstance(root_idx, int)
+            and 0 <= root_idx < len(local_roots)
+            and rel_str
+            and not rel_str.startswith("/")
+            and ".." not in PurePosixPath(rel_str).parts
+            and not re.match(r"^[A-Za-z]:", rel_str)
+        ):
+            orig_path = _expand_path(orig_raw)
+            mapped_root = _expand_path(local_roots[root_idx])
+            use_mapped = (
+                not game.custom_save_paths
+                or mapped_root.exists()
+                or not orig_path.parent.exists()
+                or str(mapped_root) != str(orig_path)
+            )
+            if use_mapped:
+                if mapped_root.is_file() or (
+                    not mapped_root.is_dir()
+                    and mapped_root.name.lower() == PurePosixPath(rel_str).name.lower()
+                    and len(PurePosixPath(rel_str).parts) == 1
+                ):
+                    dest = mapped_root
+                else:
+                    candidate = mapped_root.joinpath(*PurePosixPath(rel_str).parts)
+                    if _is_within_root_safe(mapped_root, candidate) if mapped_root.exists() else True:
+                        dest = candidate
+        if dest is None:
+            dest = _expand_path(orig_raw)
+
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(staged_file, dest)
         restored_files += 1
@@ -5032,7 +5441,7 @@ def restore_remote_game_dir(
     _prune_ignored_from_ludusavi_stage(remote_game_dir)
     custom_files, custom_dirs = _restore_custom_save_paths(game, remote_game_dir)
     if custom_files > 0 and not (remote_game_dir / "mapping.yaml").is_file():
-        return 0, custom_files, custom_dirs
+        return 0, custom_files, len(custom_dirs)
 
     ludusavi_error: RuntimeError | None = None
     try:
@@ -5128,10 +5537,11 @@ def sync_pc_game(
                 elif chosen_side == "local":
                     force_push = True
 
-            # 2. Captura estado local via Ludusavi backup (ou custom_save_paths quando aplicável)
+            # 2. Captura estado local via Ludusavi backup (ou fallback install-dir / custom_save_paths)
             local_hash = ""
             active_prefix = _resolve_active_prefix_for_game(game)
             inactive_local_dir: Path | None = None
+            ludusavi_exc: Exception | None = None
             try:
                 ludusavi.backup(game.name, local_stage_root)
                 local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
@@ -5148,20 +5558,30 @@ def sync_pc_game(
                     _kept, _pruned = _prune_inactive_prefixes_from_stage(local_game_dir, active_prefix)
                 local_hash = hash_ludusavi_game_dir(local_game_dir)
             except (FileNotFoundError, PermissionError, OSError) as exc:
-                if not game.custom_save_paths:
-                    return PcSyncResult(
-                        game=game.name,
-                        action="error",
-                        detail=f"Ferramenta Ludusavi indisponível: {exc}",
-                    )
+                ludusavi_exc = exc
             except Exception as exc:
-                if mode == "push" and not game.custom_save_paths:
-                    return PcSyncResult(game=game.name, action="error", detail=str(exc))
+                ludusavi_exc = exc
 
-            if not local_hash and game.custom_save_paths:
-                custom_copied = _stage_custom_save_paths(game, local_game_dir)
-                if custom_copied > 0:
-                    local_hash = hash_ludusavi_game_dir(local_game_dir)
+            if not local_hash:
+                _hydrate_install_dir_saves_for_game(game)
+                if game.custom_save_paths:
+                    custom_copied = _stage_custom_save_paths(game, local_game_dir)
+                    if custom_copied > 0:
+                        local_hash = hash_ludusavi_game_dir(local_game_dir)
+
+            if not local_hash and ludusavi_exc is not None:
+                if isinstance(ludusavi_exc, (FileNotFoundError, PermissionError, OSError)):
+                    if not game.custom_save_paths:
+                        return PcSyncResult(
+                            game=game.name,
+                            action="error",
+                            detail=f"Ferramenta Ludusavi indisponível: {ludusavi_exc}",
+                        )
+                elif mode == "push" and not game.custom_save_paths:
+                    return PcSyncResult(game=game.name, action="error", detail=str(ludusavi_exc))
+
+            if local_hash:
+                game.pre_registered = False
 
             if safe_dir_name != game.name and hasattr(backend, "migrate_legacy_game_alias"):
                 try:
@@ -6450,6 +6870,9 @@ def main(argv: list[str] | None = None) -> int:
                     if aid not in appid_map:
                         appid_map[aid] = entry
         config.games, _merged_dups = deduplicate_pc_game_entries(config.games)
+        for cg in config.games:
+            if _hydrate_install_dir_saves_for_game(cg):
+                cg.pre_registered = False
         wrapped_now = 0
         steam_pending = False
         persistent_bin = resolve_persistent_sync_bin(sync_bin) if (allow_auto_wrap and config.auto_wrap) else None
@@ -6599,7 +7022,8 @@ def main(argv: list[str] | None = None) -> int:
         target = _find_config_game(config.games, args.game) or PcGameEntry(
             name=args.game.strip(), wrapped=True
         )
-        return run_wrapped_game(
+        before_target = target.to_dict()
+        rc = run_wrapped_game(
             target,
             cmd,
             config=config,
@@ -6608,6 +7032,9 @@ def main(argv: list[str] | None = None) -> int:
             state=state,
             dry_run=args.dry_run,
         )
+        if not args.dry_run and target.to_dict() != before_target and target in config.games:
+            config.save(cfg_path)
+        return rc
 
     if args.watch:
         watch_map = _build_watch_map(config.games)
@@ -6836,6 +7263,7 @@ def main(argv: list[str] | None = None) -> int:
         else list(config.games)
     )
     explicit_transfer = bool(args.force_pull or args.force_push or archive_arg)
+    before_games_snapshot = [g.to_dict() for g in config.games]
     results: list[PcSyncResult] = []
     has_error = False
     for g in targets:
@@ -6852,6 +7280,8 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
             archive_name=archive_arg or None,
         )
+        if r.action in {"pushed", "pulled", "up_to_date"}:
+            g.pre_registered = False
         dur_ms = int((time.monotonic() - t0) * 1000)
         results.append(r)
         print(f"[{g.name}] {r.action}: {r.detail}")
@@ -6873,6 +7303,8 @@ def main(argv: list[str] | None = None) -> int:
                 last_error=r.detail if failed_here else "",
                 active_game=None,
             )
+    if not args.dry_run and [g.to_dict() for g in config.games] != before_games_snapshot:
+        config.save(cfg_path)
     _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, results, dry_run=args.dry_run)
     return 1 if has_error else 0

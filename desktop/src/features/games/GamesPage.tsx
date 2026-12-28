@@ -13,7 +13,7 @@ import { Tag } from "../../components/ui/Tag";
 import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
 import { formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
-import type { GameSyncComparisonDto, GamesPageDto } from "../../services/types";
+import type { GameSummaryDto, GameSyncComparisonDto, GamesPageDto } from "../../services/types";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
 import { buildLocalOnlyGames, type LocalOnlyGame } from "./localGames";
 import { GameCard } from "./components/GameCard";
@@ -51,9 +51,37 @@ export function GamesPage({ variant }: { variant?: string }) {
   );
   const [page, setPage] = useState(1);
   const [data, setData] = useState<GamesPageDto | null>(null);
+  const [fullServerCatalog, setFullServerCatalog] = useState<GameSummaryDto[] | null>(null);
   const [syncStatusMap, setSyncStatusMap] = useState<Record<number, GameSyncComparisonDto>>({});
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const hasActiveServerFilters = Boolean(query.trim() || platform.trim() || favoritesOnly);
+  const needsFullCatalogIndex = Boolean(
+    backend.isTauri && data && (data.numPages > 1 || hasActiveServerFilters),
+  );
+
+  const loadFullServerCatalog = useCallback(async () => {
+    if (!backend.isTauri) return;
+    try {
+      const first = await tauriClient.listGames({ page: 1, perPage: 100 });
+      const collected = [...(first.games ?? [])];
+      const maxPages = Math.min(Math.max(1, first.numPages ?? 1), 20);
+      if (maxPages > 1) {
+        const restPages = await Promise.all(
+          Array.from({ length: maxPages - 1 }, (_, i) =>
+            tauriClient.listGames({ page: i + 2, perPage: 100 }),
+          ),
+        );
+        for (const p of restPages) {
+          collected.push(...(p.games ?? []));
+        }
+      }
+      setFullServerCatalog(collected);
+    } catch {
+      // Falha não-fatal: mantém o estado atual sem piscar falsos "PC · Local".
+    }
+  }, [backend.isTauri]);
 
   const loadGames = useCallback(async () => {
     if (!backend.isTauri) return;
@@ -85,6 +113,11 @@ export function GamesPage({ variant }: { variant?: string }) {
     }, 150);
     return () => window.clearTimeout(timer);
   }, [backend.isTauri, loadGames]);
+
+  useEffect(() => {
+    if (!needsFullCatalogIndex) return;
+    void loadFullServerCatalog();
+  }, [needsFullCatalogIndex, data?.total, data?.numPages, loadFullServerCatalog]);
 
   useEffect(() => {
     if (!backend.isTauri || !data || data.games.length === 0) {
@@ -129,8 +162,16 @@ export function GamesPage({ variant }: { variant?: string }) {
     [activeVariant, backend.isTauri, filteredGames.length, query],
   );
 
+  const catalogIndexGames = useMemo<GameSummaryDto[] | null>(() => {
+    if (!backend.isTauri) return null;
+    if (!data) return null;
+    if (!needsFullCatalogIndex) return data.games;
+    return fullServerCatalog;
+  }, [backend.isTauri, data, fullServerCatalog, needsFullCatalogIndex]);
+
   const livePlatforms = useMemo(() => {
-    const base = new Set((data?.games ?? []).map((g) => g.platform.trim()).filter(Boolean));
+    const source = catalogIndexGames ?? data?.games ?? [];
+    const base = new Set(source.map((g) => g.platform.trim()).filter(Boolean));
     if (
       (backend.pcAgent?.games.length ?? 0) > 0 ||
       (backend.switchAgent?.games.length ?? 0) > 0
@@ -138,16 +179,25 @@ export function GamesPage({ variant }: { variant?: string }) {
       base.add("PC");
     }
     return Array.from(base).sort();
-  }, [backend.pcAgent?.games.length, backend.switchAgent?.games.length, data]);
+  }, [backend.pcAgent?.games.length, backend.switchAgent?.games.length, catalogIndexGames, data]);
 
   const localOnlyGames = useMemo<LocalOnlyGame[]>(() => {
     if (!backend.isTauri) return [];
+    if (needsFullCatalogIndex && fullServerCatalog === null) return [];
     return buildLocalOnlyGames(
-      data?.games ?? [],
+      catalogIndexGames ?? data?.games ?? [],
       backend.pcAgent?.games ?? [],
       backend.switchAgent?.games ?? [],
     );
-  }, [backend.isTauri, backend.pcAgent?.games, backend.switchAgent?.games, data?.games]);
+  }, [
+    backend.isTauri,
+    backend.pcAgent?.games,
+    backend.switchAgent?.games,
+    catalogIndexGames,
+    data?.games,
+    fullServerCatalog,
+    needsFullCatalogIndex,
+  ]);
 
   const filteredLocalOnlyGames = useMemo(() => {
     if (favoritesOnly || conflictsOnly) return [];

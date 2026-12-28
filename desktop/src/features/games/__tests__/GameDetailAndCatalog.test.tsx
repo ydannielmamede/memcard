@@ -308,4 +308,138 @@ describe("Unified Games catalog & per-game sync controls", () => {
     expect(screen.getByRole("button", { name: "Sincronizar" })).toBeInTheDocument();
     expect(screen.getByText(/ainda não possui histórico no servidor/i)).toBeInTheDocument();
   });
+
+  it("GamesPage checks all server pages before marking PC games as local-only", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "server_list_games") {
+        const page = typeof args?.page === "number" ? args.page : 1;
+        const perPage = typeof args?.perPage === "number" ? args.perPage : 24;
+        if (perPage === 100) {
+          return {
+            games: [
+              {
+                id: 72,
+                name: "Ultrakill",
+                canonicalKey: "ultrakill",
+                platform: "PC",
+                core: "Ludusavi",
+                versionCount: 1,
+                openConflicts: 0,
+                isFavorite: false,
+                retentionKeepOverride: null,
+                lastModified: "2026-12-28T15:00:00Z",
+                hasCover: false,
+              },
+              {
+                id: 10,
+                name: "Hollow Knight",
+                canonicalKey: "hollow-knight",
+                platform: "PC",
+                core: "Ludusavi",
+                versionCount: 1,
+                openConflicts: 0,
+                isFavorite: false,
+                retentionKeepOverride: null,
+                lastModified: "2026-12-28T00:00:00Z",
+                hasCover: false,
+              },
+              {
+                id: 11,
+                name: "Stardew Valley",
+                canonicalKey: "stardew-valley",
+                platform: "PC",
+                core: "Ludusavi",
+                versionCount: 1,
+                openConflicts: 0,
+                isFavorite: false,
+                retentionKeepOverride: null,
+                lastModified: "2026-12-28T00:00:00Z",
+                hasCover: false,
+              },
+            ],
+            page: 1,
+            numPages: 1,
+            total: 3,
+            fromCache: false,
+            fetchedAt: "2026-12-28T15:00:00Z",
+          };
+        }
+        return {
+          games:
+            page === 1
+              ? [
+                  {
+                    id: 72,
+                    name: "Ultrakill",
+                    canonicalKey: "ultrakill",
+                    platform: "PC",
+                    core: "Ludusavi",
+                    versionCount: 1,
+                    openConflicts: 0,
+                    isFavorite: false,
+                    retentionKeepOverride: null,
+                    lastModified: "2026-12-28T15:00:00Z",
+                    hasCover: false,
+                  },
+                ]
+              : [],
+          page,
+          numPages: 2,
+          total: 3,
+          fromCache: false,
+          fetchedAt: "2026-12-28T15:00:00Z",
+        };
+      }
+      if (cmd === "pc_agent_status") {
+        const base = (await baseImpl(cmd, args)) as Record<string, unknown>;
+        return {
+          ...base,
+          games: [
+            {
+              name: "Hollow Knight",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: "/saves/hk",
+              accessible: true,
+              wrapperState: "active",
+              autoSyncDisabled: false,
+              lastSyncAt: null,
+            },
+            {
+              name: "Stardew Valley",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: "/saves/sv",
+              accessible: true,
+              wrapperState: "active",
+              autoSyncDisabled: false,
+              lastSyncAt: null,
+            },
+            {
+              name: "Only Local Game",
+              enabled: true,
+              wrapped: true,
+              launcher: "steam",
+              path: "/saves/local",
+              accessible: false,
+              wrapperState: "active",
+              autoSyncDisabled: false,
+              lastSyncAt: null,
+            },
+          ],
+        };
+      }
+      return baseImpl(cmd, args);
+    });
+
+    renderWithProviders("/games");
+
+    expect(await screen.findByText("Ultrakill")).toBeInTheDocument();
+    expect(await screen.findByText("Only Local Game")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Hollow Knight/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Stardew Valley/ })).not.toBeInTheDocument();
+  });
 });

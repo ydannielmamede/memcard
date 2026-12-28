@@ -671,9 +671,12 @@ pub async fn pc_agent_run_scan(state: &AppState) -> AppResult<OperationRecordDto
     .await
     {
         Ok(output) => {
-            let _ = crate::infrastructure::local::pc_agent::deduplicate_pc_agent_config(
-                &default_pc_agent_config_path(),
-            );
+            let pc_cfg = default_pc_agent_config_path();
+            let _ = crate::infrastructure::local::pc_agent::deduplicate_pc_agent_config(&pc_cfg);
+            let _ =
+                crate::infrastructure::local::pc_agent::hydrate_install_dir_save_paths_in_config(
+                    &pc_cfg,
+                );
             // Keep Auto Sync enabled automatically for newly discovered games (or queue if Steam is open).
             let _ = reconcile_autosync_wrappers(state, false).await;
             Ok(guard.complete("Concluído", Some(output)))

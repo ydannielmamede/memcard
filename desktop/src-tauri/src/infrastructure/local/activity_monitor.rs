@@ -311,21 +311,106 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let events_path = state_dir.join("events.jsonl");
         let config_path = default_pc_agent_config_path();
 
-        // Ensure managed agents/tools exist and heal duplicate config entries before reconciliation.
+        // Ensure managed agents/tools exist and heal duplicate config entries / install-dir saves before reconciliation.
         let res_dir = state.resource_dir();
         let cfg_for_dedup = config_path.clone();
-        let dedup_merged = tokio::task::spawn_blocking(move || {
+        let (dedup_merged, hydrated_saves, shortcuts_removed) = tokio::task::spawn_blocking(move || {
             reconcile_managed_agents_and_tools(res_dir.as_deref());
-            crate::infrastructure::local::pc_agent::deduplicate_pc_agent_config(&cfg_for_dedup)
-                .unwrap_or(0)
+            let merged =
+                crate::infrastructure::local::pc_agent::deduplicate_pc_agent_config(&cfg_for_dedup)
+                    .unwrap_or(0);
+            let hydrated =
+                crate::infrastructure::local::pc_agent::hydrate_install_dir_save_paths_in_config(
+                    &cfg_for_dedup,
+                )
+                .unwrap_or(0);
+            let mut sc_removed = 0usize;
+            if !is_steam_running() {
+                let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
+                for sc in det.shortcuts_files {
+                    if let Ok(list) =
+                        crate::infrastructure::local::vdf::deduplicate_shortcuts_in_vdf(Path::new(&sc))
+                    {
+                        sc_removed += list.len();
+                    }
+                }
+            }
+            (merged, hydrated, sc_removed)
         })
         .await
-        .unwrap_or(0);
+        .unwrap_or((0, 0, 0));
+        let bindings_removed =
+            crate::infrastructure::local::prefixes::cleanup_stale_duplicate_prefix_bindings(&state);
         if dedup_merged > 0 {
             state.logger.info(
                 Some("pc-agent-dedup"),
                 &format!("Autocura: {dedup_merged} entrada(s) duplicada(s) mesclada(s) em config.json."),
             );
+        }
+        if hydrated_saves > 0 {
+            state.logger.info(
+                Some("pc-agent-hydrate"),
+                &format!("Autocura: pasta de saves detectada para {hydrated_saves} jogo(s) Non-Steam."),
+            );
+        }
+        if shortcuts_removed > 0 || bindings_removed > 0 {
+            state.logger.info(
+                Some("steam-dedup"),
+                &format!("Autocura: {shortcuts_removed} atalho(s) Steam e {bindings_removed} binding(s) de prefixo duplicados removidos."),
+            );
+        }
+        if state
+            .repo
+            .get_settings()
+            .map(|s| s.clean_orphan_desktop_launchers)
+            .unwrap_or(true)
+        {
+            let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
+            let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let apps_dir = std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("applications");
+            let desktop_dir = std::env::var_os("XDG_DESKTOP_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("Desktop"));
+            if let Ok(preview) = crate::infrastructure::local::srm::preview_desktop_launchers(
+                &steam_roots,
+                &apps_dir,
+                &desktop_dir,
+            ) {
+                let mut active_ids: std::collections::BTreeSet<String> =
+                    preview.items.into_iter().map(|i| i.app_id).collect();
+                for p in state
+                    .repo
+                    .list_pending_steam_shortcuts(Some("pending"))
+                    .unwrap_or_default()
+                {
+                    active_ids.insert(p.app_id);
+                }
+                let mut orphans =
+                    crate::infrastructure::local::srm::clean_orphan_desktop_launchers(
+                        &apps_dir,
+                        &active_ids,
+                    );
+                if desktop_dir != apps_dir {
+                    orphans += crate::infrastructure::local::srm::clean_orphan_desktop_launchers(
+                        &desktop_dir,
+                        &active_ids,
+                    );
+                }
+                if orphans > 0 {
+                    state.logger.info(
+                        Some("desktop-orphans"),
+                        &format!("Autocura: {orphans} atalho(s) .desktop órfão(s) removido(s)."),
+                    );
+                }
+            }
         }
 
         let (startup_applied, startup_queued) =
@@ -375,6 +460,13 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
             if was_steam_running && !steam_now {
                 let (applied_shortcuts, _) =
                     crate::infrastructure::local::steam_shortcuts_engine::apply_pending_steam_shortcuts(&state);
+                let det_dedup = crate::infrastructure::local::srm::detect_steam_env(&[]);
+                for sc in det_dedup.shortcuts_files {
+                    let _ = crate::infrastructure::local::vdf::deduplicate_shortcuts_in_vdf(
+                        Path::new(&sc),
+                    );
+                }
+                let _ = crate::infrastructure::local::prefixes::cleanup_stale_duplicate_prefix_bindings(&state);
                 let (applied, queued) =
                     crate::application::use_cases::reconcile_autosync_wrappers(&state, true).await;
                 let prefix_applied =

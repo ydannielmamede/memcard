@@ -2731,6 +2731,90 @@ pub fn open_prefix_dir(prefix_path: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Remove bindings duplicados/obsoletos por chave canônica (mantendo o prefixo existente/nome limpo)
+/// e ressincroniza as entradas `# memcard-managed` do Ludusavi se algo for removido.
+pub fn cleanup_stale_duplicate_prefix_bindings_with(
+    repo: &dyn AppRepository,
+    ludusavi_config_path: &Path,
+) -> usize {
+    let Ok(bindings) = repo.list_game_prefix_bindings() else {
+        return 0;
+    };
+    if bindings.len() <= 1 {
+        return 0;
+    }
+
+    let mut groups: BTreeMap<String, Vec<&GamePrefixBindingRecord>> = BTreeMap::new();
+    for b in &bindings {
+        let canon = crate::domain::game_name::canonical_game_key(&b.game_name);
+        if !canon.is_empty() {
+            groups.entry(canon).or_default().push(b);
+        }
+    }
+
+    let score = |b: &GamePrefixBindingRecord| -> (i64, String) {
+        let mut s = 0i64;
+        if b.prefix_path
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty() && Path::new(p.trim()).is_dir())
+        {
+            s += 2000;
+        }
+        if !b.game_name.trim().is_empty()
+            && !crate::domain::game_name::has_release_noise(&b.game_name)
+        {
+            s += 1000;
+        }
+        (s, b.updated_at.clone())
+    };
+
+    let mut removed = 0usize;
+    for (_canon, mut group) in groups {
+        if group.len() <= 1 {
+            continue;
+        }
+        group.sort_by(|a, b| score(b).cmp(&score(a)));
+        for loser in &group[1..] {
+            let prefix_exists = loser
+                .prefix_path
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty() && Path::new(p.trim()).is_dir());
+            let noisy = crate::domain::game_name::has_release_noise(&loser.game_name);
+            if !prefix_exists || noisy {
+                if repo.delete_game_prefix_binding(&loser.game_key).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+
+    if removed > 0 {
+        let mounts = read_proc_mounts();
+        let libraries: Vec<StorageLibraryDto> = repo
+            .list_storage_libraries()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|lib| inspect_library_status(&lib, &mounts, Path::new("/sys/block")))
+            .collect();
+        let extra_prefixes: Vec<String> = repo
+            .list_game_prefix_bindings()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|b| b.prefix_path)
+            .collect();
+        let _ = sync_ludusavi_with_extra_prefixes(&libraries, &extra_prefixes, ludusavi_config_path);
+    }
+
+    removed
+}
+
+pub fn cleanup_stale_duplicate_prefix_bindings(state: &AppState) -> usize {
+    cleanup_stale_duplicate_prefix_bindings_with(
+        state.repo.as_ref(),
+        &AgentConfigPaths::from_env().ludusavi_config,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3169,5 +3253,65 @@ mod tests {
             Some("/mnt/ssd/prefixes/lego-batman")
         );
         assert!(!fs::read_to_string(&cfg_vdf).unwrap().contains("proton_11"));
+    }
+
+    #[test]
+    fn cleanup_stale_duplicate_prefix_bindings_removes_noisy_missing_and_syncs_ludusavi() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("memcard.db");
+        let repo = crate::infrastructure::db::sqlite_repo::SqliteRepository::open(&db_path).unwrap();
+
+        let valid_pfx = dir.path().join("prefixes/ultrakill");
+        fs::create_dir_all(valid_pfx.join("pfx")).unwrap();
+        let missing_pfx = dir.path().join("prefixes/ultrakill-steamrip-com");
+
+        repo.upsert_game_prefix_binding(&GamePrefixBindingRecord {
+            game_key: "steam::ultrakill steamrip com".into(),
+            game_name: "ULTRAKILL SteamRIP com".into(),
+            launcher: "steam".into(),
+            app_id: Some("3400058245".into()),
+            mode: "isolated_library".into(),
+            prefix_path: Some(missing_pfx.to_string_lossy().into_owned()),
+            library_id: None,
+            proton_tool: Some("proton_experimental".into()),
+            pending_apply: false,
+            updated_at: "2026-12-28T10:00:00Z".into(),
+        })
+        .unwrap();
+        repo.upsert_game_prefix_binding(&GamePrefixBindingRecord {
+            game_key: "steam::ultrakill".into(),
+            game_name: "ULTRAKILL".into(),
+            launcher: "steam".into(),
+            app_id: Some("2288937755".into()),
+            mode: "isolated_library".into(),
+            prefix_path: Some(valid_pfx.to_string_lossy().into_owned()),
+            library_id: None,
+            proton_tool: Some("proton_experimental".into()),
+            pending_apply: false,
+            updated_at: "2026-12-28T10:05:00Z".into(),
+        })
+        .unwrap();
+
+        let lud_cfg = dir.path().join("config.yaml");
+        fs::write(
+            &lud_cfg,
+            format!(
+                "roots:\n  - path: '{}' # memcard-managed\n    store: otherWine\n  - path: '{}' # memcard-managed\n    store: otherWine\n",
+                missing_pfx.join("pfx").to_string_lossy(),
+                valid_pfx.join("pfx").to_string_lossy(),
+            ),
+        )
+        .unwrap();
+
+        let removed = cleanup_stale_duplicate_prefix_bindings_with(&repo, &lud_cfg);
+        assert_eq!(removed, 1);
+
+        let left = repo.list_game_prefix_bindings().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].game_key, "steam::ultrakill");
+
+        let lud_text = fs::read_to_string(&lud_cfg).unwrap();
+        assert!(!lud_text.contains("ultrakill-steamrip-com"));
+        assert!(lud_text.contains("prefixes/ultrakill/pfx"));
     }
 }

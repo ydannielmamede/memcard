@@ -972,6 +972,11 @@ pub async fn shutdown_and_apply_steam_queue(
     }
 
     let (applied_shortcuts, mut warnings) = apply_pending_steam_shortcuts(state);
+    let det_dedup = detect_steam_env(&[]);
+    for sc in det_dedup.shortcuts_files {
+        let _ = crate::infrastructure::local::vdf::deduplicate_shortcuts_in_vdf(Path::new(&sc));
+    }
+    let _ = crate::infrastructure::local::prefixes::cleanup_stale_duplicate_prefix_bindings(state);
     let (applied_wrappers, _queued) =
         crate::application::use_cases::reconcile_autosync_wrappers(state, true).await;
     let applied_prefixes =

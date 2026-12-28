@@ -654,6 +654,154 @@ pub fn remove_shortcut_from_vdf(path: &Path, app_id: &str) -> AppResult<bool> {
     Ok(true)
 }
 
+/// Remove atalhos duplicados com o mesmo nome canônico em `shortcuts.vdf` de forma conservadora:
+/// só remove entradas perdedoras com executável inexistente, nome com ruído de release ou mesmo executável da vencedora.
+pub fn deduplicate_shortcuts_in_vdf(path: &Path) -> AppResult<Vec<String>> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let data = std::fs::read(path).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao ler {}: {err}", path.display()))
+    })?;
+    if data.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root_key, mut root_val) = parse_raw_binary_vdf(&data)?;
+    if !root_key.eq_ignore_ascii_case("shortcuts") {
+        return Ok(Vec::new());
+    }
+    let Some(items) = root_val.as_object_mut() else {
+        return Ok(Vec::new());
+    };
+    if items.len() <= 1 {
+        return Ok(Vec::new());
+    }
+
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, (_, item)) in items.iter().enumerate() {
+        let name = item
+            .get_ci("appname")
+            .and_then(RawVdfValue::as_str)
+            .unwrap_or("");
+        let canon = crate::domain::game_name::canonical_game_key(name);
+        if !canon.is_empty() {
+            groups.entry(canon).or_default().push(idx);
+        }
+    }
+
+    let score_item = |idx: usize| -> (i64, std::cmp::Reverse<usize>) {
+        let (_, item) = &items[idx];
+        let name = item
+            .get_ci("appname")
+            .and_then(RawVdfValue::as_str)
+            .unwrap_or("");
+        let exe_raw = item
+            .get_ci("exe")
+            .and_then(RawVdfValue::as_str)
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim();
+        let lo = item
+            .get_ci("LaunchOptions")
+            .and_then(RawVdfValue::as_str)
+            .unwrap_or("");
+        let icon = item
+            .get_ci("icon")
+            .and_then(RawVdfValue::as_str)
+            .unwrap_or("")
+            .trim();
+
+        let mut score = 0i64;
+        if !exe_raw.is_empty() && Path::new(exe_raw).is_file() {
+            score += 2000;
+        }
+        if !name.trim().is_empty() && !crate::domain::game_name::has_release_noise(name) {
+            score += 1000;
+        }
+        if lo.contains("memcard-pc-sync") {
+            score += 100;
+        }
+        if !icon.is_empty() && Path::new(icon).is_file() {
+            score += 50;
+        }
+        (score, std::cmp::Reverse(idx))
+    };
+
+    let norm_exe = |raw: &str| -> String {
+        raw.trim()
+            .trim_matches('"')
+            .trim()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+    };
+
+    let mut remove_indices = std::collections::BTreeSet::new();
+    let mut removed_app_ids = Vec::new();
+    for (_canon, mut idxs) in groups {
+        if idxs.len() <= 1 {
+            continue;
+        }
+        idxs.sort_by(|&a, &b| score_item(b).cmp(&score_item(a)));
+        let winner_exe = items[idxs[0]]
+            .1
+            .get_ci("exe")
+            .and_then(RawVdfValue::as_str)
+            .map(norm_exe)
+            .unwrap_or_default();
+        for &loser_idx in &idxs[1..] {
+            let (_, loser) = &items[loser_idx];
+            let loser_name = loser
+                .get_ci("appname")
+                .and_then(RawVdfValue::as_str)
+                .unwrap_or("");
+            let loser_exe_clean = loser
+                .get_ci("exe")
+                .and_then(RawVdfValue::as_str)
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim();
+            let loser_exe_norm = norm_exe(loser_exe_clean);
+            let exe_exists = !loser_exe_clean.is_empty() && Path::new(loser_exe_clean).is_file();
+            let noisy = crate::domain::game_name::has_release_noise(loser_name);
+            let same_exe = !winner_exe.is_empty() && loser_exe_norm == winner_exe;
+
+            if !exe_exists || noisy || same_exe {
+                remove_indices.insert(loser_idx);
+                if let Some(app_val) = loser.get_ci("appid") {
+                    if let Some((unsigned, _)) = raw_extract_app_id(app_val) {
+                        removed_app_ids.push(unsigned);
+                    }
+                }
+            }
+        }
+    }
+
+    if remove_indices.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut kept = Vec::with_capacity(items.len() - remove_indices.len());
+    for (idx, entry) in items.drain(..).enumerate() {
+        if !remove_indices.contains(&idx) {
+            kept.push(entry);
+        }
+    }
+    for (new_idx, (k, _)) in kept.iter_mut().enumerate() {
+        *k = new_idx.to_string();
+    }
+    *items = kept;
+
+    let backup = path.with_file_name("shortcuts.vdf.memcard.bak");
+    if !backup.exists() {
+        let _ = std::fs::copy(path, &backup);
+    }
+    let serialized = serialize_raw_binary_vdf(&root_key, &root_val)?;
+    write_file_atomic(path, &serialized, Some(0o644))?;
+    Ok(removed_app_ids)
+}
+
 /// Atualiza o campo `icon` de um atalho em `shortcuts.vdf` de forma lossless e atômica.
 pub fn update_shortcut_icon_in_vdf(
     path: &Path,
@@ -1417,5 +1565,58 @@ mod tests {
         assert_eq!(entries[0].name, "Ultrakill");
         assert_eq!(entries[0].icon, "/cache/new.ico");
         assert_eq!(entries[0].launch_options, "--wrap");
+    }
+
+    #[test]
+    fn deduplicate_shortcuts_removes_stale_noisy_and_preserves_distinct_clean_games() {
+        let dir = tempfile::tempdir().unwrap();
+        let uk_exe = dir.path().join("ULTRAKILL/ULTRAKILL.exe");
+        let p1_exe = dir.path().join("Portal/portal.exe");
+        let p2_exe = dir.path().join("Portal2/portal2.exe");
+        std::fs::create_dir_all(uk_exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(p1_exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(p2_exe.parent().unwrap()).unwrap();
+        std::fs::write(&uk_exe, b"MZ").unwrap();
+        std::fs::write(&p1_exe, b"MZ").unwrap();
+        std::fs::write(&p2_exe, b"MZ").unwrap();
+
+        let sc_path = dir.path().join("shortcuts.vdf");
+        for (aid, name, exe, lo) in [
+            (
+                3400058245u32,
+                "ULTRAKILL SteamRIP com",
+                dir.path().join("missing/ULTRAKILL.exe").to_string_lossy().into_owned(),
+                "memcard-pc-sync".to_string(),
+            ),
+            (
+                2288937755u32,
+                "ULTRAKILL",
+                uk_exe.to_string_lossy().into_owned(),
+                "memcard-pc-sync".to_string(),
+            ),
+            (1001u32, "Portal", p1_exe.to_string_lossy().into_owned(), String::new()),
+            (1002u32, "Portal", p2_exe.to_string_lossy().into_owned(), String::new()),
+        ] {
+            upsert_shortcut_in_vdf(
+                &sc_path,
+                &ShortcutUpsertSpec {
+                    app_id: aid,
+                    app_name: name.into(),
+                    exe,
+                    start_dir: String::new(),
+                    icon: String::new(),
+                    launch_options: lo,
+                    tags: vec![],
+                },
+            )
+            .unwrap();
+        }
+
+        let removed = deduplicate_shortcuts_in_vdf(&sc_path).unwrap();
+        assert_eq!(removed, vec!["3400058245".to_string()]);
+        let after = parse_shortcuts_file(&sc_path).unwrap();
+        assert_eq!(after.len(), 3);
+        assert!(after.iter().any(|e| e.app_id == "2288937755"));
+        assert!(!after.iter().any(|e| e.app_id == "3400058245"));
     }
 }

@@ -766,3 +766,114 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             self.assertEqual(mod.canonical_game_key("X-COM"), "x com")
             self.assertNotEqual(mod.canonical_game_key("Portal"), mod.canonical_game_key("Portal 2"))
             self.assertNotEqual(mod.canonical_game_key("Hades"), mod.canonical_game_key("Hades II"))
+
+    def test_non_steam_install_dir_saves_sync_and_cross_pc_restore(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "manifest.yaml"
+            manifest.write_text(
+                "\n".join(
+                    [
+                        "---",
+                        "Ultrakill:",
+                        "  files:",
+                        '    "<root>/steamapps/common/ULTRAKILL/Saves":',
+                        "      tags:",
+                        "        - save",
+                        "      when:",
+                        "        - os: windows",
+                        "          store: steam",
+                        '    "<base>/options.ron":',
+                        "      tags:",
+                        "        - config",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # PC 1: jogo Non-Steam com Saves/Slot1/generalprogress.bepis
+            pc1_root = root / "pc1/MemCardLibrary/pc-games/ULTRAKILL"
+            pc1_slot = pc1_root / "Saves/Slot1"
+            pc1_slot.mkdir(parents=True)
+            pc1_exe = pc1_root / "ULTRAKILL.exe"
+            pc1_exe.write_bytes(b"MZ")
+            (pc1_root / "options.ron").write_bytes(b"config-only")
+            save_payload = b"bepis-save-slot-1" * 10
+            (pc1_slot / "generalprogress.bepis").write_bytes(save_payload)
+
+            backend = _FakeBackend()
+            ludusavi = _FakeLudusavi([])  # Ludusavi retorna vazio para Non-Steam
+            game_pc1 = mod.PcGameEntry(
+                name="Ultrakill",
+                launcher="steam",
+                app_id="2288937755",
+                is_non_steam=True,
+                pre_registered=True,
+                exe_path=str(pc1_exe),
+            )
+            cfg = mod.PcSyncConfig(state_dir=root / "state1")
+            state1: dict = {"games": {}}
+
+            with patch.object(mod, "default_ludusavi_manifest_path", return_value=manifest):
+                res_push = mod.sync_pc_game(
+                    game_pc1,
+                    config=cfg,
+                    backend=backend,
+                    ludusavi=ludusavi,
+                    state=state1,
+                    mode="push",
+                )
+            self.assertEqual(res_push.action, "pushed")
+            self.assertFalse(game_pc1.pre_registered)
+            self.assertEqual(game_pc1.custom_save_paths, [str(pc1_root / "Saves")])
+            self.assertEqual(game_pc1.save_dirs, [str(pc1_root / "Saves")])
+            self.assertFalse(any("options.ron" in k for k in backend.remote_files))
+            self.assertIn("custom_mapping.json", backend.remote_files)
+
+            # Verifica que custom_mapping.json não altera hash_ludusavi_game_dir
+            stage_a = root / "stage_a"
+            stage_b = root / "stage_b"
+            (stage_a / "custom_saves/0").mkdir(parents=True)
+            (stage_b / "custom_saves/0").mkdir(parents=True)
+            (stage_a / "custom_saves/0/a.sav").write_bytes(b"123")
+            (stage_b / "custom_saves/0/a.sav").write_bytes(b"123")
+            (stage_a / "custom_mapping.json").write_text('{"a": 1}', encoding="utf-8")
+            (stage_b / "custom_mapping.json").write_text('{"b": 2}', encoding="utf-8")
+            self.assertEqual(
+                mod.hash_ludusavi_game_dir(stage_a),
+                mod.hash_ludusavi_game_dir(stage_b),
+            )
+
+            # PC 2: outro caminho de instalação sem pasta Saves ainda criada
+            pc2_root = root / "pc2/MemCardLibrary/pc-games/ULTRAKILL"
+            pc2_root.mkdir(parents=True)
+            pc2_exe = pc2_root / "ULTRAKILL.exe"
+            pc2_exe.write_bytes(b"MZ")
+            game_pc2 = mod.PcGameEntry(
+                name="Ultrakill",
+                launcher="steam",
+                app_id="2288937755",
+                is_non_steam=True,
+                pre_registered=True,
+                exe_path=str(pc2_exe),
+            )
+            cfg2 = mod.PcSyncConfig(state_dir=root / "state2")
+            state2: dict = {"games": {}}
+
+            with patch.object(mod, "default_ludusavi_manifest_path", return_value=manifest):
+                res_pull = mod.sync_pc_game(
+                    game_pc2,
+                    config=cfg2,
+                    backend=backend,
+                    ludusavi=ludusavi,
+                    state=state2,
+                    mode="pull",
+                    force_pull=True,
+                )
+            self.assertEqual(res_pull.action, "pulled")
+            self.assertIn("1 pasta(s)", res_pull.detail)
+            restored = pc2_root / "Saves/Slot1/generalprogress.bepis"
+            self.assertTrue(restored.is_file())
+            self.assertEqual(restored.read_bytes(), save_payload)
