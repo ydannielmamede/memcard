@@ -25,6 +25,13 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
+  animation: mc-page-enter var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
+  transition: border-color var(--dur-fast, 150ms) ease, transform var(--dur-fast, 150ms) var(--ease-smooth, ease-out), background-color var(--dur-fast, 150ms) ease;
+}
+
+.entry:hover {
+  border-color: var(--border-hover);
+  transform: translateY(-1px);
 }
 
 .entryLatest {

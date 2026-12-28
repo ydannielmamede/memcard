@@ -13,7 +13,7 @@
     class="detail-header{% if game.banner %} has-game-banner{% endif %}"
     {% if game.banner %}style="--game-banner: url('{% url 'saves:game_banner' game.pk %}')"{% endif %}
   >
-    <div class="detail-cover">
+    <div class="detail-cover" style="view-transition-name: game-cover-{{ game.pk }};">
       {% if game.cover %}
         <img src="{% url 'saves:game_cover' game.pk %}" alt="Capa de {{ game.name }}">
       {% else %}

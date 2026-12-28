@@ -1373,6 +1373,21 @@ input[type="checkbox"] {
   border-radius: var(--radius);
 }
 
+/* Cross-document View Transitions (Catálogo -> Detalhe do jogo) */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-group(*) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+
 .detail-header.has-game-banner::before {
   position: absolute;
   z-index: -1;
@@ -1381,6 +1396,18 @@ input[type="checkbox"] {
   background:
     linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 82%, transparent) 58%, color-mix(in srgb, var(--surface) 55%, transparent) 100%),
     var(--game-banner) center / cover no-repeat;
+  animation: mc-banner-zoom 560ms var(--ease-out-expo) both;
+}
+
+@keyframes mc-banner-zoom {
+  from {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* Full 2:3 SteamGridDB cover in detail view */
@@ -1408,6 +1435,7 @@ input[type="checkbox"] {
 .detail-info {
   flex: 1 1 320px;
   min-width: 0;
+  animation: mc-fade-up 300ms var(--ease-out-expo) 60ms both;
 }
 
 .detail-title-row {

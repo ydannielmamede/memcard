@@ -52,6 +52,7 @@ export type RecentGamesActivityListProps = {
   loading: boolean;
   totalGamesCount: number;
   busyGameId: number | null;
+  activeGameName?: string | null;
   onQuickPull: (game: GameSummaryDto, cmp: GameSyncComparisonDto | undefined) => void;
   onQuickPush: (game: GameSummaryDto, cmp: GameSyncComparisonDto | undefined) => void;
 };
@@ -62,10 +63,12 @@ export function RecentGamesActivityList({
   loading,
   totalGamesCount,
   busyGameId,
+  activeGameName = null,
   onQuickPull,
   onQuickPush,
 }: RecentGamesActivityListProps) {
   const [confirmPullGameId, setConfirmPullGameId] = useState<number | null>(null);
+  const activeKey = (activeGameName ?? "").trim().toLowerCase();
 
   return (
     <section className={styles.recentCard} aria-label="Jogos com atividade recente">
@@ -92,11 +95,17 @@ export function RecentGamesActivityList({
             const canPull = state === "server_ahead";
             const canPush = state === "local_ahead" || state === "local_only";
             const isConflict = state === "diverged";
+            const isPlaying = Boolean(activeKey) && game.name.trim().toLowerCase() === activeKey;
 
             return (
-              <div key={game.id} className={styles.recentRowWrap}>
+              <div
+                key={game.id}
+                className={[styles.recentRowWrap, isPlaying ? styles.recentRowPlaying : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
                 <div className={styles.recentRow}>
-                  <Link to={`/games/${game.id}`} className={styles.recentGameLink}>
+                  <Link to={`/games/${game.id}`} viewTransition className={styles.recentGameLink}>
                     <div className={styles.recentCover}>
                       <GameCover
                         gameId={game.id}
@@ -113,6 +122,12 @@ export function RecentGamesActivityList({
                         <span className={styles.recentPlatform}>
                           {formatPlatformLabel(game.platform)}
                         </span>
+                        {isPlaying ? (
+                          <span className={styles.recentPlayingBadge} aria-label="Jogando agora">
+                            <span className={styles.recentPlayingDot} aria-hidden="true" />
+                            Jogando agora
+                          </span>
+                        ) : null}
                       </div>
                       <span className={styles.recentMeta}>{buildOriginMeta(game, cmp)}</span>
                     </div>

@@ -1,0 +1,140 @@
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(320px, 44vw);
+  padding: 5px 12px 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-decoration: none;
+  animation: live-pill-in var(--dur-normal, 240ms) var(--ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)) both;
+  transition:
+    background-color var(--dur-fast, 150ms) ease,
+    border-color var(--dur-fast, 150ms) ease,
+    box-shadow var(--dur-normal, 240ms) ease,
+    transform var(--dur-instant, 90ms) ease;
+}
+
+.pill:hover {
+  border-color: var(--border-hover);
+  transform: translateY(-1px);
+}
+
+.pill:active {
+  transform: scale(0.97);
+}
+
+.exiting {
+  pointer-events: none;
+  animation: live-pill-out 180ms var(--ease-exit, ease-in) forwards;
+}
+
+@keyframes live-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes live-pill-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.94);
+  }
+}
+
+.indicator {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.liveDot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.liveDot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: currentColor;
+  animation: mc-pulse-ring 1.8s var(--ease-out-expo, ease-out) infinite;
+}
+
+.spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: mc-spin 0.75s linear infinite;
+}
+
+.check {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.running {
+  border-color: var(--border-success);
+  background: var(--surface-success);
+  color: var(--text-accent);
+  box-shadow: var(--glow-accent);
+}
+
+.syncing {
+  border-color: var(--border-info);
+  background: var(--surface-info);
+  color: var(--text-info);
+  box-shadow: var(--glow-info);
+}
+
+.done {
+  border-color: var(--border-success);
+  background: var(--surface-success);
+  color: var(--text-success);
+}
+
+.conflict {
+  border-color: var(--border-warning);
+  background: var(--surface-warning);
+  color: var(--text-warning);
+}
+
+.error {
+  border-color: var(--border-error);
+  background: var(--surface-error);
+  color: var(--text-error);
+  box-shadow: var(--glow-danger);
+}

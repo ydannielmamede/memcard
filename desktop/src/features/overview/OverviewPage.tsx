@@ -542,6 +542,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
                 loading={recentLoading}
                 totalGamesCount={ov.gamesCount}
                 busyGameId={busyGameId}
+                activeGameName={backend.pcAgent?.activeGame ?? null}
                 onQuickPull={(g, cmp) => void handleQuickPull(g, cmp)}
                 onQuickPush={(g, cmp) => void handleQuickPush(g, cmp)}
               />

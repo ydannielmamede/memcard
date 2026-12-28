@@ -117,6 +117,18 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  animation: hero-banner-reveal 560ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+@keyframes hero-banner-reveal {
+  from {
+    opacity: 0;
+    transform: scale(1.07);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .steamHeroScrim {
@@ -153,6 +165,15 @@
   z-index: 2;
   padding: 22px 26px;
   min-height: 220px;
+}
+
+.steamHeroMain .liveCoverFrame {
+  animation: mc-modal-in 320ms var(--ease-out-expo, ease-out) both;
+}
+
+.steamHeroMain .heroInfo {
+  animation: mc-page-enter 320ms var(--ease-out-expo, ease-out) 60ms both;
+}
   display: flex;
   flex-direction: column;
   justify-content: space-between;

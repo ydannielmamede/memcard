@@ -109,6 +109,38 @@
   font-size: 12px;
 }
 
+.recentRowPlaying {
+  border-color: var(--border-success);
+  box-shadow: var(--glow-accent);
+}
+
+.recentPlayingBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(185, 244, 120, 0.45);
+  background: var(--surface-success);
+  color: var(--text-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.recentPlayingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-accent);
+  animation: mc-pulse-dot 1.4s ease-in-out infinite;
+}
+
+.spinning {
+  display: inline-flex;
+  animation: mc-spin 0.85s linear infinite;
+}
+
 /* Grid principal 2 colunas */
 .dashboardGrid {
   display: grid;

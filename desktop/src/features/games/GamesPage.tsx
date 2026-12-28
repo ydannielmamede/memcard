@@ -552,6 +552,9 @@ export function GamesPage({ variant }: { variant?: string }) {
             })}
             {displayedLiveGames.map((game) => {
               const hasConflict = game.openConflicts > 0;
+              const isPlaying =
+                Boolean(backend.pcAgent?.activeGame) &&
+                backend.pcAgent!.activeGame!.trim().toLowerCase() === game.name.trim().toLowerCase();
               const prof = getSwitchProfileBadge(game.name, game.platform);
               const cmp = syncStatusMap[game.id];
               const showBadge = hasConflict || (cmp && cmp.state !== "synced");
@@ -560,13 +563,21 @@ export function GamesPage({ variant }: { variant?: string }) {
                 <Link
                   key={game.id}
                   to={`/games/${game.id}`}
+                  viewTransition
                   title={game.name}
                   aria-label={game.name}
-                  className={[styles.liveCard, hasConflict ? styles.liveCardConflict : ""]
+                  className={[
+                    styles.liveCard,
+                    hasConflict ? styles.liveCardConflict : "",
+                    isPlaying ? styles.liveCardPlaying : "",
+                  ]
                     .filter(Boolean)
                     .join(" ")}
                 >
-                  <div className={styles.liveCoverFrame}>
+                  <div
+                    className={styles.liveCoverFrame}
+                    style={{ viewTransitionName: `game-cover-${game.id}` }}
+                  >
                     <GameCover
                       gameId={game.id}
                       name={game.name}
@@ -574,6 +585,12 @@ export function GamesPage({ variant }: { variant?: string }) {
                       fit="cover"
                       hasMedia={game.hasCover ?? true}
                     />
+                    {isPlaying ? (
+                      <span className={styles.playingBadge} aria-label="Jogando agora">
+                        <span className={styles.playingDot} aria-hidden="true" />
+                        Jogando agora
+                      </span>
+                    ) : null}
                     {game.isFavorite ? (
                       <span
                         aria-hidden="true"

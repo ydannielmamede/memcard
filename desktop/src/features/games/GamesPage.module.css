@@ -100,7 +100,7 @@
 }
 
 .cards > * {
-  contain: layout style paint;
+  contain: layout style;
 }
 
 .emptyTitle {
@@ -126,7 +126,8 @@
   gap: 9px;
   min-width: 0;
   color: inherit;
-  contain: layout style paint;
+  contain: layout style;
+  animation: mc-page-enter var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
 .liveCoverFrame {
@@ -140,17 +141,78 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 140ms ease-out, transform 140ms ease-out;
+  transition:
+    border-color var(--dur-fast, 150ms) ease-out,
+    transform var(--dur-normal, 240ms) var(--ease-out-expo, ease-out),
+    box-shadow var(--dur-normal, 240ms) var(--ease-smooth, ease-out);
+}
+
+.liveCoverFrame img {
+  transition: transform var(--dur-slow, 360ms) var(--ease-out-expo, ease-out);
 }
 
 .liveCard:hover .liveCoverFrame {
   border-color: var(--border-hover);
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+}
+
+.liveCard:hover .liveCoverFrame img {
+  transform: scale(1.035);
+}
+
+.liveCard:active .liveCoverFrame {
+  transform: scale(0.98);
+  transition-duration: var(--dur-instant, 90ms);
 }
 
 .liveCardConflict .liveCoverFrame,
 .liveCardConflict:hover .liveCoverFrame {
   border: 2px solid var(--status-danger);
+}
+
+.liveCardPlaying .liveCoverFrame,
+.liveCardPlaying:hover .liveCoverFrame {
+  border: 2px solid var(--surface-accent);
+  box-shadow: var(--glow-accent);
+  animation: playing-card-glow 2.4s ease-in-out infinite;
+}
+
+@keyframes playing-card-glow {
+  0%,
+  100% {
+    box-shadow: var(--glow-accent);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(185, 244, 120, 0.5), 0 10px 30px rgba(185, 244, 120, 0.22);
+  }
+}
+
+.playingBadge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(11, 12, 14, 0.86);
+  border: 1px solid rgba(185, 244, 120, 0.55);
+  color: var(--text-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.playingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-accent);
+  animation: mc-pulse-dot 1.4s ease-in-out infinite;
 }
 
 .liveCoverScrim {

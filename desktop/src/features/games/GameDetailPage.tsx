@@ -1454,7 +1454,10 @@ export function GameDetailPage({
           </div>
 
           <div className={styles.steamHeroMain}>
-            <div className={styles.liveCoverFrame}>
+            <div
+              className={styles.liveCoverFrame}
+              style={{ viewTransitionName: `game-cover-${detail?.id ?? numericId}` }}
+            >
               <GameCover
                 gameId={detail?.id ?? numericId}
                 name={detail?.name ?? `Jogo #${numericId}`}

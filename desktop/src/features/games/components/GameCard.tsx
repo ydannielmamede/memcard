@@ -8,6 +8,7 @@ export const GameCard = memo(function GameCard({ game }: { game: CatalogGame }) 
   return (
     <Link
       to={`/games/${game.slug}`}
+      viewTransition
       title={game.title}
       aria-label={game.title}
       className={[styles.card, isConflict ? styles.conflict : ""].filter(Boolean).join(" ")}

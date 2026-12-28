@@ -5,6 +5,7 @@ import { LinkButton, Button } from "../components/ui/Button";
 import { formatDateTime, formatTimeOnly } from "../services/formatters";
 import { Tag, type TagTone } from "../components/ui/Tag";
 import { usePresence } from "../styles/motion";
+import { LiveGamePill } from "./LiveGamePill";
 import { profileLabel, topbarStates, type SessionState } from "./topbarStates";
 import styles from "./Topbar.module.css";
 
@@ -126,6 +127,7 @@ export const Topbar = memo(function Topbar({
 
     return (
       <header className={styles.topbar}>
+        <LiveGamePill />
         <span className={styles.spacer} />
         {showProfilePill && liveProfile ? (
           <Link to="/settings" className={styles.profile}>

@@ -11,11 +11,12 @@ export function VersionTimeline({ entries, onPinClick }: VersionTimelineProps) {
     <section className={styles.section}>
       <h2 className={styles.heading}>Histórico de versões</h2>
       <div className={styles.list}>
-        {entries.map((entry) => {
+        {entries.map((entry, idx) => {
           const isPinned = entry.pinState === "pinned";
           return (
             <div
               key={entry.id}
+              style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
               className={[
                 styles.entry,
                 entry.isLatest ? styles.entryLatest : "",
