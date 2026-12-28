@@ -375,7 +375,7 @@ export function AddGameSheet({
     try {
       const picked =
         sourceTab === "folder"
-          ? await tauriClient.pickSrmDirectory()
+          ? await tauriClient.pickLocalDirectory()
           : await tauriClient.gamePickSourceFile(sourceTab === "archive" ? "archive" : "installer");
       if (!picked) return;
       setSourcePath(picked);
@@ -499,7 +499,7 @@ export function AddGameSheet({
 
   const handlePickCustomSaveDir = async () => {
     try {
-      const dir = await tauriClient.pickSrmDirectory();
+      const dir = await tauriClient.pickLocalDirectory();
       if (!dir) return;
       setCustomSavePaths((prev) => (prev.includes(dir) ? prev : [...prev, dir]));
     } catch (err) {

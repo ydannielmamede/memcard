@@ -6,7 +6,7 @@ import styles from "./ProtonToolPicker.module.css";
 type ProtonToolPickerProps = {
   tools: readonly ProtonToolDto[];
   /**
-   * `null` = herdar do parser SRM / padrão Steam (quando `allowInherit` for true).
+   * `null` = herdar padrão Steam (quando `allowInherit` for true).
    * `""` = usar padrão global da Steam explicitamente.
    * Qualquer outro valor = ID da ferramenta Proton / GE-Proton.
    */
@@ -118,8 +118,8 @@ export function ProtonToolPicker({
                 <span className={styles.optionText}>
                   <span className={styles.optionTitle}>
                     {inheritedLabel
-                      ? `Herdar do parser SRM (${inheritedLabel})`
-                      : "Herdar padrão do parser SRM / Steam"}
+                      ? `Herdar padrão Steam (${inheritedLabel})`
+                      : "Herdar padrão da Steam"}
                   </span>
                 </span>
               </span>

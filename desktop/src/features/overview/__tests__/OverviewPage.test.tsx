@@ -162,7 +162,7 @@ describe("OverviewPage (live Tauri)", () => {
           },
           hasCachedOverview: true,
           pcAgentInstalled: true,
-          srmDetected: false,
+          steamDetected: false,
           retroarchDetected: false,
           webdavConfigured: true,
         };
@@ -175,8 +175,8 @@ describe("OverviewPage (live Tauri)", () => {
         return { installed: true, games: [{ name: "Hades II", path: "/saves/hades2" }], wrappedCount: 1 };
       }
       if (cmd === "switch_agent_status") return opts.switchAgent ?? null;
-      if (cmd === "srm_detect") {
-        return { steamRoots: [], srmUserDataDirs: [], srmConfigExists: false, srmRunning: false, shortcutsFiles: [] };
+      if (cmd === "steam_detect") {
+        return { steamRoots: [], shortcutsFiles: [] };
       }
       if (cmd === "webdav_get_profile") {
         return { baseUrl: "https://memcard.home.arpa/dav", username: "admin", status: "connected" };

@@ -7,10 +7,10 @@ use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     AppSettingsDto, AppStatusDto, ConflictsListDto, ConnectionStatus, ConnectionTestResultDto,
     DesktopLauncherApplyResultDto, DesktopLauncherPreviewDto, GameDetailDto, GamesPageDto,
-    LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto, ParserApplyResultDto,
-    ParserDiffDto, PcAgentStatusDto, RetroArchScanResultDto, ServerProfileDto, SrmDetectionDto,
-    SrmParserSpecDto, SrmParsersListDto, StorageSnapshotDto, WebDavProfileDto, WebDavTestResultDto,
-    CREDENTIAL_REF_MEMCARD_TOKEN, CREDENTIAL_REF_WEBDAV_PASSWORD,
+    LocalAutomationDto, OperationRecordDto, OverviewSnapshotDto, PcAgentStatusDto,
+    RetroArchScanResultDto, ServerProfileDto, SteamDetectionDto, StorageSnapshotDto,
+    WebDavProfileDto, WebDavTestResultDto, CREDENTIAL_REF_MEMCARD_TOKEN,
+    CREDENTIAL_REF_WEBDAV_PASSWORD,
 };
 use crate::infrastructure::filesystem::ensure_within_root;
 use crate::infrastructure::local::pc_agent::{
@@ -22,8 +22,8 @@ use crate::infrastructure::local::retroarch::{
     detect_retroarch_saves_dir, scan_retroarch_saves_readonly,
 };
 use crate::infrastructure::local::srm::{
-    apply_desktop_launchers, apply_parser, detect_steam_and_srm, list_memcard_parsers,
-    pick_game_directory, pick_save_file, preview_desktop_launchers, preview_parser_diff,
+    apply_desktop_launchers, detect_steam_env, pick_game_directory, pick_save_file,
+    preview_desktop_launchers,
 };
 use crate::infrastructure::network::url_policy::{canonical_base_url, validate_base_url};
 use crate::infrastructure::network::webdav::test_and_list_webdav;
@@ -124,7 +124,7 @@ pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
         &default_pc_agent_binary_path(),
         res_dir.as_deref(),
     );
-    let srm = detect_steam_and_srm(&[], None);
+    let steam_env = detect_steam_env(&[]);
     let retroarch_detected = detect_retroarch_saves_dir(None).is_some();
     let webdav_configured = state.repo.get_webdav_profile()?.is_some();
 
@@ -141,7 +141,7 @@ pub fn get_app_status(state: &AppState) -> AppResult<AppStatusDto> {
         server,
         has_cached_overview,
         pc_agent_installed: pc.installed,
-        srm_detected: !srm.srm_user_data_dirs.is_empty(),
+        steam_detected: !steam_env.steam_roots.is_empty(),
         retroarch_detected,
         webdav_configured,
         tools,
@@ -1277,7 +1277,7 @@ pub async fn pc_agent_test_game_autosync(
                     wrapper_ok = probe.active;
                 } else {
                     wrapper_target = if is_non_steam {
-                        "shortcuts.vdf (Non-Steam / SRM)".to_string()
+                        "shortcuts.vdf (Non-Steam)".to_string()
                     } else {
                         "localconfig.vdf (Steam nativo)".to_string()
                     };
@@ -1594,60 +1594,15 @@ pub fn retroarch_scan_local(
     scan_retroarch_saves_readonly(None, 200)
 }
 
-pub fn srm_detect(
+pub fn steam_detect(
     state: &AppState,
     extra_steam_roots: &[String],
-    extra_srm_dir: Option<&str>,
-) -> AppResult<SrmDetectionDto> {
+) -> AppResult<SteamDetectionDto> {
     let safe_steam = validate_extra_steam_roots(state, extra_steam_roots)?;
-    let safe_srm = match extra_srm_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let discovered: Vec<PathBuf> = detect_steam_and_srm(&[], None)
-                .srm_user_data_dirs
-                .into_iter()
-                .map(PathBuf::from)
-                .collect();
-            Some(
-                ensure_allowed_path(state, Path::new(raw), &discovered)?
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        }
-        None => None,
-    };
-    Ok(detect_steam_and_srm(&safe_steam, safe_srm.as_deref()))
+    Ok(detect_steam_env(&safe_steam))
 }
 
-fn validate_srm_user_data_dir(
-    state: &AppState,
-    user_data_dir: Option<&str>,
-) -> AppResult<Option<String>> {
-    match user_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let discovered: Vec<PathBuf> = detect_steam_and_srm(&[], None)
-                .srm_user_data_dirs
-                .into_iter()
-                .map(PathBuf::from)
-                .collect();
-            Ok(Some(
-                ensure_allowed_path(state, Path::new(raw), &discovered)?
-                    .to_string_lossy()
-                    .into_owned(),
-            ))
-        }
-        None => Ok(None),
-    }
-}
-
-pub fn srm_list_parsers(
-    state: &AppState,
-    user_data_dir: Option<&str>,
-) -> AppResult<SrmParsersListDto> {
-    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
-    list_memcard_parsers(safe_dir.as_deref())
-}
-
-pub async fn srm_pick_directory(initial_dir: Option<&str>) -> AppResult<Option<String>> {
+pub async fn local_pick_directory(initial_dir: Option<&str>) -> AppResult<Option<String>> {
     pick_game_directory(initial_dir).await
 }
 
@@ -1790,60 +1745,12 @@ pub fn local_open_save_dir(state: &AppState, raw_path: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub fn srm_preview_parser_diff(
-    state: &AppState,
-    user_data_dir: Option<&str>,
-    parsers: Option<&[SrmParserSpecDto]>,
-) -> AppResult<ParserDiffDto> {
-    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
-    preview_parser_diff(safe_dir.as_deref(), parsers)
-}
-
-pub fn srm_apply_parser(
-    state: &AppState,
-    user_data_dir: Option<&str>,
-    parsers: Option<&[SrmParserSpecDto]>,
-) -> AppResult<ParserApplyResultDto> {
-    let safe_dir = validate_srm_user_data_dir(state, user_data_dir)?;
-    let guard = state.operations.begin(
-        "srm_apply_parser",
-        Some("srm-parser"),
-        "Aplicando parsers MemCard no SRM",
-    )?;
-    match apply_parser(safe_dir.as_deref(), parsers, false) {
-        Ok(res) => {
-            let needs_switch_bin = parsers.is_some_and(|list| {
-                list.iter()
-                    .any(|spec| spec.parser_kind.as_deref() == Some("switch_recomp"))
-            });
-            if needs_switch_bin {
-                let res_dir = state.resource_dir();
-                let bin =
-                    crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
-                let _ = crate::infrastructure::local::switch_agent::install_persistent_switch_agent(
-                    &bin,
-                    res_dir.as_deref(),
-                );
-            }
-            guard.complete(
-                "Concluído",
-                Some(format!("Parser {} em {}", res.action, res.config_path)),
-            );
-            Ok(res)
-        }
-        Err(err) => {
-            guard.fail(&err);
-            Err(err)
-        }
-    }
-}
-
-pub fn srm_preview_desktop_launchers(
+pub fn steam_preview_desktop_launchers(
     state: &AppState,
     extra_steam_roots: &[String],
 ) -> AppResult<DesktopLauncherPreviewDto> {
     let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
-    let detection = detect_steam_and_srm(&safe_extra, None);
+    let detection = detect_steam_env(&safe_extra);
     let roots: Vec<PathBuf> = detection
         .steam_roots
         .into_iter()
@@ -1852,17 +1759,17 @@ pub fn srm_preview_desktop_launchers(
     preview_desktop_launchers(&roots, &state.applications_dir, &state.desktop_dir)
 }
 
-pub fn srm_apply_desktop_launchers(
+pub fn steam_apply_desktop_launchers(
     state: &AppState,
     extra_steam_roots: &[String],
 ) -> AppResult<DesktopLauncherApplyResultDto> {
     let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
     let guard = state.operations.begin(
-        "srm_apply_desktop",
-        Some("srm-desktop"),
+        "steam_apply_desktop",
+        Some("steam-desktop"),
         "Gerando atalhos .desktop gerenciados",
     )?;
-    let detection = detect_steam_and_srm(&safe_extra, None);
+    let detection = detect_steam_env(&safe_extra);
     let roots: Vec<PathBuf> = detection
         .steam_roots
         .into_iter()
@@ -1886,55 +1793,39 @@ pub fn srm_apply_desktop_launchers(
     }
 }
 
-pub fn srm_inspect_proton_health(
+pub fn steam_inspect_proton_health(
     state: &AppState,
     extra_steam_roots: &[String],
-    extra_srm_dir: Option<&str>,
 ) -> AppResult<crate::domain::models::ProtonHealthReportDto> {
     let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
-    let safe_srm = validate_srm_user_data_dir(state, extra_srm_dir)?;
-    let detection = detect_steam_and_srm(&safe_extra, safe_srm.as_deref());
+    let detection = detect_steam_env(&safe_extra);
     let roots: Vec<PathBuf> = detection
         .steam_roots
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let srm_dir = safe_srm
-        .map(PathBuf::from)
-        .or_else(|| detection.srm_user_data_dirs.first().map(PathBuf::from));
-    Ok(
-        crate::infrastructure::local::proton_health::inspect_steam_proton_health(
-            &roots,
-            srm_dir.as_deref(),
-        ),
-    )
+    Ok(crate::infrastructure::local::proton_health::inspect_steam_proton_health(&roots))
 }
 
-pub fn srm_repair_proton_health(
+pub fn steam_repair_proton_health(
     state: &AppState,
     extra_steam_roots: &[String],
-    extra_srm_dir: Option<&str>,
 ) -> AppResult<crate::domain::models::ProtonHealthRepairResultDto> {
     let safe_extra = validate_extra_steam_roots(state, extra_steam_roots)?;
-    let safe_srm = validate_srm_user_data_dir(state, extra_srm_dir)?;
     let guard = state.operations.begin(
-        "srm_repair_proton_health",
+        "steam_repair_proton_health",
         Some("proton-health"),
         "Reparando ferramentas e prefixos Proton corrompidos",
     )?;
-    let detection = detect_steam_and_srm(&safe_extra, safe_srm.as_deref());
+    let detection = detect_steam_env(&safe_extra);
     let roots: Vec<PathBuf> = detection
         .steam_roots
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let srm_dir = safe_srm
-        .map(PathBuf::from)
-        .or_else(|| detection.srm_user_data_dirs.first().map(PathBuf::from));
     let safety_root = default_pc_agent_state_dir().join("safety");
     match crate::infrastructure::local::proton_health::repair_steam_proton_health(
         &roots,
-        srm_dir.as_deref(),
         &safety_root,
         false,
     ) {
@@ -1951,11 +1842,10 @@ pub fn srm_repair_proton_health(
             state.logger.info(
                 Some("proton-health"),
                 &format!(
-                    "Reparo manual Proton: {} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} mapeamento(s) Steam / {} SRM.",
+                    "Reparo manual Proton: {} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} mapeamento(s) Steam.",
                     res.quarantined_tools.len(),
                     res.repaired_prefixes.len(),
-                    res.remapped_steam_entries,
-                    res.remapped_srm_parsers
+                    res.remapped_steam_entries
                 ),
             );
             Ok(res)

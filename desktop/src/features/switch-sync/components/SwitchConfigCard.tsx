@@ -67,7 +67,7 @@ export function SwitchConfigCard({ status, webdav, busy, onSave }: SwitchConfigC
     onSelect: (chosen: string) => void,
   ) => {
     try {
-      const picked = await tauriClient.pickSrmDirectory(current.trim() || undefined);
+      const picked = await tauriClient.pickLocalDirectory(current.trim() || undefined);
       if (picked) onSelect(picked);
     } catch {
       // Usuário pode digitar o caminho manualmente se o seletor nativo não estiver disponível.

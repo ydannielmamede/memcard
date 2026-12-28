@@ -12,7 +12,6 @@ import { ConflictsPage } from "../../../features/conflicts/ConflictsPage";
 import { PcSyncPage } from "../../../features/pc-sync/PcSyncPage";
 import { StoragePage } from "../../../features/storage/StoragePage";
 import { SettingsPage } from "../../../features/settings/SettingsPage";
-import { SteamSrmPage } from "../../../features/steam-srm/SteamSrmPage";
 import { SwitchSyncPage } from "../../../features/switch-sync/SwitchSyncPage";
 import { clearGameMediaCache } from "../../../features/games/components/GameCover";
 import { Sidebar } from "../../../layouts/Sidebar";
@@ -36,13 +35,13 @@ function renderLive(initialPath: string) {
             <Routes>
               <Route path="/connect" element={<ConnectPage />} />
               <Route path="/games" element={<GamesPage />} />
+              <Route path="/games/local/:slug" element={<GameDetailPage localOnly />} />
               <Route path="/games/:slug" element={<GameDetailPage />} />
               <Route path="/conflicts" element={<ConflictsPage />} />
               <Route path="/pc-sync" element={<PcSyncPage />} />
               <Route path="/switch-sync" element={<SwitchSyncPage />} />
               <Route path="/storage" element={<StoragePage />} />
               <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/steam-srm" element={<SteamSrmPage />} />
               <Route path="/shell" element={<Sidebar />} />
               <Route path="/overview" element={<div data-testid="overview-landed">OK</div>} />
             </Routes>
@@ -383,89 +382,14 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             watchServiceActive: true,
             message: "Ativo.",
           };
-        case "storage_srm_suggestions":
-          return [
-            {
-              libraryId: "lib-ssd",
-              libraryLabel: "SSD Jogos",
-              configTitle: "MemCard — SSD Jogos (PC Games)",
-              romDirectory: "/mnt/ssd/MemCardLibrary/pc-games",
-              parserKind: "windows",
-            },
-            {
-              libraryId: "lib-ssd",
-              libraryLabel: "SSD Jogos",
-              configTitle: "MemCard — SSD Jogos (Recomps)",
-              romDirectory: "/mnt/ssd/MemCardLibrary/recomps",
-              parserKind: "switch_recomp",
-            },
-          ];
-        case "srm_detect":
+        case "steam_detect":
           return {
             steamRoots: ["/home/deck/.local/share/Steam"],
-            srmUserDataDirs: ["/home/deck/.config/steam-rom-manager/userData"],
-            srmConfigExists: true,
-            srmRunning: false,
             shortcutsFiles: ["/home/deck/.local/share/Steam/userdata/1/config/shortcuts.vdf"],
           };
-        case "srm_list_parsers":
-          return {
-            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
-            configExists: true,
-            srmRunning: false,
-            externalParsersCount: 1,
-            parsers: [
-              {
-                parserId: "179768919582479927",
-                configTitle: "MemCard — Windows (Proton)",
-                romDirectory: "/home/dannielmamede/hydra-games",
-                compatToolName: "proton_experimental",
-                disabled: false,
-                directoryExists: true,
-              },
-            ],
-          };
-        case "srm_pick_directory":
+        case "local_pick_directory":
           return "/mnt/hd2/Jogos";
-        case "srm_preview_parser_diff":
-          return {
-            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
-            backupPreviewPath:
-              "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json.memcard-backup-20261220",
-            action: "create",
-            parserTitle: "2 parsers MemCard",
-            srmRunning: false,
-            parsersCount: 2,
-            createdCount: 1,
-            updatedCount: 0,
-            removedCount: 0,
-            unchangedCount: 1,
-            lines: [
-              {
-                op: "=",
-                field: "[MemCard — Windows (Proton)]",
-                detail: "sem alterações (/home/dannielmamede/hydra-games)",
-              },
-              {
-                op: "+",
-                field: "[MemCard — Windows (Proton · Jogos)] romDirectory",
-                detail: "/mnt/hd2/Jogos",
-              },
-            ],
-          };
-        case "srm_apply_parser":
-          return {
-            configPath: "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json",
-            backupPath:
-              "/home/deck/.config/steam-rom-manager/userData/userConfigurations.json.memcard-backup-20261220",
-            action: "create",
-            parserTitle: "2 parsers MemCard",
-            parsersCount: 2,
-            createdCount: 1,
-            updatedCount: 0,
-            removedCount: 0,
-          };
-        case "srm_preview_desktop_launchers":
+        case "steam_preview_desktop_launchers":
           return {
             items: [
               {
@@ -482,11 +406,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
             managedCount: 1,
             preservedExternalCount: 0,
           };
-        case "srm_inspect_proton_health":
+        case "steam_inspect_proton_health":
           return {
             healthy: true,
             steamRunning: false,
-            srmRunning: false,
             brokenTools: [],
             corruptedPrefixes: [],
             brokenToolMappings: [],
@@ -917,9 +840,13 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   });
 
   it("PcSyncPage displays bundled agent origin and dependency status", async () => {
+    const user = userEvent.setup();
     renderLive("/pc-sync");
+    await user.click(
+      await screen.findByText("Detalhes técnicos e monitoramento em segundo plano"),
+    );
     await waitFor(() => expect(screen.getByText(/Versão: v1\.2\.7 \(bundled\)/)).toBeInTheDocument());
-    expect(screen.getByText(/Hollow Knight/)).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Ativar automação de Hollow Knight/ })).not.toBeInTheDocument();
   });
 
   it("StoragePage displays live storage snapshot", async () => {
@@ -940,107 +867,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByText("Desktop")).toBeInTheDocument();
   });
 
-  it("SteamSrmPage renders Central de Automação Steam and legacy SRM parsers inside AdvancedDetails", async () => {
-    const user = userEvent.setup();
-    renderLive("/steam-srm");
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Biblioteca Steam" })).toBeInTheDocument(),
-    );
-    expect(screen.getByRole("button", { name: "Adicionar jogo" })).toBeInTheDocument();
-    expect(screen.getByText("Engine nativa ativa")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Jogos detectados nas pastas" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Atalhos .desktop automáticos" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Jogos na Steam" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Avançado" })).not.toBeInTheDocument();
-
-    await user.click(screen.getByText(/Parsers do Steam ROM Manager/));
-    expect(screen.getByText("PASTAS CONFIGURADAS")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ Escolher e adicionar pasta" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Windows (Proton)" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Nativos / Recompilados" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-  });
-
-  it("SteamSrmPage exposes MemCardLibrary suggestion import and parser editor inline", async () => {
-    const user = userEvent.setup();
-    renderLive("/steam-srm");
-    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
-    expect(await screen.findByText("Pastas adicionadas")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Importar de MemCardLibrary" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revisar alterações" })).toBeInTheDocument();
-  });
-
-  it("SteamSrmPage imports MemCardLibrary suggestions into drafts without auto-applying", async () => {
-    const user = userEvent.setup();
-    renderLive("/steam-srm");
-    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Importar de MemCardLibrary" }),
-      ).toBeInTheDocument(),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Importar de MemCardLibrary" }));
-    await waitFor(() =>
-      expect(screen.getByDisplayValue("/mnt/ssd/MemCardLibrary/pc-games")).toBeInTheDocument(),
-    );
-    expect(screen.getByDisplayValue("/mnt/ssd/MemCardLibrary/recomps")).toBeInTheDocument();
-    expect(invokeMock).not.toHaveBeenCalledWith("srm_apply_parser", expect.anything());
-  });
-
-  it("SteamSrmPage adds a second game directory parser, previews diff and applies payload", async () => {
-    const user = userEvent.setup();
-    renderLive("/steam-srm");
-    await user.click(await screen.findByText(/Parsers do Steam ROM Manager/));
-    await waitFor(() =>
-      expect(screen.getByDisplayValue("/home/dannielmamede/hydra-games")).toBeInTheDocument(),
-    );
-
-    await user.click(screen.getByRole("button", { name: "+ Escolher e adicionar pasta" }));
-    await waitFor(() => expect(screen.getByDisplayValue("/mnt/hd2/Jogos")).toBeInTheDocument());
-    expect(screen.getByDisplayValue("MemCard — Windows (Proton · Jogos)")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Revisar alterações" }));
-    await waitFor(() =>
-      expect(
-        screen.getByText(/\+ \[MemCard — Windows \(Proton · Jogos\)\] romDirectory: \/mnt\/hd2\/Jogos/),
-      ).toBeInTheDocument(),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Aplicar parsers" }));
-    await waitFor(() =>
-      expect(screen.getByText(/Parsers aplicados: 2 parsers MemCard/)).toBeInTheDocument(),
-    );
-
-    expect(invokeMock).toHaveBeenCalledWith("srm_apply_parser", {
-      userDataDir: "/home/deck/.config/steam-rom-manager/userData",
-      parsers: [
-        {
-          parserId: "179768919582479927",
-          configTitle: "MemCard — Windows (Proton)",
-          romDirectory: "/home/dannielmamede/hydra-games",
-          parserKind: "windows",
-          compatToolName: "proton_experimental",
-          disabled: false,
-        },
-        {
-          parserId: null,
-          configTitle: "MemCard — Windows (Proton · Jogos)",
-          romDirectory: "/mnt/hd2/Jogos",
-          parserKind: "windows",
-          compatToolName: "",
-          disabled: false,
-        },
-      ],
-    });
-  });
-
-  it("PcSyncPage renders pre-registered game status and opens AddGameSheet", async () => {
+  it("PcSyncPage opens AddGameSheet without per-game sync rows", async () => {
     const user = userEvent.setup();
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
@@ -1074,7 +901,6 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           cleanOrphanDesktopLaunchers: true,
           sgdbHasKeyringKey: false,
           sgdbHasServerProxy: false,
-          sgdbHasSrmKey: false,
           sgdbActiveSource: "none",
         };
       }
@@ -1082,8 +908,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/pc-sync");
-    expect(await screen.findByText("PreReg Title")).toBeInTheDocument();
-    expect(screen.getByText("Aguardando 1º save")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Este PC" })).toBeInTheDocument();
+    expect(screen.queryByText("PreReg Title")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Adicionar jogo" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -1103,7 +929,6 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           cleanOrphanDesktopLaunchers: true,
           sgdbHasKeyringKey: false,
           sgdbHasServerProxy: true,
-          sgdbHasSrmKey: false,
           sgdbActiveSource: "server_proxy",
         };
       }
@@ -1115,7 +940,6 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           cleanOrphanDesktopLaunchers: true,
           sgdbHasKeyringKey: true,
           sgdbHasServerProxy: true,
-          sgdbHasSrmKey: false,
           sgdbActiveSource: "keyring",
         };
       }
@@ -1237,137 +1061,18 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("PcSyncPage toggles wrapper per game and keeps continuous watcher opt-in", async () => {
+  it("PcSyncPage keeps continuous watcher opt-in inside technical details", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    const wrapperButton = await screen.findByRole("switch", {
-      name: "Ativar automação de Hollow Knight ao abrir e fechar",
-    });
-    await user.click(wrapperButton);
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_game_wrapper", {
-        gameName: "Hollow Knight",
-        enabled: true,
-      }),
+    await user.click(
+      await screen.findByText("Detalhes técnicos e monitoramento em segundo plano"),
     );
-
-    await user.click(screen.getByText("Detalhes técnicos e opções avançadas"));
     await user.click(screen.getByRole("button", { name: "Ativar watcher contínuo…" }));
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirmar ativação" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_watch_service", { enabled: true }),
     );
-  });
-
-  it("PcSyncPage allows queueing per-game wrapper activation while Steam is running", async () => {
-    const user = userEvent.setup();
-    const prevImpl = invokeMock.getMockImplementation();
-    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd === "pc_agent_status") {
-        const base = await prevImpl?.(cmd, args);
-        return { ...(base as Record<string, unknown>), steamRunning: true, pendingCount: 1 };
-      }
-      if (cmd === "pc_agent_set_game_wrapper") {
-        return {
-          operationId: "op-pend",
-          kind: "pc_agent_wrappers",
-          status: "completed",
-          progressPct: 100,
-          stage: "Pendente — feche o Steam",
-          message: "Auto sync de Hollow Knight salvo como pendente.",
-          errorCode: null,
-          createdAt: "2026-12-25T21:00:00Z",
-          startedAt: "2026-12-25T21:00:00Z",
-          finishedAt: "2026-12-25T21:00:00Z",
-        };
-      }
-      return prevImpl?.(cmd, args);
-    });
-    renderLive("/pc-sync");
-    expect(await screen.findByText("Steam está aberta")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Fechar Steam e aplicar agora" })).toBeInTheDocument();
-    const wrapperButton = await screen.findByRole("switch", {
-      name: "Ativar automação de Hollow Knight ao abrir e fechar",
-    });
-    expect(wrapperButton).not.toBeDisabled();
-    await user.click(wrapperButton);
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("pc_agent_set_game_wrapper", {
-        gameName: "Hollow Knight",
-        enabled: true,
-      }),
-    );
-  });
-
-  it("PcSyncPage reflects pending_disable and autoSyncDisabled as off while keeping pending_steam_close on", async () => {
-    const prevImpl = invokeMock.getMockImplementation();
-    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd === "pc_agent_status") {
-        const base = (await prevImpl?.(cmd, args)) as Record<string, unknown>;
-        return {
-          ...base,
-          steamRunning: true,
-          pendingCount: 2,
-          games: [
-            {
-              name: "Game Pending On",
-              enabled: true,
-              wrapped: false,
-              launcher: "steam",
-              path: "/saves/on",
-              accessible: true,
-              wrapperState: "pending_steam_close",
-              autoSyncDisabled: false,
-            },
-            {
-              name: "Game Pending Off",
-              enabled: true,
-              wrapped: true,
-              launcher: "steam",
-              path: "/saves/off",
-              accessible: true,
-              wrapperState: "pending_disable",
-              autoSyncDisabled: true,
-            },
-            {
-              name: "Game Opted Out",
-              enabled: true,
-              wrapped: false,
-              launcher: "steam",
-              path: "/saves/out",
-              accessible: true,
-              wrapperState: "inactive",
-              autoSyncDisabled: true,
-            },
-          ],
-        };
-      }
-      return prevImpl?.(cmd, args);
-    });
-    renderLive("/pc-sync");
-    const swOn = await screen.findByRole("switch", {
-      name: "Desativar automação de Game Pending On",
-    });
-    const swOff = await screen.findByRole("switch", {
-      name: "Ativar automação de Game Pending Off ao abrir e fechar",
-    });
-    const swOut = await screen.findByRole("switch", {
-      name: "Ativar automação de Game Opted Out ao abrir e fechar",
-    });
-    expect(swOn).toBeChecked();
-    expect(swOff).not.toBeChecked();
-    expect(swOut).not.toBeChecked();
-    expect(screen.getByText("Desativando")).toBeInTheDocument();
-  });
-
-  it("PcSyncPage hides long save paths until expanded", async () => {
-    const user = userEvent.setup();
-    renderLive("/pc-sync");
-    const toggle = await screen.findByRole("button", { name: "Ver pasta" });
-    expect(screen.queryByText("/saves/hollow")).not.toBeInTheDocument();
-    await user.click(toggle);
-    expect(await screen.findByText("/saves/hollow")).toBeInTheDocument();
   });
 
   it("PcSyncPage explains offline cache and WebDAV status separately", async () => {
@@ -1399,7 +1104,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("PcSyncPage warns before enabling the continuous watcher", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    await user.click(screen.getByText("Detalhes técnicos e opções avançadas"));
+    await user.click(
+      await screen.findByText("Detalhes técnicos e monitoramento em segundo plano"),
+    );
     await user.click(screen.getByRole("button", { name: "Ativar watcher contínuo…" }));
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(screen.getByText(/pode usar CPU\/I\/O/i)).toBeInTheDocument();
@@ -1542,7 +1249,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.queryByText(/já pode abrir o jogo/i)).not.toBeInTheDocument();
   });
 
-  it("GameDetailPage Carregar neste PC button confirms and calls pc_agent_force_pull", async () => {
+  it("GameDetailPage HeroMoreMenu Baixar do servidor confirms and calls pc_agent_force_pull", async () => {
     const user = userEvent.setup();
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
@@ -1557,21 +1264,8 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/games/7");
-    const pullBtn = await screen.findByRole("button", { name: "Carregar no local" });
-    await user.click(pullBtn);
-    await user.click(await screen.findByRole("button", { name: /Confirmar carregamento/ }));
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
-        gameName: "Hollow Knight",
-      });
-    });
-  });
-
-  it("PcSyncPage Baixar do servidor button confirms and calls pc_agent_force_pull", async () => {
-    const user = userEvent.setup();
-    renderLive("/pc-sync");
-    await user.click(await screen.findByRole("button", { name: "Mais ações para Hollow Knight" }));
-    await user.click(screen.getByRole("menuitem", { name: /Baixar do servidor/ }));
+    await user.click(await screen.findByRole("button", { name: "Mais ações" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Baixar do servidor/ }));
     await user.click(await screen.findByRole("button", { name: "Baixar e substituir" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
@@ -1580,11 +1274,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("SwitchRecomps tab saves recomp-only prefs, scans, syncs, force-pulls and wraps", async () => {
+  it("PcSyncPage expand=recomps opens Nativos / Recompilados accordion and invokes agent actions", async () => {
     const user = userEvent.setup();
-    renderLive("/switch-sync");
-    expect(await screen.findByText("Zelda BOTW")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "+ Sudachi" })).not.toBeInTheDocument();
+    renderLive("/pc-sync?expand=recomps");
+    expect(await screen.findByRole("button", { name: "Salvar preferências" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Salvar preferências" }));
     await waitFor(() => {
@@ -1614,67 +1307,25 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
 
-    await user.click(screen.getByRole("button", { name: "Baixar da nuvem" }));
-    await user.click(await screen.findByRole("button", { name: "Confirmar" }));
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("switch_agent_force_pull", {
-        gameName: "Zelda BOTW",
-      });
-    });
-
-    await user.click(screen.getByRole("button", { name: "Ativar nos atalhos (Menu + Steam)" }));
+    await user.click(screen.getByRole("button", { name: "Ativar nos atalhos" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_install_wrappers", {
         includeEmulators: false,
       });
     });
-
-    await user.click(screen.getByRole("button", { name: "Trocar perfil" }));
-    await user.click(await screen.findByRole("button", { name: "Maria" }));
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("switch_agent_set_game_profile", {
-        jksvFolder: "Zelda BOTW",
-        profile: "Maria",
-        syncNow: true,
-      });
-    });
   });
 
-  it("SwitchSyncPage shows mismatch banner and updates connection in one click", async () => {
+  it("PcSyncPage expand=recomps exposes SwitchConfigCard preferences when expanded", async () => {
     const user = userEvent.setup();
-    const prevImpl = invokeMock.getMockImplementation();
-    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd === "webdav_get_profile") {
-        return {
-          baseUrl: "http://192.168.0.81:8080",
-          username: "memcard",
-          credentialRef: "webdav-password",
-          allowInsecureLocalHttp: true,
-          status: "connected",
-          lastCheckedAt: "2026-12-20T12:00:00Z",
-          lastMessage: "OK",
-        };
-      }
-      if (cmd === "switch_agent_status") {
-        const base = await prevImpl?.(cmd, args);
-        return {
-          ...(base as Record<string, unknown>),
-          rcloneRemoteConfigured: true,
-          rcloneRemoteUrl: "http://192.168.0.81:8083/jksv/",
-        };
-      }
-      return prevImpl?.(cmd, args);
-    });
-    renderLive("/switch-sync");
-    expect(
-      await screen.findByText("Conexão de arquivos precisa ser atualizada"),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Atualizar conexão agora" }));
+    renderLive("/pc-sync?expand=recomps");
+    const saveBtn = await screen.findByRole("button", { name: "Salvar preferências" });
+    expect(saveBtn).toBeInTheDocument();
+    await user.click(saveBtn);
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
         "switch_agent_configure",
         expect.objectContaining({
-          config: expect.objectContaining({ provisionRcloneRemote: true }),
+          config: expect.objectContaining({ jksvProfile: "Daniel" }),
         }),
       );
     });
@@ -1781,7 +1432,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Configurar Nativos / Recompilados" })).toHaveAttribute(
       "href",
-      "/pc-sync?tab=recomps",
+      "/pc-sync?expand=recomps",
     );
   });
 

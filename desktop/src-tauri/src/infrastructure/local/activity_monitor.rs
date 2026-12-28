@@ -52,7 +52,7 @@ pub fn scan_libraries_for_new_games(
         return Vec::new();
     }
 
-    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+    let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
     let mut known_paths: HashSet<String> = HashSet::new();
     for sc_file in det.shortcuts_files {
         if let Ok(entries) = crate::infrastructure::local::vdf::parse_shortcuts_file(Path::new(&sc_file)) {
@@ -351,7 +351,7 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 if settings.auto_sync_desktop_launchers
                     && (applied_shortcuts > 0 || applied > 0 || prefix_applied > 0)
                 {
-                    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+                    let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
                     let steam_roots: Vec<PathBuf> =
                         det.steam_roots.into_iter().map(PathBuf::from).collect();
                     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
@@ -391,24 +391,21 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                 }
 
                 // Auto-reparo seguro de ferramentas/prefixos Proton corrompidos ao fechar a Steam
-                let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+                let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
                 let steam_roots: Vec<PathBuf> = det
                     .steam_roots
                     .into_iter()
                     .map(PathBuf::from)
                     .collect();
-                let srm_dir = det.srm_user_data_dirs.first().map(PathBuf::from);
                 if !steam_roots.is_empty() {
                     let safety_root = default_pc_agent_state_dir().join("safety");
                     let report = crate::infrastructure::local::proton_health::inspect_steam_proton_health(
                         &steam_roots,
-                        srm_dir.as_deref(),
                     );
                     if !report.healthy {
                         if let Ok(repaired) =
                             crate::infrastructure::local::proton_health::repair_steam_proton_health(
                                 &steam_roots,
-                                srm_dir.as_deref(),
                                 &safety_root,
                                 false,
                             )
@@ -423,7 +420,7 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                                         "Auto-reparo Proton concluído: {} ferramenta(s) quarentenada(s), {} prefixo(s) reparado(s), {} mapeamento(s) corrigido(s).",
                                         repaired.quarantined_tools.len(),
                                         repaired.repaired_prefixes.len(),
-                                        repaired.remapped_steam_entries + repaired.remapped_srm_parsers
+                                        repaired.remapped_steam_entries
                                     ),
                                 );
                                 let notify = state

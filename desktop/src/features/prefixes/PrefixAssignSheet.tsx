@@ -52,7 +52,7 @@ const MODE_OPTIONS: Array<{ value: PrefixMode; title: string; desc: string }> = 
   {
     value: "isolated_library",
     title: "Isolado na MemCardLibrary",
-    desc: "Sobrevive mesmo se o atalho SRM mudar de AppID.",
+    desc: "Sobrevive mesmo se o atalho da Steam mudar de AppID.",
   },
   {
     value: "shared_existing",
@@ -215,7 +215,7 @@ export function PrefixAssignSheet({
 
   const handlePickCustomFolder = async () => {
     try {
-      const picked = await tauriClient.pickSrmDirectory(targetPrefixPath || undefined);
+      const picked = await tauriClient.pickLocalDirectory(targetPrefixPath || undefined);
       if (picked) {
         setMode("shared_existing");
         setTargetPrefixPath(picked);
@@ -248,9 +248,7 @@ export function PrefixAssignSheet({
 
   const effectiveProtonText =
     protonTool === null
-      ? snapshot.srmDefaultProton
-        ? `${protonDisplayLabel(snapshot.srmDefaultProton, snapshot.protonTools)} (herdado SRM)`
-        : "Padrão Steam"
+      ? "Padrão Steam"
       : protonDisplayLabel(protonTool, snapshot.protonTools);
 
   const saveSummaryText =
@@ -286,7 +284,7 @@ export function PrefixAssignSheet({
               </h2>
               <Tag tone="neutral">
                 {game.isNonSteam
-                  ? "Non-Steam · SRM"
+                  ? "Atalho da Steam"
                   : game.launcher === "steam"
                     ? "Steam"
                     : game.launcher}
@@ -606,11 +604,7 @@ export function PrefixAssignSheet({
             value={protonTool}
             onChange={setProtonTool}
             allowInherit
-            inheritedLabel={
-              snapshot.srmDefaultProton
-                ? protonDisplayLabel(snapshot.srmDefaultProton, snapshot.protonTools)
-                : null
-            }
+            inheritedLabel={null}
             disabled={busy}
             ariaLabel={`Versão do Proton para ${game.gameName}`}
           />

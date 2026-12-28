@@ -59,7 +59,7 @@ const SAMPLE_PREFIXES: PrefixEntryDto[] = [
     isOrphan: false,
     protonTool: "proton_experimental",
     protonDisplayName: "Proton - Experimental",
-    protonSource: "srm_default",
+    protonSource: "steam_default",
     protonHealthy: true,
     health: "healthy",
     healthReason: null,
@@ -171,13 +171,11 @@ const SAMPLE_SNAPSHOT: PrefixHubSnapshotDto = {
   healthReport: {
     healthy: true,
     steamRunning: false,
-    srmRunning: false,
     brokenTools: [],
     corruptedPrefixes: [],
     brokenToolMappings: [],
     preferredHealthyTool: "proton_experimental",
   },
-  srmDefaultProton: "proton_experimental",
 };
 
 describe("Prefixes module", () => {
@@ -338,7 +336,6 @@ describe("Prefixes module", () => {
         binding={null}
         protonLabel="Proton - Experimental"
         isOverride={false}
-        srmDefaultProton="proton_experimental"
         protonTools={[
           ...SAMPLE_TOOLS,
           {

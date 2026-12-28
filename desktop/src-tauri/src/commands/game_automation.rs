@@ -18,7 +18,7 @@ use crate::infrastructure::local::game_installer::{
 };
 use crate::infrastructure::local::ludusavi_manifest::lookup_ludusavi_titles;
 use crate::infrastructure::local::srm::{
-    detect_steam_and_srm, sync_desktop_launchers_with_options,
+    detect_steam_env, sync_desktop_launchers_with_options,
 };
 use crate::infrastructure::local::pc_agent::is_steam_running;
 use crate::infrastructure::local::steam_shortcuts_engine::{
@@ -208,7 +208,7 @@ pub async fn desktop_launchers_sync_now(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DesktopLauncherApplyResultDto, CommandErrorDto> {
     let settings = state.repo.get_settings().unwrap_or_default();
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     let (apps_dir, desktop_dir) = default_desktop_dirs();
     let pending_ids: Vec<String> = state
@@ -245,7 +245,6 @@ fn build_automation_settings_snapshot(state: &AppState) -> Result<AutomationSett
         clean_orphan_desktop_launchers: settings.clean_orphan_desktop_launchers,
         sgdb_has_keyring_key: sgdb.has_keyring_key,
         sgdb_has_server_proxy: sgdb.has_server_proxy,
-        sgdb_has_srm_key: sgdb.has_srm_key,
         sgdb_active_source: sgdb.active_source,
     })
 }

@@ -95,7 +95,7 @@ describe("BackendContext", () => {
           },
           hasCachedOverview: true,
           pcAgentInstalled: true,
-          srmDetected: false,
+          steamDetected: false,
           retroarchDetected: false,
           webdavConfigured: true,
         };
@@ -104,7 +104,7 @@ describe("BackendContext", () => {
       if (cmd === "automations_list") return [];
       if (cmd === "pc_agent_status") return { installed: true, games: [], wrappedCount: 0 };
       if (cmd === "switch_agent_status") return null;
-      if (cmd === "srm_detect") return { steamRoots: [], srmUserDataDirs: [], srmConfigExists: false, srmRunning: false, shortcutsFiles: [] };
+      if (cmd === "steam_detect") return { steamRoots: [], shortcutsFiles: [] };
       if (cmd === "webdav_get_profile") return null;
       if (cmd === "operations_list") return [];
       if (cmd === "server_fetch_me") {
@@ -155,7 +155,7 @@ describe("BackendContext", () => {
           },
           hasCachedOverview: false,
           pcAgentInstalled: true,
-          srmDetected: false,
+          steamDetected: false,
           retroarchDetected: false,
           webdavConfigured: true,
         };
@@ -164,7 +164,7 @@ describe("BackendContext", () => {
       if (cmd === "automations_list") return [];
       if (cmd === "pc_agent_status") return { installed: true, games: [], wrappedCount: 0 };
       if (cmd === "switch_agent_status") return null;
-      if (cmd === "srm_detect") return { steamRoots: [], srmUserDataDirs: [], srmConfigExists: false, srmRunning: false, shortcutsFiles: [] };
+      if (cmd === "steam_detect") return { steamRoots: [], shortcutsFiles: [] };
       if (cmd === "webdav_get_profile") return null;
       if (cmd === "operations_list") return [];
       if (cmd === "server_fetch_me") {

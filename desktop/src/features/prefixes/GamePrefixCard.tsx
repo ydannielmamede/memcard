@@ -13,7 +13,6 @@ import {
   formatPrefixBytes,
   healthBadgeMeta,
   prefixModeLabel,
-  protonDisplayLabel,
 } from "./prefixFormat";
 import { ProtonToolPicker } from "./ProtonToolPicker";
 import styles from "./GamePrefixCard.module.css";
@@ -23,7 +22,6 @@ type GamePrefixCardProps = {
   binding: GamePrefixBindingDto | null;
   protonLabel: string;
   isOverride: boolean;
-  srmDefaultProton: string | null;
   protonTools?: readonly ProtonToolDto[];
   currentProtonTool?: string | null;
   steamRunning?: boolean;
@@ -39,7 +37,6 @@ export function GamePrefixCard({
   binding,
   protonLabel,
   isOverride,
-  srmDefaultProton,
   protonTools = [],
   currentProtonTool = null,
   steamRunning = false,
@@ -163,13 +160,7 @@ export function GamePrefixCard({
           <span className={styles.tileLabel}>Versão do Proton</span>
           <span className={styles.tileValue}>{protonLabel}</span>
           <span className={isOverride ? styles.tileHintInfo : styles.tileHintMuted}>
-            {isOverride
-              ? srmDefaultProton
-                ? `Sobrescreve padrão SRM (${srmDefaultProton})`
-                : "Sobrescrita deste jogo"
-              : srmDefaultProton
-                ? "Herdado do parser SRM"
-                : "Padrão global da Steam"}
+            {isOverride ? "Sobrescrita deste jogo" : "Padrão global da Steam"}
           </span>
         </div>
 
@@ -195,9 +186,7 @@ export function GamePrefixCard({
                 value={draftProton}
                 onChange={setDraftProton}
                 allowInherit
-                inheritedLabel={
-                  srmDefaultProton ? protonDisplayLabel(srmDefaultProton, protonTools) : null
-                }
+                inheritedLabel={null}
                 disabled={busy}
                 ariaLabel="Selecionar versão rápida do Proton"
               />

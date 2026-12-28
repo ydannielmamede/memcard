@@ -976,7 +976,7 @@ export function ConnectPage({
                       : "Tentar parear arquivos novamente"}
                 </Button>
                 {backend.webdav ? (
-                  <LinkButton to="/pc-sync">Configurar Jogos no PC</LinkButton>
+                  <LinkButton to="/pc-sync">Configurar Este PC</LinkButton>
                 ) : null}
               </div>
             ) : null}

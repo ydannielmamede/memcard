@@ -362,7 +362,7 @@ export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
         submitting={busy}
         onClose={() => setDialogOpen(false)}
         onSubmit={handleAddLibrary}
-        onPickFolder={isTauri ? () => tauriClient.pickSrmDirectory() : undefined}
+        onPickFolder={isTauri ? () => tauriClient.pickLocalDirectory() : undefined}
       />
     </Panel>
   );

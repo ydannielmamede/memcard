@@ -72,8 +72,8 @@ function renderDialog(
         <Route path="/storage" element={<div data-testid="route-storage">Storage</div>} />
         <Route path="/overview" element={<div data-testid="route-overview">Overview</div>} />
         <Route
-          path="/steam-srm/closed"
-          element={<div data-testid="route-srm-closed">SRM closed</div>}
+          path="/pc-sync"
+          element={<div data-testid="route-pc-sync">Este PC</div>}
         />
         <Route
           path="/games/platform-pc"
@@ -135,7 +135,6 @@ describe("feedbackDialogs registry", () => {
   it("renders multi-line body copy for Detecção concluída (2:3255) and Celeste · Slot 1 (2:3323)", () => {
     const detection = renderDialog("2:3255");
     expect(screen.getByText("Steam: ~/.local/share/Steam")).toBeInTheDocument();
-    expect(screen.getByText("SRM: ~/.local/bin/steam-rom-manager")).toBeInTheDocument();
     detection.unmount();
 
     renderDialog("2:3323");
@@ -164,7 +163,7 @@ describe("feedbackDialogs interactions and navigation transitions", () => {
   it.each([
     ["2:3155", "Ver fila", "route-storage"],
     ["2:3173", "Ir à visão geral", "route-overview"],
-    ["2:3263", "Confirmar SRM fechado", "route-srm-closed"],
+    ["2:3263", "Ir para Este PC", "route-pc-sync"],
     ["2:3289", "Filtrar por PC", "route-platform-pc"],
     ["2:3297", "Mostrar favoritos", "route-favorites"],
     ["2:3305", "Mostrar atividade de hoje", "route-today"],

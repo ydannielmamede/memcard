@@ -490,8 +490,6 @@ export function PrefixesHubPanel({
                         <span className={styles.cellSubWarn}>Alerta na ferramenta</span>
                       ) : p.protonSource === "override" ? (
                         <Tag tone="info">Sobrescrita</Tag>
-                      ) : p.protonSource === "srm_default" ? (
-                        <span className={styles.cellSub}>Padrão da Steam</span>
                       ) : p.protonSource === "external" ? (
                         <span className={styles.cellSub}>Externo</span>
                       ) : (

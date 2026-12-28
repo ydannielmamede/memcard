@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -13,7 +13,7 @@ use crate::domain::models::{
     SgdbArtworkBundleDto, SgdbAssetOptionDto, CREDENTIAL_REF_MEMCARD_TOKEN,
     CREDENTIAL_REF_SGDB_API_KEY,
 };
-use crate::infrastructure::local::srm::{detect_steam_and_srm, write_file_atomic};
+use crate::infrastructure::local::srm::write_file_atomic;
 use crate::infrastructure::network::url_policy::{
     build_redirect_policy, join_endpoint, validate_base_url, USER_AGENT,
 };
@@ -30,39 +30,7 @@ const ALLOWED_IMAGE_HOSTS: &[&str] = &[
 pub struct SgdbAuthSummary {
     pub has_keyring_key: bool,
     pub has_server_proxy: bool,
-    pub has_srm_key: bool,
-    pub active_source: String, // "keyring" | "server_proxy" | "srm_local" | "none"
-}
-
-fn read_srm_local_sgdb_key() -> Option<String> {
-    if let Ok(env_key) = std::env::var("STEAMGRIDDB_API_KEY") {
-        let trimmed = env_key.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    let det = detect_steam_and_srm(&[], None);
-    for dir in det.srm_user_data_dirs {
-        let settings_path = Path::new(&dir).join("userSettings.json");
-        let Ok(raw) = fs::read_to_string(&settings_path) else {
-            continue;
-        };
-        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        let candidates = [
-            val.pointer("/environmentVariables/steamgriddbApiKey"),
-            val.pointer("/steamgriddbApiKey"),
-            val.pointer("/sgdb/apiKey"),
-            val.pointer("/imageProviderAPIs/sgdb/apiKey"),
-        ];
-        for cand in candidates.into_iter().flatten() {
-            if let Some(s) = cand.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                return Some(s.to_string());
-            }
-        }
-    }
-    None
+    pub active_source: String, // "keyring" | "server_proxy" | "none"
 }
 
 pub fn sgdb_auth_status(state: &AppState) -> SgdbAuthSummary {
@@ -89,14 +57,10 @@ pub fn sgdb_auth_status(state: &AppState) -> SgdbAuthSummary {
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
 
-    let has_srm_key = read_srm_local_sgdb_key().is_some();
-
     let active_source = if has_keyring_key {
         "keyring"
     } else if has_server_proxy {
         "server_proxy"
-    } else if has_srm_key {
-        "srm_local"
     } else {
         "none"
     }
@@ -105,7 +69,6 @@ pub fn sgdb_auth_status(state: &AppState) -> SgdbAuthSummary {
     SgdbAuthSummary {
         has_keyring_key,
         has_server_proxy,
-        has_srm_key,
         active_source,
     }
 }
@@ -599,18 +562,6 @@ pub async fn search_sgdb_artwork(state: &AppState, query: &str) -> AppResult<Sgd
         }
         if fallback_bundle.is_none() {
             fallback_bundle = Some(bundle);
-        }
-    }
-
-    // 3. Chave local do Steam ROM Manager (somente-leitura)
-    if let Some(srm_key) = read_srm_local_sgdb_key() {
-        if let Ok(bundle) = fetch_direct_sgdb(&srm_key, clean, "srm_local").await {
-            if bundle_has_any_artwork(&bundle) {
-                return Ok(bundle);
-            }
-            if fallback_bundle.is_none() {
-                fallback_bundle = Some(bundle);
-            }
         }
     }
 

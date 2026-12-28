@@ -205,12 +205,9 @@ export function DialogHost({ id, onClose, onOpen }: DialogHostProps) {
           case "2:2842":
             await tauriClient.runPcAgentSync();
             return null;
-          case "2:2927":
-            await tauriClient.applySrmParser();
-            return null;
           case "2:2943":
           case "2:2959":
-            await tauriClient.applySrmDesktopLaunchers();
+            await tauriClient.applySteamDesktopLaunchers();
             return null;
           default:
             return null;

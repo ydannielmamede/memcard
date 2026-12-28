@@ -26,7 +26,6 @@ describe("tauriClient", () => {
     expect(mapErrorCodeToDialogId("SERVER_INCOMPATIBLE")).toBe("2:3191");
     expect(mapErrorCodeToDialogId("TLS_REQUIRED")).toBe("2:3199");
     expect(mapErrorCodeToDialogId("KEYRING_UNAVAILABLE")).toBe("2:3215");
-    expect(mapErrorCodeToDialogId("SRM_RUNNING")).toBe("2:3263");
     expect(mapErrorCodeToDialogId("AGENT_NOT_INSTALLED")).toBe("2:3247");
     expect(mapErrorCodeToDialogId("AUTH_EXPIRED")).toBe("2:3239");
     expect(mapErrorCodeToDialogId("SERVER_WRITE_API_UNAVAILABLE")).toBeNull();

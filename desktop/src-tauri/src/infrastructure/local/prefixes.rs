@@ -32,8 +32,7 @@ use crate::infrastructure::local::proton_health::{
     extract_vdf_kv, inspect_steam_proton_health, inspect_windows_dir, parse_compat_tool_mappings,
     parse_quoted_token, set_compat_tool_mapping_in_config_vdf,
 };
-use crate::infrastructure::local::srm::{detect_steam_and_srm, write_file_atomic};
-use crate::infrastructure::local::srm_parsers::list_memcard_parsers;
+use crate::infrastructure::local::srm::{detect_steam_env, write_file_atomic};
 use crate::infrastructure::local::storage_libraries::agent_sync::{
     sync_ludusavi_with_extra_prefixes, AgentConfigPaths,
 };
@@ -678,16 +677,6 @@ fn build_steam_metadata_maps(
     (app_names, launch_opts, compat_map)
 }
 
-fn find_srm_default_proton(srm_user_data_dir: Option<&Path>) -> Option<String> {
-    let dir = srm_user_data_dir?;
-    let listed = list_memcard_parsers(Some(&dir.to_string_lossy())).ok()?;
-    listed
-        .parsers
-        .into_iter()
-        .find(|p| p.parser_kind == "windows" && !p.disabled && !p.compat_tool_name.trim().is_empty())
-        .map(|p| p.compat_tool_name.trim().to_string())
-}
-
 fn build_tool_lookup(tools: &[ProtonToolDto]) -> HashMap<String, &ProtonToolDto> {
     let mut map = HashMap::new();
     for t in tools {
@@ -699,17 +688,15 @@ fn build_tool_lookup(tools: &[ProtonToolDto]) -> HashMap<String, &ProtonToolDto>
 /// Descobre todos os prefixos unificados (MemCardLibrary, Steam compatdata, externos somente-leitura e custom).
 pub fn discover_all_prefixes(
     steam_roots: &[PathBuf],
-    srm_user_data_dir: Option<&Path>,
     libraries: &[StorageLibraryDto],
     bindings: &[GamePrefixBindingRecord],
     mounts: &[MountEntry],
     home: &Path,
     size_cache: Option<&RwLock<HashMap<PathBuf, (u64, Instant)>>>,
-) -> (Vec<PrefixEntryDto>, Vec<ProtonToolDto>, Option<String>) {
+) -> (Vec<PrefixEntryDto>, Vec<ProtonToolDto>) {
     let steam_libs = discover_steam_libraries(steam_roots);
     let proton_tools = list_installed_proton_tools(steam_roots);
     let tool_lookup = build_tool_lookup(&proton_tools);
-    let srm_default_proton = find_srm_default_proton(srm_user_data_dir);
     let (steam_app_names, steam_launch_opts, steam_compat_map) =
         build_steam_metadata_maps(steam_roots, &steam_libs);
 
@@ -831,20 +818,11 @@ pub fn discover_all_prefixes(
                 (Some(bt), "override".to_string())
             }
         } else if let Some(am) = app_mapping_proton {
-            let src = if srm_default_proton.as_deref() == Some(am.as_str()) {
-                "srm_default"
-            } else {
-                "override"
-            };
-            (Some(am), src.to_string())
+            (Some(am), "override".to_string())
         } else if let Some(fp) = fallback_proton {
             (Some(fp), fallback_proton_source.to_string())
-        } else if let Some(ref sd) = srm_default_proton {
-            if origin == "memcard_library" {
-                (Some(sd.clone()), "srm_default".to_string())
-            } else {
-                (None, "steam_default".to_string())
-            }
+        } else if origin == "memcard_library" {
+            (None, "steam_default".to_string())
         } else {
             (None, "unknown".to_string())
         };
@@ -926,7 +904,7 @@ pub fn discover_all_prefixes(
                 lib.supports_linux_prefixes,
                 Vec::new(),
                 None,
-                "srm_default",
+                "steam_default",
                 false,
                 &mut seen_canon,
             ) {
@@ -1164,7 +1142,7 @@ pub fn discover_all_prefixes(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
-    (entries, proton_tools, srm_default_proton)
+    (entries, proton_tools)
 }
 
 /// Atualiza `LaunchOptions` de um jogo Steam nativo em `localconfig.vdf` preservando wrapper e flags.
@@ -1577,7 +1555,6 @@ pub fn resolve_game_steam_context(
 pub fn resolve_effective_prefix_and_proton(
     binding: &GamePrefixBindingRecord,
     steam_roots: &[PathBuf],
-    srm_user_data_dir: Option<&Path>,
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     let steam_client_root = steam_roots.first().cloned();
     let effective_prefix = if let Some(ref p) = binding.prefix_path {
@@ -1600,7 +1577,6 @@ pub fn resolve_effective_prefix_and_proton(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
-        .or_else(|| find_srm_default_proton(srm_user_data_dir))
         .unwrap_or_else(|| choose_preferred_healthy_tool(steam_roots));
 
     let proton_dir = installed_tools
@@ -1990,13 +1966,12 @@ pub fn apply_pending_prefix_bindings(state: &AppState) -> usize {
     if pending.is_empty() {
         return 0;
     }
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     let sc_files = discover_steam_vdf_files("shortcuts.vdf", None);
     let lc_files = discover_steam_vdf_files("localconfig.vdf", None);
 
     let mut applied = 0usize;
-    let srm_dir = det.srm_user_data_dirs.first().map(PathBuf::from);
     for b in pending {
         let (_touched, warnings) =
             apply_binding_to_steam_files(&b, &steam_roots, &sc_files, &lc_files);
@@ -2013,7 +1988,7 @@ pub fn apply_pending_prefix_bindings(state: &AppState) -> usize {
 
         // Provisiona VC++ 2015-2022 se ausente e houver instalador local em cache/Steam/jogo.
         let (eff_pfx, proton_dir, steam_client) =
-            resolve_effective_prefix_and_proton(&b, &steam_roots, srm_dir.as_deref());
+            resolve_effective_prefix_and_proton(&b, &steam_roots);
         if let (Some(pfx_dir), Some(pdir), Some(sc_root)) = (eff_pfx, proton_dir, steam_client) {
             if !is_vcrun2022_installed(&pfx_dir) {
                 let (_, gdir) = resolve_game_steam_context(
@@ -2302,7 +2277,7 @@ pub fn set_game_proton_tool_sync(
     state: &AppState,
     input: ProtonToolSetInputDto,
 ) -> AppResult<ProtonToolSetResultDto> {
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     let cfg_path = default_pc_agent_config_path();
     set_game_proton_tool_with(
@@ -2315,17 +2290,15 @@ pub fn set_game_proton_tool_sync(
 }
 
 pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapshotDto> {
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
-    let srm_dir = det.srm_user_data_dirs.first().map(PathBuf::from);
     let libraries = load_enriched_libraries(state);
     let bindings = state.repo.list_game_prefix_bindings()?;
     let mounts = read_proc_mounts();
     let home = home_dir();
 
-    let (prefixes, proton_tools, srm_default_proton) = discover_all_prefixes(
+    let (prefixes, proton_tools) = discover_all_prefixes(
         &steam_roots,
-        srm_dir.as_deref(),
         &libraries,
         &bindings,
         &mounts,
@@ -2333,7 +2306,7 @@ pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapsho
         Some(&state.prefix_size_cache),
     );
     let game_library_hints = collect_game_library_hints(state, &steam_roots, &libraries);
-    let health_report = inspect_steam_proton_health(&steam_roots, srm_dir.as_deref());
+    let health_report = inspect_steam_proton_health(&steam_roots);
     let pending_apply_count = bindings.iter().filter(|b| b.pending_apply).count();
 
     Ok(PrefixHubSnapshotDto {
@@ -2344,7 +2317,6 @@ pub fn build_prefix_hub_snapshot(state: &AppState) -> AppResult<PrefixHubSnapsho
         steam_running: is_steam_running(),
         pending_apply_count,
         health_report,
-        srm_default_proton,
         game_library_hints,
     })
 }
@@ -2415,7 +2387,7 @@ pub fn create_prefix_command(
             updated_at: Utc::now().to_rfc3339(),
         };
         if !binding.pending_apply {
-            let det = detect_steam_and_srm(&[], None);
+            let det = detect_steam_env(&[]);
             let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
             let sc_files = discover_steam_vdf_files("shortcuts.vdf", None);
             let lc_files = discover_steam_vdf_files("localconfig.vdf", None);
@@ -2452,7 +2424,7 @@ pub fn assign_game_prefix_sync(
     let sys_block = Path::new("/sys/block");
     let safety_root = default_pc_agent_state_dir().join("safety");
     let mut warnings = Vec::new();
-    let det_ctx = detect_steam_and_srm(&[], None);
+    let det_ctx = detect_steam_env(&[]);
     let steam_roots_ctx: Vec<PathBuf> = det_ctx.steam_roots.into_iter().map(PathBuf::from).collect();
     let pc_cfg_path = default_pc_agent_config_path();
     let (resolved_app_id, _game_dir) = resolve_game_steam_context(
@@ -2616,7 +2588,7 @@ pub fn assign_game_prefix_sync(
 
     let mut applied_immediately = false;
     if !steam_open {
-        let det = detect_steam_and_srm(&[], None);
+        let det = detect_steam_env(&[]);
         let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
         let sc_files = discover_steam_vdf_files("shortcuts.vdf", None);
         let lc_files = discover_steam_vdf_files("localconfig.vdf", None);
@@ -2845,9 +2817,8 @@ mod tests {
             last_scanned_at: None,
         }];
 
-        let (entries, _, _) = discover_all_prefixes(
+        let (entries, _) = discover_all_prefixes(
             &[steam_root],
-            None,
             &libs,
             &[],
             &[],
@@ -2929,9 +2900,8 @@ mod tests {
             updated_at: "".into(),
         }];
 
-        let (entries, _, _) = discover_all_prefixes(
+        let (entries, _) = discover_all_prefixes(
             &[steam_root],
-            None,
             &libs,
             &bindings,
             &[],

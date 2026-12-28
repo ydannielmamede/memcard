@@ -179,16 +179,13 @@ pub fn run() {
             commands::switch_sync::switch_agent_set_watch_service,
             commands::switch_sync::switch_agent_list_game_profiles,
             commands::switch_sync::switch_agent_set_game_profile,
-            // srm
-            commands::srm::srm_detect,
-            commands::srm::srm_list_parsers,
-            commands::srm::srm_pick_directory,
-            commands::srm::srm_preview_parser_diff,
-            commands::srm::srm_apply_parser,
-            commands::srm::srm_preview_desktop_launchers,
-            commands::srm::srm_apply_desktop_launchers,
-            commands::srm::srm_inspect_proton_health,
-            commands::srm::srm_repair_proton_health,
+            // steam & local environment (engine nativa, sem SRM)
+            commands::srm::steam_detect,
+            commands::srm::local_pick_directory,
+            commands::srm::steam_preview_desktop_launchers,
+            commands::srm::steam_apply_desktop_launchers,
+            commands::srm::steam_inspect_proton_health,
+            commands::srm::steam_repair_proton_health,
             // webdav
             commands::webdav::webdav_get_profile,
             commands::webdav::webdav_save_and_test,
@@ -208,7 +205,6 @@ pub fn run() {
             commands::storage_libraries::storage_scan_library,
             commands::storage_libraries::storage_open_library_dir,
             commands::storage_libraries::storage_provision_prefix,
-            commands::storage_libraries::storage_srm_suggestions,
             commands::storage_libraries::storage_detect_legacy_dirs,
             // prefixes & compatibility
             commands::prefixes::prefix_list_all,

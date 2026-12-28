@@ -1,5 +1,6 @@
 import { Button } from "../../../components/ui/Button";
 import { StatusBadge, type StatusTone } from "../../../components/ui/StatusBadge";
+import { ToggleSwitch } from "../../../components/ui/ToggleSwitch";
 import { formatDateTime, pluralize } from "../../../services/formatters";
 import type { GameSyncComparisonDto } from "../../../services/types";
 import styles from "./SaveOriginComparisonCard.module.css";
@@ -83,12 +84,27 @@ function headlineAndBadge(comparison: GameSyncComparisonDto): {
   }
 }
 
+export type SaveOriginAutoSyncProps = {
+  supported: boolean;
+  enabled: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  pendingSteamClose?: boolean;
+  pendingDisable?: boolean;
+  error?: string | null;
+  description?: string;
+  onToggle: (next: boolean) => void;
+  onCloseSteamAndApply?: () => void;
+};
+
 export type SaveOriginComparisonCardProps = {
   comparison: GameSyncComparisonDto | null;
   loading?: boolean;
   busy?: boolean;
   canPush?: boolean;
   canPull?: boolean;
+  hideRecommendedActionButton?: boolean;
+  autoSync?: SaveOriginAutoSyncProps;
   onPush?: () => void;
   onPull?: () => void;
   onResolveConflict?: () => void;
@@ -100,6 +116,8 @@ export function SaveOriginComparisonCard({
   busy = false,
   canPush = false,
   canPull = false,
+  hideRecommendedActionButton = false,
+  autoSync,
   onPush,
   onPull,
   onResolveConflict,
@@ -148,25 +166,27 @@ export function SaveOriginComparisonCard({
           </span>
         </div>
 
-        <div>
-          {comparison.recommendedAction === "push" && onPush ? (
-            <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
-              Enviar para o servidor
-            </Button>
-          ) : comparison.recommendedAction === "pull" && onPull ? (
-            <Button
-              tone={comparison.state === "server_ahead" ? "accent" : "default"}
-              disabled={busy || !canPull}
-              onClick={onPull}
-            >
-              Baixar para o local
-            </Button>
-          ) : comparison.recommendedAction === "resolve_conflict" && onResolveConflict ? (
-            <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
-              Comparar e resolver
-            </Button>
-          ) : null}
-        </div>
+        {!hideRecommendedActionButton ? (
+          <div>
+            {comparison.recommendedAction === "push" && onPush ? (
+              <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
+                Enviar para o servidor
+              </Button>
+            ) : comparison.recommendedAction === "pull" && onPull ? (
+              <Button
+                tone={comparison.state === "server_ahead" ? "accent" : "default"}
+                disabled={busy || !canPull}
+                onClick={onPull}
+              >
+                Baixar para o local
+              </Button>
+            ) : comparison.recommendedAction === "resolve_conflict" && onResolveConflict ? (
+              <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
+                Comparar e resolver
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className={styles.grid}>
@@ -266,6 +286,56 @@ export function SaveOriginComparisonCard({
           )}
         </div>
       </div>
+      {autoSync?.supported ? (
+        <>
+          <div className={styles.autoSyncDivider} aria-hidden="true" />
+          <div className={styles.autoSyncRow}>
+            <div className={styles.autoSyncCopy}>
+              <div className={styles.autoSyncHeadline}>
+                <span className={styles.autoSyncTitle}>Auto sync</span>
+                {autoSync.pendingSteamClose ? (
+                  <StatusBadge tone="warning" label="Pendente fechar Steam" />
+                ) : autoSync.pendingDisable ? (
+                  <StatusBadge tone="neutral" label="Desativando" />
+                ) : autoSync.error ? (
+                  <StatusBadge tone="danger" label="Erro" title={autoSync.error} />
+                ) : null}
+              </div>
+              <span className={styles.reason}>
+                {autoSync.error
+                  ? autoSync.error
+                  : autoSync.pendingSteamClose
+                    ? "A automação será gravada assim que a Steam encerrar."
+                    : autoSync.description ??
+                      "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop."}
+              </span>
+            </div>
+            <div className={styles.autoSyncActions}>
+              {autoSync.pendingSteamClose && autoSync.onCloseSteamAndApply ? (
+                <Button
+                  tone="warning"
+                  disabled={autoSync.busy || autoSync.disabled}
+                  onClick={autoSync.onCloseSteamAndApply}
+                >
+                  Fechar Steam e aplicar
+                </Button>
+              ) : null}
+              <ToggleSwitch
+                variant="pill"
+                label={autoSync.enabled ? "Ligado" : "Desligado"}
+                ariaLabel={
+                  autoSync.enabled
+                    ? "Desativar auto sync deste jogo"
+                    : "Ativar auto sync deste jogo ao abrir e fechar"
+                }
+                checked={autoSync.enabled}
+                disabled={autoSync.busy || autoSync.disabled}
+                onChange={autoSync.onToggle}
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
     </section>
   );
 }

@@ -22,7 +22,6 @@ export type BackendErrorCode =
   | "SERVER_INCOMPATIBLE"
   | "SERVER_WRITE_API_UNAVAILABLE"
   | "KEYRING_UNAVAILABLE"
-  | "SRM_RUNNING"
   | "AGENT_NOT_INSTALLED"
   | "CONFLICT"
   | "CANCELLED"
@@ -562,11 +561,8 @@ export type PcAgentStatusDto = {
   message: string;
 };
 
-export type SrmDetectionDto = {
+export type SteamDetectionDto = {
   steamRoots: string[];
-  srmUserDataDirs: string[];
-  srmConfigExists: boolean;
-  srmRunning: boolean;
   shortcutsFiles: string[];
 };
 
@@ -587,7 +583,7 @@ export type CorruptedProtonPrefixDto = {
 };
 
 export type BrokenCompatMappingDto = {
-  source: "steam_config" | "srm_parser" | string;
+  source: "steam_config" | string;
   targetId: string;
   toolName: string;
   configPath: string;
@@ -596,7 +592,6 @@ export type BrokenCompatMappingDto = {
 export type ProtonHealthReportDto = {
   healthy: boolean;
   steamRunning: boolean;
-  srmRunning: boolean;
   brokenTools: BrokenProtonToolDto[];
   corruptedPrefixes: CorruptedProtonPrefixDto[];
   brokenToolMappings: BrokenCompatMappingDto[];
@@ -606,71 +601,10 @@ export type ProtonHealthReportDto = {
 export type ProtonHealthRepairResultDto = {
   quarantinedTools: string[];
   remappedSteamEntries: number;
-  remappedSrmParsers: number;
   repairedPrefixes: string[];
   preservedUserFiles: number;
   warnings: string[];
   reportAfter: ProtonHealthReportDto;
-};
-
-export type SrmParserKind = "windows" | "switch_recomp";
-
-export type SrmParserEntryDto = {
-  parserId: string;
-  configTitle: string;
-  romDirectory: string;
-  parserKind?: SrmParserKind;
-  compatToolName: string;
-  disabled: boolean;
-  directoryExists: boolean;
-};
-
-export type SrmParsersListDto = {
-  configPath: string;
-  configExists: boolean;
-  srmRunning: boolean;
-  parsers: SrmParserEntryDto[];
-  externalParsersCount: number;
-};
-
-export type SrmParserSpecDto = {
-  parserId?: string | null;
-  configTitle: string;
-  romDirectory: string;
-  parserKind?: SrmParserKind;
-  compatToolName?: string | null;
-  disabled?: boolean;
-};
-
-export type ParserDiffLineDto = {
-  op: "+" | "~" | "-" | "=" | string;
-  field: string;
-  detail: string;
-};
-
-export type ParserDiffDto = {
-  configPath: string;
-  backupPreviewPath: string | null;
-  action: "create" | "update" | "noop" | "sync" | string;
-  parserTitle: string;
-  srmRunning: boolean;
-  lines: ParserDiffLineDto[];
-  parsersCount?: number;
-  createdCount?: number;
-  updatedCount?: number;
-  removedCount?: number;
-  unchangedCount?: number;
-};
-
-export type ParserApplyResultDto = {
-  configPath: string;
-  backupPath: string | null;
-  action: string;
-  parserTitle: string;
-  parsersCount?: number;
-  createdCount?: number;
-  updatedCount?: number;
-  removedCount?: number;
 };
 
 export type DesktopLauncherItemDto = {
@@ -760,7 +694,7 @@ export type AppStatusDto = {
   server: ServerProfileDto | null;
   hasCachedOverview: boolean;
   pcAgentInstalled: boolean;
-  srmDetected: boolean;
+  steamDetected: boolean;
   retroarchDetected: boolean;
   webdavConfigured: boolean;
   tools?: ToolDiagnosticDto[];
@@ -945,14 +879,6 @@ export type StoragePrefixProvisionResultDto = {
   warnings: string[];
 };
 
-export type SrmLibrarySuggestionDto = {
-  libraryId: string;
-  libraryLabel: string;
-  configTitle: string;
-  romDirectory: string;
-  parserKind: "windows" | "switch_recomp" | string;
-};
-
 export type LegacyGameDirDto = {
   path: string;
   suggestedSubdir: string;
@@ -1108,7 +1034,6 @@ export type PrefixHubSnapshotDto = {
   steamRunning: boolean;
   pendingApplyCount: number;
   healthReport: ProtonHealthReportDto;
-  srmDefaultProton: string | null;
   gameLibraryHints?: GameLibraryHintDto[];
 };
 
@@ -1391,8 +1316,7 @@ export type AutomationSettingsSnapshotDto = {
   cleanOrphanDesktopLaunchers: boolean;
   sgdbHasKeyringKey: boolean;
   sgdbHasServerProxy: boolean;
-  sgdbHasSrmKey: boolean;
-  sgdbActiveSource: "keyring" | "server_proxy" | "srm_local" | "none" | string;
+  sgdbActiveSource: "keyring" | "server_proxy" | "none" | string;
 };
 
 export type AutomationSettingsUpdateDto = {

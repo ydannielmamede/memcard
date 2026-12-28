@@ -153,7 +153,7 @@ export function resolveGamePrefixContext(
 
   const effectiveToolId = hasExplicitOverride
     ? binding?.protonTool
-    : activePrefix?.protonTool ?? snapshot.srmDefaultProton ?? null;
+    : activePrefix?.protonTool ?? null;
 
   const isOverride =
     hasExplicitOverride || activePrefix?.protonSource === "override";

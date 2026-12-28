@@ -74,7 +74,7 @@ export function ThisPcReadinessCard({
           {syncing ? "Sincronizando…" : "Sincronizar agora"}
         </Button>
         <Link to="/pc-sync" className={styles.pcManageLink}>
-          Jogos no PC →
+          Este PC →
         </Link>
       </div>
     </section>

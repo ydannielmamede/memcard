@@ -24,7 +24,6 @@ pub enum ErrorCode {
     ServerIncompatible,
     ServerWriteApiUnavailable,
     KeyringUnavailable,
-    SrmRunning,
     AgentNotInstalled,
     Conflict,
     Cancelled,
@@ -52,7 +51,6 @@ impl ErrorCode {
             Self::ServerIncompatible => "SERVER_INCOMPATIBLE",
             Self::ServerWriteApiUnavailable => "SERVER_WRITE_API_UNAVAILABLE",
             Self::KeyringUnavailable => "KEYRING_UNAVAILABLE",
-            Self::SrmRunning => "SRM_RUNNING",
             Self::AgentNotInstalled => "AGENT_NOT_INSTALLED",
             Self::Conflict => "CONFLICT",
             Self::Cancelled => "CANCELLED",
@@ -103,8 +101,6 @@ pub enum DomainError {
     #[error("{0}")]
     KeyringUnavailable(String),
     #[error("{0}")]
-    SrmRunning(String),
-    #[error("{0}")]
     AgentNotInstalled(String),
     #[error("{0}")]
     Conflict(String),
@@ -144,7 +140,6 @@ impl DomainError {
             Self::ServerIncompatible(_) => ErrorCode::ServerIncompatible,
             Self::ServerWriteApiUnavailable(_) => ErrorCode::ServerWriteApiUnavailable,
             Self::KeyringUnavailable(_) => ErrorCode::KeyringUnavailable,
-            Self::SrmRunning(_) => ErrorCode::SrmRunning,
             Self::AgentNotInstalled(_) => ErrorCode::AgentNotInstalled,
             Self::Conflict(_) => ErrorCode::Conflict,
             Self::Cancelled(_) => ErrorCode::Cancelled,

@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
-use serde_json::Value;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
@@ -11,7 +10,7 @@ use crate::domain::models::{
     ProtonHealthRepairResultDto, ProtonHealthReportDto,
 };
 use crate::infrastructure::local::pc_agent::is_steam_running;
-use crate::infrastructure::local::srm::{is_srm_running, write_file_atomic, SRM_CONFIG_FILENAME};
+use crate::infrastructure::local::srm::write_file_atomic;
 use crate::infrastructure::local::vdf::parse_shortcuts_file;
 
 pub(crate) fn discover_steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -546,62 +545,9 @@ fn remap_compat_tool_in_config_vdf(
     Ok(replaced)
 }
 
-fn remap_broken_tools_in_srm(
-    srm_user_data_dir: &Path,
-    broken_names: &BTreeSet<String>,
-    replacement: &str,
-) -> AppResult<usize> {
-    let config_path = srm_user_data_dir.join(SRM_CONFIG_FILENAME);
-    if !config_path.is_file() {
-        return Ok(0);
-    }
-    let raw = fs::read_to_string(&config_path).map_err(|err| {
-        DomainError::Unexpected(format!(
-            "Falha ao ler {}: {err}",
-            config_path.display()
-        ))
-    })?;
-    let mut parsed: Value = serde_json::from_str(&raw).map_err(|err| {
-        DomainError::Validation(format!(
-            "JSON inválido em {}: {err}",
-            config_path.display()
-        ))
-    })?;
-    let Some(items) = parsed.as_array_mut() else {
-        return Ok(0);
-    };
-    let mut updated = 0usize;
-    for item in items {
-        let Some(obj) = item.as_object_mut() else {
-            continue;
-        };
-        let is_match = obj
-            .get("compatToolName")
-            .and_then(Value::as_str)
-            .is_some_and(|name| broken_names.contains(name.trim()));
-        if is_match {
-            obj.insert("compatToolName".into(), Value::String(replacement.to_string()));
-            updated += 1;
-        }
-    }
-    if updated > 0 {
-        let stamp = Local::now().format("%Y%m%d-%H%M%S");
-        let backup = srm_user_data_dir.join(format!("{SRM_CONFIG_FILENAME}.memcard-backup-{stamp}"));
-        let _ = fs::copy(&config_path, &backup);
-        let serialized = serde_json::to_string_pretty(&parsed).map_err(|err| {
-            DomainError::Unexpected(format!("Falha ao serializar {}: {err}", config_path.display()))
-        })?;
-        write_file_atomic(&config_path, format!("{serialized}\n").as_bytes(), Some(0o644))?;
-    }
-    Ok(updated)
-}
-
 /// Inspeciona ferramentas customizadas (`compatibilitytools.d`), prefixos (`compatdata/*`)
-/// e mapeamentos (`config.vdf` e SRM) para detectar DLLs 0-byte ou symlinks quebrados.
-pub fn inspect_steam_proton_health(
-    steam_roots: &[PathBuf],
-    srm_user_data_dir: Option<&Path>,
-) -> ProtonHealthReportDto {
+/// e mapeamentos (`config.vdf`) para detectar DLLs 0-byte ou symlinks quebrados.
+pub fn inspect_steam_proton_health(steam_roots: &[PathBuf]) -> ProtonHealthReportDto {
     let libraries = discover_steam_libraries(steam_roots);
     let game_names = build_game_name_map(steam_roots, &libraries);
     let preferred_healthy_tool = choose_preferred_healthy_tool(steam_roots);
@@ -703,34 +649,6 @@ pub fn inspect_steam_proton_health(
                 }
             }
         }
-
-        if let Some(srm_dir) = srm_user_data_dir {
-            let srm_cfg = srm_dir.join(SRM_CONFIG_FILENAME);
-            if let Ok(raw) = fs::read_to_string(&srm_cfg) {
-                if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw) {
-                    for item in items {
-                        let tool_name = item
-                            .get("compatToolName")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .unwrap_or("");
-                        if broken_tool_names.contains(tool_name) {
-                            let title = item
-                                .get("configTitle")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Parser MemCard")
-                                .to_string();
-                            broken_tool_mappings.push(BrokenCompatMappingDto {
-                                source: "srm_parser".to_string(),
-                                target_id: title,
-                                tool_name: tool_name.to_string(),
-                                config_path: srm_cfg.to_string_lossy().into_owned(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
     }
 
     let healthy = broken_tools.is_empty()
@@ -740,7 +658,6 @@ pub fn inspect_steam_proton_health(
     ProtonHealthReportDto {
         healthy,
         steam_running: is_steam_running(),
-        srm_running: is_srm_running(),
         broken_tools,
         corrupted_prefixes,
         broken_tool_mappings,
@@ -748,11 +665,10 @@ pub fn inspect_steam_proton_health(
     }
 }
 
-/// Quarentena ferramentas Proton corrompidas, remapeia `config.vdf`/SRM e reseta prefixos
+/// Quarentena ferramentas Proton corrompidas, remapeia `config.vdf` e reseta prefixos
 /// corrompidos preservando todos os arquivos de usuário/saves.
 pub fn repair_steam_proton_health(
     steam_roots: &[PathBuf],
-    srm_user_data_dir: Option<&Path>,
     safety_root: &Path,
     allow_when_running_for_test: bool,
 ) -> AppResult<ProtonHealthRepairResultDto> {
@@ -763,14 +679,13 @@ pub fn repair_steam_proton_health(
         ));
     }
 
-    let before = inspect_steam_proton_health(steam_roots, srm_user_data_dir);
+    let before = inspect_steam_proton_health(steam_roots);
     let broken_names: BTreeSet<String> =
         before.broken_tools.iter().map(|t| t.name.clone()).collect();
     let replacement = before.preferred_healthy_tool.clone();
 
     let mut quarantined_tools = Vec::new();
     let mut remapped_steam_entries = 0usize;
-    let mut remapped_srm_parsers = 0usize;
     let mut repaired_prefixes = Vec::new();
     let mut preserved_user_files = 0usize;
     let mut warnings = Vec::new();
@@ -818,21 +733,6 @@ pub fn repair_steam_proton_health(
             match remap_compat_tool_in_config_vdf(&config_vdf, &broken_names, &replacement) {
                 Ok(n) => remapped_steam_entries += n,
                 Err(err) => warnings.push(err.to_string()),
-            }
-        }
-
-        // 3. Remapeamento em userConfigurations.json do SRM (se fechado)
-        if let Some(srm_dir) = srm_user_data_dir {
-            if !allow_when_running_for_test && is_srm_running() {
-                warnings.push(
-                    "O Steam ROM Manager está aberto; feche-o para atualizar parsers apontando para a ferramenta Proton corrompida."
-                        .to_string(),
-                );
-            } else {
-                match remap_broken_tools_in_srm(srm_dir, &broken_names, &replacement) {
-                    Ok(n) => remapped_srm_parsers += n,
-                    Err(err) => warnings.push(err.to_string()),
-                }
             }
         }
     }
@@ -892,11 +792,10 @@ pub fn repair_steam_proton_health(
         repaired_prefixes.push(format!("{} ({})", pfx.game_name, pfx.app_id));
     }
 
-    let report_after = inspect_steam_proton_health(steam_roots, srm_user_data_dir);
+    let report_after = inspect_steam_proton_health(steam_roots);
     Ok(ProtonHealthRepairResultDto {
         quarantined_tools,
         remapped_steam_entries,
-        remapped_srm_parsers,
         repaired_prefixes,
         preserved_user_files,
         warnings,
@@ -912,9 +811,7 @@ mod tests {
     fn detects_and_repairs_broken_proton_tool_mappings_and_prefixes_preserving_saves() {
         let tmp = tempfile::tempdir().unwrap();
         let steam_root = tmp.path().join("Steam");
-        let srm_dir = tmp.path().join("srm");
         let safety = tmp.path().join("safety");
-        fs::create_dir_all(&srm_dir).unwrap();
 
         // Ferramenta saudável (Proton - Experimental)
         let pexp_lib = steam_root.join("steamapps/common/Proton - Experimental/files/lib/wine/x86_64-windows");
@@ -993,21 +890,7 @@ mod tests {
         )
         .unwrap();
 
-        // SRM userConfigurations.json
-        let srm_cfg = srm_dir.join(SRM_CONFIG_FILENAME);
-        fs::write(
-            &srm_cfg,
-            serde_json::to_string_pretty(&serde_json::json!([
-                {
-                    "configTitle": "MemCard — Windows (Proton · pc-games)",
-                    "compatToolName": "GE-Proton11-19-x86_64"
-                }
-            ]))
-            .unwrap(),
-        )
-        .unwrap();
-
-        let report = inspect_steam_proton_health(&[steam_root.clone()], Some(&srm_dir));
+        let report = inspect_steam_proton_health(&[steam_root.clone()]);
         assert!(!report.healthy);
         assert_eq!(report.preferred_healthy_tool, "proton_experimental");
         assert_eq!(report.broken_tools.len(), 1);
@@ -1016,11 +899,10 @@ mod tests {
         assert_eq!(report.corrupted_prefixes.len(), 1);
         assert_eq!(report.corrupted_prefixes[0].app_id, "4054393915");
         assert!(report.corrupted_prefixes[0].has_user_files);
-        assert_eq!(report.broken_tool_mappings.len(), 2);
+        assert_eq!(report.broken_tool_mappings.len(), 1);
 
         let result = repair_steam_proton_health(
             &[steam_root.clone()],
-            Some(&srm_dir),
             &safety,
             true,
         )
@@ -1030,7 +912,6 @@ mod tests {
         assert!(!steam_root.join("compatibilitytools.d/GE-Proton11-19-x86_64").exists());
         assert!(steam_root.join("compatibilitytools.d.disabled/GE-Proton11-19-x86_64").is_dir());
         assert_eq!(result.remapped_steam_entries, 1);
-        assert_eq!(result.remapped_srm_parsers, 1);
         assert_eq!(result.repaired_prefixes.len(), 1);
         assert_eq!(result.preserved_user_files, 1);
         assert!(result.report_after.healthy);
@@ -1045,9 +926,6 @@ mod tests {
         assert!(!bad_pfx.join("version").exists());
         assert!(!bad_s32.exists());
         assert_eq!(fs::read(&save_file).unwrap(), b"{\"level\":5}");
-        // SRM atualizado
-        let srm_after: Value = serde_json::from_str(&fs::read_to_string(&srm_cfg).unwrap()).unwrap();
-        assert_eq!(srm_after[0]["compatToolName"], "proton_experimental");
     }
 
     #[test]

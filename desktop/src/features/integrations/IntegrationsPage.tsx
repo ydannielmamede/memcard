@@ -405,13 +405,13 @@ export function IntegrationsPage(_props: { variant?: string }) {
             </div>
             {switchGamesCount === 0 ? (
               <LinkButton
-                to="/pc-sync?tab=recomps"
+                to="/pc-sync?expand=recomps"
                 tone={serverConnected && backend.webdav ? "accent" : "default"}
               >
                 Procurar jogos
               </LinkButton>
             ) : (
-              <LinkButton to="/pc-sync?tab=recomps">Abrir</LinkButton>
+              <LinkButton to="/pc-sync?expand=recomps">Abrir</LinkButton>
             )}
           </div>
 
@@ -439,31 +439,19 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <div className={styles.row}>
             <div className={styles.rowInfo}>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <h3 className={styles.rowTitle}>Biblioteca Steam</h3>
+                <h3 className={styles.rowTitle}>Steam (Engine nativa)</h3>
                 <StatusBadge
-                  tone={
-                    backend.srm?.srmRunning
-                      ? "warning"
-                      : backend.appStatus?.srmDetected
-                        ? "success"
-                        : "neutral"
-                  }
-                  label={
-                    backend.srm?.srmRunning
-                      ? "Aberto"
-                      : backend.appStatus?.srmDetected
-                        ? "Ativo"
-                        : "Não configurado"
-                  }
+                  tone={backend.appStatus?.steamDetected ? "success" : "neutral"}
+                  label={backend.appStatus?.steamDetected ? "Ativo" : "Não configurado"}
                 />
               </div>
               <p className={styles.rowDescription}>
-                {backend.srm?.srmUserDataDirs.length
-                  ? "Atalhos da Steam prontos para sincronização."
-                  : "Atalhos da Steam ainda não detectados automaticamente."}
+                {backend.steamEnv?.steamRoots.length
+                  ? "Atalhos da Steam e lançadores .desktop prontos para sincronização nativa."
+                  : "Instalação da Steam ainda não detectada automaticamente."}
               </p>
             </div>
-            <LinkButton to="/steam-srm">Abrir</LinkButton>
+            <LinkButton to="/pc-sync">Abrir</LinkButton>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />

@@ -158,17 +158,16 @@ export const actionDialogs: Record<string, DialogSpec> = {
     tone: "accent",
     title: "Revisar diff do parser",
     blocks: [
-      { kind: "section", label: "ALVOS AFETADOS", value: "SRM · userConfigurations.json · parser MemCard" },
+      { kind: "section", label: "ALVOS AFETADOS", value: "Steam · shortcuts.vdf · engine nativa MemCard" },
       {
         kind: "lines",
         label: "MUDANÇAS",
         lines: [
           "+ MemCard: incluir 4 jogos",
-          "~ Diretório: ~/.local/share/memcard/atalhos",
-          "= Outros parsers: nenhuma alteração",
+          "~ Atalhos: ~/.local/share/applications",
         ],
       },
-      { kind: "section", label: "BACKUP", value: "userConfigurations.json.memcard.bak · criado antes da edição." },
+      { kind: "section", label: "BACKUP", value: "shortcuts.vdf.memcard.bak · criado antes da edição." },
     ],
     actions: [cancelAction, applyAction(SWAP_DONE_ID, "@swap-done")],
   },
@@ -194,7 +193,7 @@ export const actionDialogs: Record<string, DialogSpec> = {
     tone: "accent",
     title: "Confirmar publicação",
     blocks: previewSections(
-      "Steam e SRM · 4 resultados verificados",
+      "Steam · 4 resultados verificados",
       "Registrar a conclusão. Nenhum clique em Parse ou Save to Steam será executado pelo MemCard.",
       "Não se aplica: a confirmação não edita launchers."
     ),

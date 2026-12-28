@@ -1327,7 +1327,7 @@ pub fn probe_steam_game_wrapper_in_files(
             is_non_steam: true,
             active: sc_all_active,
             matched: true,
-            target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
+            target_label: "shortcuts.vdf (Non-Steam)".to_string(),
             stale_path: sc_stale,
         });
     }
@@ -1336,7 +1336,7 @@ pub fn probe_steam_game_wrapper_in_files(
             is_non_steam: true,
             active: false,
             matched: false,
-            target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
+            target_label: "shortcuts.vdf (Non-Steam)".to_string(),
             stale_path: false,
         });
     }
@@ -1752,7 +1752,7 @@ pub fn ensure_configured_non_steam_shortcut(
         })
         .unwrap_or_default();
     let sc_files = discover_steam_vdf_files("shortcuts.vdf", Some(&sc_hint));
-    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+    let det = crate::infrastructure::local::srm::detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     ensure_non_steam_shortcut_in_vdf(
         config_path,

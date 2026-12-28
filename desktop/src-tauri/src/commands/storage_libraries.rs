@@ -6,7 +6,7 @@ use crate::application::state::AppState;
 use crate::application::use_cases_storage;
 use crate::domain::errors::{CommandErrorDto, DomainError};
 use crate::domain::models::{
-    LegacyGameDirDto, SrmLibrarySuggestionDto, StorageLibraryCreateInputDto, StorageLibraryDto,
+    LegacyGameDirDto, StorageLibraryCreateInputDto, StorageLibraryDto,
     StorageLibraryScanResultDto, StorageLibrarySyncResultDto, StorageLibraryUpdateInputDto,
     StoragePrefixProvisionResultDto, SystemDiskDto,
 };
@@ -132,18 +132,6 @@ pub async fn storage_provision_prefix(
     tokio::task::spawn_blocking(move || {
         use_cases_storage::storage_provision_prefix(&state, id.as_deref(), &game_name)
             .map_err(Into::into)
-    })
-    .await
-    .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?
-}
-
-#[tauri::command]
-pub async fn storage_srm_suggestions(
-    state: State<'_, Arc<AppState>>,
-) -> Result<Vec<SrmLibrarySuggestionDto>, CommandErrorDto> {
-    let state = Arc::clone(&state);
-    tokio::task::spawn_blocking(move || {
-        use_cases_storage::storage_srm_suggestions(&state).map_err(Into::into)
     })
     .await
     .map_err(|e| DomainError::Unexpected(format!("Falha interna de execução: {e}")).to_dto())?

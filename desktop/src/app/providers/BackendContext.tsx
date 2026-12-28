@@ -21,7 +21,7 @@ import type {
   PcAgentStatusDto,
   ServerProfileDto,
   ServerWhoAmIDto,
-  SrmDetectionDto,
+  SteamDetectionDto,
   SwitchAgentStatusDto,
   WebDavProfileDto,
 } from "../../services/types";
@@ -52,7 +52,7 @@ export type BackendContextValue = {
   automations: LocalAutomationDto[];
   pcAgent: PcAgentStatusDto | null;
   switchAgent: SwitchAgentStatusDto | null;
-  srm: SrmDetectionDto | null;
+  steamEnv: SteamDetectionDto | null;
   webdav: WebDavProfileDto | null;
   lastError: CommandErrorDto | null;
   lastServerContactAt: string | null;
@@ -136,7 +136,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [automations, setAutomations] = useState<LocalAutomationDto[]>(DEFAULT_AUTOMATIONS);
   const [pcAgent, setPcAgent] = useState<PcAgentStatusDto | null>(null);
   const [switchAgent, setSwitchAgent] = useState<SwitchAgentStatusDto | null>(null);
-  const [srm, setSrm] = useState<SrmDetectionDto | null>(null);
+  const [steamEnv, setSteamEnv] = useState<SteamDetectionDto | null>(null);
   const [webdav, setWebdav] = useState<WebDavProfileDto | null>(null);
   const [operations, setOperations] = useState<OperationRecordDto[]>([]);
   const [activeProgress, setActiveProgress] = useState<OperationProgressEventDto | null>(null);
@@ -248,13 +248,13 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!isTauri) return;
     try {
-      const [status, savedSettings, autoList, pc, sw, srmDet, dav, ops] = await Promise.all([
+      const [status, savedSettings, autoList, pc, sw, steamDet, dav, ops] = await Promise.all([
         tauriClient.getAppStatus(),
         tauriClient.getSettings(),
         tauriClient.listAutomations(),
         tauriClient.getPcAgentStatus(),
         tauriClient.getSwitchAgentStatus().catch(() => null),
-        tauriClient.detectSrm(),
+        tauriClient.detectSteam(),
         tauriClient.getWebDavProfile(),
         tauriClient.listOperations(20),
       ]);
@@ -265,7 +265,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       setAutomations(autoList);
       setPcAgent(pc);
       setSwitchAgent(sw);
-      setSrm(srmDet);
+      setSteamEnv(steamDet);
       setWebdav(dav);
       setOperations(ops);
       setLastError(null);
@@ -528,7 +528,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       automations,
       pcAgent,
       switchAgent,
-      srm,
+      steamEnv,
       webdav,
       lastError,
       lastServerContactAt,
@@ -560,7 +560,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       automations,
       pcAgent,
       switchAgent,
-      srm,
+      steamEnv,
       webdav,
       lastError,
       lastServerContactAt,
@@ -620,7 +620,7 @@ export function useBackend(): BackendContextValue {
       automations: DEFAULT_AUTOMATIONS,
       pcAgent: null,
       switchAgent: null,
-      srm: null,
+      steamEnv: null,
       webdav: null,
       lastError: null,
       lastServerContactAt: null,

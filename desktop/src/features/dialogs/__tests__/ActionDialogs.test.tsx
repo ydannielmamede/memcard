@@ -90,8 +90,7 @@ describe("actionDialogs registry", () => {
   it("renders diff lines on Revisar diff do parser (2:2927)", () => {
     renderDialog("2:2927");
     expect(screen.getByText("+ MemCard: incluir 4 jogos")).toBeInTheDocument();
-    expect(screen.getByText("~ Diretório: ~/.local/share/memcard/atalhos")).toBeInTheDocument();
-    expect(screen.getByText("= Outros parsers: nenhuma alteração")).toBeInTheDocument();
+    expect(screen.getByText("~ Atalhos: ~/.local/share/applications")).toBeInTheDocument();
   });
 
   it("records automation effect metadata for local automation dialogs", () => {

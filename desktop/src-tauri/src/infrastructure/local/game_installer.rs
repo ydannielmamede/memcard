@@ -23,7 +23,7 @@ use crate::infrastructure::local::prefix_runtimes::{
     ensure_vcredist_x64_installer_async, install_vcredist_with_proton, is_vcrun2022_installed,
 };
 use crate::infrastructure::local::prefixes::list_installed_proton_tools;
-use crate::infrastructure::local::srm::{detect_steam_and_srm, steam_rungameid_64};
+use crate::infrastructure::local::srm::{detect_steam_env, steam_rungameid_64};
 use crate::infrastructure::local::storage_libraries::disks::parse_proc_mounts;
 use crate::infrastructure::local::storage_libraries::workflows::provision_isolated_prefix;
 use crate::infrastructure::local::storage_libraries::{
@@ -1184,7 +1184,7 @@ pub async fn run_windows_installer_via_proton<R: Runtime>(
     let (_slug, prefix_path, _pfx_path, _created) =
         provision_isolated_prefix(&lib, game_name, &mounts, Path::new("/sys/block"))?;
 
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     let steam_client_root = steam_roots.first().cloned().ok_or_else(|| {
         DomainError::NotFound("Nenhuma instalação da Steam encontrada para executar o Proton.".into())

@@ -220,9 +220,9 @@ export function SwitchRecompsPanel() {
             <ActionIcon name="sync" />
             Sincronizar todos
           </Button>
-          <LinkButton to="/steam-srm">
+          <LinkButton to="/pc-sync">
             <ActionIcon name="gamepad" />
-            Importar na Steam (SRM)
+            Gerenciar neste PC
           </LinkButton>
           <Button
             disabled={busy || !sw?.installed}

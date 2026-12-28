@@ -29,11 +29,13 @@ import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
 import { TimelineIcon } from "./components/TimelineIcons";
 import { formatPlatformLabel } from "../../services/platformLabels";
+import type { PendingSteamShortcutDto } from "../../services/types";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
   extractJksvFolderFromVersions,
   extractJksvProfilesFromVersions,
 } from "../switch-sync/jksvProfiles";
+import { normalizeGameKey, slugifyLocalGame } from "./localGames";
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
@@ -44,17 +46,6 @@ function formatBytes(bytes: number): string {
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   const mb = kb / 1024;
   return `${mb.toFixed(2)} MB`;
-}
-
-function normalizeGameKey(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[:_\-/]+/g, " ")
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function extractPcFolderFromVersions(versions: Array<{ relativePath: string }>): string | null {
@@ -91,14 +82,22 @@ function extractPullFailureSummary(detail?: string | null): string | null {
  * Em runtime Tauri, exibe capa e banner reais do servidor, histórico completo,
  * favorito, retenção por jogo, pin/nota, download isolado, restore com CONFIRMAR e upload.
  */
-export function GameDetailPage({ readOnly = false }: { variant?: string; readOnly?: boolean }) {
+export function GameDetailPage({
+  readOnly = false,
+  localOnly = false,
+}: {
+  variant?: string;
+  readOnly?: boolean;
+  localOnly?: boolean;
+}) {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const backend = useBackend();
   const { openDialog } = useDialog();
   const toast = useOptionalToast();
 
-  const numericId = slug && /^\d+$/.test(slug) ? Number.parseInt(slug, 10) : null;
+  const numericId =
+    !localOnly && slug && /^\d+$/.test(slug) ? Number.parseInt(slug, 10) : null;
   const [detail, setDetail] = useState<GameDetailDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -125,11 +124,36 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [syncComparison, setSyncComparison] = useState<GameSyncComparisonDto | null>(null);
   const [syncComparisonLoading, setSyncComparisonLoading] = useState(false);
   const [syncActionBusy, setSyncActionBusy] = useState(false);
+  const [autoSyncBusy, setAutoSyncBusy] = useState(false);
+  const [testingAutosync, setTestingAutosync] = useState(false);
+  const [autosyncTestResult, setAutosyncTestResult] = useState<{
+    ok: boolean;
+    wrapperOk: boolean;
+    gameName: string;
+    details: string[];
+  } | null>(null);
+  const [pendingQueue, setPendingQueue] = useState<PendingSteamShortcutDto[]>([]);
   const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
   const [prefixSheetOpen, setPrefixSheetOpen] = useState(false);
   const [prefixExpanded, setPrefixExpanded] = useState(false);
   const [prefixBusy, setPrefixBusy] = useState(false);
   const autoFetchedRef = useRef<Set<string>>(new Set());
+
+  const loadPendingQueue = useCallback(async () => {
+    if (!backend.isTauri) return;
+    try {
+      const q = await tauriClient.steamListPendingQueue();
+      setPendingQueue(Array.isArray(q) ? q : []);
+    } catch {
+      setPendingQueue([]);
+    }
+  }, [backend.isTauri]);
+
+  useEffect(() => {
+    if (backend.isTauri) {
+      void loadPendingQueue();
+    }
+  }, [backend.isTauri, loadPendingQueue]);
 
   const loadDetail = useCallback(async () => {
     if (!backend.isTauri || !numericId) return;
@@ -271,27 +295,46 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     );
   }
 
+  const localOnlyTarget = (() => {
+    if (!localOnly || !slug) return null;
+    const rawSlug = slug.trim().toLowerCase();
+    const pcMatch =
+      backend.pcAgent?.games.find(
+        (g) => slugifyLocalGame(g.name) === rawSlug || `${slugifyLocalGame(g.name)}-pc` === rawSlug,
+      ) ?? null;
+    if (pcMatch) return { kind: "pc" as const, pcGame: pcMatch, switchGame: null, name: pcMatch.name };
+    const swMatch =
+      backend.switchAgent?.games.find(
+        (g) =>
+          slugifyLocalGame(g.name) === rawSlug || `${slugifyLocalGame(g.name)}-recomp` === rawSlug,
+      ) ?? null;
+    if (swMatch) return { kind: "recomp" as const, pcGame: null, switchGame: swMatch, name: swMatch.name };
+    return null;
+  })();
+
   const canWrite = !backend.isReadOnlySession && !readOnly;
   const canRestore = canWrite && backend.allowRestore;
   const versionPcFolder = detail ? extractPcFolderFromVersions(detail.versions) : null;
-  const matchedPcGame = detail
-    ? (backend.pcAgent?.games.find(
-        (g) => g.name.trim().toLowerCase() === detail.name.trim().toLowerCase(),
-      ) ??
-        backend.pcAgent?.games.find((g) => {
-          const gKey = normalizeGameKey(g.name);
-          if (!gKey) return false;
-          if (gKey === normalizeGameKey(detail.name)) return true;
-          if (versionPcFolder && gKey === normalizeGameKey(versionPcFolder)) return true;
-          return false;
-        }) ??
-        null)
-    : null;
-  const isPcGame = Boolean(
-    detail && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"),
-  );
+  const matchedPcGame = localOnly
+    ? localOnlyTarget?.pcGame ?? null
+    : detail
+      ? (backend.pcAgent?.games.find(
+          (g) => g.name.trim().toLowerCase() === detail.name.trim().toLowerCase(),
+        ) ??
+          backend.pcAgent?.games.find((g) => {
+            const gKey = normalizeGameKey(g.name);
+            if (!gKey) return false;
+            if (gKey === normalizeGameKey(detail.name)) return true;
+            if (versionPcFolder && gKey === normalizeGameKey(versionPcFolder)) return true;
+            return false;
+          }) ??
+          null)
+      : null;
+  const isPcGame = localOnly
+    ? Boolean(localOnlyTarget?.kind === "pc" || matchedPcGame)
+    : Boolean(detail && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"));
   const canForcePullLocal = Boolean(isPcGame && backend.pcAgent?.installed);
-  const localPcGameName = matchedPcGame?.name ?? detail?.name ?? "";
+  const localPcGameName = matchedPcGame?.name ?? detail?.name ?? localOnlyTarget?.name ?? "";
 
   const loadPrefixSnapshot = useCallback(async () => {
     if (!backend.isTauri || !isPcGame) return;
@@ -411,17 +454,19 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   };
 
   const versionJksvFolder = detail ? extractJksvFolderFromVersions(detail.versions) : null;
-  const matchedSwitchGame = detail
-    ? (backend.switchAgent?.games.find((g) => {
-        const nameLow = detail.name.trim().toLowerCase();
-        const folderLow = versionJksvFolder?.toLowerCase() ?? "";
-        return (
-          (folderLow && g.jksvFolder.trim().toLowerCase() === folderLow) ||
-          g.name.trim().toLowerCase() === nameLow ||
-          g.jksvFolder.trim().toLowerCase() === nameLow
-        );
-      }) ?? null)
-    : null;
+  const matchedSwitchGame = localOnly
+    ? localOnlyTarget?.switchGame ?? null
+    : detail
+      ? (backend.switchAgent?.games.find((g) => {
+          const nameLow = detail.name.trim().toLowerCase();
+          const folderLow = versionJksvFolder?.toLowerCase() ?? "";
+          return (
+            (folderLow && g.jksvFolder.trim().toLowerCase() === folderLow) ||
+            g.name.trim().toLowerCase() === nameLow ||
+            g.jksvFolder.trim().toLowerCase() === nameLow
+          );
+        }) ?? null)
+      : null;
   const canPushFromComparison = Boolean(
     matchedSwitchGame && backend.switchAgent?.installed,
   ) || Boolean(matchedPcGame && backend.pcAgent?.installed) || isPcGame;
@@ -868,6 +913,477 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     }
   };
 
+  const canSyncFromHero = Boolean(
+    (matchedSwitchGame && backend.switchAgent?.installed) ||
+      (matchedPcGame && backend.pcAgent?.installed) ||
+      (isPcGame && backend.pcAgent?.installed),
+  );
+  const autoSyncSupported = Boolean(
+    (matchedPcGame && backend.pcAgent?.installed) ||
+      (matchedSwitchGame && backend.switchAgent?.installed),
+  );
+  const autoSyncEnabled = matchedPcGame
+    ? matchedPcGame.wrapperState === "pending_disable" || matchedPcGame.autoSyncDisabled
+      ? false
+      : Boolean(
+          matchedPcGame.wrapped || matchedPcGame.wrapperState === "pending_steam_close",
+        )
+    : Boolean(matchedSwitchGame?.wrapped);
+  const autoSyncPendingSteam = Boolean(
+    matchedPcGame &&
+      (matchedPcGame.wrapperState === "pending_steam_close" ||
+        pendingQueue.some(
+          (q) => q.gameName.toLowerCase() === matchedPcGame.name.toLowerCase(),
+        )),
+  );
+  const autoSyncPendingDisable = Boolean(
+    matchedPcGame && matchedPcGame.wrapperState === "pending_disable",
+  );
+  const autoSyncError =
+    matchedPcGame && matchedPcGame.wrapperState === "error"
+      ? matchedPcGame.lastError ?? "Falha ao aplicar automação."
+      : null;
+
+  const handleToggleAutoSync = async (next: boolean) => {
+    setAutoSyncBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      if (matchedPcGame) {
+        const op = await tauriClient.setPcGameWrapper(matchedPcGame.name, next);
+        const msg =
+          op.message ??
+          (next
+            ? `Auto sync ativado para "${matchedPcGame.name}".`
+            : `Auto sync desativado para "${matchedPcGame.name}".`);
+        setFeedback(msg);
+        toast.success(msg);
+        await backend.refreshPcAgent();
+        await loadPendingQueue();
+      } else if (matchedSwitchGame) {
+        const op = next
+          ? await tauriClient.installSwitchAgentWrappers(false)
+          : await tauriClient.removeSwitchAgentWrappers();
+        const msg =
+          op.message ??
+          (next
+            ? "Auto sync ativado para Nativos / Recompilados."
+            : "Auto sync removido dos atalhos.");
+        setFeedback(msg);
+        toast.success(msg);
+        await backend.refreshSwitchAgent();
+      }
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setAutoSyncBusy(false);
+    }
+  };
+
+  const handleCloseSteamAndApply = async () => {
+    setAutoSyncBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const op = await tauriClient.steamCloseAndApplyWrappers();
+      const msg = op.message ?? "Alterações aplicadas na Steam.";
+      setFeedback(msg);
+      toast.success(msg);
+      await backend.refreshPcAgent();
+      await loadPendingQueue();
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setAutoSyncBusy(false);
+    }
+  };
+
+  const handleTestAutosync = async () => {
+    if (!matchedPcGame) return;
+    setTestingAutosync(true);
+    setErrorMsg(null);
+    setAutosyncTestResult(null);
+    try {
+      const res = await tauriClient.testPcGameAutosync(matchedPcGame.name);
+      setAutosyncTestResult({
+        ok: res.ok,
+        wrapperOk: res.wrapperOk,
+        gameName: res.gameName,
+        details: res.details,
+      });
+      if (res.ok) {
+        toast.success(`Pasta de save de "${res.gameName}" verificada!`);
+      } else {
+        toast.warning(`Teste de "${res.gameName}" encontrou avisos.`);
+      }
+      await backend.refreshPcAgent();
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setTestingAutosync(false);
+    }
+  };
+
+  const handleHeroSync = async () => {
+    const targetName = localOnly
+      ? localOnlyTarget?.name ?? ""
+      : matchedSwitchGame?.name ?? matchedPcGame?.name ?? detail?.name ?? "";
+    if (!targetName) return;
+    setSyncActionBusy(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      if (matchedSwitchGame && backend.switchAgent?.installed) {
+        const op = await tauriClient.runSwitchAgentSync(matchedSwitchGame.name, "sync");
+        const msg = op.message ?? `Sincronização de "${matchedSwitchGame.name}" concluída.`;
+        setFeedback(msg);
+        toast.success(msg);
+        await backend.refreshSwitchAgent();
+      } else {
+        const op = await tauriClient.runPcAgentSync(localPcGameName || targetName);
+        const msg = op.message ?? `Sincronização de "${targetName}" concluída.`;
+        setFeedback(msg);
+        toast.success(msg);
+        await backend.refreshPcAgent();
+      }
+      if (localOnly) {
+        try {
+          const list = await tauriClient.listGames({ query: targetName, perPage: 10 });
+          const targetKey = normalizeGameKey(targetName);
+          const found = list.games.find((g) => normalizeGameKey(g.name) === targetKey);
+          if (found) {
+            navigate(`/games/${found.id}`, { replace: true });
+            return;
+          }
+        } catch {
+          // Permanece na rota local se o servidor ainda não catalogou.
+        }
+      } else if (detail) {
+        await loadDetail();
+      }
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setSyncActionBusy(false);
+    }
+  };
+
+  const autoSyncConfig = autoSyncSupported
+    ? {
+        supported: true,
+        enabled: autoSyncEnabled,
+        busy: autoSyncBusy || syncActionBusy,
+        disabled: matchedPcGame ? !backend.pcAgent?.installed : !backend.switchAgent?.installed,
+        pendingSteamClose: autoSyncPendingSteam,
+        pendingDisable: autoSyncPendingDisable,
+        error: autoSyncError,
+        description: matchedSwitchGame
+          ? "Sincroniza automaticamente ao abrir e fechar jogos nativos/recompilados."
+          : "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop.",
+        onToggle: (next: boolean) => void handleToggleAutoSync(next),
+        onCloseSteamAndApply: matchedPcGame ? () => void handleCloseSteamAndApply() : undefined,
+      }
+    : undefined;
+
+  const syntheticLocalComparison: GameSyncComparisonDto | null =
+    localOnly && localOnlyTarget
+      ? {
+          gameId: 0,
+          state: localOnlyTarget.pcGame?.accessible === false && !localOnlyTarget.switchGame?.exists
+            ? "unverified"
+            : "local_only",
+          confidence: "agent_only",
+          reason:
+            localOnlyTarget.kind === "recomp"
+              ? "Este jogo nativo/recompilado ainda não possui histórico no servidor MemCard."
+              : "Este jogo ainda não possui histórico no servidor MemCard.",
+          recommendedAction: "push",
+          local: {
+            source: localOnlyTarget.kind === "recomp" ? "switch_agent" : "pc_agent",
+            exists: Boolean(
+              localOnlyTarget.pcGame?.accessible ?? localOnlyTarget.switchGame?.exists,
+            ),
+            path: localOnlyTarget.pcGame?.path ?? localOnlyTarget.switchGame?.localDir ?? null,
+            fileCount: 0,
+            totalBytes: 0,
+            modifiedAt:
+              localOnlyTarget.pcGame?.lastSyncAt ??
+              localOnlyTarget.switchGame?.lastSyncAt ??
+              null,
+            sha256: null,
+            lastSyncedAt:
+              localOnlyTarget.pcGame?.lastSyncAt ??
+              localOnlyTarget.switchGame?.lastSyncAt ??
+              null,
+            lastSyncedHash: null,
+            lastRemoteZip: null,
+          },
+          server: null,
+        }
+      : null;
+
+  const heroSyncIsPending = Boolean(
+    localOnly ||
+      syncComparison?.state === "local_ahead" ||
+      syncComparison?.state === "local_only" ||
+      syncComparison?.state === "server_ahead" ||
+      syncComparison?.state === "server_only",
+  );
+  const heroHasConflict = syncComparison?.state === "diverged";
+
+  if (localOnly) {
+    if (!localOnlyTarget) {
+      return (
+        <>
+          <PageHeader
+            eyebrow="BIBLIOTECA / JOGOS"
+            title="Jogo local não encontrado"
+            subtitle="Este jogo não está mais configurado neste computador."
+          />
+          <div className={styles.content}>
+            <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+          </div>
+        </>
+      );
+    }
+
+    const monogram = localOnlyTarget.name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "PC";
+
+    return (
+      <div className={styles.content}>
+        <section
+          className={styles.steamHero}
+          style={{
+            background: "linear-gradient(90deg, var(--surface-panel) 0%, #14222c 100%)",
+            borderColor: "#2a4d63",
+          }}
+        >
+          <div className={styles.steamHeroInner}>
+            <div className={styles.steamHeroTopBar}>
+              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+              <HeroMoreMenu
+                loading={false}
+                mediaBusy={null}
+                showMediaActions={false}
+                hasCover={false}
+                hasBanner={false}
+                localSaveDir={localSaveDir}
+                canRestore={false}
+                deleteBusy={false}
+                showRefresh={false}
+                showTestAutosync={Boolean(matchedPcGame)}
+                testingAutosync={testingAutosync}
+                showDeleteAll={false}
+                onRefresh={() => {}}
+                onTestAutosync={() => void handleTestAutosync()}
+                onUpdateCover={() => {}}
+                onUpdateBanner={() => {}}
+                onOpenLocalDir={() => void handleOpenLocalSaveDir()}
+                onDeleteAllSaves={() => {}}
+              />
+            </div>
+
+            <div className={styles.steamHeroMain}>
+              <div
+                className={styles.liveCoverFrame}
+                style={{
+                  flexDirection: "column",
+                  gap: 6,
+                  background: "linear-gradient(145deg, #1d2433 0%, #111318 100%)",
+                }}
+              >
+                <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-info)" }}>
+                  {monogram}
+                </span>
+                <span style={{ fontSize: 10.5, fontWeight: 500, color: "var(--text-muted-soft)" }}>
+                  Sem capa
+                </span>
+              </div>
+
+              <div className={styles.heroInfo}>
+                <h1 className={styles.steamHeroTitle}>{localOnlyTarget.name}</h1>
+                <div className={styles.steamHeroMeta}>
+                  <Tag tone="selection">
+                    {localOnlyTarget.kind === "recomp" ? "Nativo / Recomp" : "PC (Windows)"}
+                  </Tag>
+                  <StatusBadge tone="info" label="Aguardando 1º save" />
+                  <span className={styles.meta}>
+                    Configurado neste PC · Sem versões no servidor
+                  </span>
+                </div>
+                <div className={styles.steamHeroCtas}>
+                  <Button
+                    tone="accent"
+                    disabled={syncActionBusy || !canSyncFromHero}
+                    onClick={() => void handleHeroSync()}
+                  >
+                    <TimelineIcon name="sync" size={15} />
+                    {syncActionBusy ? "Sincronizando…" : "Sincronizar"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {autosyncTestResult ? (
+          <Callout
+            tone={autosyncTestResult.ok ? "success" : "warning"}
+            title={`Teste da pasta de save — ${autosyncTestResult.gameName}`}
+            onDismiss={() => setAutosyncTestResult(null)}
+          >
+            {autosyncTestResult.details.join(" · ")}
+          </Callout>
+        ) : null}
+
+        {errorMsg ? (
+          <Callout tone="error" onDismiss={() => setErrorMsg(null)}>
+            {errorMsg}
+          </Callout>
+        ) : null}
+
+        {feedback ? (
+          <Callout tone="success" onDismiss={() => setFeedback(null)}>
+            {feedback}
+          </Callout>
+        ) : null}
+
+        <SaveOriginComparisonCard
+          comparison={syntheticLocalComparison}
+          busy={syncActionBusy}
+          hideRecommendedActionButton
+          autoSync={autoSyncConfig}
+        />
+
+        {isPcGame && backend.isTauri && prefixSnapshot ? (
+          <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <button
+              type="button"
+              aria-expanded={prefixExpanded}
+              onClick={() => setPrefixExpanded((v) => !v)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                width: "100%",
+                padding: "13px 18px",
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--border-default)",
+                background: "var(--surface-panel)",
+                color: "var(--text-primary)",
+                fontSize: 13.5,
+                fontWeight: 600,
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span aria-hidden="true">{prefixExpanded ? "▾" : "▸"}</span>
+                <span>Ambiente Windows e compatibilidade</span>
+                <StatusBadge
+                  tone={
+                    gamePrefixCtx?.activePrefix?.health === "corrupted"
+                      ? "danger"
+                      : gamePrefixCtx?.activePrefix
+                        ? "success"
+                        : "neutral"
+                  }
+                  label={
+                    gamePrefixCtx?.activePrefix?.health === "corrupted"
+                      ? "Corrompido"
+                      : gamePrefixCtx?.activePrefix
+                        ? "Ativo"
+                        : "Não detectado"
+                  }
+                />
+                <span style={{ fontSize: 12.5, fontWeight: 400, color: "var(--text-muted-soft)" }}>
+                  {gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
+                  {matchedPcGame?.isNonSteam ? " · Atalho da Steam" : ""}
+                </span>
+              </span>
+            </button>
+            {prefixExpanded ? (
+              <GamePrefixCard
+                prefix={gamePrefixCtx?.activePrefix ?? null}
+                binding={gamePrefixCtx?.binding ?? null}
+                protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
+                isOverride={Boolean(gamePrefixCtx?.isOverride)}
+                protonTools={prefixSnapshot.protonTools}
+                currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
+                steamRunning={prefixSnapshot.steamRunning}
+                busy={prefixBusy}
+                onOpenDir={(p) => void handleOpenPrefixDir(p)}
+                onRepair={(p) => void handleRepairPrefix(p)}
+                onChangePrefix={() => setPrefixSheetOpen(true)}
+                onQuickChangeProton={handleQuickChangeProton}
+              />
+            ) : null}
+          </section>
+        ) : null}
+
+        <div className={styles.detailGrid}>
+          <section className={styles.timelineSection}>
+            <h2 className={styles.versionsTitle}>Linha do tempo · 0 versões</h2>
+            <Panel>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  textAlign: "center",
+                  gap: 10,
+                  padding: "20px 16px",
+                }}
+              >
+                <TimelineIcon name="upload" size={28} />
+                <strong style={{ fontSize: 15, color: "var(--text-primary)" }}>
+                  Nenhum save no servidor ainda
+                </strong>
+                <p className={styles.meta} style={{ maxWidth: 460 }}>
+                  Clique em &ldquo;Sincronizar&rdquo; acima ou abra o jogo pela Steam para enviar o
+                  primeiro backup e começar o histórico de versões.
+                </p>
+              </div>
+            </Panel>
+          </section>
+
+          <Panel className={styles.policyCard}>
+            <h2 className={styles.versionsTitle}>Política deste jogo</h2>
+            <p className={styles.meta}>
+              A retenção personalizada e os favoritos ficam disponíveis após a primeira
+              sincronização com o servidor.
+            </p>
+            <Tag tone="neutral">Disponível após o 1º save</Tag>
+          </Panel>
+        </div>
+
+        {prefixSheetOpen && isPcGame && prefixSnapshot ? (
+          <PrefixAssignSheet
+            game={{
+              gameName: localPcGameName,
+              launcher: matchedPcGame?.launcher ?? "steam",
+              appId:
+                gamePrefixCtx?.binding?.appId ??
+                gamePrefixCtx?.activePrefix?.linkedGames[0]?.appId ??
+                null,
+              isNonSteam: Boolean(matchedPcGame?.isNonSteam),
+            }}
+            snapshot={prefixSnapshot}
+            currentPrefix={gamePrefixCtx?.activePrefix ?? null}
+            initialProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
+            busy={prefixBusy}
+            onCancel={() => setPrefixSheetOpen(false)}
+            onSubmit={handleAssignPrefix}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
   if (!numericId) {
     return (
       <>
@@ -916,7 +1432,13 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                   localSaveDir={localSaveDir}
                   canRestore={canRestore}
                   deleteBusy={deleteBusy || restoreBusy}
+                  showForcePull={canPullFromComparison}
+                  forcePullBusy={pullBusy || syncActionBusy}
+                  showTestAutosync={Boolean(matchedPcGame)}
+                  testingAutosync={testingAutosync}
                   onRefresh={() => void loadDetail()}
+                  onForcePull={() => setConfirmLocalPull(true)}
+                  onTestAutosync={() => void handleTestAutosync()}
                   onUpdateCover={() => void fetchMediaFromSgdb(detail.id, "cover", true)}
                   onUpdateBanner={() => void fetchMediaFromSgdb(detail.id, "banner", true)}
                   onOpenLocalDir={() => void handleOpenLocalSaveDir()}
@@ -966,14 +1488,23 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               </div>
               {detail ? (
                 <div className={styles.steamHeroCtas}>
-                  {canForcePullLocal ? (
+                  {heroHasConflict ? (
                     <Button
-                      tone="default"
-                      disabled={pullBusy || restoreBusy || deleteBusy}
-                      onClick={() => setConfirmLocalPull((v) => !v)}
+                      tone="danger"
+                      disabled={syncActionBusy || deleteBusy || restoreBusy}
+                      onClick={() => navigate("/conflicts")}
+                    >
+                      <TimelineIcon name="alert" size={15} />
+                      Resolver conflito
+                    </Button>
+                  ) : canSyncFromHero ? (
+                    <Button
+                      tone={heroSyncIsPending ? "accent" : "default"}
+                      disabled={syncActionBusy || pullBusy || restoreBusy || deleteBusy}
+                      onClick={() => void handleHeroSync()}
                     >
                       <TimelineIcon name="sync" size={15} />
-                      Carregar no local
+                      {syncActionBusy ? "Sincronizando…" : "Sincronizar"}
                     </Button>
                   ) : null}
                   <Button
@@ -1010,25 +1541,32 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
         </div>
       </section>
 
-      {confirmLocalPull && canForcePullLocal ? (
+      {confirmLocalPull && canPullFromComparison ? (
         <Panel>
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>
-            Carregar save do servidor neste PC
+            Baixar save do servidor neste PC
           </h3>
           <p className={styles.meta} style={{ marginTop: 4 }}>
-            Substituir o save local de &ldquo;{localPcGameName}&rdquo; pelo save ativo do servidor?
-            Um backup de segurança local é criado automaticamente pelo MemCard. Feche o jogo antes
-            de confirmar.
+            Substituir o save local de &ldquo;{matchedSwitchGame?.name ?? localPcGameName}&rdquo;
+            pela versão ativa do servidor? Um backup de segurança local é criado automaticamente
+            pelo MemCard. Feche o jogo antes de confirmar.
           </p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
             <Button
-              tone="accent"
-              disabled={pullBusy}
-              onClick={() => void handleForcePullLocal()}
+              tone="warning"
+              disabled={pullBusy || syncActionBusy}
+              onClick={() => {
+                if (matchedSwitchGame && backend.switchAgent?.installed) {
+                  setConfirmLocalPull(false);
+                  void handleComparisonPull();
+                } else {
+                  void handleForcePullLocal();
+                }
+              }}
             >
-              {pullBusy ? "Carregando no PC..." : "Confirmar carregamento (--force-pull)"}
+              {pullBusy || syncActionBusy ? "Baixando no PC..." : "Baixar e substituir"}
             </Button>
-            <Button disabled={pullBusy} onClick={() => setConfirmLocalPull(false)}>
+            <Button disabled={pullBusy || syncActionBusy} onClick={() => setConfirmLocalPull(false)}>
               Cancelar
             </Button>
           </div>
@@ -1122,6 +1660,26 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
         />
       ) : null}
 
+      {autosyncTestResult ? (
+        <Callout
+          tone={autosyncTestResult.ok ? "success" : "warning"}
+          title={`Teste da pasta de save — ${autosyncTestResult.gameName}`}
+          onDismiss={() => setAutosyncTestResult(null)}
+          actions={
+            !autosyncTestResult.ok && !autosyncTestResult.wrapperOk && matchedPcGame ? (
+              <Button
+                disabled={autoSyncBusy}
+                onClick={() => void handleToggleAutoSync(true)}
+              >
+                Ativar auto sync
+              </Button>
+            ) : undefined
+          }
+        >
+          {autosyncTestResult.details.join(" · ")}
+        </Callout>
+      ) : null}
+
       {feedback ? (
         <Callout tone="success" onDismiss={() => setFeedback(null)}>
           {feedback}
@@ -1135,6 +1693,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           busy={syncActionBusy}
           canPush={canPushFromComparison}
           canPull={canPullFromComparison}
+          hideRecommendedActionButton={heroHasConflict || canSyncFromHero}
+          autoSync={autoSyncConfig}
           onPush={() => void handleComparisonPush()}
           onPull={() => void handleComparisonPull()}
           onResolveConflict={() => navigate("/conflicts")}
@@ -1195,7 +1755,6 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               binding={gamePrefixCtx?.binding ?? null}
               protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
               isOverride={Boolean(gamePrefixCtx?.isOverride)}
-              srmDefaultProton={prefixSnapshot.srmDefaultProton}
               protonTools={prefixSnapshot.protonTools}
               currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
               steamRunning={prefixSnapshot.steamRunning}

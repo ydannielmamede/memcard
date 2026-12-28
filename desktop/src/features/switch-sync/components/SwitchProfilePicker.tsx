@@ -161,7 +161,7 @@ export function SwitchProfilePicker({
             A sincronização de Nativos / Recompilados ainda não está conectada — a escolha ficará
             salva para quando conectar.
           </span>
-          <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
+          <LinkButton to="/pc-sync?expand=recomps" className={styles.actionButton}>
             Ir para Nativos / Recompilados
           </LinkButton>
         </div>
@@ -178,7 +178,7 @@ export function SwitchProfilePicker({
           onDismiss={() => setStatusMsg(null)}
           actions={
             statusTone === "warning" ? (
-              <LinkButton to="/pc-sync?tab=recomps" className={styles.actionButton}>
+              <LinkButton to="/pc-sync?expand=recomps" className={styles.actionButton}>
                 Configurar Nativos / Recompilados
               </LinkButton>
             ) : undefined

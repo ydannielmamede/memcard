@@ -19,7 +19,7 @@ use crate::infrastructure::local::prefix_runtimes::{
     read_pe_file_version,
 };
 use crate::infrastructure::local::prefixes;
-use crate::infrastructure::local::srm::detect_steam_and_srm;
+use crate::infrastructure::local::srm::detect_steam_env;
 
 #[tauri::command]
 pub async fn prefix_list_all(
@@ -47,7 +47,7 @@ pub async fn prefix_compute_sizes(
 #[tauri::command]
 pub async fn prefix_list_proton_tools() -> Result<Vec<ProtonToolDto>, CommandErrorDto> {
     tokio::task::spawn_blocking(|| {
-        let det = detect_steam_and_srm(&[], None);
+        let det = detect_steam_env(&[]);
         let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
         Ok(prefixes::list_installed_proton_tools(&steam_roots))
     })
@@ -157,13 +157,11 @@ pub async fn prefix_assign_game(
     if !result.queued_for_steam_close {
         let binding_for_rt = result.binding.clone();
         let rt_lookup = tokio::task::spawn_blocking(move || {
-            let det = detect_steam_and_srm(&[], None);
+            let det = detect_steam_env(&[]);
             let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
-            let srm_dir = det.srm_user_data_dirs.first().map(PathBuf::from);
             let (eff_pfx, proton_dir, steam_client) = prefixes::resolve_effective_prefix_and_proton(
                 &binding_for_rt,
                 &steam_roots,
-                srm_dir.as_deref(),
             );
             let (_, game_dir) = prefixes::resolve_game_steam_context(
                 &binding_for_rt.game_name,

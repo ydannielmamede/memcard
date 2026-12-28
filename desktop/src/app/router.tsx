@@ -7,7 +7,6 @@ import { IntegrationsPage } from "../features/integrations/IntegrationsPage";
 import { OverviewPage } from "../features/overview/OverviewPage";
 import { PcSyncPage } from "../features/pc-sync/PcSyncPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
-import { SteamSrmPage } from "../features/steam-srm/SteamSrmPage";
 import { StoragePage } from "../features/storage/StoragePage";
 
 /**
@@ -29,13 +28,14 @@ export const routes: RouteObject[] = [
       { path: "games/platform-pc", element: <GamesPage variant="platform-pc" /> }, // 2:4372
       { path: "games/favorites", element: <GamesPage variant="favorites" /> }, // 2:4504
       { path: "games/today", element: <GamesPage variant="today" /> }, // 2:4635
+      { path: "games/local/:slug", element: <GameDetailPage localOnly /> },
       { path: "games/:slug", element: <GameDetailPage /> }, // 2:786, 2:3979, 2:4110, 2:4241
       { path: "conflicts", element: <ConflictsPage variant="default" /> }, // 2:312
       { path: "conflicts/restore-blocked", element: <ConflictsPage variant="restore-blocked" /> }, // 2:2125
       { path: "pc-sync", element: <PcSyncPage /> }, // 2:391
-      { path: "switch-sync", element: <PcSyncPage defaultTab="recomps" /> },
-      { path: "steam-srm", element: <SteamSrmPage variant="default" /> }, // 2:470
-      { path: "steam-srm/closed", element: <SteamSrmPage variant="srm-closed" /> }, // 2:2270
+      { path: "switch-sync", element: <Navigate to="/pc-sync?expand=recomps" replace /> },
+      { path: "steam-srm", element: <Navigate to="/pc-sync" replace /> },
+      { path: "steam-srm/closed", element: <Navigate to="/pc-sync" replace /> },
       { path: "integrations", element: <IntegrationsPage /> }, // 2:549
       { path: "storage", element: <StoragePage /> }, // 2:628
       { path: "settings", element: <SettingsPage variant="default" /> }, // 2:707

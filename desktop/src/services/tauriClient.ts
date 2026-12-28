@@ -40,8 +40,6 @@ import type {
   OperationProgressEventDto,
   OperationRecordDto,
   OverviewSnapshotDto,
-  ParserApplyResultDto,
-  ParserDiffDto,
   PcAgentStatusDto,
   PendingSteamShortcutDto,
   PinUpdateResultDto,
@@ -70,10 +68,7 @@ import type {
   ServerWhoAmIDto,
   SgdbArtworkBundleDto,
   SharedServerSettingsDto,
-  SrmDetectionDto,
-  SrmLibrarySuggestionDto,
-  SrmParserSpecDto,
-  SrmParsersListDto,
+  SteamDetectionDto,
   SteamQueueApplyResultDto,
   StorageLibraryCreateInputDto,
   StorageLibraryDto,
@@ -132,8 +127,6 @@ export function mapErrorCodeToDialogId(code: BackendErrorCode): string | null {
       return "2:3199"; // △ Rede local sem HTTPS
     case "KEYRING_UNAVAILABLE":
       return "2:3215"; // △ Cofre do sistema não encontrado
-    case "SRM_RUNNING":
-      return "2:3263"; // ⛨ Feche o SRM antes de continuar
     case "AGENT_NOT_INSTALLED":
       return "2:3247"; // × Agente local com falha
     case "AUTH_EXPIRED":
@@ -393,25 +386,19 @@ export const tauriClient = {
   testWebDavSubpath: (subpath: string) =>
     call<WebDavTestResultDto>("webdav_test_subpath", { subpath }),
 
-  // Steam & SRM
-  detectSrm: (extraSteamRoots?: string[], extraSrmDir?: string) =>
-    call<SrmDetectionDto>("srm_detect", { extraSteamRoots, extraSrmDir }),
-  listSrmParsers: (userDataDir?: string) =>
-    call<SrmParsersListDto>("srm_list_parsers", { userDataDir }),
-  pickSrmDirectory: (initialDir?: string) =>
-    call<string | null>("srm_pick_directory", { initialDir }),
-  previewSrmParserDiff: (userDataDir?: string, parsers?: SrmParserSpecDto[]) =>
-    call<ParserDiffDto>("srm_preview_parser_diff", { userDataDir, parsers }),
-  applySrmParser: (userDataDir?: string, parsers?: SrmParserSpecDto[]) =>
-    call<ParserApplyResultDto>("srm_apply_parser", { userDataDir, parsers }),
-  previewSrmDesktopLaunchers: (extraSteamRoots?: string[]) =>
-    call<DesktopLauncherPreviewDto>("srm_preview_desktop_launchers", { extraSteamRoots }),
-  applySrmDesktopLaunchers: (extraSteamRoots?: string[]) =>
-    call<DesktopLauncherApplyResultDto>("srm_apply_desktop_launchers", { extraSteamRoots }),
-  inspectProtonHealth: (extraSteamRoots?: string[], extraSrmDir?: string) =>
-    call<ProtonHealthReportDto>("srm_inspect_proton_health", { extraSteamRoots, extraSrmDir }),
-  repairProtonHealth: (extraSteamRoots?: string[], extraSrmDir?: string) =>
-    call<ProtonHealthRepairResultDto>("srm_repair_proton_health", { extraSteamRoots, extraSrmDir }),
+  // Steam & ambiente local (engine nativa)
+  detectSteam: (extraSteamRoots?: string[]) =>
+    call<SteamDetectionDto>("steam_detect", { extraSteamRoots }),
+  pickLocalDirectory: (initialDir?: string) =>
+    call<string | null>("local_pick_directory", { initialDir }),
+  previewSteamDesktopLaunchers: (extraSteamRoots?: string[]) =>
+    call<DesktopLauncherPreviewDto>("steam_preview_desktop_launchers", { extraSteamRoots }),
+  applySteamDesktopLaunchers: (extraSteamRoots?: string[]) =>
+    call<DesktopLauncherApplyResultDto>("steam_apply_desktop_launchers", { extraSteamRoots }),
+  inspectProtonHealth: (extraSteamRoots?: string[]) =>
+    call<ProtonHealthReportDto>("steam_inspect_proton_health", { extraSteamRoots }),
+  repairProtonHealth: (extraSteamRoots?: string[]) =>
+    call<ProtonHealthRepairResultDto>("steam_repair_proton_health", { extraSteamRoots }),
 
   // WebDAV
   getWebDavProfile: () => call<WebDavProfileDto | null>("webdav_get_profile"),
@@ -452,8 +439,6 @@ export const tauriClient = {
   openStorageLibraryDir: (id: string) => call<void>("storage_open_library_dir", { id }),
   provisionStoragePrefix: (id: string | undefined, gameName: string) =>
     call<StoragePrefixProvisionResultDto>("storage_provision_prefix", { id, gameName }),
-  listStorageSrmSuggestions: () =>
-    call<SrmLibrarySuggestionDto[]>("storage_srm_suggestions"),
   detectLegacyGameDirs: () =>
     call<LegacyGameDirDto[]>("storage_detect_legacy_dirs"),
 

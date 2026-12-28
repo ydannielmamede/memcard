@@ -168,7 +168,6 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
         tone: "secondary",
         lines: [
           "Steam: ~/.local/share/Steam",
-          "SRM: ~/.local/bin/steam-rom-manager",
         ],
       },
     ],
@@ -176,17 +175,17 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
   },
   "2:3263": {
     id: "2:3263",
-    name: "Diálogo · ⛨ Feche o SRM antes de continuar",
+    name: "Diálogo · ⛨ Feche a Steam antes de continuar",
     scope: "No PC local",
     tone: "restricted",
-    title: "⛨ Feche o SRM antes de continuar",
+    title: "⛨ Feche a Steam antes de continuar",
     description:
-      "O parser e os atalhos ficam bloqueados enquanto o SRM estiver aberto. Feche o SRM e verifique novamente.",
+      "Os atalhos ficam bloqueados enquanto a Steam estiver aberta. Feche a Steam e aplique a fila pendente em Este PC.",
     actions: [
       backAction,
       navigateAction(
-        "Confirmar SRM fechado",
-        "/steam-srm/closed",
+        "Ir para Este PC",
+        "/pc-sync",
         "accent",
         "@go-srmready"
       ),
@@ -194,12 +193,12 @@ export const feedbackDialogs: Record<string, DialogSpec> = {
   },
   "2:3273": {
     id: "2:3273",
-    name: "Diálogo · Abrir o Steam ROM Manager",
-    scope: "Dentro do Steam ROM Manager",
+    name: "Diálogo · Engine nativa Steam",
+    scope: "No PC local",
     tone: "info",
-    title: "Abrir o Steam ROM Manager",
+    title: "Engine nativa Steam",
     description:
-      "No aplicativo, abra o parser MemCard e use Parse e Save to Steam manualmente. O protótipo não abre aplicativos externos.",
+      "O MemCard gerencia atalhos shortcuts.vdf e lançadores .desktop diretamente, sem aplicativos externos.",
     actions: [closeAction],
   },
   "2:3281": {

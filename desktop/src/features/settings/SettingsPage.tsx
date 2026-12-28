@@ -513,9 +513,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                             ? "Cofre local"
                             : autoSettings?.sgdbActiveSource === "server_proxy"
                               ? "Proxy do servidor"
-                              : autoSettings?.sgdbActiveSource === "srm_local"
-                                ? "Chave local"
-                                : "Não configurada"}
+                              : "Não configurada"}
                         </Tag>
                       </div>
                       <p className={styles.sectionSubtitle}>

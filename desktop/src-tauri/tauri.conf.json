@@ -32,8 +32,6 @@
     "targets": ["appimage"],
     "icon": ["icons/icon.png"],
     "resources": [
-      "resources/srm-memcard-preset.json",
-      "resources/srm-memcard-recomp-preset.json",
       "resources/pc-save-sync.py",
       "resources/switch-pc-sync.py",
       "resources/agent-manifest.json",

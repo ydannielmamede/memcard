@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
-    LegacyGameDirDto, LibraryStatus, SrmLibrarySuggestionDto, StorageLibraryDto,
-    StorageLibraryRecord,
+    LegacyGameDirDto, LibraryStatus, StorageLibraryRecord,
 };
 use crate::infrastructure::filesystem::path_safety::{ensure_within_root, slugify};
 
@@ -71,38 +70,6 @@ pub fn provision_isolated_prefix(
     })?;
 
     Ok((slug, prefix_path, pfx_path, !existed))
-}
-
-/// Gera sugestões de parsers SRM (`windows` e `switch_recomp`) a partir das bibliotecas online.
-pub fn build_srm_library_suggestions(
-    libraries: &[StorageLibraryDto],
-) -> Vec<SrmLibrarySuggestionDto> {
-    let mut suggestions = Vec::new();
-    for lib in libraries {
-        if lib.status != LibraryStatus::Online {
-            continue;
-        }
-        let root = Path::new(&lib.root_path);
-        if lib.subdirs.pc_games {
-            suggestions.push(SrmLibrarySuggestionDto {
-                library_id: lib.id.clone(),
-                library_label: lib.label.clone(),
-                config_title: format!("MemCard — {} (Windows · Proton)", lib.label),
-                rom_directory: root.join(SUBDIR_PC_GAMES).to_string_lossy().into_owned(),
-                parser_kind: "windows".to_string(),
-            });
-        }
-        if lib.subdirs.recomps {
-            suggestions.push(SrmLibrarySuggestionDto {
-                library_id: lib.id.clone(),
-                library_label: lib.label.clone(),
-                config_title: format!("MemCard — {} (Nativos / Recompilados)", lib.label),
-                rom_directory: root.join(SUBDIR_RECOMPS).to_string_lossy().into_owned(),
-                parser_kind: "switch_recomp".to_string(),
-            });
-        }
-    }
-    suggestions
 }
 
 fn is_inside_any_library(candidate: &Path, library_roots: &[PathBuf]) -> bool {
@@ -282,65 +249,6 @@ mod tests {
         let mut offline = record.clone();
         offline.root_path = tmp.path().join("offline").to_string_lossy().into_owned();
         assert!(provision_isolated_prefix(&offline, "Elden Ring", &mounts, &sys_block).is_err());
-    }
-
-    #[test]
-    fn build_srm_library_suggestions_returns_only_online_enabled_subdirs() {
-        let libs = vec![
-            StorageLibraryDto {
-                id: "1".into(),
-                label: "SSD".into(),
-                root_path: "/mnt/ssd/MemCardLibrary".into(),
-                mount_point: Some("/mnt/ssd".into()),
-                filesystem: Some("ext4".into()),
-                disk_kind: DiskKind::Ssd,
-                status: LibraryStatus::Online,
-                is_default: true,
-                subdirs: StorageLibrarySubdirsDto {
-                    pc_games: true,
-                    recomps: true,
-                    prefixes: true,
-                    roms: false,
-                    staging: false,
-                },
-                total_bytes: None,
-                free_bytes: None,
-                used_pct: None,
-                supports_linux_prefixes: true,
-                low_space_warning: false,
-                issues: vec![],
-                created_at: "".into(),
-                updated_at: "".into(),
-                last_scanned_at: None,
-            },
-            StorageLibraryDto {
-                id: "2".into(),
-                label: "Offline Disk".into(),
-                root_path: "/mnt/off/MemCardLibrary".into(),
-                mount_point: Some("/mnt/off".into()),
-                filesystem: Some("ext4".into()),
-                disk_kind: DiskKind::Hdd,
-                status: LibraryStatus::Offline,
-                is_default: false,
-                subdirs: StorageLibrarySubdirsDto::default(),
-                total_bytes: None,
-                free_bytes: None,
-                used_pct: None,
-                supports_linux_prefixes: true,
-                low_space_warning: false,
-                issues: vec![],
-                created_at: "".into(),
-                updated_at: "".into(),
-                last_scanned_at: None,
-            },
-        ];
-
-        let suggestions = build_srm_library_suggestions(&libs);
-        assert_eq!(suggestions.len(), 2);
-        assert_eq!(suggestions[0].parser_kind, "windows");
-        assert_eq!(suggestions[0].rom_directory, "/mnt/ssd/MemCardLibrary/pc-games");
-        assert_eq!(suggestions[1].parser_kind, "switch_recomp");
-        assert_eq!(suggestions[1].rom_directory, "/mnt/ssd/MemCardLibrary/recomps");
     }
 
     #[test]

@@ -11,7 +11,6 @@ pub mod proton_health;
 pub mod retroarch;
 pub mod save_comparison;
 pub mod srm;
-pub mod srm_parsers;
 pub mod steam_shortcuts_engine;
 pub mod storage_libraries;
 pub mod switch_agent;

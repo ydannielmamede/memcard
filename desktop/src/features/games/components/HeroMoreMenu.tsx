@@ -11,7 +11,15 @@ export type HeroMoreMenuProps = {
   localSaveDir: string | null;
   canRestore: boolean;
   deleteBusy: boolean;
+  showRefresh?: boolean;
+  showForcePull?: boolean;
+  forcePullBusy?: boolean;
+  showTestAutosync?: boolean;
+  testingAutosync?: boolean;
+  showDeleteAll?: boolean;
   onRefresh: () => void;
+  onForcePull?: () => void;
+  onTestAutosync?: () => void;
   onUpdateCover: () => void;
   onUpdateBanner: () => void;
   onOpenLocalDir: () => void;
@@ -27,7 +35,15 @@ export function HeroMoreMenu({
   localSaveDir,
   canRestore,
   deleteBusy,
+  showRefresh = true,
+  showForcePull = false,
+  forcePullBusy = false,
+  showTestAutosync = false,
+  testingAutosync = false,
+  showDeleteAll = true,
   onRefresh,
+  onForcePull,
+  onTestAutosync,
   onUpdateCover,
   onUpdateBanner,
   onOpenLocalDir,
@@ -80,16 +96,45 @@ export function HeroMoreMenu({
 
       {open ? (
         <div className={styles.menu} role="menu" aria-label="Mais ações">
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.item}
-            disabled={loading}
-            onClick={() => runItem(onRefresh)}
-          >
-            <TimelineIcon name="sync" size={14} />
-            <span>{loading ? "Atualizando…" : "Atualizar dados"}</span>
-          </button>
+          {showForcePull && onForcePull ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.item}
+              style={{ color: "var(--text-warning)" }}
+              disabled={forcePullBusy || deleteBusy}
+              onClick={() => runItem(onForcePull)}
+            >
+              <TimelineIcon name="download" size={14} />
+              <span>{forcePullBusy ? "Baixando…" : "Baixar do servidor (sobrescrever)…"}</span>
+            </button>
+          ) : null}
+
+          {showTestAutosync && onTestAutosync ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.item}
+              disabled={testingAutosync || deleteBusy}
+              onClick={() => runItem(onTestAutosync)}
+            >
+              <TimelineIcon name="check" size={14} />
+              <span>{testingAutosync ? "Testando pasta…" : "Testar pasta de save"}</span>
+            </button>
+          ) : null}
+
+          {showRefresh ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.item}
+              disabled={loading}
+              onClick={() => runItem(onRefresh)}
+            >
+              <TimelineIcon name="sync" size={14} />
+              <span>{loading ? "Atualizando…" : "Atualizar dados"}</span>
+            </button>
+          ) : null}
 
           {showMediaActions ? (
             <>
@@ -140,23 +185,27 @@ export function HeroMoreMenu({
             </button>
           ) : null}
 
-          <div className={styles.divider} role="separator" />
+          {showDeleteAll ? (
+            <>
+              <div className={styles.divider} role="separator" />
 
-          <button
-            type="button"
-            role="menuitem"
-            className={[styles.item, styles.itemDanger].join(" ")}
-            disabled={!canRestore || deleteBusy}
-            title={
-              !canRestore
-                ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                : "Apagar todos os saves deste jogo em todo o sistema"
-            }
-            onClick={() => runItem(onDeleteAllSaves)}
-          >
-            <TimelineIcon name="trash" size={14} />
-            <span>Apagar todos os saves…</span>
-          </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={[styles.item, styles.itemDanger].join(" ")}
+                disabled={!canRestore || deleteBusy}
+                title={
+                  !canRestore
+                    ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                    : "Apagar todos os saves deste jogo em todo o sistema"
+                }
+                onClick={() => runItem(onDeleteAllSaves)}
+              >
+                <TimelineIcon name="trash" size={14} />
+                <span>Apagar todos os saves…</span>
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

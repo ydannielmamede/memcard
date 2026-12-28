@@ -2,29 +2,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
-use chrono::Local;
-use serde_json::{Map, Value};
+use tokio::process::Command;
 use url::Url;
 use uuid::Uuid;
 
 use crate::domain::errors::{AppResult, DomainError};
 use crate::domain::models::{
     DesktopLauncherApplyResultDto, DesktopLauncherItemDto, DesktopLauncherPreviewDto,
-    SrmDetectionDto,
+    SteamDetectionDto,
 };
-pub use crate::infrastructure::local::srm_parsers::{
-    apply_parser, list_memcard_parsers, pick_game_directory, pick_save_file, preview_parser_diff,
-};
+use crate::infrastructure::local::pc_agent;
 use crate::infrastructure::local::vdf::{parse_shortcuts_file, ShortcutEntry};
 
-const SRM_PRESET_RAW: &str = include_str!("../../../resources/srm-memcard-preset.json");
-const SRM_RECOMP_PRESET_RAW: &str =
-    include_str!("../../../resources/srm-memcard-recomp-preset.json");
-pub(crate) const SRM_CONFIG_FILENAME: &str = "userConfigurations.json";
-const MANAGED_MARKER: &str = "X-MemCard-SRM=true";
-const APP_ID_KEY: &str = "X-MemCard-SRM-AppId";
-pub(crate) const MAX_SRM_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+const MANAGED_MARKER: &str = "X-MemCard-Managed=true";
+const LEGACY_SRM_MARKER: &str = "X-MemCard-SRM=true";
+const APP_ID_KEY: &str = "X-MemCard-AppId";
+const LEGACY_APP_ID_KEY: &str = "X-MemCard-SRM-AppId";
 const ICON_EXTENSIONS: &[&str] = &["ico", "png", "jpg", "jpeg", "webp"];
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -33,30 +28,8 @@ const ICO_SIGNATURE: &[u8] = b"\x00\x00\x01\x00";
 const WEBP_RIFF_SIGNATURE: &[u8] = b"RIFF";
 const WEBP_SIGNATURE: &[u8] = b"WEBP";
 
-pub(crate) const DIFF_FIELDS: &[&str] = &[
-    "configTitle",
-    "parserType",
-    "parserId",
-    "romDirectory",
-    "steamDirectory",
-    "compatToolName",
-    "executable",
-    "executableArgs",
-    "steamInputEnabled",
-    "disabled",
-    "parserInputs",
-    "version",
-];
-
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
-}
-
-fn xdg_config_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".config")))
 }
 
 fn xdg_data_home() -> Option<PathBuf> {
@@ -77,6 +50,21 @@ pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
         }
     }
     PathBuf::from(raw)
+}
+
+fn dedupe_existing_dirs(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for candidate in candidates {
+        if !candidate.is_dir() {
+            continue;
+        }
+        let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
+        if seen.insert(resolved.clone()) {
+            out.push(resolved);
+        }
+    }
+    out
 }
 
 fn candidate_steam_roots(extra_steam_roots: &[String]) -> Vec<PathBuf> {
@@ -100,44 +88,6 @@ fn candidate_steam_roots(extra_steam_roots: &[String]) -> Vec<PathBuf> {
     dedupe_existing_dirs(candidates)
 }
 
-fn candidate_srm_dirs(extra_srm_dir: Option<&str>) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(extra) = extra_srm_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        candidates.push(expand_tilde(extra));
-    }
-    if let Some(config_home) = xdg_config_home() {
-        candidates.push(config_home.join("steam-rom-manager/userData"));
-    }
-    if let Some(home) = home_dir() {
-        candidates.push(
-            home.join(
-                ".var/app/com.steamgriddb.steam-rom-manager/config/steam-rom-manager/userData",
-            ),
-        );
-        candidates.push(
-            home.join(
-                ".var/app/com.steamgriddb.steam-rom-manager/.config/steam-rom-manager/userData",
-            ),
-        );
-    }
-    dedupe_existing_dirs(candidates)
-}
-
-fn dedupe_existing_dirs(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for candidate in candidates {
-        if !candidate.is_dir() {
-            continue;
-        }
-        let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
-        if seen.insert(resolved.clone()) {
-            out.push(resolved);
-        }
-    }
-    out
-}
-
 fn discover_shortcuts_files(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = BTreeSet::new();
     for root in steam_roots {
@@ -155,79 +105,16 @@ fn discover_shortcuts_files(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     files.into_iter().collect()
 }
 
-fn is_srm_token(token: &str) -> bool {
-    let lower = token.to_ascii_lowercase();
-    lower.contains("steam-rom-manager")
-        || lower.contains("steam rom manager")
-        || lower.contains("steamrommanager")
-        || lower.contains("steam-rom-manag")
-        || lower.contains("com.steamgriddb.steam-rom-manager")
-}
-
-/// Verifica se o Steam ROM Manager está em execução lendo `/proc/<pid>/{comm,cmdline}` sem shell.
-pub fn is_srm_running() -> bool {
-    let my_pid = std::process::id();
-    let Ok(proc_dir) = fs::read_dir("/proc") else {
-        return false;
-    };
-
-    for entry in proc_dir.flatten() {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        let Ok(pid) = name_str.parse::<u32>() else {
-            continue;
-        };
-        if pid == my_pid {
-            continue;
-        }
-
-        let proc_path = entry.path();
-        if let Ok(comm) = fs::read_to_string(proc_path.join("comm")) {
-            if is_srm_token(comm.trim()) {
-                return true;
-            }
-        }
-
-        if let Ok(cmdline) = fs::read(proc_path.join("cmdline")) {
-            if cmdline.is_empty() {
-                continue;
-            }
-            for arg in cmdline.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-                let text = String::from_utf8_lossy(arg);
-                if is_srm_token(&text) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Detecta instalações da Steam, pastas de dados do Steam ROM Manager e arquivos `shortcuts.vdf`.
-pub fn detect_steam_and_srm(
-    extra_steam_roots: &[String],
-    extra_srm_dir: Option<&str>,
-) -> SrmDetectionDto {
+/// Detecta instalações da Steam e arquivos `shortcuts.vdf` (engine nativa, sem SRM).
+pub fn detect_steam_env(extra_steam_roots: &[String]) -> SteamDetectionDto {
     let steam_roots = candidate_steam_roots(extra_steam_roots);
-    let srm_dirs = candidate_srm_dirs(extra_srm_dir);
-    let srm_config_exists = srm_dirs
-        .iter()
-        .any(|dir| dir.join(SRM_CONFIG_FILENAME).is_file());
     let shortcuts_files = discover_shortcuts_files(&steam_roots);
 
-    SrmDetectionDto {
+    SteamDetectionDto {
         steam_roots: steam_roots
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
-        srm_user_data_dirs: srm_dirs
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
-        srm_config_exists,
-        srm_running: is_srm_running(),
         shortcuts_files: shortcuts_files
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -235,182 +122,146 @@ pub fn detect_steam_and_srm(
     }
 }
 
-pub(crate) fn parse_preset_template() -> AppResult<Map<String, Value>> {
-    let parsed: Value = serde_json::from_str(SRM_PRESET_RAW)
-        .map_err(|err| DomainError::Unexpected(format!("Preset SRM embutido inválido: {err}")))?;
-    let first = parsed
-        .as_array()
-        .and_then(|items| items.first())
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            DomainError::Unexpected("Preset SRM embutido não contém um objeto de parser.".into())
-        })?;
-    Ok(first.clone())
+fn resolve_initial_picker_dir(initial_dir: Option<&str>) -> Option<PathBuf> {
+    initial_dir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(expand_tilde)
+        .filter(|p| p.is_dir())
 }
 
-pub(crate) fn parse_preset_template_for_kind(kind: &str) -> AppResult<Map<String, Value>> {
-    if matches!(kind, "switch_recomp" | "recomp" | "native") {
-        let parsed: Value = serde_json::from_str(SRM_RECOMP_PRESET_RAW).map_err(|err| {
-            DomainError::Unexpected(format!(
-                "Preset SRM Nativos / Recompilados embutido inválido: {err}"
-            ))
-        })?;
-        let mut template = parsed
-            .as_array()
-            .and_then(|items| items.first())
-            .and_then(Value::as_object)
-            .cloned()
-            .ok_or_else(|| {
-                DomainError::Unexpected(
-                    "Preset SRM Nativos / Recompilados embutido não contém um objeto de parser."
-                        .into(),
-                )
-            })?;
-        let switch_bin =
-            crate::infrastructure::local::switch_agent::default_switch_agent_binary_path();
-        let mut exec_obj = template
-            .get("executable")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        exec_obj.insert(
-            "path".into(),
-            Value::String(switch_bin.to_string_lossy().into_owned()),
-        );
-        template.insert("executable".into(), Value::Object(exec_obj));
-        return Ok(template);
-    }
-    parse_preset_template()
-}
+/// Abre o seletor nativo de pastas no Linux via `zenity` ou `kdialog` sem shell.
+pub async fn pick_game_directory(initial_dir: Option<&str>) -> AppResult<Option<String>> {
+    let start_dir = resolve_initial_picker_dir(initial_dir);
 
-pub(crate) fn resolve_srm_user_data_dir(user_data_dir: Option<&str>) -> AppResult<PathBuf> {
-    if let Some(raw) = user_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        let dir = expand_tilde(raw);
-        if !dir.is_dir() {
-            return Err(DomainError::NotFound(format!(
-                "Pasta userData do Steam ROM Manager não encontrada: {}",
-                dir.display()
-            )));
+    let mut cmd = if let Some(zenity) = pc_agent::find_host_binary("zenity") {
+        let mut c = Command::new(zenity);
+        c.args([
+            "--file-selection",
+            "--directory",
+            "--title=Selecionar pasta",
+        ]);
+        if let Some(dir) = &start_dir {
+            let mut value = dir.to_string_lossy().into_owned();
+            if !value.ends_with('/') {
+                value.push('/');
+            }
+            c.arg(format!("--filename={value}"));
         }
-        return Ok(dir);
-    }
-
-    let dirs = candidate_srm_dirs(None);
-    if let Some(with_cfg) = dirs
-        .iter()
-        .find(|dir| dir.join(SRM_CONFIG_FILENAME).is_file())
-    {
-        return Ok(with_cfg.clone());
-    }
-    if let Some(first) = dirs.first() {
-        return Ok(first.clone());
-    }
-
-    Err(DomainError::NotFound(
-        "Não encontrei os dados do Steam ROM Manager. Abra o SRM uma vez ou informe a pasta userData."
-            .into(),
-    ))
-}
-
-pub(crate) fn load_user_configurations(config_path: &Path) -> AppResult<(bool, Vec<Value>)> {
-    let meta = match fs::symlink_metadata(config_path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((false, Vec::new())),
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err(DomainError::PermissionDenied(format!(
-                "Permissão negada ao inspecionar {}: {err}",
-                config_path.display()
-            )));
-        }
-        Err(err) => {
-            return Err(DomainError::Unexpected(format!(
-                "Falha ao inspecionar {}: {err}",
-                config_path.display()
-            )));
-        }
+        c
+    } else if let Some(kdialog) = pc_agent::find_host_binary("kdialog") {
+        let fallback_start = start_dir
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let mut c = Command::new(kdialog);
+        c.arg("--getexistingdirectory")
+            .arg(fallback_start)
+            .args(["--title", "Selecionar pasta"]);
+        c
+    } else {
+        return Err(DomainError::NotFound(
+            "Seletor gráfico de pastas (zenity ou kdialog) não encontrado. Informe o caminho manualmente."
+                .into(),
+        ));
     };
-    if meta.file_type().is_symlink() {
-        return Err(DomainError::Validation(format!(
-            "Links simbólicos não são permitidos em {}.",
-            config_path.display()
-        )));
-    }
-    if meta.len() > MAX_SRM_CONFIG_BYTES {
-        return Err(DomainError::Validation(format!(
-            "Arquivo {} excede o limite de 16 MiB.",
-            config_path.display()
-        )));
-    }
 
-    let file = File::open(config_path).map_err(|err| match err.kind() {
-        std::io::ErrorKind::PermissionDenied => DomainError::PermissionDenied(format!(
-            "Permissão negada ao ler {}: {err}",
-            config_path.display()
-        )),
-        _ => DomainError::Unexpected(format!("Falha ao abrir {}: {err}", config_path.display())),
-    })?;
-    let mut raw_bytes = Vec::new();
-    file.take(MAX_SRM_CONFIG_BYTES + 1)
-        .read_to_end(&mut raw_bytes)
-        .map_err(|err| {
-            DomainError::Unexpected(format!("Falha ao ler {}: {err}", config_path.display()))
-        })?;
-    if raw_bytes.len() as u64 > MAX_SRM_CONFIG_BYTES {
-        return Err(DomainError::Validation(format!(
-            "Arquivo {} excede o limite de 16 MiB.",
-            config_path.display()
-        )));
-    }
-    let raw = String::from_utf8(raw_bytes).map_err(|err| {
-        DomainError::Validation(format!(
-            "UTF-8 inválido em {}: {err}",
-            config_path.display()
-        ))
+    pc_agent::sanitize_child_env(&mut cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let output = cmd.output().await.map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao abrir seletor de pastas: {err}"))
     })?;
 
-    let value: Value = serde_json::from_str(&raw).map_err(|err| {
-        DomainError::Validation(format!("JSON inválido em {}: {err}", config_path.display()))
-    })?;
+    match output.status.code() {
+        Some(0) => {
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(selected))
+            }
+        }
+        Some(1) => Ok(None),
+        code => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(DomainError::Unexpected(format!(
+                "Seletor de pastas falhou (código {:?}): {}",
+                code,
+                if stderr.is_empty() {
+                    "erro desconhecido"
+                } else {
+                    &stderr
+                }
+            )))
+        }
+    }
+}
 
-    let Some(items) = value.as_array() else {
-        return Err(DomainError::Validation(format!(
-            "Formato inesperado em {}; esperado array JSON.",
-            config_path.display()
-        )));
+/// Abre o seletor nativo de arquivos no Linux via `zenity` ou `kdialog` sem shell.
+pub async fn pick_save_file(initial_dir: Option<&str>) -> AppResult<Option<String>> {
+    let start_dir = resolve_initial_picker_dir(initial_dir);
+
+    let mut cmd = if let Some(zenity) = pc_agent::find_host_binary("zenity") {
+        let mut c = Command::new(zenity);
+        c.args(["--file-selection", "--title=Selecionar arquivo de save"]);
+        if let Some(dir) = &start_dir {
+            let mut value = dir.to_string_lossy().into_owned();
+            if !value.ends_with('/') {
+                value.push('/');
+            }
+            c.arg(format!("--filename={value}"));
+        }
+        c
+    } else if let Some(kdialog) = pc_agent::find_host_binary("kdialog") {
+        let fallback_start = start_dir
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let mut c = Command::new(kdialog);
+        c.arg("--getopenfilename")
+            .arg(fallback_start)
+            .args(["--title", "Selecionar arquivo de save"]);
+        c
+    } else {
+        return Err(DomainError::NotFound(
+            "Seletor gráfico de arquivos (zenity ou kdialog) não encontrado. Informe o caminho manualmente."
+                .into(),
+        ));
     };
-    if items.iter().any(|item| !item.is_object()) {
-        return Err(DomainError::Validation(format!(
-            "Formato inesperado em {}; todos os itens devem ser objetos JSON.",
-            config_path.display()
-        )));
-    }
 
-    Ok((true, items.clone()))
-}
+    pc_agent::sanitize_child_env(&mut cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-pub(crate) fn format_value_brief(val: Option<&Value>) -> String {
-    match val {
-        None | Some(Value::Null) => "<vazio>".to_string(),
-        Some(Value::String(s)) if s.is_empty() => "<vazio>".to_string(),
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
-    }
-}
+    let output = cmd.output().await.map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao abrir seletor de arquivos: {err}"))
+    })?;
 
-pub(crate) fn next_backup_path(config_path: &Path) -> PathBuf {
-    let file_name = config_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| SRM_CONFIG_FILENAME.to_string());
-    let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let mut candidate = config_path.with_file_name(format!("{file_name}.memcard-backup-{stamp}"));
-    let mut suffix = 1usize;
-    while candidate.exists() {
-        candidate =
-            config_path.with_file_name(format!("{file_name}.memcard-backup-{stamp}-{suffix}"));
-        suffix += 1;
+    match output.status.code() {
+        Some(0) => {
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(selected))
+            }
+        }
+        Some(1) => Ok(None),
+        code => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(DomainError::Unexpected(format!(
+                "Seletor de arquivos falhou (código {:?}): {}",
+                code,
+                if stderr.is_empty() {
+                    "erro desconhecido"
+                } else {
+                    &stderr
+                }
+            )))
+        }
     }
-    candidate
 }
 
 pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> AppResult<()> {
@@ -562,6 +413,10 @@ fn is_valid_app_id(app_id: &str) -> bool {
     !app_id.is_empty() && app_id.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn is_managed_desktop_content(content: &str) -> bool {
+    content.contains(MANAGED_MARKER) || content.contains(LEGACY_SRM_MARKER)
+}
+
 /// Converte o AppID de 32 bits do `shortcuts.vdf` no GameID de 64 bits exigido pelo Steam
 /// para `steam://rungameid/<id>` em atalhos não-Steam: `(appid_u32 << 32) | 0x02000000`.
 pub fn steam_rungameid_64(app_id: &str) -> Option<u64> {
@@ -613,7 +468,6 @@ fn discover_all_shortcuts(steam_roots: &[PathBuf]) -> AppResult<Vec<DiscoveredSh
         if let Some(config_dir) = path.parent() {
             icon_dirs.push(config_dir.join("grid"));
         }
-        // userdata/<id>/config/shortcuts.vdf -> raiz Steam é 4 níveis acima
         if let Some(steam_root) = path.ancestors().nth(4) {
             icon_dirs.push(steam_root.join("appcache/librarycache"));
         }
@@ -670,12 +524,51 @@ fn inspect_target_file(path: &Path, desired_content: &str) -> AppResult<TargetAc
             path.display()
         ))
     })?;
-    if !existing.contains(MANAGED_MARKER) {
+    if !is_managed_desktop_content(&existing) {
         return Ok(TargetAction::PreserveExternal);
     }
     Ok(TargetAction::Update {
         unchanged: existing == desired_content,
     })
+}
+
+fn resolve_icon_with_source(
+    entry: &ShortcutEntry,
+    icon_dirs: &[PathBuf],
+) -> (Option<PathBuf>, String) {
+    if let Some(local) = find_explicit_local_icon(entry, icon_dirs) {
+        let lower = local.to_string_lossy().to_ascii_lowercase();
+        let src = if lower.contains("librarycache") {
+            "librarycache"
+        } else {
+            "grid"
+        };
+        return (Some(local), src.to_string());
+    }
+    if let Some(cached) =
+        crate::infrastructure::network::sgdb_client::find_cached_sgdb_icon(&entry.app_id)
+    {
+        return (Some(cached), "sgdb_cache".to_string());
+    }
+    (None, "missing".to_string())
+}
+
+fn extract_managed_app_id(content: &str) -> Option<String> {
+    if !is_managed_desktop_content(content) {
+        return None;
+    }
+    for line in content.lines() {
+        let trimmed = line.trim();
+        for key in [APP_ID_KEY, LEGACY_APP_ID_KEY] {
+            if let Some(rest) = trimmed.strip_prefix(&format!("{key}=")) {
+                let id = rest.trim();
+                if is_valid_app_id(id) {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Prévia dos atalhos `.desktop` a criar/atualizar/preservar a partir dos `shortcuts.vdf`.
@@ -756,7 +649,7 @@ pub fn preview_desktop_launchers(
     })
 }
 
-/// Cria/atualiza atalhos `.desktop` gerenciados preservando arquivos externos sem `X-MemCard-SRM=true`.
+/// Cria/atualiza atalhos `.desktop` gerenciados preservando arquivos externos sem marcador MemCard.
 pub fn apply_desktop_launchers(
     steam_roots: &[PathBuf],
     apps_dir: &Path,
@@ -849,49 +742,9 @@ pub fn apply_desktop_launchers(
     })
 }
 
-fn resolve_icon_with_source(
-    entry: &ShortcutEntry,
-    icon_dirs: &[PathBuf],
-) -> (Option<PathBuf>, String) {
-    if let Some(local) = find_explicit_local_icon(entry, icon_dirs) {
-        let lower = local.to_string_lossy().to_ascii_lowercase();
-        let src = if lower.contains("librarycache") {
-            "librarycache"
-        } else {
-            "grid"
-        };
-        return (Some(local), src.to_string());
-    }
-    if let Some(cached) =
-        crate::infrastructure::network::sgdb_client::find_cached_sgdb_icon(&entry.app_id)
-    {
-        return (Some(cached), "sgdb_cache".to_string());
-    }
-    (None, "missing".to_string())
-}
-
-fn extract_managed_app_id(content: &str) -> Option<String> {
-    if !content.contains(MANAGED_MARKER) {
-        return None;
-    }
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix(&format!("{APP_ID_KEY}=")) {
-            let id = rest.trim();
-            if is_valid_app_id(id) {
-                return Some(id.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Remove exclusivamente `.desktop` órfãos que contenham `X-MemCard-SRM=true` e cujo `AppId`
-/// não exista mais em `active_app_ids`. Nunca remove arquivos externos criados pelo usuário.
-pub fn clean_orphan_desktop_launchers(
-    dir: &Path,
-    active_app_ids: &BTreeSet<String>,
-) -> usize {
+/// Remove exclusivamente `.desktop` órfãos que contenham marcador MemCard (atual ou legado `X-MemCard-SRM=true`)
+/// e cujo `AppId` não exista mais em `active_app_ids`. Nunca remove arquivos externos criados pelo usuário.
+pub fn clean_orphan_desktop_launchers(dir: &Path, active_app_ids: &BTreeSet<String>) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -915,7 +768,7 @@ pub fn clean_orphan_desktop_launchers(
 }
 
 /// Sincronização completa de `.desktop` com cascata de ícone real (grid -> librarycache -> SGDB cache),
-/// opção Área de Trabalho e limpeza segura de órfãos marcados com `X-MemCard-SRM=true`.
+/// opção Área de Trabalho e limpeza segura de órfãos gerenciados (atuais ou legados).
 #[allow(clippy::too_many_arguments)]
 pub async fn sync_desktop_launchers_with_options(
     state: &crate::application::state::AppState,
@@ -939,7 +792,8 @@ pub async fn sync_desktop_launchers_with_options(
         "Menu".to_string()
     };
 
-    let mut active_ids: BTreeSet<String> = shortcuts.iter().map(|s| s.entry.app_id.clone()).collect();
+    let mut active_ids: BTreeSet<String> =
+        shortcuts.iter().map(|s| s.entry.app_id.clone()).collect();
     for id in extra_active_app_ids {
         if is_valid_app_id(id) {
             active_ids.insert(id.clone());
@@ -1004,7 +858,10 @@ pub async fn sync_desktop_launchers_with_options(
             ("preserve_external".to_string(), path)
         } else {
             let act = if any_update { "update" } else { "create" };
-            (act.to_string(), target_dirs[target_dirs.len() - 1].join(&filename))
+            (
+                act.to_string(),
+                target_dirs[target_dirs.len() - 1].join(&filename),
+            )
         };
 
         let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
@@ -1134,8 +991,8 @@ mod tests {
 
         let result =
             apply_desktop_launchers(&[steam_root], &apps_dir, &desktop_dir).expect("apply");
-        assert_eq!(result.created, 1); // apps_dir only
-        assert_eq!(result.preserved_external, 1); // desktop_dir untouched
+        assert_eq!(result.created, 1);
+        assert_eq!(result.preserved_external, 1);
         assert_eq!(result.icons_missing, 1);
         assert_eq!(
             fs::read_to_string(&external_file).unwrap(),
@@ -1151,7 +1008,7 @@ mod tests {
         )));
         assert_eq!(preview.items[0].launch_id, expected_launch_id.to_string());
         assert!(created_content.contains(MANAGED_MARKER));
-        assert!(created_content.contains("X-MemCard-SRM-AppId=987654"));
+        assert!(created_content.contains("X-MemCard-AppId=987654"));
         assert!(!created_content.contains("Icon="));
     }
 
@@ -1166,10 +1023,11 @@ mod tests {
     }
 
     #[test]
-    fn clean_orphan_desktop_launchers_only_removes_managed_orphans() {
+    fn clean_orphan_desktop_launchers_removes_current_and_legacy_managed_orphans() {
         let dir = tempfile::tempdir().unwrap();
         let active_file = dir.path().join("memcard-srm-111.desktop");
         let orphan_file = dir.path().join("memcard-srm-222.desktop");
+        let legacy_orphan_file = dir.path().join("memcard-srm-333.desktop");
         let external_file = dir.path().join("user-custom.desktop");
 
         fs::write(
@@ -1182,14 +1040,20 @@ mod tests {
             format!("[Desktop Entry]\nName=Orphan\n{MANAGED_MARKER}\n{APP_ID_KEY}=222\n"),
         )
         .unwrap();
+        fs::write(
+            &legacy_orphan_file,
+            format!("[Desktop Entry]\nName=Legacy\n{LEGACY_SRM_MARKER}\n{LEGACY_APP_ID_KEY}=333\n"),
+        )
+        .unwrap();
         fs::write(&external_file, "[Desktop Entry]\nName=User App\n").unwrap();
 
         let mut active = BTreeSet::new();
         active.insert("111".to_string());
         let removed = clean_orphan_desktop_launchers(dir.path(), &active);
-        assert_eq!(removed, 1);
+        assert_eq!(removed, 2);
         assert!(active_file.is_file());
         assert!(!orphan_file.exists());
+        assert!(!legacy_orphan_file.exists());
         assert!(external_file.is_file());
     }
 }

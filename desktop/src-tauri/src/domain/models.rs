@@ -878,11 +878,8 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct SrmDetectionDto {
+pub struct SteamDetectionDto {
     pub steam_roots: Vec<String>,
-    pub srm_user_data_dirs: Vec<String>,
-    pub srm_config_exists: bool,
-    pub srm_running: bool,
     pub shortcuts_files: Vec<String>,
 }
 
@@ -909,7 +906,7 @@ pub struct CorruptedProtonPrefixDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BrokenCompatMappingDto {
-    pub source: String, // "steam_config" | "srm_parser"
+    pub source: String, // "steam_config"
     pub target_id: String,
     pub tool_name: String,
     pub config_path: String,
@@ -920,7 +917,6 @@ pub struct BrokenCompatMappingDto {
 pub struct ProtonHealthReportDto {
     pub healthy: bool,
     pub steam_running: bool,
-    pub srm_running: bool,
     pub broken_tools: Vec<BrokenProtonToolDto>,
     pub corrupted_prefixes: Vec<CorruptedProtonPrefixDto>,
     pub broken_tool_mappings: Vec<BrokenCompatMappingDto>,
@@ -932,99 +928,10 @@ pub struct ProtonHealthReportDto {
 pub struct ProtonHealthRepairResultDto {
     pub quarantined_tools: Vec<String>,
     pub remapped_steam_entries: usize,
-    pub remapped_srm_parsers: usize,
     pub repaired_prefixes: Vec<String>,
     pub preserved_user_files: usize,
     pub warnings: Vec<String>,
     pub report_after: ProtonHealthReportDto,
-}
-
-fn default_srm_parser_kind() -> String {
-    "windows".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SrmParserEntryDto {
-    pub parser_id: String,
-    pub config_title: String,
-    pub rom_directory: String,
-    #[serde(default = "default_srm_parser_kind")]
-    pub parser_kind: String,
-    pub compat_tool_name: String,
-    pub disabled: bool,
-    pub directory_exists: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SrmParsersListDto {
-    pub config_path: String,
-    pub config_exists: bool,
-    pub srm_running: bool,
-    pub parsers: Vec<SrmParserEntryDto>,
-    pub external_parsers_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SrmParserSpecDto {
-    #[serde(default)]
-    pub parser_id: Option<String>,
-    pub config_title: String,
-    pub rom_directory: String,
-    #[serde(default)]
-    pub parser_kind: Option<String>,
-    #[serde(default)]
-    pub compat_tool_name: Option<String>,
-    #[serde(default)]
-    pub disabled: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ParserDiffLineDto {
-    pub op: String, // "+", "~", "-", "="
-    pub field: String,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ParserDiffDto {
-    pub config_path: String,
-    pub backup_preview_path: Option<String>,
-    pub action: String, // "create" | "update" | "noop" | "sync"
-    pub parser_title: String,
-    pub srm_running: bool,
-    pub lines: Vec<ParserDiffLineDto>,
-    #[serde(default)]
-    pub parsers_count: usize,
-    #[serde(default)]
-    pub created_count: usize,
-    #[serde(default)]
-    pub updated_count: usize,
-    #[serde(default)]
-    pub removed_count: usize,
-    #[serde(default)]
-    pub unchanged_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ParserApplyResultDto {
-    pub config_path: String,
-    pub backup_path: Option<String>,
-    pub action: String,
-    pub parser_title: String,
-    #[serde(default)]
-    pub parsers_count: usize,
-    #[serde(default)]
-    pub created_count: usize,
-    #[serde(default)]
-    pub updated_count: usize,
-    #[serde(default)]
-    pub removed_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1120,7 +1027,7 @@ pub struct AppStatusDto {
     pub server: Option<ServerProfileDto>,
     pub has_cached_overview: bool,
     pub pc_agent_installed: bool,
-    pub srm_detected: bool,
+    pub steam_detected: bool,
     pub retroarch_detected: bool,
     pub webdav_configured: bool,
     #[serde(default)]
@@ -1306,16 +1213,6 @@ pub struct StoragePrefixProvisionResultDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct SrmLibrarySuggestionDto {
-    pub library_id: String,
-    pub library_label: String,
-    pub config_title: String,
-    pub rom_directory: String,
-    pub parser_kind: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 pub struct LegacyGameDirDto {
     pub path: String,
     pub suggested_subdir: String,
@@ -1474,7 +1371,7 @@ pub struct PrefixEntryDto {
     pub proton_tool: Option<String>,
     #[serde(default)]
     pub proton_display_name: Option<String>,
-    pub proton_source: String, // "override" | "srm_default" | "steam_default" | "external" | "unknown"
+    pub proton_source: String, // "override" | "steam_default" | "external" | "unknown"
     #[serde(default)]
     pub proton_healthy: Option<bool>,
     pub health: String, // "healthy" | "corrupted" | "missing"
@@ -1510,8 +1407,6 @@ pub struct PrefixHubSnapshotDto {
     pub steam_running: bool,
     pub pending_apply_count: usize,
     pub health_report: ProtonHealthReportDto,
-    #[serde(default)]
-    pub srm_default_proton: Option<String>,
     #[serde(default)]
     pub game_library_hints: Vec<GameLibraryHintDto>,
 }
@@ -1934,8 +1829,7 @@ pub struct AutomationSettingsSnapshotDto {
     pub clean_orphan_desktop_launchers: bool,
     pub sgdb_has_keyring_key: bool,
     pub sgdb_has_server_proxy: bool,
-    pub sgdb_has_srm_key: bool,
-    pub sgdb_active_source: String, // "keyring" | "server_proxy" | "srm_local" | "none"
+    pub sgdb_active_source: String, // "keyring" | "server_proxy" | "none"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

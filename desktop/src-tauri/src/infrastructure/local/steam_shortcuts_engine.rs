@@ -24,7 +24,7 @@ use crate::infrastructure::local::prefixes::{
 };
 use crate::infrastructure::local::proton_health::set_compat_tool_mapping_in_config_vdf;
 use crate::infrastructure::local::srm::{
-    detect_steam_and_srm, is_valid_image_magic, steam_rungameid_64,
+    detect_steam_env, is_valid_image_magic, steam_rungameid_64,
     sync_desktop_launchers_with_options, write_file_atomic,
 };
 use crate::infrastructure::local::storage_libraries::agent_sync::sync_ludusavi_with_extra_prefixes;
@@ -545,7 +545,7 @@ pub async fn commit_game_pipeline<R: Runtime>(
                 .unwrap_or_default()
         });
 
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.iter().map(PathBuf::from).collect();
     let account_dirs = discover_steam_account_config_dirs(&steam_roots);
 
@@ -901,7 +901,7 @@ pub fn apply_pending_steam_shortcuts(state: &AppState) -> (usize, Vec<String>) {
         return (0, Vec::new());
     }
 
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.iter().map(PathBuf::from).collect();
     let account_dirs = discover_steam_account_config_dirs(&steam_roots);
     let mut applied = 0usize;
@@ -980,7 +980,7 @@ pub async fn shutdown_and_apply_steam_queue(
     let mut desktop_launchers_synced = 0usize;
     let mut orphans_removed = 0usize;
     let settings = state.repo.get_settings().unwrap_or_default();
-    let det = detect_steam_and_srm(&[], None);
+    let det = detect_steam_env(&[]);
     let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
     if !steam_roots.is_empty() {
         let _ = backfill_missing_steam_grid_artwork(state, &steam_roots, true).await;

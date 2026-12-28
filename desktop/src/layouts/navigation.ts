@@ -3,7 +3,6 @@ import navOverview from "../assets/icons/nav-overview.svg";
 import navGames from "../assets/icons/nav-games.svg";
 import navConflicts from "../assets/icons/nav-conflicts.svg";
 import navPcSync from "../assets/icons/nav-pc-sync.svg";
-import navSteamSrm from "../assets/icons/nav-steam-srm.svg";
 import navIntegrations from "../assets/icons/nav-integrations.svg";
 import navStorage from "../assets/icons/nav-storage.svg";
 import navSettings from "../assets/icons/nav-settings.svg";
@@ -19,7 +18,6 @@ export const shellIcons = {
   navGames,
   navConflicts,
   navPcSync,
-  navSteamSrm,
   navIntegrations,
   navStorage,
   navSettings,
@@ -49,8 +47,7 @@ export const navGroups: NavGroup[] = [
   {
     label: "SINCRONIZAÇÃO",
     items: [
-      { id: "nav4", label: "Jogos no PC", to: "/pc-sync", icon: navPcSync },
-      { id: "nav5", label: "Biblioteca Steam", to: "/steam-srm", icon: navSteamSrm },
+      { id: "nav4", label: "Este PC", to: "/pc-sync", icon: navPcSync },
       { id: "nav6", label: "Conexões", to: "/integrations", icon: navIntegrations },
     ],
   },
