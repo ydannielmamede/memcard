@@ -2,6 +2,7 @@ import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
+import { pluralize } from "../../services/formatters";
 import type { DesktopLauncherItemDto, PendingSteamShortcutDto } from "../../services/types";
 import styles from "./AutoDesktopLaunchersPanel.module.css";
 
@@ -72,8 +73,10 @@ export function AutoDesktopLaunchersPanel({
               {autoSyncEnabled ? "✓ Sincronização ativa" : "Sincronização manual"}
             </Tag>
             <span className={styles.metaText}>
-              {activeCount} ativo(s)
-              {lastOrphansRemoved > 0 ? ` · ${lastOrphansRemoved} órfão(s) limpo(s)` : ""}
+              {pluralize(activeCount, "ativo", "ativos")}
+              {lastOrphansRemoved > 0
+                ? ` · ${pluralize(lastOrphansRemoved, "órfão limpo", "órfãos limpos")}`
+                : ""}
             </span>
           </div>
           <p className={styles.subtitle}>

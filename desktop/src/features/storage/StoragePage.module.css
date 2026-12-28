@@ -291,6 +291,11 @@
   font-weight: 600;
 }
 
+.criticalSpaceText {
+  color: var(--text-error);
+  font-weight: 600;
+}
+
 .meterTrack {
   width: 100%;
   height: 7px;
@@ -301,7 +306,7 @@
 
 .meterFill {
   height: 100%;
-  background: var(--surface-accent);
+  background: var(--status-ok);
   border-radius: 4px;
 }
 
@@ -309,6 +314,18 @@
   height: 100%;
   background: var(--text-warning);
   border-radius: 4px;
+}
+
+.meterFillDanger {
+  height: 100%;
+  background: var(--status-danger);
+  border-radius: 4px;
+}
+
+.contentLabels {
+  font-size: 12px;
+  color: var(--text-muted-soft);
+  line-height: 1.45;
 }
 
 .chipRow {

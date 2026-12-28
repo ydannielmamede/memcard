@@ -12,6 +12,7 @@ import { AddGameSheet } from "../game-onboarding/AddGameSheet";
 import { AutoDesktopLaunchersPanel } from "../game-onboarding/AutoDesktopLaunchersPanel";
 import { DetectedGamesBanner } from "../game-onboarding/DetectedGamesBanner";
 import { PendingSteamQueueCard } from "../game-onboarding/PendingSteamQueueCard";
+import { pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   AutomationSettingsSnapshotDto,
@@ -422,7 +423,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
       return [...base, ...added];
     });
     setFeedback(
-      `${missingLibrarySuggestions.length} sugestão(ões) importada(s) para o rascunho. Revise o diff antes de aplicar.`,
+      `${pluralize(missingLibrarySuggestions.length, "sugestão importada", "sugestões importadas")} para o rascunho. Revise o diff antes de aplicar.`,
     );
   };
 
@@ -553,13 +554,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
       setParserDiff(null);
       const summaryParts: string[] = [];
       if (typeof res.createdCount === "number" && res.createdCount > 0) {
-        summaryParts.push(`${res.createdCount} criado(s)`);
+        summaryParts.push(pluralize(res.createdCount, "criado", "criados"));
       }
       if (typeof res.updatedCount === "number" && res.updatedCount > 0) {
-        summaryParts.push(`${res.updatedCount} atualizado(s)`);
+        summaryParts.push(pluralize(res.updatedCount, "atualizado", "atualizados"));
       }
       if (typeof res.removedCount === "number" && res.removedCount > 0) {
-        summaryParts.push(`${res.removedCount} removido(s)`);
+        summaryParts.push(pluralize(res.removedCount, "removido", "removidos"));
       }
       const countsText = summaryParts.length > 0 ? ` (${summaryParts.join(", ")})` : ` (${res.action})`;
       const text = `Parsers aplicados: ${res.parserTitle}${countsText}${res.backupPath ? ` · backup em ${res.backupPath}` : "."}`;
@@ -589,7 +590,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
           managedCount: res.items.filter((i) => i.action !== "preserve_external").length,
           preservedExternalCount: res.preservedExternal,
         });
-        const text = `Atalhos .desktop sincronizados: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.orphansRemoved ?? 0} órfão(s) limpo(s).`;
+        const text = `Atalhos .desktop sincronizados: ${pluralize(res.created, "criado", "criados")}, ${pluralize(res.updated, "atualizado", "atualizados")}, ${pluralize(res.orphansRemoved ?? 0, "órfão limpo", "órfãos limpos")}.`;
         setFeedback(text);
         toast.success(text);
       }
@@ -635,7 +636,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
     setFeedback(null);
     try {
       const res = await tauriClient.steamShutdownAndApplyQueue(reopenSteam);
-      const summary = `Fila aplicada: ${res?.appliedShortcuts ?? 0} atalho(s), ${res?.appliedPrefixes ?? 0} prefixo(s), ${res?.desktopLaunchersSynced ?? 0} .desktop sincronizado(s).`;
+      const summary = `Fila aplicada: ${pluralize(res?.appliedShortcuts ?? 0, "atalho", "atalhos")}, ${pluralize(res?.appliedPrefixes ?? 0, "prefixo", "prefixos")}, ${pluralize(res?.desktopLaunchersSynced ?? 0, ".desktop sincronizado", ".desktop sincronizados")}.`;
       setFeedback(summary);
       toast.success(summary);
       await loadEnvironment(selectedSrmDir ?? undefined);
@@ -702,10 +703,10 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
       const res = await tauriClient.repairProtonHealth(undefined, selectedSrmDir ?? undefined);
       setProtonHealth(res.reportAfter);
       const text =
-        `Proton reparado: ${res.quarantinedTools.length} ferramenta(s) quarentenada(s), ` +
-        `${res.repairedPrefixes.length} prefixo(s) reconstruído(s), ` +
-        `${res.remappedSteamEntries + res.remappedSrmParsers} mapeamento(s) atualizado(s), ` +
-        `${res.preservedUserFiles} save(s) preservado(s).` +
+        `Proton reparado: ${pluralize(res.quarantinedTools.length, "ferramenta quarentenada", "ferramentas quarentenadas")}, ` +
+        `${pluralize(res.repairedPrefixes.length, "prefixo reconstruído", "prefixos reconstruídos")}, ` +
+        `${pluralize(res.remappedSteamEntries + res.remappedSrmParsers, "mapeamento atualizado", "mapeamentos atualizados")}, ` +
+        `${pluralize(res.preservedUserFiles, "save preservado", "saves preservados")}.` +
         (res.warnings.length > 0 ? ` Avisos: ${res.warnings.join(" · ")}` : "");
       setFeedback(text);
       toast.success("Ferramentas e prefixos Proton reparados com segurança.");
@@ -772,13 +773,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
               <strong>Problema detectado no Proton/compatdata</strong>
               <span>
                 {protonHealth.brokenTools.length > 0
-                  ? `Ferramenta(s) corrompida(s): ${protonHealth.brokenTools.map((t) => `${t.name} (${t.zeroByteCount} arquivo(s) 0-byte, ${t.brokenSymlinkCount} link(s) quebrado(s))`).join(", ")}. `
+                  ? `${protonHealth.brokenTools.length === 1 ? "Ferramenta corrompida" : "Ferramentas corrompidas"}: ${protonHealth.brokenTools.map((t) => `${t.name} (${pluralize(t.zeroByteCount, "arquivo 0-byte", "arquivos 0-byte")}, ${pluralize(t.brokenSymlinkCount, "link quebrado", "links quebrados")})`).join(", ")}. `
                   : null}
                 {protonHealth.corruptedPrefixes.length > 0
-                  ? `Prefixo(s) corrompido(s): ${protonHealth.corruptedPrefixes.map((p) => `${p.gameName} [${p.appId}]`).join(", ")}. `
+                  ? `${protonHealth.corruptedPrefixes.length === 1 ? "Prefixo corrompido" : "Prefixos corrompidos"}: ${protonHealth.corruptedPrefixes.map((p) => `${p.gameName} [${p.appId}]`).join(", ")}. `
                   : null}
                 {protonHealth.brokenToolMappings.length > 0
-                  ? `${protonHealth.brokenToolMappings.length} mapeamento(s) apontam para ferramenta corrompida.`
+                  ? `${pluralize(protonHealth.brokenToolMappings.length, "mapeamento aponta", "mapeamentos apontam")} para ferramenta corrompida.`
                   : null}
               </span>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -827,10 +828,10 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                   ? "Steam não encontrada"
                   : steamRunning
                     ? pendingQueue.length > 0
-                      ? `Steam aberta · ${pendingQueue.length} alteração(ões) na fila segura`
+                      ? `Steam aberta · ${pluralize(pendingQueue.length, "alteração", "alterações")} na fila segura`
                       : "Steam aberta"
                     : pendingQueue.length > 0
-                      ? `Steam fechada · ${pendingQueue.length} item(ns) pronto(s) na fila`
+                      ? `Steam fechada · ${pluralize(pendingQueue.length, "item pronto", "itens prontos")} na fila`
                       : "Steam fechada · pronto para gravar"}
             </span>
             <span className={styles.stripSep}>·</span>
@@ -839,7 +840,7 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
               <>
                 <span className={styles.stripSep}>·</span>
                 <span className={styles.stripHint}>
-                  Monitorando {onlineLibsCount} biblioteca(s) MemCardLibrary
+                  Monitorando {pluralize(onlineLibsCount, "biblioteca", "bibliotecas")} MemCardLibrary
                 </span>
               </>
             ) : null}
@@ -896,15 +897,15 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
 
         {/* Legacy SRM Parsers Editor preserved inside AdvancedDetails */}
         <AdvancedDetails
-          title={`Parsers do Steam ROM Manager · Modo legado (${readyParsersCount || parserDrafts.length} parser(s) preservado(s))`}
+          title={`Parsers do Steam ROM Manager · Modo legado (${pluralize(readyParsersCount || parserDrafts.length, "parser preservado", "parsers preservados")})`}
         >
           <div className={styles.kpiRow}>
             <div className={styles.kpiCard}>
               <span className={styles.kpiEyebrow}>PASTAS CONFIGURADAS</span>
               <strong className={styles.kpiValue}>
                 {readyParsersCount > 0
-                  ? `${readyParsersCount} parser(s) pronto(s) para exportar`
-                  : `${parserDrafts.length} parser(s) em configuração`}
+                  ? `${pluralize(readyParsersCount, "parser pronto", "parsers prontos")} para exportar`
+                  : `${pluralize(parserDrafts.length, "parser", "parsers")} em configuração`}
               </strong>
               <span className={styles.kpiPath}>
                 {activeConfigPath ?? (hasSrmDir ? selectedSrmDir : "SRM não detectado neste PC")}
@@ -1016,10 +1017,13 @@ export function SteamSrmPage({ variant }: { variant?: string }) {
                     <Tag tone="success">Sem mudanças pendentes</Tag>
                   ) : (
                     <Tag tone="warning">
-                      {(parserDiff.createdCount ?? 0) +
-                        (parserDiff.updatedCount ?? 0) +
-                        (parserDiff.removedCount ?? 0) || parserDiff.lines.length}{" "}
-                      alteração(ões) pendente(s)
+                      {pluralize(
+                        (parserDiff.createdCount ?? 0) +
+                          (parserDiff.updatedCount ?? 0) +
+                          (parserDiff.removedCount ?? 0) || parserDiff.lines.length,
+                        "alteração pendente",
+                        "alterações pendentes",
+                      )}
                     </Tag>
                   )}
                 </div>

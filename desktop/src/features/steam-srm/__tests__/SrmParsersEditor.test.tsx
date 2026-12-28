@@ -79,7 +79,7 @@ describe("SrmParsersEditor", () => {
     expect(screen.getByText("Salvo")).toBeInTheDocument();
     expect(screen.getByText("Pasta acessível")).toBeInTheDocument();
     expect(screen.getByText("Novo")).toBeInTheDocument();
-    expect(screen.getByText("2 parser(s) externo(s) serão preservados.")).toBeInTheDocument();
+    expect(screen.getByText("2 parsers externos serão preservados.")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "+ Pasta Windows (Proton)" }));
     expect(onAddEmpty).toHaveBeenCalledTimes(1);

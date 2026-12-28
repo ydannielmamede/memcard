@@ -17,8 +17,9 @@
   border-radius: var(--radius-md);
 }
 
-.searchBox:focus-within {
+.searchBox:focus-within:has(:focus-visible) {
   border-color: var(--border-focus);
+  box-shadow: var(--focus-ring);
 }
 
 .searchTrigger {

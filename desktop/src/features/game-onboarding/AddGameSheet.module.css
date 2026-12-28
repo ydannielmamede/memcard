@@ -167,9 +167,17 @@
   padding-right: 36px;
 }
 
-.input:focus,
-.select:focus {
+.input:focus:not(:focus-visible),
+.select:focus:not(:focus-visible) {
   outline: none;
+  border-color: var(--border-hover);
+  box-shadow: none;
+}
+
+.input:focus-visible,
+.select:focus-visible {
+  outline: none;
+  border-color: var(--border-focus);
   box-shadow: var(--focus-ring);
 }
 

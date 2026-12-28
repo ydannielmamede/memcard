@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import type {
   GamePrefixBindingDto,
   PrefixEntryDto,
@@ -74,17 +76,17 @@ export function GamePrefixCard({
       <div className={styles.header}>
         <div className={styles.titleGroup}>
           <ActionIcon name="layers" size={17} />
-          <h2 className={styles.title}>Prefixo e compatibilidade</h2>
+          <h2 className={styles.title}>Ambiente Windows e compatibilidade</h2>
           {health ? (
-            <Tag tone={health.tone}>
-              {prefix?.health === "healthy" ? "✓ " : "⚠ "}
-              {health.label}
-            </Tag>
+            <StatusBadge
+              tone={prefix?.health === "healthy" ? "success" : "warning"}
+              label={prefix?.health === "healthy" ? "Ativo" : health.label}
+            />
           ) : (
-            <Tag tone="neutral">Sem prefixo detectado</Tag>
+            <StatusBadge tone="neutral" label="Não detectado" />
           )}
           {isOverride ? <Tag tone="info">Sobrescrita</Tag> : null}
-          {binding?.pendingApply ? <Tag tone="warning">◷ Pendente Steam</Tag> : null}
+          {binding?.pendingApply ? <StatusBadge tone="warning" label="Pendente Steam" /> : null}
         </div>
 
         <div className={styles.actions}>
@@ -94,7 +96,7 @@ export function GamePrefixCard({
               disabled={busy}
               onClick={() => onOpenDir?.(prefix!.path)}
             >
-              Abrir drive_c
+              Abrir pasta
             </Button>
           ) : null}
           {canRepair ? (
@@ -172,14 +174,14 @@ export function GamePrefixCard({
         </div>
 
         <div className={styles.tile}>
-          <span className={styles.tileLabel}>Saves vinculados</span>
+          <span className={styles.tileLabel}>Arquivos de usuário no prefixo</span>
           <span className={styles.tileValue}>
             {prefix
-              ? `${prefix.saveFileCount} arquivo(s)${prefix.sizeBytes !== null ? ` · ${formatPrefixBytes(prefix.sizeBytes)}` : ""}`
+              ? `${pluralize(prefix.saveFileCount, "arquivo", "arquivos")}${prefix.sizeBytes !== null ? ` · ${formatPrefixBytes(prefix.sizeBytes)}` : ""}`
               : "—"}
           </span>
           <span className={styles.tileHintMuted}>
-            Ludusavi e pc-save-sync
+            Detectados na pasta de usuário do ambiente Windows
           </span>
         </div>
       </div>

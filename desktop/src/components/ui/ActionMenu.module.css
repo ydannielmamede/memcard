@@ -1,0 +1,98 @@
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-button);
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+
+.trigger:hover:not(:disabled) {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.portalMenu {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hover);
+  background: var(--surface-panel-elevated);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  background: transparent;
+  transition: background-color 120ms ease-out;
+}
+
+.item:hover:not(:disabled),
+.item:focus-visible:not(:disabled) {
+  background: var(--surface-button-hover);
+  outline: none;
+}
+
+.item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.itemDanger {
+  color: var(--text-error);
+}
+
+.itemDanger:hover:not(:disabled),
+.itemDanger:focus-visible:not(:disabled) {
+  background: var(--surface-error);
+}
+
+.itemWarning {
+  color: var(--text-warning);
+}
+
+.itemDesc {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted-soft);
+}
+
+.divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-default);
+}

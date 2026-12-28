@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { Tag } from "../../../components/ui/Tag";
+import { pluralize } from "../../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
 import type { LegacyGameDirDto, StorageLibraryDto } from "../../../services/types";
 import { MOCK_LEGACY_GAME_DIRS } from "../mocks/storageData";
@@ -70,7 +71,7 @@ export function LegacyMigrationPanel({ isTauri, defaultLibrary }: LegacyMigratio
             <div key={dir.path} className={styles.libraryCard}>
               <div className={styles.libraryTitleRow}>
                 <code className={styles.libraryPath}>{dir.path}</code>
-                <Tag tone="info">{dir.entryCount} item(ns)</Tag>
+                <Tag tone="info">{pluralize(dir.entryCount, "item", "itens")}</Tag>
                 <Tag tone="neutral">{dir.suggestedSubdir}/</Tag>
               </div>
               <p className={styles.sectionSubtitle}>{dir.reason}</p>

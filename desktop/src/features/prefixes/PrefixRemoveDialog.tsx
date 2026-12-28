@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { pluralize } from "../../services/formatters";
 import type { PrefixEntryDto } from "../../services/types";
 import styles from "./PrefixRemoveDialog.module.css";
 
@@ -102,7 +103,14 @@ export function PrefixRemoveDialog({
         </div>
 
         {hasSaves ? (
-          <Callout tone="warning" title={`${prefix.saveFileCount} arquivo(s) de usuário/save detectado(s)`}>
+          <Callout
+            tone="warning"
+            title={pluralize(
+              prefix.saveFileCount,
+              "arquivo de usuário/save detectado",
+              "arquivos de usuário/save detectados",
+            )}
+          >
             Um backup automático será criado na pasta de segurança antes da ação.
           </Callout>
         ) : null}
@@ -115,7 +123,7 @@ export function PrefixRemoveDialog({
               onChange={(e) => setAcknowledged(e.target.checked)}
             />
             <span>
-              Confirmo que revisei os {prefix.saveFileCount} arquivo(s) e quero continuar.
+              Confirmo que revisei os {pluralize(prefix.saveFileCount, "arquivo", "arquivos")} e quero continuar.
             </span>
           </label>
         ) : null}

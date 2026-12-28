@@ -1,14 +1,19 @@
 import { Fragment, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { ActionMenu } from "../../components/ui/ActionMenu";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { RetroArchScanResultDto } from "../../services/types";
+import { ConnectPage } from "../connect/ConnectPage";
 import {
   INTEGRATIONS_PANEL_SUBTITLE,
   INTEGRATIONS_PANEL_TITLE,
@@ -34,6 +39,8 @@ export function IntegrationsPage(_props: { variant?: string }) {
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [overlaps, setOverlaps] = useState<Array<{ message: string; pathA: string; pathB: string }>>([]);
   const [testingSubpath, setTestingSubpath] = useState<string | null>(null);
+  const [confirmDisconnectDav, setConfirmDisconnectDav] = useState(false);
+  const [showServerSetup, setShowServerSetup] = useState(false);
 
   const handleCheckOverlaps = async () => {
     try {
@@ -115,7 +122,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
       setRaResult(res);
       setMsg(
         res.found
-          ? `RetroArch detectado: ${res.fileCount} arquivo(s) em modo somente leitura.`
+          ? `RetroArch detectado: ${pluralize(res.fileCount, "arquivo", "arquivos")} em modo somente leitura.`
           : "Diretório de saves do RetroArch não encontrado.",
       );
     } catch (err) {
@@ -191,12 +198,15 @@ export function IntegrationsPage(_props: { variant?: string }) {
     }
   };
 
+  const switchGamesCount = backend.switchAgent?.games.length ?? 0;
+  const serverConnected = backend.connectionState === "connected";
+
   return (
     <>
       <PageHeader
         eyebrow="SINCRONIZAÇÃO"
         title="Conexões"
-        subtitle="Gerencie a pasta de saves WebDAV e as integrações detectadas neste computador."
+        subtitle="Servidor MemCard, pasta na nuvem e integrações deste computador em um só lugar."
       />
       <div className={styles.content}>
         {errMsg ? (
@@ -210,47 +220,74 @@ export function IntegrationsPage(_props: { variant?: string }) {
           </Callout>
         ) : null}
 
-        {/* Frame 11:2 — Card WebDAV no topo */}
+        {/* Card unificado: Servidor MemCard + Pasta na nuvem */}
         <Panel className={styles.panel}>
           <div className={styles.row} style={{ padding: 0 }}>
             <div className={styles.rowInfo}>
-              <h2 className={styles.panelTitle}>Pasta de saves (WebDAV)</h2>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <h2 className={styles.panelTitle}>Servidor e pasta na nuvem</h2>
+                <StatusBadge
+                  tone={serverConnected && backend.webdav ? "success" : serverConnected || backend.webdav ? "warning" : "neutral"}
+                  label={
+                    serverConnected && backend.webdav
+                      ? "Conectado"
+                      : serverConnected
+                        ? "Pasta na nuvem pendente"
+                        : backend.webdav
+                          ? "Servidor desconectado"
+                          : "Não configurado"
+                  }
+                />
+              </div>
               <p className={styles.panelSubtitle}>
                 {backend.webdav
-                  ? `Conectado em ${backend.webdav.baseUrl} (${backend.webdav.username})`
-                  : "Ainda não configurado — também pode ser feito direto na tela Conectar."}
+                  ? "Sincronização ativa com o servidor MemCard e a pasta na nuvem."
+                  : "Conecte o servidor e a pasta na nuvem para sincronizar saves automaticamente."}
               </p>
             </div>
-            <Tag tone={backend.webdav ? "success" : "neutral"} dot={Boolean(backend.webdav)}>
-              {backend.webdav ? "Conectado" : "Não configurado"}
-            </Tag>
-          </div>
-
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-            <Button tone="accent" disabled={pairingBusy} onClick={() => void handlePairWebDav()}>
-              {pairingBusy ? "Aguardando aprovação…" : "Conectar com painel"}
-            </Button>
-            {pairingApprovalUrl && !pairingBusy ? (
-              <Button onClick={() => void handlePairWebDav()}>Gerar novo código</Button>
-            ) : null}
-            <Button
-              disabled={testingSubpath !== null || !backend.webdav}
-              onClick={() => void handleTestSubpath("retroarch")}
-            >
-              {testingSubpath === "retroarch" ? "Testando…" : "Testar /retroarch/"}
-            </Button>
-            <Button
-              disabled={testingSubpath !== null || !backend.webdav}
-              onClick={() => void handleTestSubpath("standalone")}
-            >
-              {testingSubpath === "standalone" ? "Testando…" : "Testar /standalone/"}
-            </Button>
-            <Button onClick={() => void handleCheckOverlaps()}>Verificar pastas duplicadas</Button>
-            {backend.webdav ? (
-              <Button tone="danger" onClick={() => void handleDisconnectWebDav()}>
-                Desconectar WebDAV
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+              <Button
+                tone={serverConnected && backend.webdav ? "default" : "accent"}
+                disabled={pairingBusy}
+                onClick={() => void handlePairWebDav()}
+              >
+                {pairingBusy
+                  ? "Aguardando aprovação…"
+                  : serverConnected && backend.webdav
+                    ? "Verificar conexão"
+                    : "Conectar com painel"}
               </Button>
-            ) : null}
+              <ActionMenu
+                ariaLabel="Mais opções de servidor e pasta na nuvem"
+                items={[
+                  {
+                    id: "server-setup",
+                    label: showServerSetup
+                      ? "Ocultar configuração do servidor"
+                      : "Configurar / trocar servidor…",
+                    onSelect: () => setShowServerSetup((prev) => !prev),
+                  },
+                  ...(backend.webdav
+                    ? [
+                        {
+                          id: "repair",
+                          label: "Reparear pasta na nuvem",
+                          disabled: pairingBusy,
+                          onSelect: () => void handlePairWebDav(),
+                        },
+                        {
+                          id: "disconnect",
+                          label: "Desconectar pasta na nuvem…",
+                          danger: true,
+                          dividerBefore: true,
+                          description: "Remove a credencial local",
+                          onSelect: () => setConfirmDisconnectDav(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
           </div>
 
           {pairingCode ? (
@@ -268,13 +305,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
             </div>
           ) : null}
 
-          {overlaps.map((ov, idx) => (
-            <Callout key={idx} tone="warning">
-              {ov.message}
-            </Callout>
-          ))}
-
-          <AdvancedDetails title="Configuração manual WebDAV">
+          <AdvancedDetails title="Avançado (endereço do servidor e configuração manual)">
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div className={styles.formGrid}>
                 <input
@@ -285,13 +316,13 @@ export function IntegrationsPage(_props: { variant?: string }) {
                 />
                 <input
                   type="text"
-                  placeholder="Usuário WebDAV"
+                  placeholder="Usuário da pasta na nuvem"
                   value={davUser}
                   onChange={(e) => setDavUser(e.target.value)}
                 />
                 <input
                   type="password"
-                  placeholder="Senha WebDAV (salva no keyring)"
+                  placeholder="Senha (salva no cofre do sistema)"
                   value={davPass}
                   onChange={(e) => setDavPass(e.target.value)}
                   autoComplete="off"
@@ -303,121 +334,182 @@ export function IntegrationsPage(_props: { variant?: string }) {
                   checked={davAllowHttp}
                   onChange={(e) => setDavAllowHttp(e.target.checked)}
                 />
-                Permitir HTTP apenas em rede local
+                Permitir HTTP apenas em rede local confiável
               </label>
               <div>
-                <Button tone="accent" disabled={!davUrl.trim()} onClick={() => void handleSaveWebDav()}>
-                  Testar e salvar WebDAV
+                <Button disabled={!davUrl.trim()} onClick={() => void handleSaveWebDav()}>
+                  Testar e salvar
                 </Button>
               </div>
             </div>
           </AdvancedDetails>
         </Panel>
 
-        {/* Frame 3:309 — Lista limpa de integrações */}
+        <ConfirmDialog
+          open={confirmDisconnectDav}
+          title="Desconectar pasta na nuvem?"
+          description="Remove a credencial salva neste computador."
+          consequence="Os saves já salvos no servidor e neste PC não serão apagados, mas a sincronização direta ficará pausada."
+          confirmLabel="Desconectar"
+          tone="danger"
+          onCancel={() => setConfirmDisconnectDav(false)}
+          onConfirm={() => {
+            setConfirmDisconnectDav(false);
+            void handleDisconnectWebDav();
+          }}
+        />
+
+        {!serverConnected || showServerSetup ? (
+          <ConnectPage embedded />
+        ) : null}
+
+        {/* Lista limpa de integrações com StatusBadge SEMPRE à esquerda junto ao título */}
         <Panel className={styles.panel}>
           <h2 className={styles.panelTitle}>Integrações deste computador</h2>
 
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Windows (Proton)</h3>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h3 className={styles.rowTitle}>Windows (Proton)</h3>
+                <StatusBadge
+                  tone={backend.pcAgent?.installed ? "success" : "warning"}
+                  label={backend.pcAgent?.installed ? "Ativo" : "Não configurado"}
+                />
+              </div>
               <p className={styles.rowDescription}>{backend.pcAgent?.message ?? "Verificando…"}</p>
             </div>
-            <Tag tone={backend.pcAgent?.installed ? "success" : "warning"} dot>
-              {backend.pcAgent?.installed ? "Pronto" : "Ausente"}
-            </Tag>
             <LinkButton to="/pc-sync">Abrir</LinkButton>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Nativos / Recompilados</h3>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h3 className={styles.rowTitle}>Nativos / Recompilados</h3>
+                <StatusBadge
+                  tone={switchGamesCount === 0 ? "neutral" : backend.switchAgent?.rcloneRemoteConfigured ? "success" : "warning"}
+                  label={
+                    switchGamesCount === 0
+                      ? "Nenhum jogo"
+                      : backend.switchAgent?.rcloneRemoteConfigured
+                        ? "Ativo"
+                        : "Atenção"
+                  }
+                />
+              </div>
               <p className={styles.rowDescription}>
-                {backend.switchAgent?.installed
-                  ? `${backend.switchAgent.games.length} jogo(s) nativo(s)/recompilado(s) encontrados neste PC (sem Proton)`
-                  : "Sincronize saves e troque de perfil em jogos Linux nativos e recompilados (sem Proton)."}
+                {switchGamesCount > 0
+                  ? `${pluralize(switchGamesCount, "jogo nativo/recompilado encontrado", "jogos nativos/recompilados encontrados")} neste PC.`
+                  : "Nenhum jogo nativo ou recompilado encontrado neste computador ainda."}
               </p>
             </div>
-            <Tag
-              dot
-              tone={
-                backend.switchAgent?.rcloneRemoteConfigured
-                  ? "success"
-                  : backend.switchAgent?.installed
-                    ? "warning"
-                    : "neutral"
-              }
-            >
-              {backend.switchAgent?.rcloneRemoteConfigured
-                ? "Conectado"
-                : backend.switchAgent?.installed
-                  ? "Configurar"
-                  : "Pendente"}
-            </Tag>
-            <LinkButton to="/pc-sync?tab=recomps">Abrir Nativos / Recompilados</LinkButton>
+            {switchGamesCount === 0 ? (
+              <LinkButton
+                to="/pc-sync?tab=recomps"
+                tone={serverConnected && backend.webdav ? "accent" : "default"}
+              >
+                Procurar jogos
+              </LinkButton>
+            ) : (
+              <LinkButton to="/pc-sync?tab=recomps">Abrir</LinkButton>
+            )}
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>RetroArch (somente leitura)</h3>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h3 className={styles.rowTitle}>RetroArch</h3>
+                <StatusBadge
+                  tone={backend.appStatus?.retroarchDetected ? "success" : "neutral"}
+                  label={backend.appStatus?.retroarchDetected ? "Ativo" : "Não configurado"}
+                />
+              </div>
               <p className={styles.rowDescription}>
                 {raResult?.savesDir ??
                   (backend.appStatus?.retroarchDetected
-                    ? "Pasta detectada — use Cloud Sync nativo apontando para /retroarch/."
-                    : "Não detectado")}
+                    ? "Pasta encontrada (somente leitura)."
+                    : "Diretório do RetroArch não encontrado neste computador.")}
               </p>
             </div>
-            <Tag tone={backend.appStatus?.retroarchDetected ? "success" : "neutral"} dot={Boolean(backend.appStatus?.retroarchDetected)}>
-              {backend.appStatus?.retroarchDetected ? "Detectado" : "Ausente"}
-            </Tag>
-            <Button onClick={() => void handleScanRetroArch()}>Escanear saves</Button>
+            <Button onClick={() => void handleScanRetroArch()}>Escanear</Button>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Biblioteca Steam</h3>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h3 className={styles.rowTitle}>Biblioteca Steam</h3>
+                <StatusBadge
+                  tone={
+                    backend.srm?.srmRunning
+                      ? "warning"
+                      : backend.appStatus?.srmDetected
+                        ? "success"
+                        : "neutral"
+                  }
+                  label={
+                    backend.srm?.srmRunning
+                      ? "Aberto"
+                      : backend.appStatus?.srmDetected
+                        ? "Ativo"
+                        : "Não configurado"
+                  }
+                />
+              </div>
               <p className={styles.rowDescription}>
                 {backend.srm?.srmUserDataDirs.length
-                  ? "Gerenciador de atalhos encontrado neste PC."
-                  : "Gerenciador de atalhos não encontrado automaticamente."}
+                  ? "Atalhos da Steam prontos para sincronização."
+                  : "Atalhos da Steam ainda não detectados automaticamente."}
               </p>
             </div>
-            <Tag
-              dot
-              tone={
-                backend.srm?.srmRunning
-                  ? "warning"
-                  : backend.appStatus?.srmDetected
-                    ? "success"
-                    : "neutral"
-              }
-            >
-              {backend.srm?.srmRunning
-                ? "Aberto"
-                : backend.appStatus?.srmDetected
-                  ? "Encontrado"
-                  : "Ausente"}
-            </Tag>
             <LinkButton to="/steam-srm">Abrir</LinkButton>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />
           <div className={styles.row}>
             <div className={styles.rowInfo}>
-              <h3 className={styles.rowTitle}>Android, iPhone e emuladores standalone</h3>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h3 className={styles.rowTitle}>Celular e outros dispositivos</h3>
+                <StatusBadge
+                  tone={backend.webdav ? "success" : "neutral"}
+                  label={backend.webdav ? "Ativo" : "Opcional"}
+                />
+              </div>
               <p className={styles.rowDescription}>
-                Use um cliente WebDAV compatível apontando para <code>/standalone/</code>,{" "}
-                <code>/retroarch/</code> ou <code>/jksv/</code>.
+                Sincronização via pasta na nuvem disponível para Android, iPhone e emuladores.
               </p>
             </div>
-            <Tag tone={backend.webdav ? "success" : "neutral"} dot={Boolean(backend.webdav)}>
-              {backend.webdav ? "WebDAV ativo" : "Opcional"}
-            </Tag>
           </div>
         </Panel>
+
+        {/* Testes de pasta agrupados em Diagnóstico */}
+        <AdvancedDetails title="Diagnóstico (testes de pastas e sobreposição)">
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <Button
+                disabled={testingSubpath !== null || !backend.webdav}
+                onClick={() => void handleTestSubpath("retroarch")}
+              >
+                {testingSubpath === "retroarch" ? "Testando…" : "Testar pasta RetroArch"}
+              </Button>
+              <Button
+                disabled={testingSubpath !== null || !backend.webdav}
+                onClick={() => void handleTestSubpath("standalone")}
+              >
+                {testingSubpath === "standalone" ? "Testando…" : "Testar pasta Standalone"}
+              </Button>
+              <Button onClick={() => void handleCheckOverlaps()}>
+                Verificar pastas duplicadas
+              </Button>
+            </div>
+            {overlaps.map((ov, idx) => (
+              <Callout key={idx} tone="warning">
+                {ov.message}
+              </Callout>
+            ))}
+          </div>
+        </AdvancedDetails>
       </div>
     </>
   );

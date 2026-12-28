@@ -24,6 +24,11 @@
   flex-direction: column;
   gap: 24px;
   padding: var(--page-padding);
-  max-width: 1240px;
+  max-width: var(--page-max-width, 1440px);
   width: 100%;
+  margin: 0 auto;
+}
+
+.page[data-page-width="narrow"] {
+  --page-max-width: 1040px;
 }

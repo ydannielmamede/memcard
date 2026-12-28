@@ -612,7 +612,10 @@ fn build_steam_metadata_maps(
                 if sc.is_file() {
                     if let Ok(shortcuts) = parse_shortcuts_file(&sc) {
                         for s in shortcuts {
-                            app_names.entry(s.app_id.clone()).or_insert(s.name);
+                            let clean_name = s.name.trim().to_string();
+                            if !clean_name.is_empty() {
+                                app_names.entry(s.app_id.clone()).or_insert(clean_name);
+                            }
                             if !s.launch_options.is_empty() {
                                 launch_opts
                                     .entry(s.app_id)
@@ -758,15 +761,21 @@ pub fn discover_all_prefixes(
         }
         let pfx_dir = resolve_pfx_dir(&path);
 
-        // Adiciona bindings explícitos
+        // Adiciona bindings explícitos (deduplicação simétrica por app_id ou game_name)
         if let Some(b_list) = bindings_by_path.get(&canon) {
             for b in b_list {
-                if !linked_games
-                    .iter()
-                    .any(|g| g.game_name.eq_ignore_ascii_case(&b.game_name))
-                {
+                let trimmed = b.game_name.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let already = linked_games.iter().any(|g| {
+                    g.game_name.trim().eq_ignore_ascii_case(trimmed)
+                        || (b.app_id.is_some()
+                            && g.app_id.as_deref() == b.app_id.as_deref())
+                });
+                if !already {
                     linked_games.push(PrefixLinkedGameDto {
-                        game_name: b.game_name.clone(),
+                        game_name: trimmed.to_string(),
                         launcher: b.launcher.clone(),
                         app_id: b.app_id.clone(),
                         mode: b.mode.clone(),
@@ -782,12 +791,14 @@ pub fn discover_all_prefixes(
             for aid in app_ids {
                 let gname = steam_app_names
                     .get(aid)
-                    .cloned()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| format!("AppID {aid}"));
-                if !linked_games
-                    .iter()
-                    .any(|g| g.app_id.as_deref() == Some(aid.as_str()))
-                {
+                let already = linked_games.iter().any(|g| {
+                    g.app_id.as_deref() == Some(aid.as_str())
+                        || g.game_name.trim().eq_ignore_ascii_case(&gname)
+                });
+                if !already {
                     linked_games.push(PrefixLinkedGameDto {
                         game_name: gname,
                         launcher: "steam".to_string(),
@@ -942,29 +953,37 @@ pub fn discover_all_prefixes(
                 .map(supports_linux_prefixes)
                 .unwrap_or(true);
             let mut linked = Vec::new();
-            let force_not_orphan = app_id == "0";
+            let is_global_steam = app_id == "0";
+            let force_not_orphan = is_global_steam;
             if let Some(gname) = steam_app_names.get(&app_id) {
-                linked.push(PrefixLinkedGameDto {
-                    game_name: gname.clone(),
-                    launcher: "steam".to_string(),
-                    app_id: Some(app_id.clone()),
-                    mode: "steam_auto".to_string(),
-                    is_active: true,
-                    pending_apply: false,
-                });
+                if !gname.trim().is_empty() {
+                    linked.push(PrefixLinkedGameDto {
+                        game_name: gname.trim().to_string(),
+                        launcher: "steam".to_string(),
+                        app_id: Some(app_id.clone()),
+                        mode: "steam_auto".to_string(),
+                        is_active: true,
+                        pending_apply: false,
+                    });
+                }
             }
-            let label = if app_id == "0" {
+            let label = if is_global_steam {
                 "compatdata/0 (Global)".to_string()
             } else {
                 format!("compatdata/{app_id}")
+            };
+            let origin_label = if is_global_steam {
+                "Sistema · Steam".to_string()
+            } else {
+                "Steam compatdata".to_string()
             };
             let fallback_proton = steam_compat_map.get(&app_id).cloned();
             if let Some(dto) = make_entry(
                 label,
                 p,
                 "steam_compatdata",
-                "Steam compatdata".to_string(),
-                false,
+                origin_label,
+                is_global_steam,
                 None,
                 None,
                 fs_type,
@@ -2848,6 +2867,86 @@ mod tests {
         let ext = entries.iter().find(|e| e.origin == "heroic").unwrap();
         assert!(ext.read_only);
         assert!(!ext.is_orphan);
+    }
+
+    #[test]
+    fn compatdata_zero_is_protected_and_bindings_dedupe_symmetrically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let steam_root = home.join(".local/share/Steam");
+        let c0 = steam_root.join("steamapps/compatdata/0/pfx");
+        fs::create_dir_all(&c0).unwrap();
+
+        let lib_root = tmp.path().join("MemCardLibrary");
+        let shared = lib_root.join("prefixes/shared-pfx/pfx");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(steam_root.join("steamapps/appmanifest_555.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"LEGO® Harry Potter\"\n}\n").unwrap();
+        let sc_dir = steam_root.join("userdata/1/config");
+        fs::create_dir_all(&sc_dir).unwrap();
+        let lo = format!("STEAM_COMPAT_DATA_PATH=\"{}\" %command%", lib_root.join("prefixes/shared-pfx").display());
+        let sc_vdf = format!(
+            "\"UserLocalConfigStore\"\n{{\n\t\"Software\"\n\t{{\n\t\t\"Valve\"\n\t\t{{\n\t\t\t\"Steam\"\n\t\t\t{{\n\t\t\t\t\"apps\"\n\t\t\t\t{{\n\t\t\t\t\t\"555\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"{}\"\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n",
+            lo.replace('"', "\\\"")
+        );
+        fs::write(sc_dir.join("localconfig.vdf"), sc_vdf).unwrap();
+
+        let libs = vec![StorageLibraryDto {
+            id: "lib-1".into(),
+            label: "SSD".into(),
+            root_path: lib_root.to_string_lossy().into_owned(),
+            mount_point: None,
+            filesystem: Some("ext4".into()),
+            disk_kind: DiskKind::Ssd,
+            is_default: true,
+            status: LibraryStatus::Online,
+            supports_linux_prefixes: true,
+            total_bytes: None,
+            free_bytes: None,
+            used_pct: None,
+            low_space_warning: false,
+            subdirs: StorageLibrarySubdirsDto {
+                pc_games: true,
+                recomps: true,
+                prefixes: true,
+                roms: false,
+                staging: true,
+            },
+            issues: Vec::new(),
+            created_at: "".into(),
+            updated_at: "".into(),
+            last_scanned_at: None,
+        }];
+        let bindings = vec![GamePrefixBindingRecord {
+            game_key: "steam:lego-harry-potter".into(),
+            game_name: "LEGO® Harry Potter".into(),
+            launcher: "steam".into(),
+            app_id: None,
+            prefix_path: Some(lib_root.join("prefixes/shared-pfx").to_string_lossy().into_owned()),
+            library_id: Some("lib-1".into()),
+            mode: "isolated_library".into(),
+            proton_tool: None,
+            pending_apply: false,
+            updated_at: "".into(),
+        }];
+
+        let (entries, _, _) = discover_all_prefixes(
+            &[steam_root],
+            None,
+            &libs,
+            &bindings,
+            &[],
+            &home,
+            None,
+        );
+
+        let g0 = entries.iter().find(|e| e.name.contains("compatdata/0")).unwrap();
+        assert!(g0.read_only);
+        assert!(!g0.is_orphan);
+        assert_eq!(g0.origin_label, "Sistema · Steam");
+
+        let sp = entries.iter().find(|e| e.origin == "memcard_library").unwrap();
+        assert_eq!(sp.linked_games.len(), 1);
+        assert_eq!(sp.linked_games[0].game_name, "LEGO® Harry Potter");
     }
 
     #[test]

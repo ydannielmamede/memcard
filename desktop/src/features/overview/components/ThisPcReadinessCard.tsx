@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Button } from "../../../components/ui/Button";
-import { formatShortTimestamp } from "../../../components/ui/DataStateBanner";
-import { Tag } from "../../../components/ui/Tag";
+import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { formatDateTime, latestIsoTimestamp, pluralize } from "../../../services/formatters";
 import type { PcAgentStatusDto, SwitchAgentStatusDto } from "../../../services/types";
 import { TimelineIcon } from "../../games/components/TimelineIcons";
 import styles from "../OverviewPage.module.css";
@@ -28,16 +28,20 @@ export function ThisPcReadinessCard({
   const pcCount = pcAgent?.games.length ?? 0;
   const switchCount = switchAgent?.games.length ?? 0;
   const wrappedTotal = (pcAgent?.wrappedCount ?? 0) + (switchAgent?.wrappedCount ?? 0);
-  const lastSync = pcAgent?.lastSyncAt ? formatShortTimestamp(pcAgent.lastSyncAt) : null;
+  const latestSyncIso = latestIsoTimestamp(
+    pcAgent?.lastSyncAt,
+    ...(switchAgent?.games.map((g) => g.lastSyncAt) ?? []),
+  );
+  const lastSync = latestSyncIso ? formatDateTime(latestSyncIso) : null;
 
   const isActive = Boolean(pcAgent?.installed && (wrappedTotal > 0 || pcAgent.watchServiceActive));
   const pillTone =
     pendingCount > 0 || conflictCount > 0 ? "warning" : isActive ? "success" : "neutral";
   const pillLabel =
     pendingCount > 0
-      ? `${pendingCount} pendente${pendingCount === 1 ? "" : "s"}`
+      ? pluralize(pendingCount, "pendente", "pendentes")
       : conflictCount > 0
-        ? `${conflictCount} conflito${conflictCount === 1 ? "" : "s"}`
+        ? pluralize(conflictCount, "conflito", "conflitos")
         : isActive
           ? "Ativo"
           : "Inativo";
@@ -45,15 +49,15 @@ export function ThisPcReadinessCard({
   return (
     <section className={styles.pcCard} aria-label="Auto Sync · Local">
       <div className={styles.pcHeader}>
-        <h2 className={styles.pcTitle}>Auto Sync · Local</h2>
-        <Tag tone={pillTone} dot>
-          {pillLabel}
-        </Tag>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <h2 className={styles.pcTitle}>Sincronização local</h2>
+          <StatusBadge tone={pillTone} label={pillLabel} />
+        </div>
       </div>
       <div className={styles.pcLines}>
-        <p>{pcCount} jogo(s) Windows (Proton) monitorados</p>
-        <p>{switchCount} jogo(s) Nativos / Recompilados monitorados</p>
-        <p>{lastSync ? `Última sinc. local: ${lastSync}` : "Sem sincronização local recente"}</p>
+        <p>{pluralize(pcCount, "jogo Windows monitorado", "jogos Windows monitorados")}</p>
+        <p>{pluralize(switchCount, "jogo nativo/recompilado monitorado", "jogos nativos/recompilados monitorados")}</p>
+        <p>{lastSync ? `Última sincronização em ${lastSync}` : "Sem sincronização local recente"}</p>
       </div>
       <div className={styles.pcActions}>
         <Button
@@ -65,7 +69,7 @@ export function ThisPcReadinessCard({
           {syncing ? "Sincronizando…" : "Sincronizar agora"}
         </Button>
         <Link to="/pc-sync" className={styles.pcManageLink}>
-          Jogos locais →
+          Jogos no PC →
         </Link>
       </div>
     </section>

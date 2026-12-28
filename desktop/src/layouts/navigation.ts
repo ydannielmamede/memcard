@@ -1,5 +1,4 @@
 import brandMemory from "../assets/icons/brand-memory.svg";
-import navConnect from "../assets/icons/nav-connect.svg";
 import navOverview from "../assets/icons/nav-overview.svg";
 import navGames from "../assets/icons/nav-games.svg";
 import navConflicts from "../assets/icons/nav-conflicts.svg";
@@ -16,7 +15,6 @@ import themeLight from "../assets/icons/light/theme-light.svg";
 
 export const shellIcons = {
   brandMemory,
-  navConnect,
   navOverview,
   navGames,
   navConflicts,
@@ -38,9 +36,8 @@ export const shellIconsLight = {
 export type NavItem = { id: string; label: string; to: string; icon: string; badge?: string };
 export type NavGroup = { label?: string; items: NavItem[] };
 
-/** Destinos conforme interações do protótipo (frame 2:75). Contagem de conflitos: 2. */
+/** Destinos unificados (Conectar foi fundido em Conexões). */
 export const navGroups: NavGroup[] = [
-  { items: [{ id: "nav0", label: "Conectar", to: "/connect", icon: navConnect }] },
   {
     label: "MEUS JOGOS",
     items: [

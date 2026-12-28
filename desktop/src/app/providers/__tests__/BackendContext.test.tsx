@@ -196,7 +196,7 @@ describe("BackendContext", () => {
 
     await user.click(screen.getByRole("button", { name: /Cofre bloqueado/ }));
     expect(screen.getByRole("dialog", { name: "Estado da conexão" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Configurações de conexão" })).toHaveAttribute("href", "/connect");
+    expect(screen.getByRole("link", { name: "Configurações de conexão" })).toHaveAttribute("href", "/integrations");
 
     locked = false;
     await user.click(screen.getByRole("button", { name: "Tentar agora" }));

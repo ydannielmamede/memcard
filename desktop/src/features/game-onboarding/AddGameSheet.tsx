@@ -5,6 +5,7 @@ import { Callout } from "../../components/ui/Callout";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
+import { pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   DetectedLibraryGameDto,
@@ -929,8 +930,7 @@ export function AddGameSheet({
                   )}
                   {(inspection?.ignoredAuxCount ?? 0) > 0 ? (
                     <span className={styles.auxHint}>
-                      ✓ Melhor candidato selecionado · {inspection?.ignoredAuxCount} auxiliar(es)
-                      ignorado(s)
+                      ✓ Melhor candidato selecionado · {pluralize(inspection?.ignoredAuxCount ?? 0, "auxiliar ignorado", "auxiliares ignorados")}
                       {inspection?.ignoredAuxSamples.length
                         ? ` (${inspection.ignoredAuxSamples.join(", ")})`
                         : ""}
@@ -1117,7 +1117,7 @@ export function AddGameSheet({
                     )}
                     {customSavePaths.length > 0 ? (
                       <span className={styles.destPreview}>
-                        {customSavePaths.length} pasta(s) manual(is) vinculada(s)
+                        {pluralize(customSavePaths.length, "pasta manual vinculada", "pastas manuais vinculadas")}
                       </span>
                     ) : null}
                   </>

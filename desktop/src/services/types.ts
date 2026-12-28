@@ -968,7 +968,8 @@ export type SaveSyncOriginState =
   | "diverged"
   | "server_only"
   | "local_only"
-  | "untracked";
+  | "untracked"
+  | "unverified";
 
 export type LocalSaveSnapshotDto = {
   exists: boolean;
@@ -1000,7 +1001,7 @@ export type GameSyncComparisonDto = {
   reason: string;
   local: LocalSaveSnapshotDto | null;
   server: ServerSaveSnapshotDto | null;
-  confidence: "exact_hash" | "state_and_mtime" | "server_only" | string;
+  confidence: "exact_hash" | "state_and_mtime" | "agent_only" | "server_only" | string;
 };
 
 export type GameSyncProbeInputDto = {

@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useBackend, type LiveConnectionState } from "../app/providers/BackendContext";
-import { Button, LinkButton } from "../components/ui/Button";
-import { formatShortTimestamp } from "../components/ui/DataStateBanner";
+import { LinkButton, Button } from "../components/ui/Button";
+import { formatDateTime, formatTimeOnly } from "../services/formatters";
 import { Tag, type TagTone } from "../components/ui/Tag";
 import { profileLabel, topbarStates, type SessionState } from "./topbarStates";
 import styles from "./Topbar.module.css";
@@ -97,15 +97,16 @@ export const Topbar = memo(function Topbar({
   if (backend.isTauri) {
     const serverUrl = backend.serverProfile?.baseUrl ?? "Servidor não configurado";
     const status = mapLiveStatus(backend.connectionState);
-    const freshness = backend.overview?.fetchedAt
-      ? backend.overview.fromCache
-        ? `Cache de ${formatShortTimestamp(backend.overview.fetchedAt)}`
-        : `Atualizado em ${formatShortTimestamp(backend.overview.fetchedAt)}`
+    const contactIso = backend.lastServerContactAt ?? backend.overview?.fetchedAt ?? null;
+    const freshness = contactIso
+      ? backend.overview?.fromCache && !backend.lastServerContactAt
+        ? `Cache de ${formatDateTime(contactIso)}`
+        : `Verificado às ${formatTimeOnly(contactIso)}`
       : backend.serverProfile
         ? backend.connectionState === "revalidating"
           ? "Verificando servidor…"
-          : "Aguardando sincronização"
-        : "Dados ainda não atualizados";
+          : "Aguardando verificação"
+        : "Nenhum servidor conectado";
     const showProfilePill =
       Boolean(profileLabelOverride) || (backend.whoAmI && backend.isReadOnlySession);
     const liveProfile =
@@ -123,9 +124,7 @@ export const Topbar = memo(function Topbar({
 
     return (
       <header className={styles.topbar}>
-        <p className={styles.url}>{serverUrl}</p>
         <span className={styles.spacer} />
-        <p className={styles.freshness}>{freshness}</p>
         {showProfilePill && liveProfile ? (
           <Link to="/settings" className={styles.profile}>
             {liveProfile}
@@ -180,7 +179,7 @@ export const Topbar = memo(function Topbar({
                       : "Tentar agora"}
                   </Button>
                 ) : null}
-                <LinkButton to="/connect" onClick={() => setPopoverOpen(false)}>
+                <LinkButton to="/integrations" onClick={() => setPopoverOpen(false)}>
                   Configurações de conexão
                 </LinkButton>
               </div>
@@ -196,9 +195,7 @@ export const Topbar = memo(function Topbar({
   const displayLabel = content.statusLabel.replace(/^[✓○◌△●]\s*/, "");
   return (
     <header className={styles.topbar}>
-      <p className={styles.url}>{content.serverUrl}</p>
       <span className={styles.spacer} />
-      <p className={styles.freshness}>{content.freshness}</p>
       {profileLabelOverride ? (
         <Link to="/settings" className={styles.profile}>
           {profileLabelOverride}
@@ -211,7 +208,7 @@ export const Topbar = memo(function Topbar({
           </Tag>
         </div>
       ) : (
-        <Link to="/connect" className={styles.statusLink}>
+        <Link to="/integrations" className={styles.statusLink}>
           <Tag tone={content.statusTone} dot>
             {displayLabel}
           </Tag>

@@ -55,6 +55,8 @@ export type BackendContextValue = {
   srm: SrmDetectionDto | null;
   webdav: WebDavProfileDto | null;
   lastError: CommandErrorDto | null;
+  lastServerContactAt: string | null;
+  recordServerContact: (iso?: string | null) => void;
   refresh: () => Promise<void>;
   revalidateServer: () => Promise<void>;
   refreshOverview: (forceRefresh?: boolean) => Promise<OverviewSnapshotDto | null>;
@@ -139,6 +141,20 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [operations, setOperations] = useState<OperationRecordDto[]>([]);
   const [activeProgress, setActiveProgress] = useState<OperationProgressEventDto | null>(null);
   const [lastError, setLastError] = useState<CommandErrorDto | null>(null);
+  const [lastServerContactAt, setLastServerContactAt] = useState<string | null>(null);
+
+  const recordServerContact = useCallback((iso?: string | null) => {
+    const candidate = iso || new Date().toISOString();
+    setLastServerContactAt((prev) => {
+      if (!prev) return candidate;
+      const prevMs = Date.parse(prev);
+      const nextMs = Date.parse(candidate);
+      if (Number.isFinite(nextMs) && (!Number.isFinite(prevMs) || nextMs >= prevMs)) {
+        return candidate;
+      }
+      return prev;
+    });
+  }, []);
 
   const serverProfile = appStatus?.server ?? null;
   const serverProfileRef = useRef<ServerProfileDto | null>(null);
@@ -270,6 +286,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
         setConnectionState(ov.fromCache ? "offline" : "connected");
         if (!ov.fromCache) {
           retryAttemptRef.current = 0;
+          recordServerContact(ov.fetchedAt);
         }
         setLastError(null);
         return ov;
@@ -514,6 +531,8 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       srm,
       webdav,
       lastError,
+      lastServerContactAt,
+      recordServerContact,
       refresh,
       revalidateServer,
       refreshOverview,
@@ -544,6 +563,8 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       srm,
       webdav,
       lastError,
+      lastServerContactAt,
+      recordServerContact,
       refresh,
       revalidateServer,
       refreshOverview,
@@ -602,6 +623,8 @@ export function useBackend(): BackendContextValue {
       srm: null,
       webdav: null,
       lastError: null,
+      lastServerContactAt: null,
+      recordServerContact: () => {},
       refresh: async () => {},
       revalidateServer: async () => {},
       refreshOverview: async () => null,

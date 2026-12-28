@@ -66,19 +66,20 @@ pub(crate) fn parse_quoted_token(input: &str) -> Option<(String, &str)> {
     if bytes.first() != Some(&b'"') {
         return None;
     }
-    let mut out = String::new();
+    let mut raw = Vec::new();
     let mut i = 1usize;
     while i < bytes.len() {
         let ch = bytes[i];
         if ch == b'\\' && i + 1 < bytes.len() {
-            out.push(bytes[i + 1] as char);
+            raw.push(bytes[i + 1]);
             i += 2;
             continue;
         }
         if ch == b'"' {
+            let out = String::from_utf8_lossy(&raw).into_owned();
             return Some((out, &input[i + 1..]));
         }
-        out.push(ch as char);
+        raw.push(ch);
         i += 1;
     }
     None
@@ -1075,5 +1076,19 @@ mod tests {
         let mappings3 = parse_compat_tool_mappings(&cfg_vdf);
         assert!(!mappings3.iter().any(|(id, _)| id == "200"));
         assert!(mappings3.contains(&("100".to_string(), "proton_9".to_string())));
+    }
+
+    #[test]
+    fn extract_vdf_kv_preserves_utf8_characters() {
+        let line = "\t\"name\"\t\t\"LEGO® Harry Potter: Years 1-4 — Edição Especial\"";
+        assert_eq!(
+            extract_vdf_kv(line, "name"),
+            Some("LEGO® Harry Potter: Years 1-4 — Edição Especial".to_string())
+        );
+        let escaped = "\t\"name\"\t\t\"Pokémon \\\"Gold\\\"\"";
+        assert_eq!(
+            extract_vdf_kv(escaped, "name"),
+            Some("Pokémon \"Gold\"".to_string())
+        );
     }
 }

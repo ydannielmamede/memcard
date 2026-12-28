@@ -5,8 +5,10 @@ import { ActionIcon } from "../../../components/ui/ActionIcon";
 import { AdvancedDetails } from "../../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
+import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { Panel } from "../../../components/ui/Panel";
 import { Tag } from "../../../components/ui/Tag";
+import { formatDateTime } from "../../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
 import type { SwitchAgentConfigInputDto } from "../../../services/types";
 import { SwitchConfigCard } from "../../switch-sync/components/SwitchConfigCard";
@@ -27,6 +29,7 @@ export function SwitchRecompsPanel() {
     kind: "pull" | "push";
   } | null>(null);
   const [profileOpenGame, setProfileOpenGame] = useState<string | null>(null);
+  const [confirmWatchServiceOpen, setConfirmWatchServiceOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -270,7 +273,7 @@ export function SwitchRecompsPanel() {
                     {row.localDir}
                     <span className={styles.cellMeta}>
                       {row.exists ? "Acessível" : "Pasta ausente"}
-                      {row.lastSyncAt ? ` · Última sincronização: ${row.lastSyncAt}` : ""}
+                      {row.lastSyncAt ? ` · Última sincronização em ${formatDateTime(row.lastSyncAt)}` : ""}
                     </span>
                   </span>
                   <span
@@ -447,22 +450,28 @@ export function SwitchRecompsPanel() {
           ) : (
             <Button
               disabled={busy || !sw?.systemdAvailable || !sw.configExists}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "O watcher contínuo é opcional e pode usar CPU/I/O em segundo plano. Deseja ativá-lo agora?",
-                  )
-                ) {
-                  void runStatusOp(
-                    () => tauriClient.setSwitchAgentWatchService(true),
-                    "Monitoramento em segundo plano ativado.",
-                  );
-                }
-              }}
+              onClick={() => setConfirmWatchServiceOpen(true)}
             >
               Ativar serviço em segundo plano (opcional)
             </Button>
           )}
+          <ConfirmDialog
+            open={confirmWatchServiceOpen}
+            title="Ativar monitoramento em segundo plano?"
+            description="O serviço opcional observa alterações nos saves de jogos nativos e recompilados mesmo com o app fechado."
+            consequence="Pode consumir um pouco de CPU e disco em segundo plano."
+            confirmLabel="Ativar serviço"
+            tone="warning"
+            busy={busy}
+            onCancel={() => setConfirmWatchServiceOpen(false)}
+            onConfirm={() => {
+              setConfirmWatchServiceOpen(false);
+              void runStatusOp(
+                () => tauriClient.setSwitchAgentWatchService(true),
+                "Monitoramento em segundo plano ativado.",
+              );
+            }}
+          />
         </div>
       </AdvancedDetails>
     </>

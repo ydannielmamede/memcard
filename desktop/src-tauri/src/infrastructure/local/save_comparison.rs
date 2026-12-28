@@ -27,6 +27,7 @@ pub struct LocalGameRecord {
     pub name: String,
     pub jksv_folder: Option<String>,
     pub path: Option<String>,
+    pub paths: Vec<String>,
     pub last_synced_at: Option<String>,
     pub last_synced_hash: Option<String>,
     pub last_remote_zip: Option<String>,
@@ -113,6 +114,41 @@ fn str_field(obj: &serde_json::Map<String, Value>, key: &str) -> Option<String> 
         .map(str::to_string)
 }
 
+fn str_array_field(obj: &serde_json::Map<String, Value>, key: &str) -> Vec<String> {
+    obj.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_pc_paths(obj: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for p in str_array_field(obj, "save_dirs")
+        .into_iter()
+        .chain(str_array_field(obj, "custom_save_paths"))
+    {
+        if !paths.iter().any(|existing| existing == &p) {
+            paths.push(p);
+        }
+    }
+    if paths.is_empty() {
+        if let Some(p) = str_field(obj, "save_path")
+            .or_else(|| str_field(obj, "path"))
+            .or_else(|| str_field(obj, "config_path"))
+        {
+            paths.push(p);
+        }
+    }
+    paths
+}
+
 pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRecord> {
     let cfg = read_json_bounded(config_path);
     let state = read_json_bounded(state_path);
@@ -133,9 +169,8 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
             let Some(name) = str_field(obj, "name") else {
                 continue;
             };
-            let path = str_field(obj, "save_path")
-                .or_else(|| str_field(obj, "path"))
-                .or_else(|| str_field(obj, "config_path"));
+            let paths = collect_pc_paths(obj);
+            let path = paths.first().cloned();
             let gs = lookup_state_entry(&state_map, &[&name]);
             let last_synced_at = gs
                 .and_then(|g| str_field(g, "last_synced_at"))
@@ -147,6 +182,7 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
                 name,
                 jksv_folder: None,
                 path,
+                paths,
                 last_synced_at,
                 last_synced_hash,
                 last_remote_zip,
@@ -167,10 +203,20 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
             str_field(gs, "last_synced_at").or_else(|| str_field(gs, "last_sync_at"));
         let last_synced_hash = str_field(gs, "last_synced_hash");
         let last_remote_zip = str_field(gs, "last_remote_zip");
+        let paths = collect_pc_paths(gs);
+        let fallback_path = str_field(gs, "local_dir");
+        let mut final_paths = paths;
+        if final_paths.is_empty() {
+            if let Some(p) = fallback_path {
+                final_paths.push(p);
+            }
+        }
+        let path = final_paths.first().cloned();
         out.push(LocalGameRecord {
             name: display_name,
             jksv_folder: None,
-            path: str_field(gs, "save_path").or_else(|| str_field(gs, "local_dir")),
+            path,
+            paths: final_paths,
             last_synced_at,
             last_synced_hash,
             last_remote_zip,
@@ -220,6 +266,7 @@ pub fn load_switch_records(config_path: &Path, state_path: &Path) -> Vec<LocalGa
             out.push(LocalGameRecord {
                 name,
                 jksv_folder,
+                paths: path.clone().into_iter().collect(),
                 path,
                 last_synced_at,
                 last_synced_hash,
@@ -243,10 +290,12 @@ pub fn load_switch_records(config_path: &Path, state_path: &Path) -> Vec<LocalGa
             str_field(gs, "last_sync_at").or_else(|| str_field(gs, "last_synced_at"));
         let last_synced_hash = str_field(gs, "last_synced_hash");
         let last_remote_zip = str_field(gs, "last_remote_zip");
+        let sw_path = str_field(gs, "local_dir");
         out.push(LocalGameRecord {
             name,
             jksv_folder,
-            path: str_field(gs, "local_dir"),
+            paths: sw_path.clone().into_iter().collect(),
+            path: sw_path,
             last_synced_at,
             last_synced_hash,
             last_remote_zip,
@@ -406,6 +455,53 @@ pub fn inspect_local_path_stats(raw_path: Option<&str>) -> LocalDirStats {
     }
 }
 
+pub fn inspect_local_paths_stats(paths: &[String]) -> LocalDirStats {
+    if paths.is_empty() {
+        return LocalDirStats::default();
+    }
+    let mut seen_canon = std::collections::HashSet::<PathBuf>::new();
+    let mut exists = false;
+    let mut file_count = 0usize;
+    let mut total_bytes = 0u64;
+    let mut max_mtime_secs: Option<i64> = None;
+    let mut max_mtime_iso: Option<String> = None;
+
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let expanded = expand_tilde(trimmed);
+        let canon = fs::canonicalize(&expanded).unwrap_or(expanded);
+        if !seen_canon.insert(canon) {
+            continue;
+        }
+        let st = inspect_local_path_stats(Some(trimmed));
+        if st.exists {
+            exists = true;
+            file_count = file_count.saturating_add(st.file_count);
+            total_bytes = total_bytes.saturating_add(st.total_bytes);
+            if let Some(ref iso) = st.modified_at {
+                if let Some(secs) = parse_rfc3339_secs(Some(iso)) {
+                    if max_mtime_secs.map(|cur| secs > cur).unwrap_or(true) {
+                        max_mtime_secs = Some(secs);
+                        max_mtime_iso = Some(iso.clone());
+                    }
+                } else if max_mtime_iso.is_none() {
+                    max_mtime_iso = Some(iso.clone());
+                }
+            }
+        }
+    }
+
+    LocalDirStats {
+        exists,
+        file_count,
+        total_bytes,
+        modified_at: max_mtime_iso,
+    }
+}
+
 fn names_match(a: &str, b: &str) -> bool {
     let ta = a.trim();
     let tb = b.trim();
@@ -494,10 +590,24 @@ fn classify_by_state_and_mtime(
 
     // Fallback: comparar mtime local e do servidor com base em last_synced_at (PC/Ludusavi).
     if let Some(s_ts) = sync_ts {
-        let local_changed = local_ts.map(|l| l > s_ts + MTIME_TOLERANCE_SECS).unwrap_or(false);
         let server_changed = server_ts
             .map(|r| r > s_ts + MTIME_TOLERANCE_SECS)
             .unwrap_or(false);
+        let Some(l_ts) = local_ts else {
+            if server_changed {
+                return (
+                    SaveSyncOriginState::ServerAhead,
+                    "pull",
+                    "Versão mais recente disponível no servidor.".to_string(),
+                );
+            }
+            return (
+                SaveSyncOriginState::Unverified,
+                "none",
+                "Não foi possível verificar a data dos arquivos locais neste PC.".to_string(),
+            );
+        };
+        let local_changed = l_ts > s_ts + MTIME_TOLERANCE_SECS;
         return match (local_changed, server_changed) {
             (false, false) => (
                 SaveSyncOriginState::Synced,
@@ -540,9 +650,9 @@ fn classify_by_state_and_mtime(
             "Timestamps local e do servidor estão próximos.".to_string(),
         ),
         _ => (
-            SaveSyncOriginState::Synced,
+            SaveSyncOriginState::Unverified,
             "none",
-            "Agente local rastreia este jogo, mas sem timestamp recente para comparar.".to_string(),
+            "Agente local rastreia este jogo, mas sem data local verificada para comparar.".to_string(),
         ),
     }
 }
@@ -750,11 +860,13 @@ pub fn compare_game_with_context(
 
     // 4. PC / Windows (Proton)
     if let Some(rec) = ctx.pc_games.iter().find(|r| names_match(&r.name, &game.name)) {
-        let stats = inspect_local_path_stats(rec.path.as_deref());
-        // Se não há path configurado mas o agente já sincronizou este jogo, consideramos rastreado.
-        let local_exists = stats.exists || (rec.path.is_none() && rec.last_synced_at.is_some());
+        let stats = if !rec.paths.is_empty() {
+            inspect_local_paths_stats(&rec.paths)
+        } else {
+            inspect_local_path_stats(rec.path.as_deref())
+        };
         let local_snap = LocalSaveSnapshotDto {
-            exists: local_exists,
+            exists: stats.exists,
             source: "pc_agent".to_string(),
             path: rec.path.clone(),
             file_count: stats.file_count,
@@ -765,8 +877,20 @@ pub fn compare_game_with_context(
             last_remote_zip: rec.last_remote_zip.clone(),
             sha256: None,
         };
+        // Nunca afirmar "Sincronizado" quando não há pasta local mensurável.
+        if !stats.exists && rec.paths.is_empty() && rec.last_synced_at.is_some() {
+            return GameSyncComparisonDto {
+                game_id: game.game_id,
+                state: SaveSyncOriginState::Unverified,
+                recommended_action: "none".to_string(),
+                reason: "Pasta local gerenciada dinamicamente — sem leitura direta dos arquivos neste PC.".to_string(),
+                local: Some(local_snap),
+                server: server_snap,
+                confidence: "agent_only".to_string(),
+            };
+        }
         let (state, action, reason) = classify_by_state_and_mtime(
-            local_exists,
+            stats.exists,
             stats.modified_at.as_deref(),
             rec.last_synced_at.as_deref(),
             rec.last_remote_zip.as_deref(),
@@ -781,7 +905,11 @@ pub fn compare_game_with_context(
             reason,
             local: Some(local_snap),
             server: server_snap,
-            confidence: "state_and_mtime".to_string(),
+            confidence: if state == SaveSyncOriginState::Unverified {
+                "agent_only".to_string()
+            } else {
+                "state_and_mtime".to_string()
+            },
         };
     }
 
@@ -850,9 +978,13 @@ fn build_local_snapshot_if_any(
         });
     }
     if let Some(rec) = ctx.pc_games.iter().find(|r| names_match(&r.name, &game.name)) {
-        let stats = inspect_local_path_stats(rec.path.as_deref());
+        let stats = if !rec.paths.is_empty() {
+            inspect_local_paths_stats(&rec.paths)
+        } else {
+            inspect_local_path_stats(rec.path.as_deref())
+        };
         return Some(LocalSaveSnapshotDto {
-            exists: stats.exists || rec.last_synced_at.is_some(),
+            exists: stats.exists,
             source: "pc_agent".to_string(),
             path: rec.path.clone(),
             file_count: stats.file_count,
@@ -952,6 +1084,7 @@ mod tests {
                 name: "Zelda TotK".to_string(),
                 jksv_folder: Some("Zelda TotK".to_string()),
                 path: Some(save_dir.to_string_lossy().into_owned()),
+                paths: vec![save_dir.to_string_lossy().into_owned()],
                 last_synced_at: Some("2099-01-01T00:00:00Z".to_string()),
                 last_synced_hash: Some("h1".to_string()),
                 last_remote_zip: Some("Main - 2026.zip".to_string()),
@@ -977,6 +1110,7 @@ mod tests {
                 name: "Zelda TotK".to_string(),
                 jksv_folder: Some("Zelda TotK".to_string()),
                 path: Some(save_dir.to_string_lossy().into_owned()),
+                paths: vec![save_dir.to_string_lossy().into_owned()],
                 last_synced_at: Some("2020-01-01T00:00:00Z".to_string()),
                 last_synced_hash: Some("h1".to_string()),
                 last_remote_zip: Some("Main - 2027.zip".to_string()),
@@ -1006,6 +1140,7 @@ mod tests {
                 name: "Stardew Valley".to_string(),
                 jksv_folder: None,
                 path: Some(pc_dir.to_string_lossy().into_owned()),
+                paths: vec![pc_dir.to_string_lossy().into_owned()],
                 last_synced_at: None,
                 last_synced_hash: None,
                 last_remote_zip: None,
@@ -1037,5 +1172,68 @@ mod tests {
         let r3 = compare_game_with_context(&untracked, &ctx);
         assert_eq!(r3.state, SaveSyncOriginState::Untracked);
         assert_eq!(r3.recommended_action, "none");
+    }
+
+    #[test]
+    fn pc_records_aggregate_save_dirs_and_never_fake_synced_without_local_proof() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d1 = tmp.path().join("dir1");
+        let d2 = tmp.path().join("dir2");
+        fs::create_dir_all(&d1).unwrap();
+        fs::create_dir_all(&d2).unwrap();
+        fs::write(d1.join("a.sav"), b"12345").unwrap();
+        fs::write(d2.join("b.sav"), b"6789012").unwrap();
+
+        let cfg = tmp.path().join("config.json");
+        let state = tmp.path().join("state.json");
+        fs::write(
+            &cfg,
+            serde_json::json!({
+                "games": [
+                    {
+                        "name": "MultiDir Game",
+                        "save_dirs": [d1.to_string_lossy()],
+                        "custom_save_paths": [d2.to_string_lossy(), d1.to_string_lossy()]
+                    },
+                    {
+                        "name": "Dynamic Game",
+                        "save_dirs": [],
+                        "custom_save_paths": []
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            &state,
+            serde_json::json!({
+                "games": {
+                    "dynamic-game": {
+                        "name": "Dynamic Game",
+                        "last_synced_at": "2026-12-27T19:00:00Z"
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let pc_games = load_pc_records(&cfg, &state);
+        let multi = pc_games.iter().find(|g| g.name == "MultiDir Game").unwrap();
+        let stats = inspect_local_paths_stats(&multi.paths);
+        assert!(stats.exists);
+        assert_eq!(stats.file_count, 2);
+        assert_eq!(stats.total_bytes, 12);
+
+        let ctx = SaveComparisonContext {
+            pc_games,
+            ..Default::default()
+        };
+        let dyn_probe = base_probe(9, "Dynamic Game", "PC");
+        let res = compare_game_with_context(&dyn_probe, &ctx);
+        assert_eq!(res.state, SaveSyncOriginState::Unverified);
+        assert_eq!(res.confidence, "agent_only");
+        assert!(res.local.as_ref().is_some_and(|l| !l.exists));
     }
 }

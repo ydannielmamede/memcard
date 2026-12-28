@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { useOptionalUiPrefs, type ThemeMode } from "../../app/providers/UiPrefs";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
@@ -264,131 +267,160 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
 
         {activeTab === "general" ? (
           <>
-            <section className={styles.prefList} aria-label="Preferências deste computador">
-              <div className={styles.prefRow}>
-                <div className={styles.prefCopy}>
-                  <span className={styles.prefTitle}>Tema</span>
-                  <span className={styles.prefDesc}>
-                    Escolha entre seguir o sistema ({uiPrefs?.theme === "light" ? "Claro" : "Escuro"}) ou fixar um tema.
-                  </span>
+            <Panel>
+              <h2 className={styles.sectionTitle}>Aparência</h2>
+              <div className={styles.prefList} aria-label="Aparência">
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Tema</span>
+                    <span className={styles.prefDesc}>
+                      Escolha entre seguir o sistema ({uiPrefs?.theme === "light" ? "Claro" : "Escuro"}) ou fixar um tema.
+                    </span>
+                  </div>
+                  <SegmentedControl<ThemeMode>
+                    ariaLabel="Tema da interface"
+                    mode="group"
+                    value={backend.settings.theme}
+                    onChange={(mode) => void handleLocalChange({ theme: mode })}
+                    options={[
+                      { value: "system", label: "Sistema" },
+                      { value: "dark", label: "Escuro" },
+                      { value: "light", label: "Claro" },
+                    ]}
+                  />
                 </div>
-                <SegmentedControl<ThemeMode>
-                  ariaLabel="Tema da interface"
-                  mode="group"
-                  value={backend.settings.theme}
-                  onChange={(mode) => void handleLocalChange({ theme: mode })}
-                  options={[
-                    { value: "system", label: "Sistema" },
-                    { value: "dark", label: "Escuro" },
-                    { value: "light", label: "Claro" },
-                  ]}
-                />
-              </div>
 
-              <div className={styles.prefRow}>
-                <div className={styles.prefCopy}>
-                  <span className={styles.prefTitle}>Layout compacto</span>
-                  <span className={styles.prefDesc}>
-                    Reduz margens e largura da barra lateral para telas menores.
-                  </span>
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Layout compacto</span>
+                    <span className={styles.prefDesc}>
+                      Reduz margens e largura da barra lateral para telas menores.
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Layout compacto"
+                    checked={backend.settings.compact}
+                    onChange={(next) => void handleLocalChange({ compact: next })}
+                  />
                 </div>
-                <ToggleSwitch
-                  ariaLabel="Layout compacto"
-                  checked={backend.settings.compact}
-                  onChange={(next) => void handleLocalChange({ compact: next })}
-                />
               </div>
+            </Panel>
 
-              <div className={styles.prefRow}>
-                <div className={styles.prefCopy}>
-                  <span className={styles.prefTitle}>Permitir HTTP local (sem TLS)</span>
-                  <span className={styles.prefDesc}>
-                    Use apenas em rede doméstica confiável quando não houver HTTPS configurado.
-                  </span>
+            <Panel>
+              <h2 className={styles.sectionTitle}>Rede</h2>
+              <div className={styles.prefList} aria-label="Rede">
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Permitir HTTP local (sem criptografia)</span>
+                    <span className={styles.prefDesc}>
+                      Aceita conexão sem HTTPS na sua rede doméstica.
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Permitir HTTP local (sem criptografia)"
+                    checked={backend.settings.allowInsecureLocalHttp}
+                    onChange={(next) => void handleLocalChange({ allowInsecureLocalHttp: next })}
+                  />
                 </div>
-                <ToggleSwitch
-                  ariaLabel="Permitir HTTP local (sem TLS)"
-                  checked={backend.settings.allowInsecureLocalHttp}
-                  onChange={(next) => void handleLocalChange({ allowInsecureLocalHttp: next })}
-                />
               </div>
-
-              <div className={styles.prefRow}>
-                <div className={styles.prefCopy}>
-                  <span className={styles.prefTitle}>Enviar diagnóstico (opt-in)</span>
-                  <span className={styles.prefDesc}>
-                    Métricas anônimas de sucesso/erro; nunca coleta conteúdo de saves.
-                  </span>
+              {backend.settings.allowInsecureLocalHttp ? (
+                <div style={{ marginTop: 10 }}>
+                  <Callout tone="warning" title="Risco de segurança ativo">
+                    Com HTTP local ativo, seus dados e credenciais trafegam sem criptografia na rede.
+                    Use apenas em rede doméstica confiável.
+                  </Callout>
                 </div>
-                <ToggleSwitch
-                  ariaLabel="Enviar métricas anônimas de sucesso/erro"
-                  checked={Boolean(backend.settings.telemetryOptIn)}
-                  onChange={(next) => void handleLocalChange({ telemetryOptIn: next })}
-                />
-              </div>
-
-              <div className={styles.prefRow}>
-                <div className={styles.prefCopy}>
-                  <span className={styles.prefTitle}>Exportar diagnóstico</span>
-                  <span className={styles.prefDesc}>
-                    Gera um relatório redigido sem tokens, senhas ou caminhos sensíveis.
-                  </span>
-                </div>
-                <Button
-                  onClick={async () => {
-                    setMsg(null);
-                    setErrMsg(null);
-                    try {
-                      const res = await tauriClient.exportDiagnostics();
-                      setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
-                      toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
-                    } catch (err) {
-                      setErrMsg(normalizeCommandError(err).message);
-                    }
-                  }}
+              ) : null}
+              <div style={{ marginTop: 10 }}>
+                <Link
+                  to="/integrations"
+                  style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-accent)" }}
                 >
-                  Exportar diagnóstico (redigido)
-                </Button>
+                  Gerenciar servidor e pasta na nuvem em Conexões →
+                </Link>
               </div>
-            </section>
+            </Panel>
+
+            <Panel>
+              <h2 className={styles.sectionTitle}>Privacidade</h2>
+              <div className={styles.prefList} aria-label="Privacidade">
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Enviar diagnóstico anônimo</span>
+                    <span className={styles.prefDesc}>
+                      Métricas de erro e desempenho; nunca coleta arquivos de save.
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    ariaLabel="Enviar métricas anônimas de sucesso/erro"
+                    checked={Boolean(backend.settings.telemetryOptIn)}
+                    onChange={(next) => void handleLocalChange({ telemetryOptIn: next })}
+                  />
+                </div>
+
+                <div className={styles.prefRow}>
+                  <div className={styles.prefCopy}>
+                    <span className={styles.prefTitle}>Exportar relatório de diagnóstico</span>
+                    <span className={styles.prefDesc}>
+                      Tokens, senhas e caminhos pessoais são removidos automaticamente.
+                    </span>
+                  </div>
+                  <Button
+                    onClick={async () => {
+                      setMsg(null);
+                      setErrMsg(null);
+                      try {
+                        const res = await tauriClient.exportDiagnostics();
+                        setMsg(`Diagnóstico redigido exportado em ${res.path} (${res.bytes} bytes).`);
+                        toast.success("Diagnóstico exportado com segredos e caminhos redigidos!");
+                      } catch (err) {
+                        setErrMsg(normalizeCommandError(err).message);
+                      }
+                    }}
+                  >
+                    Exportar relatório
+                  </Button>
+                </div>
+              </div>
+            </Panel>
 
             <Panel>
               <div className={styles.row}>
                 <div className={styles.rowInfo}>
-                  <h2 className={styles.sectionTitle}>Atualizações do aplicativo</h2>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <h2 className={styles.sectionTitle}>Atualizações</h2>
+                    <StatusBadge
+                      tone={updateStatus?.updateAvailable ? "warning" : "success"}
+                      label={updateStatus?.updateAvailable ? "Nova versão disponível" : "Atualizado"}
+                    />
+                  </div>
                   <p className={styles.sectionSubtitle}>
-                    MemCard Desktop v{backend.appStatus?.appVersion ?? "0.1.0"} (AppImage) · Motores internos de sync sincronizados automaticamente em{" "}
-                    <code>~/.local/share/memcard-desktop/</code>.
+                    MemCard Desktop v{backend.appStatus?.appVersion ?? "0.1.0"} instalada.
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Tag tone={updateStatus?.updateAvailable ? "warning" : "success"}>
-                    {updateStatus?.updateAvailable ? "Nova versão disponível" : "✓ Atualizado automaticamente"}
-                  </Tag>
-                  <Button
-                    disabled={checkingUpdate}
-                    onClick={async () => {
-                      setCheckingUpdate(true);
-                      setErrMsg(null);
-                      try {
-                        const res = await tauriClient.checkAppUpdate();
-                        setUpdateStatus(res);
-                        setMsg(res.message);
-                      } catch (err) {
-                        setErrMsg(normalizeCommandError(err).message);
-                      } finally {
-                        setCheckingUpdate(false);
-                      }
-                    }}
-                  >
-                    {checkingUpdate ? "Verificando…" : "Verificar agora"}
-                  </Button>
-                </div>
+                <Button
+                  disabled={checkingUpdate}
+                  onClick={async () => {
+                    setCheckingUpdate(true);
+                    setErrMsg(null);
+                    try {
+                      const res = await tauriClient.checkAppUpdate();
+                      setUpdateStatus(res);
+                      setMsg(res.message);
+                    } catch (err) {
+                      setErrMsg(normalizeCommandError(err).message);
+                    } finally {
+                      setCheckingUpdate(false);
+                    }
+                  }}
+                >
+                  {checkingUpdate ? "Verificando…" : "Verificar agora"}
+                </Button>
               </div>
               {updateStatus?.updateAvailable && updateStatus.assetUrl && updateStatus.sha256 ? (
                 <div style={{ marginTop: 12, padding: 14, borderRadius: 10, border: "1px solid var(--border-success)", background: "var(--surface-panel-elevated)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                   <span>
-                    <strong>MemCard Desktop v{updateStatus.latestVersion}</strong> pronto para instalar (SHA-256 verificado).
+                    <strong>MemCard Desktop v{updateStatus.latestVersion}</strong> pronto para instalar.
                   </span>
                   <Button
                     tone="accent"
@@ -419,7 +451,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 <div className={styles.prefRow}>
                   <div className={styles.prefCopy}>
                     <span className={styles.prefTitle}>Verificar e instalar atualizações automaticamente</span>
-                    <span className={styles.prefDesc}>Atualizações assinadas via GitHub Releases ao abrir o aplicativo.</span>
+                    <span className={styles.prefDesc}>Atualizações verificadas ao abrir o aplicativo.</span>
                   </div>
                   <ToggleSwitch
                     ariaLabel="Verificar atualizações automaticamente"
@@ -430,7 +462,7 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 <div className={styles.prefRow}>
                   <div className={styles.prefCopy}>
                     <span className={styles.prefTitle}>Manter na bandeja ao fechar janela</span>
-                    <span className={styles.prefDesc}>Fechar (X) minimiza para o System Tray.</span>
+                    <span className={styles.prefDesc}>Continua sincronizando em segundo plano.</span>
                   </div>
                   <ToggleSwitch
                     ariaLabel="Manter na bandeja ao fechar janela"
@@ -440,22 +472,22 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 </div>
                 <div className={styles.prefRow}>
                   <div className={styles.prefCopy}>
-                    <span className={styles.prefTitle}>Notificações nativas ao abrir e fechar jogos</span>
-                    <span className={styles.prefDesc}>Confirmação rápida e erros acionáveis via D-Bus.</span>
+                    <span className={styles.prefTitle}>Notificações do sistema</span>
+                    <span className={styles.prefDesc}>Avisa sobre conflitos ou falhas de sincronização.</span>
                   </div>
                   <ToggleSwitch
-                    ariaLabel="Notificações nativas ao abrir e fechar jogos"
+                    ariaLabel="Notificações do sistema"
                     checked={backend.settings.notifyOnGameSync ?? true}
                     onChange={(next) => void handleLocalChange({ notifyOnGameSync: next })}
                   />
                 </div>
                 <div className={styles.prefRow}>
                   <div className={styles.prefCopy}>
-                    <span className={styles.prefTitle}>Detectar jogos encerrados fora do wrapper</span>
-                    <span className={styles.prefDesc}>Monitor leve sem leitura ou hash durante a partida.</span>
+                    <span className={styles.prefTitle}>Detectar jogos encerrados fora do atalho</span>
+                    <span className={styles.prefDesc}>Identifica sessões fechadas diretamente pela Steam.</span>
                   </div>
                   <ToggleSwitch
-                    ariaLabel="Detectar jogos encerrados fora do wrapper"
+                    ariaLabel="Detectar jogos encerrados fora do atalho"
                     checked={backend.settings.detectGamesOutsideWrapper ?? true}
                     onChange={(next) => void handleLocalChange({ detectGamesOutsideWrapper: next })}
                   />
@@ -463,113 +495,112 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
               </div>
             </Panel>
 
-            <Panel>
-              <div className={styles.row}>
-                <div className={styles.rowInfo}>
-                  <h2 className={styles.sectionTitle}>SteamGridDB (artes e ícones)</h2>
-                  <p className={styles.sectionSubtitle}>
-                    Usada automaticamente ao adicionar jogos e gerar atalhos .desktop com ícone
-                    real. Cascata: cofre local → proxy do servidor → SRM local.
-                  </p>
-                </div>
-                <Tag
-                  tone={
-                    autoSettings?.sgdbActiveSource && autoSettings.sgdbActiveSource !== "none"
-                      ? "success"
-                      : "neutral"
-                  }
-                >
-                  {autoSettings?.sgdbActiveSource === "keyring"
-                    ? "Cofre local"
-                    : autoSettings?.sgdbActiveSource === "server_proxy"
-                      ? "Proxy do servidor conectado"
-                      : autoSettings?.sgdbActiveSource === "srm_local"
-                        ? "Chave local do SRM"
-                        : "Não configurada"}
-                </Tag>
-              </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <input
-                  type="password"
-                  aria-label="Chave API local do SteamGridDB"
-                  placeholder={
-                    autoSettings?.sgdbHasKeyringKey
-                      ? "Chave salva no cofre (digite para substituir)"
-                      : "Cole sua chave API do SteamGridDB (opcional)"
-                  }
-                  value={sgdbKeyInput}
-                  onChange={(e) => setSgdbKeyInput(e.target.value)}
-                  style={{
-                    flex: "1 1 260px",
-                    minHeight: 34,
-                    padding: "6px 10px",
-                    borderRadius: 8,
-                    border: "1px solid var(--border-subtle)",
-                    background: "var(--surface-window)",
-                    color: "var(--text-primary)",
-                  }}
-                />
-                <Button
-                  disabled={savingSgdb || !sgdbKeyInput.trim()}
-                  onClick={async () => {
-                    setSavingSgdb(true);
-                    setMsg(null);
-                    setErrMsg(null);
-                    try {
-                      const updated = await tauriClient.sgdbKeySet(sgdbKeyInput.trim());
-                      if (updated) setAutoSettings(updated);
-                      setSgdbKeyInput("");
-                      setMsg("Chave SteamGridDB salva com segurança no cofre do sistema.");
-                      toast.success("Chave SteamGridDB salva no cofre!");
-                    } catch (err) {
-                      setErrMsg(normalizeCommandError(err).message);
-                    } finally {
-                      setSavingSgdb(false);
-                    }
-                  }}
-                >
-                  Salvar no cofre
-                </Button>
-                {autoSettings?.sgdbHasKeyringKey ? (
-                  <Button
-                    disabled={savingSgdb}
-                    onClick={async () => {
-                      setSavingSgdb(true);
-                      setMsg(null);
-                      setErrMsg(null);
-                      try {
-                        const updated = await tauriClient.sgdbKeyClear();
-                        if (updated) setAutoSettings(updated);
-                        setMsg("Chave SteamGridDB removida do cofre.");
-                        toast.info("Chave SteamGridDB removida.");
-                      } catch (err) {
-                        setErrMsg(normalizeCommandError(err).message);
-                      } finally {
-                        setSavingSgdb(false);
+            <AdvancedDetails title="Avançado (Artes SteamGridDB e diagnóstico de ferramentas)">
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                <div>
+                  <div className={styles.row}>
+                    <div className={styles.rowInfo}>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <h3 className={styles.sectionTitle}>SteamGridDB (artes e ícones)</h3>
+                        <Tag
+                          tone={
+                            autoSettings?.sgdbActiveSource && autoSettings.sgdbActiveSource !== "none"
+                              ? "success"
+                              : "neutral"
+                          }
+                        >
+                          {autoSettings?.sgdbActiveSource === "keyring"
+                            ? "Cofre local"
+                            : autoSettings?.sgdbActiveSource === "server_proxy"
+                              ? "Proxy do servidor"
+                              : autoSettings?.sgdbActiveSource === "srm_local"
+                                ? "Chave local"
+                                : "Não configurada"}
+                        </Tag>
+                      </div>
+                      <p className={styles.sectionSubtitle}>
+                        Usada automaticamente ao adicionar jogos e gerar atalhos com ícone real.
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="password"
+                      aria-label="Chave API local do SteamGridDB"
+                      placeholder={
+                        autoSettings?.sgdbHasKeyringKey
+                          ? "Chave salva no cofre (digite para substituir)"
+                          : "Cole sua chave API do SteamGridDB (opcional)"
                       }
-                    }}
-                  >
-                    Remover chave
-                  </Button>
-                ) : null}
-              </div>
-            </Panel>
+                      value={sgdbKeyInput}
+                      onChange={(e) => setSgdbKeyInput(e.target.value)}
+                      style={{ flex: "1 1 260px", minHeight: 34 }}
+                    />
+                    <Button
+                      disabled={savingSgdb || !sgdbKeyInput.trim()}
+                      onClick={async () => {
+                        setSavingSgdb(true);
+                        setMsg(null);
+                        setErrMsg(null);
+                        try {
+                          const updated = await tauriClient.sgdbKeySet(sgdbKeyInput.trim());
+                          if (updated) setAutoSettings(updated);
+                          setSgdbKeyInput("");
+                          setMsg("Chave SteamGridDB salva com segurança no cofre do sistema.");
+                          toast.success("Chave SteamGridDB salva no cofre!");
+                        } catch (err) {
+                          setErrMsg(normalizeCommandError(err).message);
+                        } finally {
+                          setSavingSgdb(false);
+                        }
+                      }}
+                    >
+                      Salvar no cofre
+                    </Button>
+                    {autoSettings?.sgdbHasKeyringKey ? (
+                      <Button
+                        disabled={savingSgdb}
+                        onClick={async () => {
+                          setSavingSgdb(true);
+                          setMsg(null);
+                          setErrMsg(null);
+                          try {
+                            const updated = await tauriClient.sgdbKeyClear();
+                            if (updated) setAutoSettings(updated);
+                            setMsg("Chave SteamGridDB removida do cofre.");
+                            toast.info("Chave SteamGridDB removida.");
+                          } catch (err) {
+                            setErrMsg(normalizeCommandError(err).message);
+                          } finally {
+                            setSavingSgdb(false);
+                          }
+                        }}
+                      >
+                        Remover chave
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
 
-            <Panel>
-              <div className={styles.row}>
-                <h2 className={styles.sectionTitle}>Diagnóstico de ferramentas</h2>
-                <Tag tone="neutral">Local (SHA-256)</Tag>
+                <div>
+                  <div className={styles.row}>
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h3 className={styles.sectionTitle}>Diagnóstico de ferramentas</h3>
+                      <Tag tone="neutral">Local (SHA-256)</Tag>
+                    </div>
+                  </div>
+                  <p className={styles.sectionSubtitle}>
+                    Ferramentas embutidas no AppImage têm prioridade sobre cópias do PATH do sistema.
+                  </p>
+                  <div style={{ marginTop: 6 }}>
+                    <ToolsDiagnosticsList
+                      tools={backend.appStatus?.tools ?? backend.pcAgent?.tools}
+                      onChanged={() => backend.refresh()}
+                    />
+                  </div>
+                </div>
               </div>
-              <p className={styles.sectionSubtitle}>
-                Ferramentas embutidas no AppImage têm prioridade sobre cópias do PATH do sistema.
-              </p>
-              <div style={{ marginTop: 6 }}>
-                <ToolsDiagnosticsList
-                  tools={backend.appStatus?.tools ?? backend.pcAgent?.tools}
-                  onChanged={() => backend.refresh()}
-                />
-              </div>
-            </Panel>
+            </AdvancedDetails>
           </>
         ) : (
           <>

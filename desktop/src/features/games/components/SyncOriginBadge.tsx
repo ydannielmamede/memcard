@@ -113,6 +113,16 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
           </svg>
         ),
       };
+    case "unverified":
+      return {
+        label: "Sem verificação local",
+        className: styles.untracked,
+        icon: (
+          <svg className={styles.icon} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.4" />
+          </svg>
+        ),
+      };
     default:
       return {
         label: "Sem save",

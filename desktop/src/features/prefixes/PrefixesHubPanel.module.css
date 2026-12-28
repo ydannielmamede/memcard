@@ -178,13 +178,13 @@
 .tableRow {
   display: grid;
   grid-template-columns:
-    minmax(200px, 1.8fr)
-    minmax(145px, 1.1fr)
-    minmax(130px, 1fr)
-    minmax(125px, 0.95fr)
+    minmax(220px, 1.9fr)
+    minmax(120px, 0.9fr)
+    minmax(160px, 1.2fr)
+    minmax(120px, 0.9fr)
     minmax(90px, 0.7fr)
-    minmax(98px, 0.75fr)
-    minmax(175px, 1.25fr);
+    minmax(145px, 1fr)
+    minmax(140px, 1fr);
   gap: 10px;
   align-items: center;
   padding: 11px 10px;
@@ -223,9 +223,8 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .cellPath {

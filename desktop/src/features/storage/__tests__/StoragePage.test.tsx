@@ -76,12 +76,12 @@ describe("StoragePage", () => {
       screen.getByRole("article", { name: "Biblioteca Disco Secundário" }),
     ).toBeInTheDocument();
 
-    expect(screen.getAllByText("Online").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Ativo").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Pouco espaço")).toBeInTheDocument();
     expect(screen.getByText("Offline")).toBeInTheDocument();
     expect(screen.getByText("Degradada")).toBeInTheDocument();
-    expect(screen.getByText("SSD")).toBeInTheDocument();
-    expect(screen.getAllByText("HDD").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Pouco espaço livre neste disco/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/SSD/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/HDD/).length).toBeGreaterThanOrEqual(1);
   });
 
   it("abre diálogo Adicionar disco, detecta biblioteca existente e bloqueia prefixos em NTFS sem confirmação", async () => {
@@ -123,10 +123,12 @@ describe("StoragePage", () => {
     renderPage();
 
     const card = screen.getByRole("article", { name: "Biblioteca HD 500GB" });
-    await user.click(within(card).getByRole("button", { name: "Desvincular" }));
-    expect(within(card).getByText(/Nenhum arquivo será apagado do disco/i)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Mais ações para HD 500GB" }));
+    await user.click(screen.getByRole("menuitem", { name: /Desvincular disco/i }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText(/nenhum arquivo.*apagado/i)).toBeInTheDocument();
 
-    await user.click(within(card).getByRole("button", { name: "Confirmar desvinculação" }));
+    await user.click(within(dialog).getByRole("button", { name: "Desvincular disco" }));
     expect(screen.queryByRole("article", { name: "Biblioteca HD 500GB" })).not.toBeInTheDocument();
   });
 
@@ -135,20 +137,18 @@ describe("StoragePage", () => {
     renderPage();
 
     const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
-    await user.click(within(card).getByRole("button", { name: "Escanear biblioteca" }));
+    await user.click(within(card).getByRole("button", { name: "Escanear" }));
     expect(within(card).getByText(/Scan rápido \(\d+ ms\)/i)).toBeInTheDocument();
-    expect(within(card).getByText(/2 Windows \(Proton\)/i)).toBeInTheDocument();
+    expect(within(card).getByText(/2 jogos Windows/i)).toBeInTheDocument();
   });
 
-  it("exibe link para gerenciar prefixos na biblioteca POSIX online", () => {
+  it("exibe ação para gerenciar ambientes na biblioteca POSIX online", async () => {
+    const user = userEvent.setup();
     renderPage();
 
     const card = screen.getByRole("article", { name: "Biblioteca SSD Sistema" });
-    const link = within(card).getByRole("link", { name: "Gerenciar prefixos" });
-    expect(link).toHaveAttribute(
-      "href",
-      expect.stringContaining("/pc-sync?tab=prefixes&library="),
-    );
+    await user.click(within(card).getByRole("button", { name: "Mais ações para SSD Sistema" }));
+    expect(screen.getByRole("menuitem", { name: "Gerenciar ambientes" })).toBeInTheDocument();
   });
 
   it("detecta pastas legadas em modo somente leitura e exibe destino sugerido", async () => {

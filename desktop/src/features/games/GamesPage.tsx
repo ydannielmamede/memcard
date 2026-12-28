@@ -4,11 +4,12 @@ import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
-import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
+import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
+import { formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameSyncComparisonDto, GamesPageDto } from "../../services/types";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
@@ -64,6 +65,9 @@ export function GamesPage({ variant }: { variant?: string }) {
         perPage: 24,
       });
       setData(res);
+      if (!res.fromCache) {
+        backend.recordServerContact(res.fetchedAt);
+      }
     } catch (err) {
       setErrorMsg(normalizeCommandError(err).message);
     } finally {
@@ -171,7 +175,12 @@ export function GamesPage({ variant }: { variant?: string }) {
       <>
         <PageHeader
           title="Jogos"
-          subtitle="Consulte saves catalogados sem abrir jogos nem sobrescrever arquivos."
+          subtitle={
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>Consulte saves catalogados sem abrir jogos nem sobrescrever arquivos.</span>
+              <SafeLibraryNotice />
+            </span>
+          }
         />
         <div className={styles.content}>
           <GamesToolbar
@@ -200,7 +209,6 @@ export function GamesPage({ variant }: { variant?: string }) {
                   ))}
                 </div>
               )}
-              <SafeLibraryNotice />
             </>
           )}
         </div>
@@ -213,9 +221,14 @@ export function GamesPage({ variant }: { variant?: string }) {
       <PageHeader
         title="Jogos"
         subtitle={
-          data
-            ? `${data.total} jogo(s) catalogado(s)${data.fetchedAt ? ` · atualizado em ${formatShortTimestamp(data.fetchedAt)}` : ""}`
-            : "Catálogo em tempo real com capas, versões e status de conflito do servidor MemCard."
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>
+              {data
+                ? pluralize(data.total, "jogo catalogado", "jogos catalogados")
+                : "Catálogo de saves, capas e versões do servidor MemCard."}
+            </span>
+            <SafeLibraryNotice />
+          </span>
         }
         actions={
           <input
@@ -362,22 +375,26 @@ export function GamesPage({ variant }: { variant?: string }) {
                   </span>
                   <span role="cell">{game.versionCount}</span>
                   <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                    {formatShortTimestamp(game.lastModified) || "—"}
+                    {formatDateTime(game.lastModified) || "—"}
                   </span>
                   <span role="cell" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     {(() => {
                       const cmp = syncStatusMap[game.id];
                       if (cmp) {
+                        if (cmp.state === "synced") return null;
                         return <SyncOriginBadge state={cmp.state} />;
                       }
-                      return (
-                        <span className={styles.statusDotRow}>
-                          <span className={game.openConflicts > 0 ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
-                          <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                            {game.openConflicts > 0 ? `Conflito (${game.openConflicts})` : "Sincronizado"}
+                      if (game.openConflicts > 0) {
+                        return (
+                          <span className={styles.statusDotRow}>
+                            <span className={styles.dotDanger} aria-hidden="true" />
+                            <span style={{ fontSize: 13, color: "var(--text-error)" }}>
+                              {pluralize(game.openConflicts, "conflito", "conflitos")}
+                            </span>
                           </span>
-                        </span>
-                      );
+                        );
+                      }
+                      return null;
                     })()}
                     {(() => {
                       const prof = getSwitchProfileBadge(game.name, game.platform);
@@ -393,10 +410,15 @@ export function GamesPage({ variant }: { variant?: string }) {
             {displayedLiveGames.map((game) => {
               const hasConflict = game.openConflicts > 0;
               const prof = getSwitchProfileBadge(game.name, game.platform);
+              const cmp = syncStatusMap[game.id];
+              const showBadge = hasConflict || (cmp && cmp.state !== "synced");
+              const hasArt = game.hasCover !== false;
               return (
                 <Link
                   key={game.id}
                   to={`/games/${game.id}`}
+                  title={game.name}
+                  aria-label={game.name}
                   className={[styles.liveCard, hasConflict ? styles.liveCardConflict : ""]
                     .filter(Boolean)
                     .join(" ")}
@@ -409,24 +431,47 @@ export function GamesPage({ variant }: { variant?: string }) {
                       fit="cover"
                       hasMedia={game.hasCover ?? true}
                     />
-                    <div className={styles.liveCoverScrim}>
-                      <h2 className={styles.liveCoverTitle}>
-                        {game.isFavorite ? "★ " : ""}
-                        {game.name}
-                      </h2>
-                    </div>
-                  </div>
-                  <div className={styles.liveStatusLine}>
-                    {syncStatusMap[game.id] ? (
-                      <SyncOriginBadge state={syncStatusMap[game.id].state} />
-                    ) : (
-                      <span className={styles.statusDotRow}>
-                        <span className={hasConflict ? styles.dotDanger : styles.dotOk} aria-hidden="true" />
-                        <span>{hasConflict ? "Conflito" : "Sincronizado"}</span>
+                    {game.isFavorite ? (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: "absolute",
+                          top: 8,
+                          right: 8,
+                          padding: "3px 6px",
+                          borderRadius: 999,
+                          background: "rgba(11, 12, 14, 0.72)",
+                          color: "var(--text-warning)",
+                          fontSize: 11.5,
+                          lineHeight: 1,
+                        }}
+                      >
+                        ★
                       </span>
+                    ) : null}
+                    {!hasArt ? (
+                      <div className={styles.liveCoverScrim}>
+                        <h2 className={styles.liveCoverTitle}>
+                          {game.name}
+                        </h2>
+                      </div>
+                    ) : (
+                      <span className="sr-only">{game.name}</span>
                     )}
-                    {prof ? <span style={{ fontSize: 11.5, color: "var(--text-muted-soft)" }}>{prof}</span> : null}
                   </div>
+                  {showBadge || prof ? (
+                    <div className={styles.liveStatusLine}>
+                      {cmp && cmp.state !== "synced" ? (
+                        <SyncOriginBadge state={cmp.state} />
+                      ) : hasConflict ? (
+                        <span className={styles.statusDotRow}>
+                          <span className={styles.dotDanger} aria-hidden="true" />
+                          <span>Conflito</span>
+                        </span>
+                      ) : <span />}
+                      {prof ? <span style={{ fontSize: 11.5, color: "var(--text-muted-soft)" }}>{prof}</span> : null}
+                    </div>
+                  ) : null}
                 </Link>
               );
             })}
@@ -454,8 +499,6 @@ export function GamesPage({ variant }: { variant?: string }) {
             </div>
           </div>
         ) : null}
-
-        <SafeLibraryNotice />
       </div>
     </>
   );

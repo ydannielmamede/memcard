@@ -123,7 +123,7 @@ describe("game-onboarding components (dynamic, zero Figma hardcoding)", () => {
     );
     expect(screen.getByText("SampleQuest")).toBeInTheDocument();
     expect(screen.getByText("1 novo")).toBeInTheDocument();
-    expect(screen.getByText(/2 auxiliar\(es\) ignorado\(s\)/)).toBeInTheDocument();
+    expect(screen.getByText(/2 auxiliares ignorados/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Configurar em 1 clique" }));
     expect(onConfigure).toHaveBeenCalledWith(sampleDetected);
@@ -195,7 +195,7 @@ describe("game-onboarding components (dynamic, zero Figma hardcoding)", () => {
       />,
     );
 
-    expect(screen.getByText(/1 ativo\(s\) · 2 órfão\(s\) limpo\(s\)/)).toBeInTheDocument();
+    expect(screen.getByText(/1 ativo · 2 órfãos limpos/)).toBeInTheDocument();
     expect(screen.getByText("Existing Native")).toBeInTheDocument();
     expect(screen.getByText("Sample Quest")).toBeInTheDocument();
     expect(screen.getByText("◷ Aguardando Steam")).toBeInTheDocument();

@@ -3,6 +3,7 @@ import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import { tauriClient } from "../../services/tauriClient";
 import type {
   PrefixAssignInputDto,
@@ -257,7 +258,7 @@ export function PrefixAssignSheet({
       ? "Saves e base serão clonados para o novo prefixo · Origem preservada."
       : saveStrategy === "copy_with_backup"
         ? (currentPrefix?.saveFileCount ?? 0) > 0
-          ? `${currentPrefix?.saveFileCount} arquivo(s) serão copiados com backup · Prefixo antigo preservado.`
+          ? `${pluralize(currentPrefix?.saveFileCount ?? 0, "arquivo será copiado", "arquivos serão copiados")} com backup · Prefixo antigo preservado.`
           : "Nenhum save detectado na origem · Prefixo antigo preservado."
         : saveStrategy === "pull_from_server"
           ? "Última versão da nuvem será restaurada no novo prefixo após trocar."
@@ -651,7 +652,7 @@ export function PrefixAssignSheet({
                   </span>
                   <span className={styles.saveDesc}>
                     {currentPrefix
-                      ? `${currentPrefix.saveFileCount} arquivo(s) detectado(s) em ${currentPrefix.name}. Cria backup automático antes e mantém o prefixo antigo intacto.`
+                      ? `${pluralize(currentPrefix.saveFileCount, "arquivo detectado", "arquivos detectados")} em ${currentPrefix.name}. Cria backup automático antes e mantém o prefixo antigo intacto.`
                       : "Cria backup automático antes e nunca apaga o prefixo antigo."}
                   </span>
                 </span>

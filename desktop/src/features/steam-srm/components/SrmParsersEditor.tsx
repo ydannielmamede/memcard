@@ -1,6 +1,7 @@
 import { Button } from "../../../components/ui/Button";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Tag } from "../../../components/ui/Tag";
+import { pluralize } from "../../../services/formatters";
 import type {
   ProtonToolDto,
   SrmParserEntryDto,
@@ -381,7 +382,11 @@ export function SrmParsersEditor({
         ) : null}
         {externalParsersCount > 0 ? (
           <span className={styles.externalNote}>
-            {externalParsersCount} parser(s) externo(s) serão preservados.
+            {pluralize(
+              externalParsersCount,
+              "parser externo será preservado",
+              "parsers externos serão preservados",
+            )}.
           </span>
         ) : null}
       </div>

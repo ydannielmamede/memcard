@@ -1,7 +1,12 @@
 import { useState } from "react";
-import { Button, LinkButton } from "../../../components/ui/Button";
+import { useNavigate } from "react-router-dom";
+import { ActionMenu } from "../../../components/ui/ActionMenu";
+import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
+import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { Tag } from "../../../components/ui/Tag";
+import { pluralize } from "../../../services/formatters";
 import type {
   DiskKind,
   LibraryStatus,
@@ -83,6 +88,7 @@ export function DiskLibraryCard({
   onUpdate,
   onRemove,
 }: DiskLibraryCardProps) {
+  const navigate = useNavigate();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(library.label);
@@ -96,6 +102,8 @@ export function DiskLibraryCard({
 
   const st = statusMeta(library.status);
   const usedPct = library.usedPct ?? 0;
+  const isCriticalSpace = usedPct >= 92;
+  const isWarningSpace = !isCriticalSpace && (usedPct >= 80 || library.lowSpaceWarning);
   const activeChips = SUBDIR_LABELS.filter((item) => library.subdirs[item.key]);
   const needsPrefixAck =
     editing && draftSubdirs.prefixes && !library.supportsLinuxPrefixes && !allowIncompat;
@@ -119,32 +127,45 @@ export function DiskLibraryCard({
           <div className={styles.libraryTitleRow}>
             <h3 className={styles.libraryTitle}>{library.label}</h3>
             {library.isDefault ? <Tag tone="selection">Padrão</Tag> : null}
-            <Tag tone="info">{diskKindLabel(library.diskKind)}</Tag>
-            {library.filesystem ? <Tag tone="neutral">{library.filesystem}</Tag> : null}
-            <Tag tone={st.tone}>{st.label}</Tag>
+            <StatusBadge
+              tone={
+                isCriticalSpace
+                  ? "danger"
+                  : isWarningSpace
+                    ? "warning"
+                    : st.tone === "success"
+                      ? "success"
+                      : st.tone === "warning"
+                        ? "warning"
+                        : "neutral"
+              }
+              label={
+                isCriticalSpace
+                  ? "Pouco espaço"
+                  : isWarningSpace
+                    ? "Quase cheio"
+                    : library.status === "online"
+                      ? "Ativo"
+                      : st.label
+              }
+            />
           </div>
-          <p className={styles.libraryPath}>{library.rootPath}</p>
+          <p className={styles.libraryPath}>
+            {library.rootPath}
+            {library.filesystem ? ` (${diskKindLabel(library.diskKind)} · ${library.filesystem})` : ""}
+          </p>
           {library.mountPoint ? (
             <p className={styles.sectionSubtitle}>Ponto de montagem: {library.mountPoint}</p>
           ) : null}
         </div>
 
         <div className={styles.libraryActions}>
-          {!library.isDefault ? (
-            <Button
-              disabled={busy}
-              className={styles.compactAction}
-              onClick={() => onSetDefault(library.id)}
-            >
-              Definir padrão
-            </Button>
-          ) : null}
           <Button
             disabled={busy || library.status === "offline"}
             className={styles.compactAction}
             onClick={() => onScan(library.id)}
           >
-            Escanear biblioteca
+            Escanear
           </Button>
           <Button
             disabled={busy || library.status === "offline"}
@@ -153,34 +174,51 @@ export function DiskLibraryCard({
           >
             Abrir pasta
           </Button>
-          {canManagePrefixes ? (
-            <LinkButton
-              to={`/pc-sync?tab=prefixes&library=${encodeURIComponent(library.id)}`}
-              className={styles.compactAction}
-            >
-              Gerenciar prefixos
-            </LinkButton>
-          ) : null}
-          <Button
-            disabled={busy}
-            className={styles.compactAction}
-            onClick={() => {
-              setDraftLabel(library.label);
-              setDraftSubdirs(library.subdirs);
-              setAllowIncompat(false);
-              setEditing((prev) => !prev);
-            }}
-          >
-            {editing ? "Cancelar edição" : "Editar"}
-          </Button>
-          <Button
-            tone="danger"
-            disabled={busy}
-            className={styles.compactAction}
-            onClick={() => setConfirmRemove((prev) => !prev)}
-          >
-            Desvincular
-          </Button>
+          <ActionMenu
+            ariaLabel={`Mais ações para ${library.label}`}
+            items={[
+              ...(!library.isDefault
+                ? [
+                    {
+                      id: "default",
+                      label: "Definir como padrão",
+                      disabled: busy,
+                      onSelect: () => onSetDefault(library.id),
+                    },
+                  ]
+                : []),
+              ...(canManagePrefixes
+                ? [
+                    {
+                      id: "prefixes",
+                      label: "Gerenciar ambientes",
+                      onSelect: () =>
+                        navigate(`/pc-sync?tab=prefixes&library=${encodeURIComponent(library.id)}`),
+                    },
+                  ]
+                : []),
+              {
+                id: "edit",
+                label: editing ? "Cancelar edição" : "Editar disco",
+                disabled: busy,
+                onSelect: () => {
+                  setDraftLabel(library.label);
+                  setDraftSubdirs(library.subdirs);
+                  setAllowIncompat(false);
+                  setEditing((prev) => !prev);
+                },
+              },
+              {
+                id: "remove",
+                label: "Desvincular disco…",
+                danger: true,
+                dividerBefore: true,
+                disabled: busy,
+                description: "Não apaga arquivos do disco",
+                onSelect: () => setConfirmRemove(true),
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -190,7 +228,15 @@ export function DiskLibraryCard({
             <span>
               {formatDiskBytes(library.freeBytes)} livres de {formatDiskBytes(library.totalBytes)}
             </span>
-            <span className={library.lowSpaceWarning ? styles.lowSpaceText : undefined}>
+            <span
+              className={
+                isCriticalSpace
+                  ? styles.criticalSpaceText
+                  : isWarningSpace
+                    ? styles.lowSpaceText
+                    : undefined
+              }
+            >
               {usedPct.toFixed(1)}% usado
             </span>
           </div>
@@ -204,7 +250,11 @@ export function DiskLibraryCard({
           >
             <div
               className={
-                library.lowSpaceWarning ? styles.meterFillWarning : styles.meterFill
+                isCriticalSpace
+                  ? styles.meterFillDanger
+                  : isWarningSpace
+                    ? styles.meterFillWarning
+                    : styles.meterFill
               }
               style={{ width: `${Math.min(100, Math.max(0, usedPct))}%` }}
             />
@@ -212,31 +262,25 @@ export function DiskLibraryCard({
         </div>
       ) : null}
 
-      {library.lowSpaceWarning ? (
-        <Callout tone="warning">
-          Pouco espaço livre neste disco. Evite usar <code>staging/</code> ou instalar jogos
-          pesados aqui.
+      {isCriticalSpace || isWarningSpace ? (
+        <Callout tone={isCriticalSpace ? "error" : "warning"}>
+          {isCriticalSpace
+            ? "Pouco espaço livre neste disco. Libere espaço antes de instalar jogos ou criar backups aqui."
+            : "Este disco está ficando cheio. Considere mover jogos grandes para outro disco."}
         </Callout>
       ) : null}
 
       {library.diskKind === "hdd" && library.status === "online" ? (
         <p className={styles.sectionSubtitle}>
-          Dica: HDD mecânico é ótimo para arquivo, ROMs e nativos/recompilados leves; priorize jogos
-          Windows (Proton) com streaming pesado em SSD.
+          Dica: HDD mecânico é ótimo para arquivo, ROMs e jogos leves; priorize jogos Windows pesados em SSD.
         </p>
       ) : null}
 
-      <div className={styles.chipRow} aria-label="Subpastas habilitadas">
-        {activeChips.length > 0 ? (
-          activeChips.map((chip) => (
-            <Tag key={chip.key} tone="panel">
-              {chip.label}
-            </Tag>
-          ))
-        ) : (
-          <span className={styles.sectionSubtitle}>Nenhuma subpasta habilitada.</span>
-        )}
-      </div>
+      <p className={styles.contentLabels} aria-label="Subpastas habilitadas">
+        {activeChips.length > 0
+          ? `Conteúdo: ${activeChips.map((chip) => chip.label).join("  ·  ")}`
+          : "Nenhuma subpasta habilitada."}
+      </p>
 
       {library.issues.length > 0 ? (
         <Callout tone={library.status === "offline" ? "info" : "warning"}>
@@ -250,9 +294,10 @@ export function DiskLibraryCard({
 
       {scanResult ? (
         <Callout tone="info">
-          Scan rápido ({scanResult.durationMs} ms): {scanResult.pcGamesFound.length} Windows (Proton) ·{" "}
-          {scanResult.recompsFound.length} nativo(s)/recompilado(s) · {scanResult.prefixesFound.length}{" "}
-          prefixo(s) · {scanResult.romFoldersFound.length} pasta(s) ROM.
+          Scan rápido ({scanResult.durationMs} ms): {pluralize(scanResult.pcGamesFound.length, "jogo Windows", "jogos Windows")} ·{" "}
+          {pluralize(scanResult.recompsFound.length, "nativo/recompilado", "nativos/recompilados")} ·{" "}
+          {pluralize(scanResult.prefixesFound.length, "ambiente", "ambientes")} ·{" "}
+          {pluralize(scanResult.romFoldersFound.length, "pasta de ROM", "pastas de ROM")}.
         </Callout>
       ) : null}
 
@@ -315,29 +360,20 @@ export function DiskLibraryCard({
         </div>
       ) : null}
 
-      {confirmRemove ? (
-        <div className={styles.inlineBox} role="alert">
-          <p className={styles.sectionSubtitle}>
-            Desvincular <strong>{library.label}</strong> remove apenas o registro do MemCard e das
-            raízes autorizadas. <strong>Nenhum arquivo será apagado do disco.</strong>
-          </p>
-          <div className={styles.inlineActions}>
-            <Button
-              tone="danger"
-              className={styles.compactAction}
-              onClick={() => {
-                setConfirmRemove(false);
-                onRemove(library.id);
-              }}
-            >
-              Confirmar desvinculação
-            </Button>
-            <Button className={styles.compactAction} onClick={() => setConfirmRemove(false)}>
-              Cancelar
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmDialog
+        open={confirmRemove}
+        title={`Desvincular ${library.label}?`}
+        description="Remove apenas o registro deste disco no MemCard e das pastas monitoradas."
+        consequence="Nenhum arquivo será apagado do disco."
+        confirmLabel="Desvincular disco"
+        tone="danger"
+        busy={busy}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={() => {
+          setConfirmRemove(false);
+          onRemove(library.id);
+        }}
+      />
     </article>
   );
 }

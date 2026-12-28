@@ -3,12 +3,16 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   GameDetailDto,
@@ -23,7 +27,6 @@ import { GameCover, invalidateGameMedia } from "./components/GameCover";
 import { HeroMoreMenu } from "./components/HeroMoreMenu";
 import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
-import { SyncOriginBadge } from "./components/SyncOriginBadge";
 import { TimelineIcon } from "./components/TimelineIcons";
 import { formatPlatformLabel } from "../../services/platformLabels";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
@@ -106,7 +109,6 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [restoreVersionId, setRestoreVersionId] = useState<number | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [deleteVersionId, setDeleteVersionId] = useState<number | null>(null);
-  const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [showGameDeleteConfirm, setShowGameDeleteConfirm] = useState(false);
   const [gameDeleteConfirmText, setGameDeleteConfirmText] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -125,6 +127,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
   const [syncActionBusy, setSyncActionBusy] = useState(false);
   const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
   const [prefixSheetOpen, setPrefixSheetOpen] = useState(false);
+  const [prefixExpanded, setPrefixExpanded] = useState(false);
   const [prefixBusy, setPrefixBusy] = useState(false);
   const autoFetchedRef = useRef<Set<string>>(new Set());
 
@@ -135,6 +138,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     try {
       const res = await tauriClient.getGameDetail(numericId);
       setDetail(res);
+      if (!res.fromCache) {
+        backend.recordServerContact(res.fetchedAt);
+      }
       setRetentionInput(
         res.retentionKeepOverride !== null ? String(res.retentionKeepOverride) : "",
       );
@@ -159,11 +165,13 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     setSyncComparisonLoading(true);
     try {
       const latest = target.versions[0];
+      const openConflictsCount =
+        (target as GameDetailDto & { openConflicts?: number }).openConflicts ?? 0;
       const cmp = await tauriClient.getGameLocalSyncStatus(target.id, {
         gameId: target.id,
         name: target.name,
         platform: target.platform,
-        openConflicts: 0,
+        openConflicts: openConflictsCount,
         latestVersionId: latest?.id ?? null,
         latestFilename: latest?.filename ?? null,
         latestRelativePath: latest?.relativePath ?? null,
@@ -320,7 +328,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       } else {
         const parts: string[] = [];
         if (res.copiedSaveFiles > 0) {
-          parts.push(`${res.copiedSaveFiles} save(s) copiados com backup`);
+          parts.push(pluralize(res.copiedSaveFiles, "save copiado com backup", "saves copiados com backup"));
         }
         if (res.runtimeProvisioned) {
           parts.push("Visual C++ 2015–2022 instalado automaticamente");
@@ -393,7 +401,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     setPrefixBusy(true);
     try {
       const res = await tauriClient.prefixRepair(prefixPath);
-      toast.success(`Prefixo reparado (${res.preservedFiles} save(s) preservados).`);
+      toast.success(`Prefixo reparado (${pluralize(res.preservedFiles, "save preservado", "saves preservados")}).`);
       await loadPrefixSnapshot();
     } catch (err) {
       toast.error(normalizeCommandError(err).message);
@@ -791,21 +799,20 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
     ]);
   };
 
-  const handleDeleteVersionConfirm = async (versionId: number) => {
+  const handleDeleteVersionConfirm = async (versionId: number, confirmation = "CONFIRMAR") => {
     if (!detail) return;
     setDeleteBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const res = await tauriClient.deleteVersion(versionId, deleteConfirmText.trim());
+      const res = await tauriClient.deleteVersion(versionId, confirmation);
       setDeleteVersionId(null);
-      setDeleteConfirmText("");
       await refreshAfterDelete();
 
       if (res.gameDeleted) {
         invalidateGameMedia(detail.id, "cover");
         invalidateGameMedia(detail.id, "banner");
-        const deletedMessage = `Último save de "${res.gameName}" apagado de todo o sistema (${res.deletedSnapshots} snapshot(s) liberado(s)). Jogo removido do catálogo.`;
+        const deletedMessage = `Último save de "${res.gameName}" apagado de todo o sistema (${pluralize(res.deletedSnapshots, "snapshot liberado", "snapshots liberados")}). Jogo removido do catálogo.`;
         toast.success(`Saves de "${res.gameName}" apagados.`);
         navigate("/games", { replace: true, state: { deletedMessage } });
         return;
@@ -813,8 +820,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
 
       const parts = [
         `Versão #${versionId} apagada`,
-        `${res.deletedActiveFiles.length} arquivo(s) ativo(s)`,
-        `${res.deletedSnapshots} snapshot(s)`,
+        pluralize(res.deletedActiveFiles.length, "arquivo ativo", "arquivos ativos"),
+        pluralize(res.deletedSnapshots, "snapshot", "snapshots"),
       ];
       if (res.manifestUpdated) parts.push("manifesto atualizado");
       if (res.tombstoneWritten) parts.push("tombstone gravado para sincronização");
@@ -849,8 +856,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       const warningSuffix =
         res.warnings.length > 0 ? ` Avisos locais: ${res.warnings.join(" | ")}` : "";
       const deletedMessage =
-        `"${res.gameName}" e ${res.deletedVersionIds.length} versão(ões) apagado(s) de todo o sistema ` +
-        `(${res.deletedActiveFiles.length} arquivo(s) ativo(s), ${res.deletedSnapshots} snapshot(s) liberado(s)).` +
+        `"${res.gameName}" e ${pluralize(res.deletedVersionIds.length, "versão apagada", "versões apagadas")} de todo o sistema ` +
+        `(${pluralize(res.deletedActiveFiles.length, "arquivo ativo", "arquivos ativos")}, ${pluralize(res.deletedSnapshots, "snapshot liberado", "snapshots liberados")}).` +
         warningSuffix;
       toast.success(`"${res.gameName}" apagado de todo o sistema.`);
       navigate("/games", { replace: true, state: { deletedMessage } });
@@ -945,9 +952,9 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                     <Tag tone="selection">{formatPlatformLabel(detail.platform)}</Tag>
                     {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
                     <span className={styles.meta}>
-                      {`${detail.versions.length} versão(ões)`}
+                      {pluralize(detail.versions.length, "versão", "versões")}
                       {detail.versions[0]?.modifiedAt
-                        ? ` · atualizado em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
+                        ? ` · Último save em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
                         : ""}
                     </span>
                   </>
@@ -961,7 +968,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                 <div className={styles.steamHeroCtas}>
                   {canForcePullLocal ? (
                     <Button
-                      tone="accent"
+                      tone="default"
                       disabled={pullBusy || restoreBusy || deleteBusy}
                       onClick={() => setConfirmLocalPull((v) => !v)}
                     >
@@ -1045,7 +1052,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
               Apagar todos os saves de &ldquo;{detail.name}&rdquo;
             </h3>
             <p className={styles.meta}>
-              Esta ação é permanente: remove {detail.versions.length} versão(ões) do banco de dados,
+              Esta ação é permanente: remove {pluralize(detail.versions.length, "versão", "versões")} do banco de dados,
               arquivos ativos no servidor, snapshots, conflitos, manifestos e cópias/estado de
               sincronização locais neste PC. Um tombstone será gravado para evitar que outros
               dispositivos reenviem o save.
@@ -1053,7 +1060,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
             {detail.versions.some((v) => v.pinned) ? (
               <Callout tone="warning">
                 Atenção: este jogo possui{" "}
-                {detail.versions.filter((v) => v.pinned).length} versão(ões) fixada(s) que também
+                {pluralize(detail.versions.filter((v) => v.pinned).length, "versão fixada", "versões fixadas")} que também
                 serão apagadas permanentemente.
               </Callout>
             ) : null}
@@ -1135,21 +1142,71 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
       ) : null}
 
       {detail && isPcGame && backend.isTauri && prefixSnapshot ? (
-        <GamePrefixCard
-          prefix={gamePrefixCtx?.activePrefix ?? null}
-          binding={gamePrefixCtx?.binding ?? null}
-          protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
-          isOverride={Boolean(gamePrefixCtx?.isOverride)}
-          srmDefaultProton={prefixSnapshot.srmDefaultProton}
-          protonTools={prefixSnapshot.protonTools}
-          currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
-          steamRunning={prefixSnapshot.steamRunning}
-          busy={prefixBusy}
-          onOpenDir={(p) => void handleOpenPrefixDir(p)}
-          onRepair={(p) => void handleRepairPrefix(p)}
-          onChangePrefix={() => setPrefixSheetOpen(true)}
-          onQuickChangeProton={handleQuickChangeProton}
-        />
+        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <button
+            type="button"
+            aria-expanded={prefixExpanded}
+            onClick={() => setPrefixExpanded((v) => !v)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              width: "100%",
+              padding: "13px 18px",
+              borderRadius: "var(--radius-lg)",
+              border: "1px solid var(--border-default)",
+              background: "var(--surface-panel)",
+              color: "var(--text-primary)",
+              fontSize: 13.5,
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span aria-hidden="true">{prefixExpanded ? "▾" : "▸"}</span>
+              <span>Ambiente Windows e compatibilidade</span>
+              <StatusBadge
+                tone={
+                  gamePrefixCtx?.activePrefix?.health === "corrupted"
+                    ? "danger"
+                    : gamePrefixCtx?.activePrefix
+                      ? "success"
+                      : "neutral"
+                }
+                label={
+                  gamePrefixCtx?.activePrefix?.health === "corrupted"
+                    ? "Corrompido"
+                    : gamePrefixCtx?.activePrefix
+                      ? "Ativo"
+                      : "Não detectado"
+                }
+              />
+              <span style={{ fontSize: 12.5, fontWeight: 400, color: "var(--text-muted-soft)" }}>
+                {gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
+                {gamePrefixCtx?.activePrefix
+                  ? ` · ${pluralize(gamePrefixCtx.activePrefix.saveFileCount, "arquivo de usuário", "arquivos de usuário")}`
+                  : ""}
+              </span>
+            </span>
+          </button>
+          {prefixExpanded ? (
+            <GamePrefixCard
+              prefix={gamePrefixCtx?.activePrefix ?? null}
+              binding={gamePrefixCtx?.binding ?? null}
+              protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
+              isOverride={Boolean(gamePrefixCtx?.isOverride)}
+              srmDefaultProton={prefixSnapshot.srmDefaultProton}
+              protonTools={prefixSnapshot.protonTools}
+              currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
+              steamRunning={prefixSnapshot.steamRunning}
+              busy={prefixBusy}
+              onOpenDir={(p) => void handleOpenPrefixDir(p)}
+              onRepair={(p) => void handleRepairPrefix(p)}
+              onChangePrefix={() => setPrefixSheetOpen(true)}
+              onQuickChangeProton={handleQuickChangeProton}
+            />
+          ) : null}
+        </section>
       ) : null}
 
       {detail ? (
@@ -1157,7 +1214,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
           <section className={styles.timelineSection}>
             <div className={styles.timelineHeader}>
               <h2 className={styles.versionsTitle}>
-                Linha do tempo · {detail.versions.length} versão(ões)
+                Linha do tempo · {pluralize(detail.versions.length, "versão", "versões")}
               </h2>
               <p className={styles.meta}>
                 Restaure uma versão ou fixe um save para protegê-lo da retenção automática.
@@ -1184,18 +1241,8 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                           <span>{v.filename}</span>
                           {isCurrent ? (
                             <span className={styles.currentPill}>
-                              <TimelineIcon name="check" size={12} />
-                              Save atual
+                              Atual
                             </span>
-                          ) : null}
-                          {isCurrent && syncComparison?.state === "synced" ? (
-                            <SyncOriginBadge state="synced" />
-                          ) : null}
-                          {isCurrent && syncComparison?.state === "local_ahead" ? (
-                            <SyncOriginBadge state="local_ahead" />
-                          ) : null}
-                          {isCurrent && syncComparison?.state === "server_ahead" ? (
-                            <SyncOriginBadge state="server_ahead" />
                           ) : null}
                           {v.pinned ? (
                             <span className={styles.pinnedPill}>
@@ -1226,72 +1273,15 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                         ) : null}
                       </div>
                       <div className={styles.versionActions}>
-                        <button
-                          type="button"
-                          className={styles.iconActionBtn}
-                          disabled={!canWrite}
-                          aria-label="Editar nota"
-                          title="Editar nota"
-                          onClick={() => {
-                            setEditingNoteId(editingNoteId === v.id ? null : v.id);
-                            setNoteDraft(v.note);
-                          }}
-                        >
-                          <TimelineIcon name="pen" size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className={[
-                            styles.iconActionBtn,
-                            v.pinned ? styles.iconActionBtnPinActive : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          disabled={!canWrite}
-                          aria-label={v.pinned ? "Desafixar versão" : "Fixar versão"}
-                          title={v.pinned ? "Desafixar versão" : "Fixar versão"}
-                          onClick={() => void handleTogglePin(v.id, v.pinned)}
-                        >
-                          <TimelineIcon name={v.pinned ? "pin-filled" : "pin"} size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.iconActionBtn}
+                        <Button
                           aria-label="Baixar cópia (.zip)"
                           title="Baixar cópia (.zip)"
                           onClick={() => void handleDownload(v.id, v.sha256)}
                         >
-                          <TimelineIcon name="download" size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className={[styles.iconActionBtn, styles.iconActionBtnDanger].join(" ")}
-                          disabled={!canRestore || deleteBusy}
-                          aria-label="Apagar versão"
-                          title={
-                            !canRestore
-                              ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
-                              : "Apagar versão permanentemente"
-                          }
-                          onClick={() => {
-                            setDeleteVersionId(deleteVersionId === v.id ? null : v.id);
-                            setRestoreVersionId(null);
-                            setShowGameDeleteConfirm(false);
-                            setDeleteConfirmText("");
-                          }}
-                        >
-                          <TimelineIcon name="trash" size={15} />
-                        </button>
-                        {isCurrent ? (
-                          <span
-                            className={styles.inUsePill}
-                            title="Esta já é a versão ativa no servidor"
-                            aria-label="Em uso: esta já é a versão ativa no servidor"
-                          >
-                            <TimelineIcon name="check" size={14} />
-                            Em uso
-                          </span>
-                        ) : (
+                          <TimelineIcon name="download" size={14} />
+                          Baixar
+                        </Button>
+                        {!isCurrent ? (
                           <button
                             type="button"
                             className={styles.restoreSlotBtn}
@@ -1299,7 +1289,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                             aria-label="Restaurar"
                             title={
                               !canRestore
-                                ? "Requer ALLOW_RESTORE=True no servidor e token com escopo write/admin."
+                                ? "Requer permissão de restauração no servidor."
                                 : "Restaurar esta versão como save ativo no servidor"
                             }
                             onClick={() => {
@@ -1311,7 +1301,40 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                             <TimelineIcon name="restore" size={14} />
                             Restaurar
                           </button>
-                        )}
+                        ) : null}
+                        <ActionMenu
+                          ariaLabel={`Mais ações para ${v.filename}`}
+                          items={[
+                            {
+                              id: "note",
+                              label: "Editar nota",
+                              disabled: !canWrite,
+                              onSelect: () => {
+                                setEditingNoteId(editingNoteId === v.id ? null : v.id);
+                                setNoteDraft(v.note);
+                              },
+                            },
+                            {
+                              id: "pin",
+                              label: v.pinned ? "Desafixar versão" : "Fixar versão",
+                              disabled: !canWrite,
+                              onSelect: () => void handleTogglePin(v.id, v.pinned),
+                            },
+                            {
+                              id: "delete",
+                              label: "Excluir versão…",
+                              danger: true,
+                              dividerBefore: true,
+                              disabled: !canRestore || deleteBusy,
+                              description: v.pinned ? "Versão fixada" : undefined,
+                              onSelect: () => {
+                                setDeleteVersionId(v.id);
+                                setRestoreVersionId(null);
+                                setShowGameDeleteConfirm(false);
+                              },
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                     {editingNoteId === v.id ? (
@@ -1397,71 +1420,6 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                         </div>
                       </div>
                     ) : null}
-                    {deleteVersionId === v.id ? (
-                      <div
-                        role="region"
-                        aria-label={`Confirmar exclusão de ${v.filename}`}
-                        className={`${styles.confirmBox} ${styles.confirmBoxDanger}`}
-                      >
-                        <h4 style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-                          Confirmar exclusão permanente de {v.filename} (#{v.id})
-                        </h4>
-                        <p className={styles.meta}>
-                          Este save será apagado permanentemente do servidor, snapshots, banco de dados
-                          e cópias/estado de sincronização locais para evitar erros de sincronização.
-                        </p>
-                        {v.pinned ? (
-                          <Callout tone="warning">
-                            Esta versão está fixada (protegida contra retenção automática).
-                          </Callout>
-                        ) : null}
-                        {detail.versions.length === 1 ? (
-                          <Callout tone="warning">
-                            Esta é a única versão deste jogo. Ao apagá-la, o jogo também será removido
-                            do catálogo e um tombstone impedirá ressincronização automática.
-                          </Callout>
-                        ) : null}
-                        <p className={styles.meta}>
-                          Digite <code>CONFIRMAR</code> para apagar esta versão permanentemente.
-                        </p>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                          <input
-                            type="text"
-                            autoFocus
-                            placeholder="CONFIRMAR"
-                            value={deleteConfirmText}
-                            onChange={(e) => setDeleteConfirmText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (
-                                e.key === "Enter" &&
-                                deleteConfirmText.trim().toUpperCase() === "CONFIRMAR" &&
-                                !deleteBusy
-                              ) {
-                                void handleDeleteVersionConfirm(v.id);
-                              }
-                            }}
-                          />
-                          <Button
-                            tone="danger"
-                            disabled={
-                              deleteBusy || deleteConfirmText.trim().toUpperCase() !== "CONFIRMAR"
-                            }
-                            onClick={() => void handleDeleteVersionConfirm(v.id)}
-                          >
-                            {deleteBusy ? "Apagando..." : "Apagar permanentemente"}
-                          </Button>
-                          <Button
-                            disabled={deleteBusy}
-                            onClick={() => {
-                              setDeleteVersionId(null);
-                              setDeleteConfirmText("");
-                            }}
-                          >
-                            Cancelar
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
                   </div>
                 );
               })}
@@ -1489,7 +1447,7 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
                   className={styles.retentionInput}
                 />
               </label>
-              <Button tone="accent" disabled={!canWrite} onClick={() => void handleSaveRetention()}>
+              <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
                 Salvar retenção
               </Button>
             </Panel>
@@ -1504,6 +1462,38 @@ export function GameDetailPage({ readOnly = false }: { variant?: string; readOnl
             ) : null}
           </div>
         </div>
+      ) : null}
+
+      {detail ? (
+        <ConfirmDialog
+          open={deleteVersionId !== null}
+          title={(() => {
+            const target = detail.versions.find((item) => item.id === deleteVersionId);
+            return target ? `Excluir ${target.filename}?` : "Excluir versão?";
+          })()}
+          description="Esta versão será removida permanentemente do servidor, dos snapshots e do histórico deste computador."
+          consequence={(() => {
+            const target = detail.versions.find((item) => item.id === deleteVersionId);
+            if (!target) return undefined;
+            if (detail.versions.length === 1) {
+              return "Esta é a única versão deste jogo. Ao excluí-la, o jogo também será removido da biblioteca.";
+            }
+            if (target.pinned) {
+              return "Esta versão está fixada (protegida contra limpeza automática) e mesmo assim será apagada.";
+            }
+            return "Não será possível desfazer esta exclusão.";
+          })()}
+          confirmLabel="Excluir versão"
+          tone="danger"
+          requireKeyword="CONFIRMAR"
+          busy={deleteBusy}
+          onCancel={() => {
+            setDeleteVersionId(null);
+          }}
+          onConfirm={() => {
+            if (deleteVersionId !== null) void handleDeleteVersionConfirm(deleteVersionId, "CONFIRMAR");
+          }}
+        />
       ) : null}
 
       {detail ? (

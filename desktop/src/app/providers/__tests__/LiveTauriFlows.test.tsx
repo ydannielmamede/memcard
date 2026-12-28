@@ -1083,8 +1083,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
     renderLive("/pc-sync");
     expect(await screen.findByText("PreReg Title")).toBeInTheDocument();
-    expect(screen.getByText("◷ Aguardando 1º save")).toBeInTheDocument();
-    expect(screen.getByText("✓ Auto sync armado")).toBeInTheDocument();
+    expect(screen.getByText("Aguardando 1º save")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Adicionar jogo" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -1124,8 +1123,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/settings");
+    await user.click(await screen.findByText(/Avançado \(Artes SteamGridDB/i));
     expect(await screen.findByText("SteamGridDB (artes e ícones)")).toBeInTheDocument();
-    expect(screen.getByText("Proxy do servidor conectado")).toBeInTheDocument();
+    expect(screen.getByText("Proxy do servidor")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Chave API local do SteamGridDB"), "sgdb-local-test");
     await user.click(screen.getByRole("button", { name: "Salvar no cofre" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("sgdb_key_set", { apiKey: "sgdb-local-test" }));
@@ -1358,13 +1358,13 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(swOn).toBeChecked();
     expect(swOff).not.toBeChecked();
     expect(swOut).not.toBeChecked();
-    expect(screen.getByText("◷ Desativando")).toBeInTheDocument();
+    expect(screen.getByText("Desativando")).toBeInTheDocument();
   });
 
   it("PcSyncPage hides long save paths until expanded", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    const toggle = await screen.findByRole("button", { name: "Pasta configurada · ver caminho" });
+    const toggle = await screen.findByRole("button", { name: "Ver pasta" });
     expect(screen.queryByText("/saves/hollow")).not.toBeInTheDocument();
     await user.click(toggle);
     expect(await screen.findByText("/saves/hollow")).toBeInTheDocument();
@@ -1570,9 +1570,9 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   it("PcSyncPage Baixar do servidor button confirms and calls pc_agent_force_pull", async () => {
     const user = userEvent.setup();
     renderLive("/pc-sync");
-    const pullBtn = await screen.findByRole("button", { name: "Baixar do servidor" });
-    await user.click(pullBtn);
-    await user.click(await screen.findByRole("button", { name: "Confirmar" }));
+    await user.click(await screen.findByRole("button", { name: "Mais ações para Hollow Knight" }));
+    await user.click(screen.getByRole("menuitem", { name: /Baixar do servidor/ }));
+    await user.click(await screen.findByRole("button", { name: "Baixar e substituir" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", {
         gameName: "Hollow Knight",
@@ -1811,10 +1811,11 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    const delBtn = (await screen.findAllByRole("button", { name: "Apagar versão" }))[0];
-    await user.click(delBtn);
+    const menuBtns = await screen.findAllByRole("button", { name: /^Mais ações para / });
+    await user.click(menuBtns[0]);
+    await user.click(screen.getByRole("menuitem", { name: /Excluir versão/ }));
 
-    const confirmBtn = screen.getByRole("button", { name: "Apagar permanentemente" });
+    const confirmBtn = screen.getByRole("button", { name: "Excluir versão" });
     expect(confirmBtn).toBeDisabled();
 
     await user.type(screen.getByPlaceholderText("CONFIRMAR"), "CONFIRMAR");
@@ -1867,11 +1868,11 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       });
     });
     expect(
-      await screen.findByText(/"Hollow Knight" e 2 versão\(ões\) apagado\(s\) de todo o sistema/),
+      await screen.findByText(/"Hollow Knight" e 2 versões apagadas de todo o sistema/),
     ).toBeInTheDocument();
   });
 
-  it("GameDetailPage shows Em uso on latest version, pin/note icon buttons, and opens manual upload modal with native picker", async () => {
+  it("GameDetailPage shows Atual on latest version, pin/note actions in menu, and opens manual upload modal with native picker", async () => {
     const user = userEvent.setup();
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
@@ -1890,11 +1891,16 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    expect(await screen.findByText("Em uso")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Editar nota" })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Desafixar versão" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Fixar versão" })).toBeInTheDocument();
+    expect(await screen.findByText("Atual")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Baixar cópia (.zip)" })).toHaveLength(2);
+    const menuBtns = screen.getAllByRole("button", { name: /^Mais ações para / });
+    await user.click(menuBtns[0]);
+    expect(screen.getByRole("menuitem", { name: "Editar nota" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Fixar versão" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(menuBtns[1]);
+    expect(screen.getByRole("menuitem", { name: "Desafixar versão" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Enviar save manual…" }));
     expect(screen.getByRole("dialog", { name: "Enviar save manual" })).toBeInTheDocument();

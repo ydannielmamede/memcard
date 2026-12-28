@@ -18,9 +18,9 @@ const allRoutes = [
   ["/overview", "Visão geral"],
   ["/overview/offline", "Visão geral"],
   ["/overview/expired", "Visão geral"],
-  ["/connect", "Conectar ao MemCard"],
-  ["/connect/connected", "Conectar ao MemCard"],
-  ["/connect/connecting", "Conectar ao MemCard"],
+  ["/connect", "Conexões"],
+  ["/connect/connected", "Conexões"],
+  ["/connect/connecting", "Conexões"],
   ["/games", "Jogos"],
   ["/games/table", "Jogos"],
   ["/games/platform-pc", "Jogos"],
@@ -49,17 +49,16 @@ describe("AppNavigation integration", () => {
   });
 
   it("switches Topbar session state and profile label across routes", () => {
-    const { unmount } = renderApp("/connect");
+    const { unmount } = renderApp("/overview/offline");
     expect(screen.getByText("Desconectado")).toBeInTheDocument();
-    expect(screen.getByText("Dados ainda não atualizados")).toBeInTheDocument();
     unmount();
 
-    const { unmount: unmount2 } = renderApp("/connect/connecting");
-    expect(screen.getByText("Conectando")).toBeInTheDocument();
+    const { unmount: unmount2 } = renderApp("/overview/expired");
+    expect(screen.getAllByText("Sessão expirada").length).toBeGreaterThanOrEqual(1);
     unmount2();
 
-    const { unmount: unmount3 } = renderApp("/connect/connected");
-    expect(screen.getByText("Dados atualizados há 0 min")).toBeInTheDocument();
+    const { unmount: unmount3 } = renderApp("/overview");
+    expect(screen.getByText("Conectado")).toBeInTheDocument();
     unmount3();
 
     renderApp("/settings/read-only");

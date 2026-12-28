@@ -200,7 +200,9 @@ describe("Prefixes module", () => {
     );
 
     expect(screen.getByText("3 prefixos")).toBeInTheDocument();
-    expect(screen.getByText("1 órfão")).toBeInTheDocument();
+    expect(screen.getByText("Atenção necessária")).toBeInTheDocument();
+    expect(screen.queryByText("Tudo saudável")).not.toBeInTheDocument();
+    expect(screen.getAllByText("1 órfão").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Alpha Game")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Órfãos (1)" }));

@@ -2,6 +2,7 @@ import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
+import { pluralize } from "../../services/formatters";
 import type { DetectedLibraryGameDto } from "../../services/types";
 import styles from "./DetectedGamesBanner.module.css";
 
@@ -44,7 +45,7 @@ export function DetectedGamesBanner({
               </span>
               <Tag tone="info">Detectado agora</Tag>
               {extraCount > 0 ? (
-                <Tag tone="neutral">+{extraCount} outro(s)</Tag>
+                <Tag tone="neutral">+{pluralize(extraCount, "outro", "outros")}</Tag>
               ) : null}
             </div>
             <span className={styles.compactSub}>
@@ -130,7 +131,7 @@ export function DetectedGamesBanner({
                       {isNative
                         ? "Binário nativo detectado · sem Proton"
                         : game.ignoredAuxCount > 0
-                          ? `Melhor candidato · ${game.ignoredAuxCount} auxiliar(es) ignorado(s)`
+                          ? `Melhor candidato · ${pluralize(game.ignoredAuxCount, "auxiliar ignorado", "auxiliares ignorados")}`
                           : `Biblioteca ${game.libraryLabel}`}
                     </span>
                   </div>

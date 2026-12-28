@@ -9,6 +9,7 @@ import { Callout } from "../../components/ui/Callout";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import {
   mapErrorCodeToDialogId,
   normalizeCommandError,
@@ -44,7 +45,13 @@ const MOCK_DEVICES = [
  * Conectar ao MemCard — Frames Figma `3:46` (desconectado centralizado) e `3:89` (conectado).
  * Preserva 100% do pareamento por URL, WebDAV separado e configuração manual avançada.
  */
-export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
+export function ConnectPage({
+  variant: rawVariant,
+  embedded = false,
+}: {
+  variant?: string;
+  embedded?: boolean;
+}) {
   const variant = resolveConnectVariant(rawVariant);
   const backend = useBackend();
   const { openDialog } = useDialog();
@@ -857,17 +864,19 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
   // Frame 3:89 — Conectado
   return (
     <>
-      <PageHeader
-        title="Conectar ao MemCard"
-        subtitle="Gerencie o pareamento deste computador e veja os aparelhos conectados ao servidor."
-        actions={
-          backend.connectionState === "connected" ? (
-            <LinkButton to="/overview" tone="accent">
-              Ir à visão geral
-            </LinkButton>
-          ) : undefined
-        }
-      />
+      {!embedded ? (
+        <PageHeader
+          title="Conectar ao MemCard"
+          subtitle="Gerencie o pareamento deste computador e veja os aparelhos conectados ao servidor."
+          actions={
+            backend.connectionState === "connected" ? (
+              <LinkButton to="/overview" tone="accent">
+                Ir à visão geral
+              </LinkButton>
+            ) : undefined
+          }
+        />
+      ) : null}
       <div className={styles.content}>
         <Panel className={styles.vaultPanel}>
           <div className={styles.statusTagRow}>
@@ -977,7 +986,7 @@ export function ConnectPage({ variant: rawVariant }: { variant?: string }) {
             <p className={styles.sectionEyebrow}>APARELHOS CONECTADOS</p>
             <h2 className={styles.sectionTitle}>
               {connectedDevices.length > 0
-                ? `${connectedDevices.length} dispositivo(s)`
+                ? pluralize(connectedDevices.length, "dispositivo", "dispositivos")
                 : "Renovar ou parear"}
             </h2>
             {connectedDevices.length > 0 ? (

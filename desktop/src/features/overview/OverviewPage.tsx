@@ -8,6 +8,7 @@ import { Callout } from "../../components/ui/Callout";
 import { MetricCard } from "../../components/ui/MetricCard";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import {
   mapErrorCodeToDialogId,
   normalizeCommandError,
@@ -354,7 +355,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
         }
         okCount += 1;
       }
-      const msg = `${okCount} jogo(s) sincronizado(s) com sucesso.`;
+      const msg = `${pluralize(okCount, "jogo sincronizado", "jogos sincronizados")} com sucesso.`;
       setFeedbackMsg(msg);
       toast.success(msg);
       await Promise.all([backend.refreshPcAgent(), backend.refreshOverview(true), loadFeed()]);

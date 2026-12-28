@@ -457,9 +457,16 @@
   font-size: 12px;
 }
 
-.textInput:focus {
+.textInput:focus:not(:focus-visible) {
+  outline: none;
+  border-color: var(--border-hover);
+  box-shadow: none;
+}
+
+.textInput:focus-visible {
   outline: none;
   border-color: var(--border-focus);
+  box-shadow: var(--focus-ring);
 }
 
 .textInput:disabled {

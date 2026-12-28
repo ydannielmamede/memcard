@@ -3,6 +3,7 @@ import { useOptionalToast } from "../../../app/providers/Toast";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { Panel } from "../../../components/ui/Panel";
+import { pluralize } from "../../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
 import type {
   StorageLibraryCreateInputDto,
@@ -280,7 +281,7 @@ export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
           <h2 className={styles.sectionTitle}>Bibliotecas Locais (Discos)</h2>
           <p className={styles.sectionSubtitle}>
             {onlineCount} online · {offlineCount} offline
-            {degradedCount > 0 ? ` · ${degradedCount} degradada(s)` : ""} · Descoberta sob demanda
+            {degradedCount > 0 ? ` · ${pluralize(degradedCount, "degradada", "degradadas")}` : ""} · Descoberta sob demanda
           </p>
         </div>
 
@@ -307,7 +308,7 @@ export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
 
       {syncResult ? (
         <Callout tone={syncResult.warnings.length > 0 ? "warning" : "success"}>
-          Ludusavi: {syncResult.ludusaviUpdated ? `${syncResult.ludusaviRootsAdded} raiz(es) adicionada(s)` : "já sincronizado"} ·{" "}
+          Ludusavi: {syncResult.ludusaviUpdated ? pluralize(syncResult.ludusaviRootsAdded, "raiz adicionada", "raízes adicionadas") : "já sincronizado"} ·{" "}
           Nativos / Recompilados: {syncResult.switchSyncUpdated ? "atualizado" : "sem mudanças"} ·{" "}
           Windows (Proton) staging: {syncResult.pcSyncStagingUpdated ? "atualizado" : "sem mudanças"}.
           {syncResult.warnings.length > 0 ? (

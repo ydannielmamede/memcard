@@ -1,7 +1,7 @@
 import { Button } from "../../../components/ui/Button";
-import { formatShortTimestamp } from "../../../components/ui/DataStateBanner";
+import { StatusBadge, type StatusTone } from "../../../components/ui/StatusBadge";
+import { formatDateTime, pluralize } from "../../../services/formatters";
 import type { GameSyncComparisonDto } from "../../../services/types";
-import { SyncOriginBadge } from "./SyncOriginBadge";
 import styles from "./SaveOriginComparisonCard.module.css";
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -12,14 +12,74 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function confidenceLabel(confidence: string): string {
+function confidenceDescription(confidence: string, lastSyncedAt?: string | null): string {
+  const syncSuffix = lastSyncedAt ? ` · última sincronização em ${formatDateTime(lastSyncedAt)}` : "";
   switch (confidence) {
     case "exact_hash":
-      return "Hash SHA-256";
+      return `Comparado pela integridade do arquivo${syncSuffix}`;
     case "state_and_mtime":
-      return "Última sinc. + data";
+      return `Comparado pela data do arquivo${syncSuffix}`;
+    case "agent_only":
+      return `Sem leitura direta dos arquivos neste PC${syncSuffix}`;
     default:
-      return "Somente servidor";
+      return `Comparado com os dados disponíveis no servidor${syncSuffix}`;
+  }
+}
+
+function headlineAndBadge(comparison: GameSyncComparisonDto): {
+  headline: string;
+  tone: StatusTone;
+  badgeLabel: string;
+} {
+  switch (comparison.state) {
+    case "synced":
+      return {
+        headline: "Seus saves estão em dia — nenhuma ação necessária.",
+        tone: "success",
+        badgeLabel: "Sincronizado",
+      };
+    case "local_ahead":
+      return {
+        headline: "Há um save mais novo neste PC — envie para o servidor.",
+        tone: "warning",
+        badgeLabel: "Novo no local",
+      };
+    case "local_only":
+      return {
+        headline: "Save encontrado apenas neste PC — envie para proteger na nuvem.",
+        tone: "warning",
+        badgeLabel: "Só no local",
+      };
+    case "server_ahead":
+      return {
+        headline: "Há uma versão mais recente no servidor — baixe para este PC.",
+        tone: "info",
+        badgeLabel: "Novo no servidor",
+      };
+    case "server_only":
+      return {
+        headline: "Save disponível apenas no servidor — baixe para jogar neste PC.",
+        tone: "info",
+        badgeLabel: "Só no servidor",
+      };
+    case "diverged":
+      return {
+        headline: "Este PC e o servidor mudaram — compare as versões antes de decidir.",
+        tone: "danger",
+        badgeLabel: "Conflito",
+      };
+    case "unverified":
+      return {
+        headline: "Não foi possível verificar os arquivos locais deste jogo.",
+        tone: "neutral",
+        badgeLabel: "Sem verificação local",
+      };
+    default:
+      return {
+        headline: "Nenhum save registrado para este jogo ainda.",
+        tone: "neutral",
+        badgeLabel: "Sem save",
+      };
   }
 }
 
@@ -48,8 +108,7 @@ export function SaveOriginComparisonCard({
     return (
       <section className={styles.card} aria-label="Comparação entre local e servidor">
         <div className={styles.header}>
-          <span className={styles.title}>Estado do save · Local × Servidor</span>
-          <span className={styles.confidence}>Verificando arquivos locais…</span>
+          <span className={styles.title}>Verificando arquivos locais…</span>
         </div>
       </section>
     );
@@ -69,6 +128,9 @@ export function SaveOriginComparisonCard({
 
   const local = comparison.local;
   const server = comparison.server;
+  const { headline, tone, badgeLabel } = headlineAndBadge(comparison);
+  const localTime = formatDateTime(local?.modifiedAt);
+  const lastSyncTime = formatDateTime(local?.lastSyncedAt);
 
   return (
     <section
@@ -76,18 +138,20 @@ export function SaveOriginComparisonCard({
       aria-label="Comparação entre local e servidor"
     >
       <div className={styles.header}>
-        <div className={styles.titleGroup}>
-          <h2 className={styles.title}>Estado do save · Local × Servidor</h2>
-          <SyncOriginBadge state={comparison.state} long />
-          <span className={styles.confidence}>{confidenceLabel(comparison.confidence)}</span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+          <div className={styles.titleGroup}>
+            <h2 className={styles.title}>{headline}</h2>
+            <StatusBadge tone={tone} label={badgeLabel} />
+          </div>
+          <span className={styles.reason}>
+            {confidenceDescription(comparison.confidence, local?.lastSyncedAt)}
+          </span>
         </div>
 
         <div>
-          {comparison.state === "synced" ? (
-            <span className={styles.calmStatus}>Nenhuma ação necessária</span>
-          ) : comparison.recommendedAction === "push" && onPush ? (
+          {comparison.recommendedAction === "push" && onPush ? (
             <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
-              ↑ Enviar para o servidor
+              Enviar para o servidor
             </Button>
           ) : comparison.recommendedAction === "pull" && onPull ? (
             <Button
@@ -95,7 +159,7 @@ export function SaveOriginComparisonCard({
               disabled={busy || !canPull}
               onClick={onPull}
             >
-              ↓ Baixar para o local
+              Baixar para o local
             </Button>
           ) : comparison.recommendedAction === "resolve_conflict" && onResolveConflict ? (
             <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
@@ -108,7 +172,7 @@ export function SaveOriginComparisonCard({
       <div className={styles.grid}>
         <div className={styles.side}>
           <div className={styles.sideHeader}>
-            <span className={styles.sideTitle}>Local</span>
+            <span className={styles.sideTitle}>Este PC</span>
             <span
               className={[
                 styles.sideTag,
@@ -127,26 +191,31 @@ export function SaveOriginComparisonCard({
                   : local.source === "switch_agent"
                     ? "Nativo / Recomp"
                     : "Agente local"
-                : "Não encontrado"}
+                : comparison.state === "unverified"
+                  ? "Pasta gerenciada pelo agente"
+                  : "Não encontrado"}
             </span>
           </div>
           {local ? (
             <>
               <span className={styles.mono} title={local.path ?? undefined}>
-                {local.path ??
-                  (local.sha256 ? `SHA-256 ${local.sha256.slice(0, 12)}` : "Pasta configurada pelo agente")}
+                {local.path ?? "Pasta gerenciada dinamicamente pelo agente"}
               </span>
               <span className={styles.stats}>
-                {local.exists
-                  ? `${formatShortTimestamp(local.modifiedAt) || "data indisponível"} · ${formatBytes(local.totalBytes)} · ${local.fileCount} arquivo(s)`
-                  : "Save ainda não baixado no local"}
+                {local.exists && localTime
+                  ? `${localTime} · ${formatBytes(local.totalBytes)} · ${pluralize(local.fileCount, "arquivo", "arquivos")}`
+                  : local.exists
+                    ? `${formatBytes(local.totalBytes)} · ${pluralize(local.fileCount, "arquivo", "arquivos")}`
+                    : lastSyncTime
+                      ? `Última sincronização em ${lastSyncTime}`
+                      : "Save ainda não baixado neste PC"}
               </span>
               <span className={styles.reason}>{comparison.reason}</span>
             </>
           ) : (
             <>
               <span className={styles.mono}>Nenhuma pasta local vinculada</span>
-              <span className={styles.stats}>Este jogo ainda não está rastreado no local</span>
+              <span className={styles.stats}>Este jogo ainda não está rastreado neste PC</span>
               <span className={styles.reason}>{comparison.reason}</span>
             </>
           )}
@@ -173,23 +242,26 @@ export function SaveOriginComparisonCard({
           {server ? (
             <>
               <span className={styles.mono} title={server.filename ?? undefined}>
-                {server.sha256 ? `SHA-256 ${server.sha256.slice(0, 12)}` : "SHA-256 —"}
-                {server.filename ? ` · ${server.filename}` : ""}
+                {server.filename ?? "Versão salva no servidor"}
               </span>
               <span className={styles.stats}>
-                {formatShortTimestamp(server.modifiedAt) || "data indisponível"} ·{" "}
+                {formatDateTime(server.modifiedAt) || "data indisponível"} ·{" "}
                 {server.device ?? "dispositivo desconhecido"} · {formatBytes(server.size)}
               </span>
               <span className={styles.reason}>
                 {server.openConflicts > 0
-                  ? `${server.openConflicts} conflito(s) em aberto no servidor.`
-                  : "Versão atual guardada no servidor."}
+                  ? `${pluralize(server.openConflicts, "conflito aberto", "conflitos abertos")} no servidor.`
+                  : server.sha256
+                    ? "Integridade do arquivo verificada automaticamente."
+                    : "Versão atual guardada no servidor."}
               </span>
             </>
           ) : (
             <>
               <span className={styles.mono}>Sem arquivos enviados</span>
-              <span className={styles.stats}>Envie o save deste PC para criar a primeira versão</span>
+              <span className={styles.stats}>
+                Envie o save deste PC para criar a primeira versão
+              </span>
             </>
           )}
         </div>

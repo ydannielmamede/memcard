@@ -22,7 +22,8 @@ function renderGames(initialPath: string, variant?: string) {
 }
 
 describe("GamesPage", () => {
-  test("renders default cards variant with all 4 games and notice", () => {
+  test("renders default cards variant with all 4 games and notice", async () => {
+    const user = userEvent.setup();
     renderGames("/games", "cards");
 
     expect(screen.getByRole("heading", { name: "Jogos" })).toBeInTheDocument();
@@ -31,7 +32,8 @@ describe("GamesPage", () => {
     expect(screen.getByText("Celeste")).toBeInTheDocument();
     expect(screen.getByText("Zelda: Ocarina of Time")).toBeInTheDocument();
     expect(screen.getByText("Stardew Valley")).toBeInTheDocument();
-    expect(screen.getByText(/A biblioteca não executa jogos/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sobre a biblioteca" }));
+    expect(screen.getByRole("dialog", { name: "A biblioteca não executa jogos" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "☷ Tabela" })).toHaveAttribute("href", "/games/table");
   });
 

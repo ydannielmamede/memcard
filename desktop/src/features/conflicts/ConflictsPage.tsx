@@ -4,6 +4,7 @@ import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
@@ -41,6 +42,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const [viewMode, setViewMode] = useState<"list" | "compare">("list");
   const [note, setNote] = useState("");
   const [confirmText, setConfirmText] = useState("");
+  const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -459,31 +461,36 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                           </Button>
                         ) : null}
                         {detail.canUndo ? (
-                          <Button
-                            onClick={async () => {
-                              if (
-                                window.confirm(
-                                  "Desfazer esta restauração e recuperar a cópia anterior?",
-                                )
-                              ) {
-                                try {
-                                  await tauriClient.undoConflictResolution(
-                                    detail.conflict.id,
-                                    "CONFIRMAR",
-                                  );
-                                  setFeedback("Restauração desfeita; cópia anterior recuperada.");
-                                  await loadConflicts();
-                                } catch (err) {
-                                  setErrorMsg(normalizeCommandError(err).message);
-                                }
-                              }
-                            }}
-                          >
+                          <Button onClick={() => setUndoConfirmOpen(true)}>
                             Desfazer restauração
                           </Button>
                         ) : null}
                       </div>
                     ) : null}
+                    <ConfirmDialog
+                      open={undoConfirmOpen}
+                      title="Desfazer restauração?"
+                      description="Recupera a cópia anterior do save antes desta resolução de conflito."
+                      consequence="A versão aplicada na restauração será substituída pela cópia de segurança anterior."
+                      confirmLabel="Desfazer restauração"
+                      tone="warning"
+                      onCancel={() => setUndoConfirmOpen(false)}
+                      onConfirm={() => {
+                        setUndoConfirmOpen(false);
+                        void (async () => {
+                          try {
+                            await tauriClient.undoConflictResolution(
+                              detail.conflict.id,
+                              "CONFIRMAR",
+                            );
+                            setFeedback("Restauração desfeita; cópia anterior recuperada.");
+                            await loadConflicts();
+                          } catch (err) {
+                            setErrorMsg(normalizeCommandError(err).message);
+                          }
+                        })();
+                      }}
+                    />
                   </Panel>
                 )}
               </>

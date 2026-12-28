@@ -64,7 +64,6 @@ describe("OverviewPage & Shell", () => {
     renderAt("/overview/offline");
 
     expect(screen.getByText("Desconectado")).toBeInTheDocument();
-    expect(screen.getByText("Dados atualizados há 12 min")).toBeInTheDocument();
     expect(screen.getByText("△ Modo offline · Mostrando dados de há 12 min")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Testar conexão · No servidor" })).toHaveAttribute("href", "/connect");
 
@@ -80,7 +79,6 @@ describe("OverviewPage & Shell", () => {
     renderAt("/overview/expired");
 
     expect(screen.getAllByText("Sessão expirada").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Dados atualizados há 2 min")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Reconectar · No servidor" })).toHaveAttribute("href", "/connect");
     expect(screen.getByRole("link", { name: "Modo offline" })).toHaveAttribute("href", "/overview/offline");
 

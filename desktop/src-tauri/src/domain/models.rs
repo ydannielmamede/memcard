@@ -1334,6 +1334,7 @@ pub enum SaveSyncOriginState {
     ServerOnly,
     LocalOnly,
     Untracked,
+    Unverified,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

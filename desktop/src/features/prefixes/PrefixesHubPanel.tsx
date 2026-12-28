@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { Panel } from "../../components/ui/Panel";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
+import { pluralize } from "../../services/formatters";
 import type {
   PrefixAssignInputDto,
   PrefixCloneInputDto,
@@ -63,6 +67,7 @@ export function PrefixesHubPanel({
   onAssignGame,
   onCloseSteamAndApply,
 }: PrefixesHubPanelProps) {
+  const toast = useOptionalToast();
   const [filter, setFilter] = useState<PrefixFilter>("all");
   const [libraryFilter, setLibraryFilter] = useState<string | null>(initialLibraryFilter);
   const [query, setQuery] = useState("");
@@ -127,7 +132,9 @@ export function PrefixesHubPanel({
         orphan += 1;
         if (p.sizeBytes !== null) orphanSizeKnown += p.sizeBytes;
       }
-      if (p.health === "corrupted" || p.protonHealthy === false) alert += 1;
+      if (p.health === "corrupted" || p.health === "missing" || p.protonHealthy === false) {
+        alert += 1;
+      }
       if (p.sizeBytes !== null) {
         anySizeKnown = true;
         totalSizeKnown += p.sizeBytes;
@@ -177,6 +184,7 @@ export function PrefixesHubPanel({
   const healthIssuesCount =
     (snapshot?.healthReport.corruptedPrefixes.length ?? 0) +
     (snapshot?.healthReport.brokenTools.length ?? 0);
+  const needsAttentionCount = counts.orphan + counts.alert + (snapshot?.healthReport.brokenTools.length ?? 0);
 
   return (
     <div className={styles.hub}>
@@ -190,7 +198,7 @@ export function PrefixesHubPanel({
         {snapshot && snapshot.pendingApplyCount > 0 ? (
           <div className={styles.statusActions}>
             <Tag tone="warning">
-              {snapshot.pendingApplyCount} alteração(ões) pendente(s)
+              {pluralize(snapshot.pendingApplyCount, "alteração pendente", "alterações pendentes")}
             </Tag>
             {snapshot.steamRunning && onCloseSteamAndApply ? (
               <Button
@@ -237,28 +245,36 @@ export function PrefixesHubPanel({
         <div
           className={[
             styles.kpiCard,
-            counts.alert > 0 ? styles.kpiCardWarning : "",
+            needsAttentionCount > 0 ? styles.kpiCardWarning : "",
           ]
             .filter(Boolean)
             .join(" ")}
         >
-          <span className={styles.kpiLabel}>Alerta de saúde</span>
+          <span className={styles.kpiLabel}>Atenção necessária</span>
           <span
             className={[
               styles.kpiValue,
-              counts.alert > 0 ? styles.kpiValueWarning : "",
+              needsAttentionCount > 0 ? styles.kpiValueWarning : "",
             ]
               .filter(Boolean)
               .join(" ")}
           >
-            {counts.alert > 0
-              ? `${counts.alert} ${counts.alert === 1 ? "alerta" : "alertas"}`
-              : "Tudo saudável"}
+            {counts.alert > 0 && counts.orphan > 0
+              ? `${pluralize(counts.orphan, "órfão", "órfãos")} · ${pluralize(counts.alert, "alerta", "alertas")}`
+              : counts.orphan > 0
+                ? pluralize(counts.orphan, "órfão", "órfãos")
+                : counts.alert > 0
+                  ? pluralize(counts.alert, "alerta", "alertas")
+                  : (snapshot?.healthReport.brokenTools.length ?? 0) > 0
+                    ? pluralize(snapshot?.healthReport.brokenTools.length ?? 0, "falha", "falhas")
+                    : "Tudo em dia"}
           </span>
           <span className={styles.kpiSub}>
             {snapshot?.healthReport.brokenTools.length
-              ? `${snapshot.healthReport.brokenTools.length} ferramenta(s) Proton com falha`
-              : "Nenhum problema detectado"}
+              ? pluralize(snapshot.healthReport.brokenTools.length, "ferramenta Proton com falha", "ferramentas Proton com falha")
+              : counts.orphan > 0
+                ? "Ambientes sem jogo vinculado para revisar"
+                : "Nenhum problema detectado"}
           </span>
         </div>
 
@@ -275,10 +291,25 @@ export function PrefixesHubPanel({
         </div>
       </div>
 
+      {counts.orphan > 0 ? (
+        <Callout
+          tone="warning"
+          title={`${pluralize(counts.orphan, "ambiente sem jogo vinculado (órfão)", "ambientes sem jogo vinculado (órfãos)")}`}
+          actions={
+            <Button onClick={() => setFilter("orphan")}>
+              Filtrar órfãos
+            </Button>
+          }
+        >
+          Um prefixo órfão é um ambiente Windows sem nenhum jogo associado. Mover para a quarentena
+          guarda um backup dos arquivos de usuário antes de remover, sem risco de perda imediata.
+        </Callout>
+      ) : null}
+
       {snapshot && !snapshot.healthReport.healthy ? (
         <Callout
           tone="warning"
-          title={`${healthIssuesCount} alerta(s) de saúde Proton detectado(s)`}
+          title={pluralize(healthIssuesCount, "alerta de saúde Proton detectado", "alertas de saúde Proton detectados")}
           actions={
             <Button disabled={busy} onClick={() => void onRepairHealth()}>
               Reparar preservando saves
@@ -286,10 +317,10 @@ export function PrefixesHubPanel({
           }
         >
           {snapshot.healthReport.corruptedPrefixes.length > 0
-            ? `${snapshot.healthReport.corruptedPrefixes.length} prefixo(s) corrompido(s). `
+            ? `${pluralize(snapshot.healthReport.corruptedPrefixes.length, "prefixo corrompido", "prefixos corrompidos")}. `
             : ""}
           {snapshot.healthReport.brokenTools.length > 0
-            ? `${snapshot.healthReport.brokenTools.length} ferramenta(s) Proton com DLLs inválidas. `
+            ? `${pluralize(snapshot.healthReport.brokenTools.length, "ferramenta Proton com falha", "ferramentas Proton com falha")}. `
             : ""}
           O reparo reconstrói a estrutura preservando os arquivos de usuário.
         </Callout>
@@ -370,8 +401,8 @@ export function PrefixesHubPanel({
               {filteredPrefixes.map((p) => {
                 const originMeta = originBadgeMeta(p.origin);
                 const healthMeta = healthBadgeMeta(p.health);
-                const linkedNames = p.linkedGames.map((g) => g.gameName).join(", ");
                 const primaryLinkedGame = p.linkedGames[0] ?? null;
+                const isSystemGlobal = p.origin === "steam_compatdata" && p.readOnly;
 
                 return (
                   <div
@@ -388,8 +419,24 @@ export function PrefixesHubPanel({
                       <span className={styles.cellTitle} title={p.name}>
                         {p.name}
                       </span>
-                      <span className={styles.cellPath} title={p.path}>
-                        {p.path}
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span className={styles.cellPath} title={p.path}>
+                          {p.path}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.inlineLinkBtn}
+                          title="Copiar caminho completo"
+                          aria-label={`Copiar caminho de ${p.name}`}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(p.path).then(
+                              () => toast.success("Caminho copiado!"),
+                              () => toast.warning("Não foi possível copiar o caminho."),
+                            );
+                          }}
+                        >
+                          Copiar
+                        </button>
                       </span>
                     </div>
 
@@ -398,30 +445,39 @@ export function PrefixesHubPanel({
                     </div>
 
                     <div className={styles.cellStack} role="cell">
-                      {p.linkedGames.length > 0 ? (
+                      {isSystemGlobal ? (
                         <>
-                          <span className={styles.cellTitle} title={linkedNames}>
-                            {linkedNames}
+                          <span className={styles.cellTitle} style={{ color: "var(--text-info)" }}>
+                            Sistema · Global da Steam
                           </span>
+                          <span className={styles.cellSub}>Protegido · não remover</span>
+                        </>
+                      ) : p.linkedGames.length > 0 ? (
+                        <>
+                          {p.linkedGames.map((g, gi) => (
+                            <span key={`${g.appId ?? g.gameName}-${gi}`} className={styles.cellTitle}>
+                              {g.gameName}
+                            </span>
+                          ))}
                           <span className={styles.cellSub}>
                             {p.linkedGames.length > 1
-                              ? `Compartilhado (${p.linkedGames.length} jogos)`
+                              ? `Compartilhado · ${pluralize(p.linkedGames.length, "jogo", "jogos")}`
                               : p.linkedGames[0].mode === "isolated_library"
                                 ? "Isolado · ativo"
                                 : p.linkedGames[0].appId
-                                  ? `AppID ${p.linkedGames[0].appId}`
+                                  ? `Steam · AppID ${p.linkedGames[0].appId}`
                                   : "Vinculado"}
                           </span>
                         </>
                       ) : p.readOnly ? (
                         <>
-                          <span className={styles.cellSub}>Disponível p/ reusar</span>
+                          <span className={styles.cellSub}>Disponível para reusar</span>
                           <span className={styles.cellSub}>Somente leitura</span>
                         </>
                       ) : (
                         <>
-                          <span className={styles.cellSub}>Sem atalho ativo</span>
-                          <span className={styles.cellSub}>Órfão · pode vincular</span>
+                          <span className={styles.cellSub}>Sem jogo vinculado</span>
+                          <span className={styles.cellSub}>Pode vincular ou arquivar</span>
                         </>
                       )}
                     </div>
@@ -431,11 +487,11 @@ export function PrefixesHubPanel({
                         {p.protonDisplayName ?? "Padrão Steam"}
                       </span>
                       {p.protonHealthy === false ? (
-                        <span className={styles.cellSubWarn}>⚠ Alerta na ferramenta</span>
+                        <span className={styles.cellSubWarn}>Alerta na ferramenta</span>
                       ) : p.protonSource === "override" ? (
                         <Tag tone="info">Sobrescrita</Tag>
                       ) : p.protonSource === "srm_default" ? (
-                        <span className={styles.cellSub}>Padrão SRM</span>
+                        <span className={styles.cellSub}>Padrão da Steam</span>
                       ) : p.protonSource === "external" ? (
                         <span className={styles.cellSub}>Externo</span>
                       ) : (
@@ -445,20 +501,23 @@ export function PrefixesHubPanel({
 
                     <div className={styles.cellStack} role="cell">
                       <span className={styles.cellTitle}>
-                        {p.saveFileCount} {p.saveFileCount === 1 ? "arquivo" : "arquivos"}
+                        {pluralize(p.saveFileCount, "arquivo", "arquivos")}
                       </span>
                       <span className={styles.cellMono}>{formatPrefixBytes(p.sizeBytes)}</span>
                     </div>
 
-                    <div role="cell">
-                      {p.isOrphan ? (
-                        <Tag tone="error">Órfão</Tag>
-                      ) : (
-                        <Tag tone={healthMeta.tone}>
-                          {p.health === "healthy" ? "✓ " : "⚠ "}
-                          {healthMeta.label}
-                        </Tag>
-                      )}
+                    <div role="cell" style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center" }}>
+                      {p.isOrphan ? <StatusBadge tone="warning" label="Órfão" /> : null}
+                      {p.health === "corrupted" ? (
+                        <StatusBadge tone="danger" label="Corrompido" />
+                      ) : p.health === "missing" ? (
+                        <StatusBadge tone="warning" label="Pasta ausente" />
+                      ) : !p.isOrphan ? (
+                        <StatusBadge
+                          tone={p.health === "healthy" ? "success" : "warning"}
+                          label={p.health === "healthy" ? "Ativo" : healthMeta.label}
+                        />
+                      ) : null}
                     </div>
 
                     <div className={styles.rowActions} role="cell">
@@ -470,76 +529,85 @@ export function PrefixesHubPanel({
                         >
                           Reparar
                         </Button>
-                      ) : null}
-
-                      <Button
-                        className={styles.compactBtn}
-                        disabled={busy}
-                        onClick={() => void onOpenDir(p.path)}
-                      >
-                        Abrir
-                      </Button>
-
-                      {p.readOnly ? (
-                        <Button
-                          className={styles.compactBtn}
-                          disabled={busy || posixLibraries.length === 0}
-                          onClick={() => {
-                            setCloneTarget(p);
-                            setCloneName(`${p.name}-clone`);
-                          }}
-                        >
-                          Clonar
-                        </Button>
-                      ) : p.isOrphan ? (
-                        <>
-                          <Button
-                            className={styles.compactBtn}
-                            disabled={busy}
-                            onClick={() => {
-                              setLinkPickerTarget(p);
-                              setLinkGameName(availableGames[0]?.gameName ?? "");
-                            }}
-                          >
-                            Vincular
-                          </Button>
-                          <Button
-                            tone="danger"
-                            className={styles.compactBtn}
-                            disabled={busy}
-                            onClick={() => setRemoveTarget(p)}
-                          >
-                            Quarentena…
-                          </Button>
-                        </>
-                      ) : primaryLinkedGame ? (
+                      ) : p.isOrphan && !p.readOnly ? (
                         <Button
                           className={styles.compactBtn}
                           disabled={busy}
-                          onClick={() =>
-                            setAssignState({
-                              game: {
-                                gameName: primaryLinkedGame.gameName,
-                                launcher: primaryLinkedGame.launcher,
-                                appId: primaryLinkedGame.appId,
-                              },
-                              currentPrefix: p,
-                              targetPrefixPath: p.path,
-                            })
-                          }
+                          onClick={() => {
+                            setLinkPickerTarget(p);
+                            setLinkGameName(availableGames[0]?.gameName ?? "");
+                          }}
                         >
-                          Trocar…
+                          Vincular
                         </Button>
                       ) : (
                         <Button
-                          tone="danger"
                           className={styles.compactBtn}
                           disabled={busy}
-                          onClick={() => setRemoveTarget(p)}
+                          onClick={() => void onOpenDir(p.path)}
                         >
-                          Quarentena…
+                          Abrir
                         </Button>
                       )}
+
+                      {!isSystemGlobal ? (
+                        <ActionMenu
+                          ariaLabel={`Mais ações para ${p.name}`}
+                          items={[
+                            {
+                              id: "open",
+                              label: "Abrir pasta",
+                              disabled: busy,
+                              onSelect: () => void onOpenDir(p.path),
+                            },
+                            ...(p.readOnly
+                              ? [
+                                  {
+                                    id: "clone",
+                                    label: "Clonar para biblioteca…",
+                                    disabled: busy || posixLibraries.length === 0,
+                                    onSelect: () => {
+                                      setCloneTarget(p);
+                                      setCloneName(`${p.name}-clone`);
+                                    },
+                                  },
+                                ]
+                              : []),
+                            ...(!p.readOnly && primaryLinkedGame
+                              ? [
+                                  {
+                                    id: "switch",
+                                    label: "Trocar ambiente…",
+                                    disabled: busy,
+                                    onSelect: () =>
+                                      setAssignState({
+                                        game: {
+                                          gameName: primaryLinkedGame.gameName,
+                                          launcher: primaryLinkedGame.launcher,
+                                          appId: primaryLinkedGame.appId,
+                                        },
+                                        currentPrefix: p,
+                                        targetPrefixPath: p.path,
+                                      }),
+                                  },
+                                ]
+                              : []),
+                            ...(!p.readOnly
+                              ? [
+                                  {
+                                    id: "quarantine",
+                                    label: "Mover para quarentena…",
+                                    danger: true,
+                                    dividerBefore: true,
+                                    disabled: busy,
+                                    description: "Faz backup dos arquivos antes",
+                                    onSelect: () => setRemoveTarget(p),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -550,7 +618,7 @@ export function PrefixesHubPanel({
 
         <div className={styles.footerNote}>
           <span>
-            {`Mostrando ${filteredPrefixes.length} de ${prefixes.length} prefixo(s) · Descoberta sob demanda sem varredura contínua em segundo plano.`}
+            {`Mostrando ${filteredPrefixes.length} de ${pluralize(prefixes.length, "prefixo", "prefixos")} · Descoberta sob demanda.`}
           </span>
           <span>
             Launchers externos (Heroic, Lutris, Bottles, Hydra) em modo somente leitura.

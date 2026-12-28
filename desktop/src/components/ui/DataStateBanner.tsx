@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../services/formatters";
 import { Button } from "./Button";
 import { Tag } from "./Tag";
 import styles from "./DataStateBanner.module.css";
@@ -13,15 +14,7 @@ export type DataStateBannerProps = {
 };
 
 export function formatShortTimestamp(iso?: string | null): string {
-  if (!iso) return "";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatDateTime(iso);
 }
 
 /**
@@ -64,7 +57,7 @@ export function DataStateBanner({
           <span className={styles.title}>Exibindo dados do cache local (offline)</span>
           <span className={styles.detail}>
             {formattedTime
-              ? `Última sincronização bem-sucedida em ${formattedTime}.`
+              ? `Última verificação em ${formattedTime}.`
               : "Servidor inacessível no momento; tente atualizar quando a conexão voltar."}
           </span>
         </div>

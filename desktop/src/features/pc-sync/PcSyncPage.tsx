@@ -3,14 +3,18 @@ import { useSearchParams } from "react-router-dom";
 import { useBackend, useOperationProgress } from "../../app/providers/BackendContext";
 import { useOptionalToast } from "../../app/providers/Toast";
 import { ActionIcon } from "../../components/ui/ActionIcon";
+import { ActionMenu } from "../../components/ui/ActionMenu";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
+import { formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import { AddGameSheet } from "../game-onboarding/AddGameSheet";
 import { DetectedGamesBanner } from "../game-onboarding/DetectedGamesBanner";
@@ -347,7 +351,7 @@ export function PcSyncPage({
     try {
       const res = await tauriClient.repairProtonHealth();
       toast.success(
-        `Reparo concluído: ${res.repairedPrefixes.length} prefixo(s) e ${res.quarantinedTools.length} ferramenta(s) corrigidos (${res.preservedUserFiles} save(s) preservados).`,
+        `Reparo concluído: ${pluralize(res.repairedPrefixes.length, "prefixo", "prefixos")} e ${pluralize(res.quarantinedTools.length, "ferramenta corrigida", "ferramentas corrigidas")} (${pluralize(res.preservedUserFiles, "save preservado", "saves preservados")}).`,
       );
       await loadPrefixSnapshot();
     } catch (err) {
@@ -361,7 +365,7 @@ export function PcSyncPage({
     setPrefixBusy(true);
     try {
       const res = await tauriClient.prefixRepair(prefixPath);
-      toast.success(`Prefixo reparado (${res.preservedFiles} save(s) preservados).`);
+      toast.success(`Prefixo reparado (${pluralize(res.preservedFiles, "save preservado", "saves preservados")}).`);
       await loadPrefixSnapshot();
     } catch (err) {
       toast.error(normalizeCommandError(err).message);
@@ -414,8 +418,8 @@ export function PcSyncPage({
       const res = await tauriClient.prefixRemove({ prefixPath, action, acknowledgeSaves });
       toast.success(
         action === "quarantine"
-          ? `Prefixo movido para quarentena (${res.backedUpFiles} save(s) com backup).`
-          : `Prefixo excluído (${res.backedUpFiles} save(s) com backup).`,
+          ? `Prefixo movido para quarentena (${pluralize(res.backedUpFiles, "save com backup", "saves com backup")}).`
+          : `Prefixo excluído (${pluralize(res.backedUpFiles, "save com backup", "saves com backup")}).`,
       );
       await loadPrefixSnapshot();
     } catch (err) {
@@ -434,7 +438,7 @@ export function PcSyncPage({
       } else {
         const parts: string[] = [];
         if (res.copiedSaveFiles > 0) {
-          parts.push(`${res.copiedSaveFiles} save(s) copiados com backup`);
+          parts.push(`${pluralize(res.copiedSaveFiles, "save copiado", "saves copiados")} com backup`);
         }
         if (res.runtimeProvisioned) {
           parts.push("Visual C++ 2015–2022 instalado automaticamente");
@@ -488,14 +492,14 @@ export function PcSyncPage({
 
   const pcSubtitle =
     activeTab === "prefixes"
-      ? "Gerencie prefixos Wine/Proton, versões de compatibilidade e vínculos de saves neste PC."
+      ? "Gerencie ambientes Windows, versões de compatibilidade e vínculos neste PC."
       : activeTab === "pc"
         ? (pc?.games.length ?? 0) > 0
-          ? `${pc?.wrappedCount ?? 0} de ${pc?.games.length ?? 0} com auto sync${
-              pc?.lastSyncAt ? ` · Última sync: ${formatSyncTimestamp(pc.lastSyncAt)}` : ""
+          ? `${pc?.wrappedCount ?? 0} de ${pluralize(pc?.games.length ?? 0, "jogo", "jogos")} com sincronização automática${
+              pc?.lastSyncAt ? ` · Última sincronização em ${formatDateTime(pc.lastSyncAt)}` : ""
             }`
-          : pc?.message ?? "Gerencie seus jogos Windows / Proton neste computador."
-        : "Separe jogos Windows (que precisam de Proton) de jogos nativos e recompilados no Linux.";
+          : pc?.message ?? "Gerencie seus jogos Windows neste computador."
+        : "Separe jogos Windows (com camada de compatibilidade) de jogos nativos e recompilados no Linux.";
 
   const panelTagTone =
     backend.connectionState === "connected"
@@ -658,7 +662,7 @@ export function PcSyncPage({
                   </Button>
                 }
               >
-                Há {pc.pendingCount} alteração(ões) pendente(s). Elas serão aplicadas automaticamente assim que o Steam encerrar.
+                Há {pluralize(pc.pendingCount ?? 0, "alteração pendente", "alterações pendentes")}. Elas serão aplicadas automaticamente assim que o Steam encerrar.
               </Callout>
             ) : null}
 
@@ -764,7 +768,6 @@ export function PcSyncPage({
                 <div className={styles.table} role="table" aria-label="Jogos configurados">
                   <div className={styles.tableHeader} role="row">
                     <span role="columnheader">JOGO</span>
-                    <span role="columnheader">ESTADO</span>
                     <span role="columnheader">AUTO SYNC</span>
                     <span role="columnheader">AÇÕES</span>
                   </div>
@@ -779,98 +782,63 @@ export function PcSyncPage({
                     const pfxCtx = prefixSnapshot
                       ? resolveGamePrefixContext(prefixSnapshot, row.name, row.launcher)
                       : null;
+                    const hasQueuedPending =
+                      row.wrapperState === "pending_steam_close" ||
+                      pendingQueue.some((q) => q.gameName.toLowerCase() === row.name.toLowerCase());
                     return (
                     <Fragment key={`${row.launcher}-${row.name}`}>
                       <div className={styles.divider} aria-hidden="true" />
                       <div className={styles.tableRow} role="row">
                         <span className={styles.pathCell} role="cell">
-                          <span className={styles.cellPrimary}>{row.name}</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <span className={styles.cellPrimary}>{row.name}</span>
+                            {hasQueuedPending ? (
+                              <StatusBadge tone="warning" label="Pendente Steam" />
+                            ) : row.wrapperState === "pending_disable" ? (
+                              <StatusBadge tone="neutral" label="Desativando" />
+                            ) : row.wrapperState === "error" ? (
+                              <StatusBadge tone="danger" label="Erro" title={row.lastError ?? undefined} />
+                            ) : row.preRegistered && !row.lastSyncAt && !row.accessible ? (
+                              <StatusBadge tone="info" label="Aguardando 1º save" />
+                            ) : !row.accessible ? (
+                              <StatusBadge tone="warning" label="Pasta ausente" />
+                            ) : null}
+                          </span>
                           <span className={styles.gameMetaLine}>
                             <span>
                               {row.isNonSteam
-                                ? "Non-Steam · SRM"
+                                ? "Atalho da Steam"
                                 : row.launcher === "steam"
                                   ? "Steam"
                                   : row.launcher}
                             </span>
-                            {pfxCtx?.activePrefix ? (
-                              <Tag
-                                tone={
-                                  pfxCtx.activePrefix.health === "corrupted"
-                                    ? "warning"
-                                    : pfxCtx.activePrefix.origin === "memcard_library"
-                                      ? "success"
-                                      : "neutral"
-                                }
-                              >
-                                {pfxCtx.activePrefix.origin === "memcard_library"
-                                  ? `Isolado · ${pfxCtx.activePrefix.libraryLabel ?? pfxCtx.activePrefix.name}`
-                                  : pfxCtx.activePrefix.name}
-                              </Tag>
-                            ) : null}
                             {pfxCtx?.protonLabel ? (
-                              <Tag tone={pfxCtx.isOverride ? "info" : "neutral"}>
-                                {pfxCtx.isOverride
-                                  ? `${pfxCtx.protonLabel} · Sobrescrita`
-                                  : pfxCtx.protonLabel}
-                              </Tag>
+                              <span>{pfxCtx.protonLabel}</span>
+                            ) : null}
+                            {pfxCtx?.activePrefix?.origin === "memcard_library" ? (
+                              <span>{`Isolado (${pfxCtx.activePrefix.libraryLabel ?? pfxCtx.activePrefix.name})`}</span>
                             ) : null}
                             {row.path ? (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <button
-                                  type="button"
-                                  className={styles.pathToggle}
-                                  aria-expanded={expandedGamePath === row.name}
-                                  onClick={() =>
-                                    setExpandedGamePath(
-                                      expandedGamePath === row.name ? null : row.name,
-                                    )
-                                  }
-                                >
-                                  {row.accessible
-                                    ? "Pasta configurada · ver caminho"
-                                    : "Pasta ausente · ver caminho"}
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>Sem pasta configurada</span>
-                              </>
-                            )}
+                              <button
+                                type="button"
+                                className={styles.pathToggle}
+                                aria-expanded={expandedGamePath === row.name}
+                                onClick={() =>
+                                  setExpandedGamePath(
+                                    expandedGamePath === row.name ? null : row.name,
+                                  )
+                                }
+                              >
+                                {row.accessible ? "Ver pasta" : "Pasta ausente"}
+                              </button>
+                            ) : null}
                           </span>
+                          {row.lastError && row.wrapperState === "error" ? (
+                            <span className={styles.inlineErrorText}>{row.lastError}</span>
+                          ) : null}
                           {row.path && expandedGamePath === row.name ? (
                             <code className={styles.pathValue}>{row.path}</code>
                           ) : null}
-                        </span>
-                        <span role="cell" className={styles.statusDotRow}>
-                          {row.wrapperState === "pending_steam_close" ||
-                          pendingQueue.some((q) => q.gameName.toLowerCase() === row.name.toLowerCase()) ? (
-                            <Tag tone="warning">◷ Pendente Steam</Tag>
-                          ) : row.wrapperState === "pending_disable" ? (
-                            <Tag tone="neutral">◷ Desativando</Tag>
-                          ) : row.wrapperState === "error" ? (
-                            <div className={styles.errorStateCell}>
-                              <Tag tone="warning">⚠ Falha</Tag>
-                              {row.lastError ? (
-                                <span className={styles.inlineErrorText}>{row.lastError}</span>
-                              ) : null}
-                            </div>
-                          ) : row.preRegistered && !row.lastSyncAt && !row.accessible ? (
-                            <div className={styles.errorStateCell}>
-                              <Tag tone="info">◷ Aguardando 1º save</Tag>
-                              {autoSyncOn ? (
-                                <Tag tone="success">✓ Auto sync armado</Tag>
-                              ) : null}
-                            </div>
-                          ) : !row.accessible ? (
-                            <Tag tone="warning">⚠ Pasta ausente</Tag>
-                          ) : row.wrapped ? (
-                            <Tag tone="success">✓ Ativo</Tag>
-                          ) : (
-                            <Tag tone="neutral">Manual</Tag>
-                          )}
                         </span>
                         <span role="cell">
                           <ToggleSwitch
@@ -894,82 +862,88 @@ export function PcSyncPage({
                             >
                               Fechar Steam e aplicar
                             </Button>
-                          ) : null}
-                          <Button
-                            disabled={prefixBusy || !prefixSnapshot}
-                            aria-label={`Prefixo de ${row.name}`}
-                            onClick={() =>
-                              setAssignGameTarget({
-                                gameName: row.name,
-                                launcher: row.launcher,
-                                appId:
-                                  pfxCtx?.binding?.appId ??
-                                  pfxCtx?.activePrefix?.linkedGames[0]?.appId ??
-                                  null,
-                                isNonSteam: row.isNonSteam,
-                              })
-                            }
-                          >
-                            <ActionIcon name="layers" />
-                            Prefixo…
-                          </Button>
-                          <Button
-                            disabled={busy || testingGame === row.name}
-                            aria-label={`Testar auto sync de ${row.name}`}
-                            onClick={() => void handleTestAutosync(row.name)}
-                          >
-                            <ActionIcon name="check" />
-                            {testingGame === row.name ? "Testando…" : "Testar"}
-                          </Button>
-                          <Button
-                            disabled={busy || !pc.installed}
-                            aria-label={`Sincronizar ${row.name} agora`}
-                            onClick={() =>
-                              void runAction(() => tauriClient.runPcAgentSync(row.name))
-                            }
-                          >
-                            <ActionIcon name="sync" />
-                            Sincronizar
-                          </Button>
-                          <Button
-                            disabled={busy || !pc.installed}
-                            onClick={() =>
-                              setConfirmPullGame(confirmPullGame === row.name ? null : row.name)
-                            }
-                          >
-                            <ActionIcon name="download" />
-                            Baixar do servidor
-                          </Button>
+                          ) : (
+                            <Button
+                              disabled={busy || !pc.installed}
+                              aria-label={`Sincronizar ${row.name} agora`}
+                              onClick={() =>
+                                void runAction(() => tauriClient.runPcAgentSync(row.name))
+                              }
+                            >
+                              <ActionIcon name="sync" />
+                              Sincronizar
+                            </Button>
+                          )}
+                          <ActionMenu
+                            ariaLabel={`Mais ações para ${row.name}`}
+                            items={[
+                              {
+                                id: "prefix",
+                                label: "Configurar ambiente (Prefixo)…",
+                                disabled: prefixBusy || !prefixSnapshot,
+                                onSelect: () =>
+                                  setAssignGameTarget({
+                                    gameName: row.name,
+                                    launcher: row.launcher,
+                                    appId:
+                                      pfxCtx?.binding?.appId ??
+                                      pfxCtx?.activePrefix?.linkedGames[0]?.appId ??
+                                      null,
+                                    isNonSteam: row.isNonSteam,
+                                  }),
+                              },
+                              {
+                                id: "test",
+                                label: testingGame === row.name ? "Testando…" : "Testar pasta de save",
+                                disabled: busy || testingGame === row.name,
+                                onSelect: () => void handleTestAutosync(row.name),
+                              },
+                              ...(isPendingSteam
+                                ? [
+                                    {
+                                      id: "sync",
+                                      label: "Sincronizar agora",
+                                      disabled: busy || !pc.installed,
+                                      onSelect: () =>
+                                        void runAction(() => tauriClient.runPcAgentSync(row.name)),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                id: "pull",
+                                label: "Baixar do servidor…",
+                                warning: true,
+                                dividerBefore: true,
+                                disabled: busy || !pc.installed,
+                                description: "Confirma antes de sobrescrever",
+                                onSelect: () => setConfirmPullGame(row.name),
+                              },
+                            ]}
+                          />
                         </span>
                       </div>
-                      {confirmPullGame === row.name ? (
-                        <div className={styles.confirmPullBar}>
-                          <span>
-                            Substituir o save local de <strong>{row.name}</strong> pelo do servidor?
-                            Um backup de segurança será criado antes.
-                          </span>
-                          <Button
-                            tone="accent"
-                            disabled={busy}
-                            onClick={() => {
-                              const target = row.name;
-                              setConfirmPullGame(null);
-                              void runAction(() => tauriClient.forcePullPcGame(target));
-                            }}
-                          >
-                            <ActionIcon name="check" />
-                            Confirmar
-                          </Button>
-                          <Button disabled={busy} onClick={() => setConfirmPullGame(null)}>
-                            Cancelar
-                          </Button>
-                        </div>
-                      ) : null}
                     </Fragment>
                     );
                   })}
                 </div>
               )}
+              <ConfirmDialog
+                open={confirmPullGame !== null}
+                title={confirmPullGame ? `Substituir save local de ${confirmPullGame}?` : "Substituir save local?"}
+                description="O save atual neste computador será substituído pela versão mais recente salva no servidor."
+                consequence="Um backup de segurança local será criado antes da substituição. Feche o jogo antes de confirmar."
+                confirmLabel="Baixar e substituir"
+                tone="warning"
+                busy={busy}
+                onCancel={() => setConfirmPullGame(null)}
+                onConfirm={() => {
+                  const target = confirmPullGame;
+                  setConfirmPullGame(null);
+                  if (target) {
+                    void runAction(() => tauriClient.forcePullPcGame(target));
+                  }
+                }}
+              />
             </Panel>
 
             <Panel>
