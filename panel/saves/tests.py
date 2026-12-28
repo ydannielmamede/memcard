@@ -183,6 +183,23 @@ class ParserTests(TestCase):
             "The Legend of Zelda - Majora's Mask",
         )
 
+    def test_pc_parse_save_path_strips_release_noise(self):
+        noisy = parse_save_path("pc/ULTRAKILL SteamRIP com/ULTRAKILL_01-01-2026_12-00-00.zip")
+        clean = parse_save_path("pc/Ultrakill/Ultrakill_01-01-2026_12-00-00.zip")
+        self.assertIsNotNone(noisy)
+        self.assertIsNotNone(clean)
+        self.assertEqual(noisy.game_name, "ULTRAKILL")
+        self.assertEqual(noisy.canonical_key, clean.canonical_key)
+
+        domain_dir = parse_save_path("pc/Celeste.Build.123456.GOG-Games.to/save.zip")
+        self.assertIsNotNone(domain_dir)
+        self.assertEqual(domain_dir.game_name, "Celeste")
+
+        # Sequels and legitimate words must stay distinct
+        p1 = parse_save_path("pc/Portal/save.zip")
+        p2 = parse_save_path("pc/Portal 2/save.zip")
+        self.assertNotEqual(p1.canonical_key, p2.canonical_key)
+
 
 class ScannerConflictAndRetentionTests(TestCase):
     def setUp(self):

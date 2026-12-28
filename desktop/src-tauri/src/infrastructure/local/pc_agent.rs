@@ -1383,22 +1383,422 @@ pub fn probe_steam_game_wrapper(
     probe_steam_game_wrapper_in_files(app_ids, config_is_non_steam, &sc_files, &lc_files)
 }
 
+const GENERIC_EXECUTABLE_NAMES: &[&str] = &[
+    "flatpak",
+    "retroarch",
+    "sh",
+    "bash",
+    "python3",
+    "env",
+    "memcard-pc-sync",
+    "memcard-switch-sync",
+];
+
+fn normalize_exe_path_for_dedup(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.replace('\\', "/").to_ascii_lowercase();
+    let base = Path::new(&lower)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if GENERIC_EXECUTABLE_NAMES.contains(&base) {
+        return None;
+    }
+    Some(lower)
+}
+
+fn collect_numeric_app_ids(obj: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
+        if !id.is_empty() && id != "0" && id.bytes().all(|b| b.is_ascii_digit()) {
+            ids.push(id.to_string());
+        }
+    }
+    if let Some(arr) = obj.get("app_ids").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str().map(str::trim) {
+                if !s.is_empty()
+                    && s != "0"
+                    && s.bytes().all(|b| b.is_ascii_digit())
+                    && !ids.iter().any(|x| x == s)
+                {
+                    ids.push(s.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn find_game_index_by_name(games: &[Value], game_name: &str) -> Option<usize> {
+    let target = game_name.trim();
+    if target.is_empty() {
+        return None;
+    }
+    if let Some(idx) = games.iter().position(|g| {
+        g.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.trim().eq_ignore_ascii_case(target))
+    }) {
+        return Some(idx);
+    }
+    let target_key = crate::domain::game_name::canonical_game_key(target);
+    if target_key.is_empty() {
+        return None;
+    }
+    games.iter().position(|g| {
+        g.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| crate::domain::game_name::canonical_game_key(n) == target_key)
+    })
+}
+
+fn game_value_score(val: &Value, orig_idx: usize) -> (i64, std::cmp::Reverse<usize>, std::cmp::Reverse<usize>) {
+    let Some(obj) = val.as_object() else {
+        return (i64::MIN, std::cmp::Reverse(usize::MAX), std::cmp::Reverse(orig_idx));
+    };
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let mut score = 0i64;
+    if !name.is_empty() && !crate::domain::game_name::has_release_noise(name) {
+        score += 1000;
+    }
+    if !obj.get("pre_registered").and_then(Value::as_bool).unwrap_or(false) {
+        score += 200;
+    }
+    let save_dirs: Vec<&str> = obj
+        .get("save_dirs")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if save_dirs.iter().any(|p| expand_tilde(p).exists()) {
+        score += 150;
+    } else if !save_dirs.is_empty() {
+        score += 80;
+    }
+    if obj.get("wrapped").and_then(Value::as_bool).unwrap_or(false) {
+        score += 40;
+    }
+    let launcher = obj
+        .get("launcher")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let app_id = obj
+        .get("app_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if launcher == "steam" && !app_id.is_empty() {
+        score += 20;
+    }
+    (score, std::cmp::Reverse(name.len()), std::cmp::Reverse(orig_idx))
+}
+
+fn merge_string_array_field(
+    dst: &mut serde_json::Map<String, Value>,
+    sources: &[&serde_json::Map<String, Value>],
+    key: &str,
+    case_insensitive: bool,
+) {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for src in sources {
+        if let Some(arr) = src.get(key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    let k = if case_insensitive {
+                        s.to_ascii_lowercase()
+                    } else {
+                        s.to_string()
+                    };
+                    if seen.insert(k) {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if !out.is_empty() || dst.contains_key(key) {
+        dst.insert(key.to_string(), Value::Array(out.into_iter().map(Value::String).collect()));
+    }
+}
+
+fn merge_optional_str_field(
+    dst: &mut serde_json::Map<String, Value>,
+    sources: &[&serde_json::Map<String, Value>],
+    key: &str,
+    prefer_existing_path: bool,
+) {
+    if prefer_existing_path {
+        if let Some(cur) = dst.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if expand_tilde(cur).exists() {
+                return;
+            }
+        }
+        for src in sources {
+            if let Some(cand) = src.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                if expand_tilde(cand).exists() {
+                    dst.insert(key.to_string(), Value::String(cand.to_string()));
+                    return;
+                }
+            }
+        }
+    }
+    let cur_empty = dst
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_none_or(|s| s.is_empty());
+    if !cur_empty {
+        return;
+    }
+    for src in sources {
+        if let Some(cand) = src.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            dst.insert(key.to_string(), Value::String(cand.to_string()));
+            return;
+        }
+    }
+}
+
+/// Deduplica entradas equivalentes em `games` usando Union-Find (chave canônica de nome,
+/// `exe_path` não genérico, e interseção de `app_id`/`app_ids`), mesclando metadados sem perda.
+/// Retorna quantas entradas duplicadas foram absorvidas.
+pub(crate) fn deduplicate_pc_games_values(games: &mut Vec<Value>) -> usize {
+    let n = games.len();
+    if n <= 1 {
+        return 0;
+    }
+
+    let mut parent: Vec<usize> = (0..n).collect();
+    let find = |parent: &mut [usize], mut x: usize| -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    };
+    let union = |parent: &mut [usize], a: usize, b: usize| {
+        let ra = find(parent, a);
+        let rb = find(parent, b);
+        if ra != rb {
+            parent[rb] = ra;
+        }
+    };
+
+    let mut by_canon: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut by_exe: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut by_appid: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    for (idx, val) in games.iter().enumerate() {
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        if let Some(name) = obj.get("name").and_then(Value::as_str) {
+            let key = crate::domain::game_name::canonical_game_key(name);
+            if !key.is_empty() {
+                if let Some(&prev) = by_canon.get(&key) {
+                    union(&mut parent, prev, idx);
+                } else {
+                    by_canon.insert(key, idx);
+                }
+            }
+        }
+        if let Some(exe) = obj.get("exe_path").and_then(Value::as_str) {
+            if let Some(norm_exe) = normalize_exe_path_for_dedup(exe) {
+                if let Some(&prev) = by_exe.get(&norm_exe) {
+                    union(&mut parent, prev, idx);
+                } else {
+                    by_exe.insert(norm_exe, idx);
+                }
+            }
+        }
+        for aid in collect_numeric_app_ids(obj) {
+            if let Some(&prev) = by_appid.get(&aid) {
+                union(&mut parent, prev, idx);
+            } else {
+                by_appid.insert(aid, idx);
+            }
+        }
+    }
+
+    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    for idx in 0..n {
+        let root = find(&mut parent, idx);
+        groups.entry(root).or_default().push(idx);
+    }
+    if groups.len() == n {
+        return 0;
+    }
+
+    let mut merged_out: Vec<(usize, Value)> = Vec::with_capacity(groups.len());
+    for (_root, mut idxs) in groups {
+        let first_pos = *idxs.iter().min().unwrap();
+        if idxs.len() == 1 {
+            merged_out.push((first_pos, games[idxs[0]].clone()));
+            continue;
+        }
+        idxs.sort_by(|&a, &b| game_value_score(&games[b], b).cmp(&game_value_score(&games[a], a)));
+        let winner_idx = idxs[0];
+        let Some(mut winner_obj) = games[winner_idx].as_object().cloned() else {
+            merged_out.push((first_pos, games[winner_idx].clone()));
+            continue;
+        };
+
+        let all_objs: Vec<&serde_json::Map<String, Value>> = idxs
+            .iter()
+            .filter_map(|&i| games[i].as_object())
+            .collect();
+
+        merge_string_array_field(&mut winner_obj, &all_objs, "save_dirs", false);
+        merge_string_array_field(&mut winner_obj, &all_objs, "custom_save_paths", false);
+        merge_string_array_field(&mut winner_obj, &all_objs, "app_ids", false);
+        merge_string_array_field(&mut winner_obj, &all_objs, "process_names", true);
+
+        let losers: Vec<&serde_json::Map<String, Value>> = idxs[1..]
+            .iter()
+            .filter_map(|&i| games[i].as_object())
+            .collect();
+
+        // Launcher: preferir steam/heroic/lutris sobre ludusavi
+        let winner_launcher = winner_obj
+            .get("launcher")
+            .and_then(Value::as_str)
+            .unwrap_or("ludusavi")
+            .trim()
+            .to_ascii_lowercase();
+        if winner_launcher == "ludusavi" || winner_launcher.is_empty() {
+            for loser in &losers {
+                let ll = loser
+                    .get("launcher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if matches!(ll.as_str(), "steam" | "heroic" | "lutris") {
+                    winner_obj.insert("launcher".to_string(), Value::String(ll));
+                    break;
+                }
+            }
+        }
+
+        let winner_had_app_id = winner_obj
+            .get("app_id")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        merge_optional_str_field(&mut winner_obj, &losers, "app_id", false);
+        merge_optional_str_field(&mut winner_obj, &losers, "exe_path", true);
+        merge_optional_str_field(&mut winner_obj, &losers, "preferred_prefix_path", true);
+        merge_optional_str_field(&mut winner_obj, &losers, "shortcuts_vdf_path", true);
+        merge_optional_str_field(&mut winner_obj, &losers, "config_path", true);
+        merge_optional_str_field(&mut winner_obj, &losers, "conflict_policy", false);
+
+        // Flags booleanas
+        let any_enabled = all_objs
+            .iter()
+            .any(|o| o.get("enabled").and_then(Value::as_bool).unwrap_or(true));
+        let any_wrapped = all_objs
+            .iter()
+            .any(|o| o.get("wrapped").and_then(Value::as_bool).unwrap_or(false));
+        let all_auto_sync_disabled = all_objs
+            .iter()
+            .all(|o| o.get("auto_sync_disabled").and_then(Value::as_bool).unwrap_or(false));
+        let all_pre_registered = all_objs
+            .iter()
+            .all(|o| o.get("pre_registered").and_then(Value::as_bool).unwrap_or(false));
+        let is_non_steam = if winner_had_app_id {
+            winner_obj
+                .get("is_non_steam")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        } else {
+            all_objs
+                .iter()
+                .any(|o| o.get("is_non_steam").and_then(Value::as_bool).unwrap_or(false))
+        };
+
+        winner_obj.insert("enabled".to_string(), Value::Bool(any_enabled));
+        winner_obj.insert("wrapped".to_string(), Value::Bool(any_wrapped));
+        winner_obj.insert(
+            "auto_sync_disabled".to_string(),
+            Value::Bool(all_auto_sync_disabled),
+        );
+        winner_obj.insert("pre_registered".to_string(), Value::Bool(all_pre_registered));
+        winner_obj.insert("is_non_steam".to_string(), Value::Bool(is_non_steam));
+
+        merged_out.push((first_pos, Value::Object(winner_obj)));
+    }
+
+    merged_out.sort_by_key(|(pos, _)| *pos);
+    let removed = n - merged_out.len();
+    *games = merged_out.into_iter().map(|(_, v)| v).collect();
+    removed
+}
+
+/// Deduplica e autocura `~/.config/memcard-pc-sync/config.json` atomicament,
+/// criando backup `.memcard.bak` único antes da primeira reescrita.
+pub fn deduplicate_pc_agent_config(config_path: &Path) -> AppResult<usize> {
+    if !config_path.is_file() {
+        return Ok(0);
+    }
+    let meta = fs::metadata(config_path).map_err(|e| {
+        DomainError::Unexpected(format!(
+            "Falha ao inspecionar config do agente PC ({}): {e}",
+            config_path.display()
+        ))
+    })?;
+    if meta.len() > MAX_CONFIG_BYTES {
+        return Ok(0);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::Unexpected(format!(
+            "Falha ao ler config do agente PC ({}): {e}",
+            config_path.display()
+        ))
+    })?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| {
+        DomainError::Validation(format!("Configuração PC Sync inválida: {e}"))
+    })?;
+    let Some(games) = doc.get_mut("games").and_then(Value::as_array_mut) else {
+        return Ok(0);
+    };
+    let merged = deduplicate_pc_games_values(games);
+    if merged == 0 {
+        return Ok(0);
+    }
+    let _ = crate::infrastructure::filesystem::atomic::create_timestamped_backup(
+        config_path,
+        "memcard.bak",
+    );
+    let serialized = serde_json::to_string_pretty(&doc).map_err(|e| {
+        DomainError::Unexpected(format!("Falha ao serializar config do agente PC: {e}"))
+    })?;
+    atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
+    Ok(merged)
+}
+
 pub fn probe_configured_steam_game_wrapper(
     config_path: &Path,
     game_name: &str,
 ) -> Option<SteamWrapperProbe> {
     let raw = fs::read_to_string(config_path).ok()?;
     let doc: Value = serde_json::from_str(&raw).ok()?;
-    let obj = doc
-        .get("games")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|g| {
-            g.get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-        })?
-        .as_object()?;
+    let games = doc.get("games").and_then(Value::as_array)?;
+    let idx = find_game_index_by_name(games, game_name)?;
+    let obj = games[idx].as_object()?;
     let launcher = obj
         .get("launcher")
         .and_then(Value::as_str)
@@ -1408,21 +1808,7 @@ pub fn probe_configured_steam_game_wrapper(
     if launcher != "steam" {
         return None;
     }
-    let mut ids: Vec<String> = Vec::new();
-    if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
-        if !id.is_empty() {
-            ids.push(id.to_string());
-        }
-    }
-    if let Some(arr) = obj.get("app_ids").and_then(Value::as_array) {
-        for item in arr {
-            if let Some(s) = item.as_str().map(str::trim) {
-                if !s.is_empty() && !ids.iter().any(|x| x == s) {
-                    ids.push(s.to_string());
-                }
-            }
-        }
-    }
+    let ids = collect_numeric_app_ids(obj);
     let is_non_steam = obj
         .get("is_non_steam")
         .and_then(Value::as_bool)
@@ -1441,18 +1827,13 @@ pub fn configured_game_has_existing_exe(config_path: &Path, game_name: &str) -> 
     let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
         return false;
     };
-    let Some(obj) = doc
-        .get("games")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter().find(|g| {
-                g.get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-            })
-        })
-        .and_then(Value::as_object)
-    else {
+    let Some(games) = doc.get("games").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(idx) = find_game_index_by_name(games, game_name) else {
+        return false;
+    };
+    let Some(obj) = games[idx].as_object() else {
         return false;
     };
     let exe = obj
@@ -1479,39 +1860,33 @@ fn update_pc_sync_shortcut_ref(
     };
     let mut changed = false;
     let sc_str = sc_path.to_string_lossy().into_owned();
-    for g in games.iter_mut() {
-        if g.get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-        {
-            if let Some(obj) = g.as_object_mut() {
-                if obj.get("app_id").and_then(Value::as_str) != Some(live_app_id) {
-                    obj.insert("app_id".to_string(), Value::String(live_app_id.to_string()));
-                    changed = true;
-                }
-                let mut ids: Vec<String> = obj
-                    .get("app_ids")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !ids.iter().any(|x| x == live_app_id) {
-                    ids.insert(0, live_app_id.to_string());
-                    obj.insert(
-                        "app_ids".to_string(),
-                        Value::Array(ids.into_iter().map(Value::String).collect()),
-                    );
-                    changed = true;
-                }
-                if obj.get("shortcuts_vdf_path").and_then(Value::as_str) != Some(sc_str.as_str()) {
-                    obj.insert("shortcuts_vdf_path".to_string(), Value::String(sc_str.clone()));
-                    changed = true;
-                }
+    if let Some(idx) = find_game_index_by_name(games, game_name) {
+        if let Some(obj) = games[idx].as_object_mut() {
+            if obj.get("app_id").and_then(Value::as_str) != Some(live_app_id) {
+                obj.insert("app_id".to_string(), Value::String(live_app_id.to_string()));
+                changed = true;
             }
-            break;
+            let mut ids: Vec<String> = obj
+                .get("app_ids")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !ids.iter().any(|x| x == live_app_id) {
+                ids.insert(0, live_app_id.to_string());
+                obj.insert(
+                    "app_ids".to_string(),
+                    Value::Array(ids.into_iter().map(Value::String).collect()),
+                );
+                changed = true;
+            }
+            if obj.get("shortcuts_vdf_path").and_then(Value::as_str) != Some(sc_str.as_str()) {
+                obj.insert("shortcuts_vdf_path".to_string(), Value::String(sc_str.clone()));
+                changed = true;
+            }
         }
     }
     if changed {
@@ -1544,18 +1919,10 @@ pub fn ensure_non_steam_shortcut_in_vdf(
     })?;
     let doc: Value = serde_json::from_str(&raw)
         .map_err(|e| DomainError::Validation(format!("Configuração PC Sync inválida: {e}")))?;
-    let Some(obj) = doc
-        .get("games")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter().find(|g| {
-                g.get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-            })
-        })
-        .and_then(Value::as_object)
-    else {
+    let Some(games_arr) = doc.get("games").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let Some(obj) = find_game_index_by_name(games_arr, game_name).and_then(|i| games_arr[i].as_object()) else {
         return Ok(None);
     };
 
@@ -1737,16 +2104,10 @@ pub fn ensure_configured_non_steam_shortcut(
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|doc| {
-            doc.get("games")
-                .and_then(Value::as_array)
-                .and_then(|arr| {
-                    arr.iter().find(|g| {
-                        g.get("name")
-                            .and_then(Value::as_str)
-                            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-                    })
-                })
-                .and_then(|g| g.get("shortcuts_vdf_path"))
+            let arr = doc.get("games")?.as_array()?;
+            let idx = find_game_index_by_name(arr, game_name)?;
+            arr[idx]
+                .get("shortcuts_vdf_path")
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
@@ -1783,11 +2144,17 @@ pub fn set_pc_game_auto_sync_disabled(
         return Ok(None);
     };
     let mut matched_launcher: Option<String> = None;
+    let target_key = crate::domain::game_name::canonical_game_key(game_name);
     for g in games.iter_mut() {
-        if g.get("name")
+        let name_hit = g
+            .get("name")
             .and_then(Value::as_str)
-            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-        {
+            .is_some_and(|n| {
+                n.trim().eq_ignore_ascii_case(game_name.trim())
+                    || (!target_key.is_empty()
+                        && crate::domain::game_name::canonical_game_key(n) == target_key)
+            });
+        if name_hit {
             if let Some(obj) = g.as_object_mut() {
                 obj.insert("auto_sync_disabled".to_string(), Value::Bool(disabled));
                 let launcher = obj
@@ -1809,11 +2176,12 @@ pub fn set_pc_game_auto_sync_disabled(
 }
 
 fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>> {
-    let parsed: Value = serde_json::from_str(raw_json)
+    let mut parsed: Value = serde_json::from_str(raw_json)
         .map_err(|err| DomainError::Validation(format!("config.json do agente inválido: {err}")))?;
-    let Some(games) = parsed.get("games").and_then(Value::as_array) else {
+    let Some(games) = parsed.get_mut("games").and_then(Value::as_array_mut) else {
         return Ok(Vec::new());
     };
+    let _ = deduplicate_pc_games_values(games);
 
     let mut out = Vec::new();
     for entry in games {
@@ -1974,17 +2342,67 @@ pub fn upsert_preregistered_pc_game(
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty());
 
-    let existing_idx = games.iter().position(|item| {
-        item.get("name")
-            .and_then(Value::as_str)
-            .map(|n| n.trim().eq_ignore_ascii_case(spec.name.trim()))
-            .unwrap_or(false)
-    });
+    let spec_canon = crate::domain::game_name::canonical_game_key(&spec.name);
+    let spec_exe_norm = normalize_exe_path_for_dedup(&spec.exe_path);
+    let spec_app_id = spec.app_id.trim();
+    let existing_idx = games
+        .iter()
+        .position(|item| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .map(|n| n.trim().eq_ignore_ascii_case(spec.name.trim()))
+                .unwrap_or(false)
+        })
+        .or_else(|| {
+            if spec_canon.is_empty() {
+                return None;
+            }
+            games.iter().position(|item| {
+                item.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| {
+                        crate::domain::game_name::canonical_game_key(n) == spec_canon
+                    })
+            })
+        })
+        .or_else(|| {
+            let want_exe = spec_exe_norm.as_deref()?;
+            games.iter().position(|item| {
+                item.get("exe_path")
+                    .and_then(Value::as_str)
+                    .and_then(normalize_exe_path_for_dedup)
+                    .as_deref()
+                    == Some(want_exe)
+            })
+        })
+        .or_else(|| {
+            if spec_app_id.is_empty() || spec_app_id == "0" {
+                return None;
+            }
+            games.iter().position(|item| {
+                item.as_object()
+                    .is_some_and(|o| collect_numeric_app_ids(o).iter().any(|x| x == spec_app_id))
+            })
+        });
 
     let mut obj = existing_idx
         .and_then(|i| games[i].as_object().cloned())
         .unwrap_or_default();
-    obj.insert("name".into(), Value::String(spec.name.trim().to_string()));
+    let chosen_name = match obj.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        Some(existing_name) => {
+            let existing_noisy = crate::domain::game_name::has_release_noise(existing_name);
+            let spec_noisy = crate::domain::game_name::has_release_noise(&spec.name);
+            if !existing_noisy && spec_noisy {
+                existing_name.to_string()
+            } else if existing_noisy && !spec_noisy {
+                spec.name.trim().to_string()
+            } else {
+                spec.name.trim().to_string()
+            }
+        }
+        None => spec.name.trim().to_string(),
+    };
+    obj.insert("name".into(), Value::String(chosen_name));
     obj.insert("launcher".into(), Value::String("steam".to_string()));
     obj.insert("app_id".into(), Value::String(spec.app_id.trim().to_string()));
     obj.insert("enabled".into(), Value::Bool(true));
@@ -2072,6 +2490,7 @@ pub fn upsert_preregistered_pc_game(
     } else {
         games.push(Value::Object(obj));
     }
+    let _ = deduplicate_pc_games_values(games);
 
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
@@ -2211,11 +2630,17 @@ pub fn set_pc_game_conflict_policy(
         .and_then(Value::as_array_mut)
         .ok_or_else(|| DomainError::Validation("Lista de jogos ausente na config.".to_string()))?;
     let mut found = false;
+    let target_key = crate::domain::game_name::canonical_game_key(game_name);
     for g in games.iter_mut() {
-        if g.get("name")
+        let name_hit = g
+            .get("name")
             .and_then(Value::as_str)
-            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
-        {
+            .is_some_and(|n| {
+                n.trim().eq_ignore_ascii_case(game_name.trim())
+                    || (!target_key.is_empty()
+                        && crate::domain::game_name::canonical_game_key(n) == target_key)
+            });
+        if name_hit {
             if let Some(obj) = g.as_object_mut() {
                 obj.insert("conflict_policy".to_string(), Value::String(clean_policy.clone()));
                 found = true;
@@ -3553,5 +3978,118 @@ mod tests {
         )
         .expect("no error");
         assert_eq!(res, None);
+    }
+
+    #[test]
+    fn deduplicate_pc_games_merges_noisy_preregistered_with_clean_ludusavi() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let save_dir = dir.path().join("ultrakill-saves");
+        fs::create_dir_all(&save_dir).unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let cfg = serde_json::json!({
+            "games": [
+                {
+                    "name": "ULTRAKILL SteamRIP com",
+                    "launcher": "steam",
+                    "app_id": "424242",
+                    "app_ids": ["424242"],
+                    "is_non_steam": true,
+                    "pre_registered": true,
+                    "wrapped": true,
+                    "auto_sync_disabled": false,
+                    "exe_path": "/games/ULTRAKILL/ULTRAKILL.exe",
+                    "preferred_prefix_path": "/mnt/ssd/prefixes/ultrakill",
+                    "shortcuts_vdf_path": "/steam/shortcuts.vdf",
+                    "custom_save_paths": ["/custom/ultrakill"],
+                    "save_dirs": [],
+                    "process_names": ["ULTRAKILL.exe"]
+                },
+                {
+                    "name": "Ultrakill",
+                    "launcher": "ludusavi",
+                    "app_id": "",
+                    "pre_registered": false,
+                    "wrapped": false,
+                    "auto_sync_disabled": false,
+                    "save_dirs": [save_dir.to_string_lossy()],
+                    "process_names": ["ultrakill.exe"]
+                }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        let parsed = parse_configured_games(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "Ultrakill");
+        assert_eq!(parsed[0].launcher, "steam");
+        assert_eq!(parsed[0].app_id.as_deref(), Some("424242"));
+        assert!(parsed[0].accessible);
+        assert!(!parsed[0].pre_registered);
+
+        let merged = deduplicate_pc_agent_config(&cfg_path).unwrap();
+        assert_eq!(merged, 1);
+
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        let arr = saved["games"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["name"].as_str(), Some("Ultrakill"));
+        assert_eq!(arr[0]["launcher"].as_str(), Some("steam"));
+        assert_eq!(arr[0]["app_id"].as_str(), Some("424242"));
+        assert_eq!(
+            arr[0]["exe_path"].as_str(),
+            Some("/games/ULTRAKILL/ULTRAKILL.exe")
+        );
+        assert_eq!(
+            arr[0]["preferred_prefix_path"].as_str(),
+            Some("/mnt/ssd/prefixes/ultrakill")
+        );
+        assert_eq!(arr[0]["wrapped"].as_bool(), Some(true));
+        assert_eq!(arr[0]["pre_registered"].as_bool(), Some(false));
+        assert!(arr[0]["custom_save_paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("/custom/ultrakill")));
+        assert_eq!(deduplicate_pc_agent_config(&cfg_path).unwrap(), 0);
+    }
+
+    #[test]
+    fn upsert_preregistered_pc_game_reuses_canonical_entry_and_prefers_clean_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config.json");
+        let initial = serde_json::json!({
+            "games": [{
+                "name": "ULTRAKILL SteamRIP com",
+                "launcher": "steam",
+                "app_id": "111",
+                "save_dirs": ["/saves/ultrakill"],
+                "pre_registered": false
+            }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        upsert_preregistered_pc_game(
+            &cfg_path,
+            &PreRegisteredPcGameSpec {
+                name: "Ultrakill".into(),
+                app_id: "222".into(),
+                exe_path: "/games/ULTRAKILL/ULTRAKILL.exe".into(),
+                shortcuts_vdf_path: "/steam/shortcuts.vdf".into(),
+                preferred_prefix_path: None,
+                custom_save_paths: vec![],
+                wrapped: true,
+            },
+        )
+        .unwrap();
+
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        let arr = saved["games"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["name"].as_str(), Some("Ultrakill"));
+        assert!(arr[0]["app_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("222")));
     }
 }

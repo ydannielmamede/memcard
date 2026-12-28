@@ -156,6 +156,7 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
 
     let mut out = Vec::new();
     let mut seen_slugs = std::collections::HashSet::new();
+    let mut seen_canon = std::collections::HashSet::new();
 
     if let Some(games) = cfg
         .as_ref()
@@ -178,6 +179,10 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
             let last_synced_hash = gs.and_then(|g| str_field(g, "last_synced_hash"));
             let last_remote_zip = gs.and_then(|g| str_field(g, "last_remote_zip"));
             seen_slugs.insert(slugify(&name));
+            let canon = crate::domain::game_name::canonical_game_key(&name);
+            if !canon.is_empty() && !seen_canon.insert(canon) {
+                continue;
+            }
             out.push(LocalGameRecord {
                 name,
                 jksv_folder: None,
@@ -199,6 +204,10 @@ pub fn load_pc_records(config_path: &Path, state_path: &Path) -> Vec<LocalGameRe
             continue;
         };
         let display_name = str_field(gs, "name").unwrap_or_else(|| slug.clone());
+        let canon = crate::domain::game_name::canonical_game_key(&display_name);
+        if !canon.is_empty() && !seen_canon.insert(canon) {
+            continue;
+        }
         let last_synced_at =
             str_field(gs, "last_synced_at").or_else(|| str_field(gs, "last_sync_at"));
         let last_synced_hash = str_field(gs, "last_synced_hash");
@@ -508,7 +517,12 @@ fn names_match(a: &str, b: &str) -> bool {
     if ta.is_empty() || tb.is_empty() {
         return false;
     }
-    ta.eq_ignore_ascii_case(tb) || slugify(ta) == slugify(tb)
+    if ta.eq_ignore_ascii_case(tb) || slugify(ta) == slugify(tb) {
+        return true;
+    }
+    let ca = crate::domain::game_name::canonical_game_key(ta);
+    let cb = crate::domain::game_name::canonical_game_key(tb);
+    !ca.is_empty() && ca == cb
 }
 
 fn classify_by_state_and_mtime(
@@ -1235,5 +1249,39 @@ mod tests {
         assert_eq!(res.state, SaveSyncOriginState::Unverified);
         assert_eq!(res.confidence, "agent_only");
         assert!(res.local.as_ref().is_some_and(|l| !l.exists));
+    }
+
+    #[test]
+    fn names_match_and_load_pc_records_dedup_by_canonical_key() {
+        assert!(names_match("ULTRAKILL SteamRIP com", "Ultrakill"));
+        assert!(!names_match("Portal", "Portal 2"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("config.json");
+        let state = tmp.path().join("state.json");
+        fs::write(
+            &cfg,
+            serde_json::json!({
+                "games": [
+                    { "name": "ULTRAKILL SteamRIP com", "save_dirs": [] },
+                    { "name": "Ultrakill", "save_dirs": [] }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            &state,
+            serde_json::json!({
+                "games": {
+                    "ultrakill-steamrip-com": { "name": "ULTRAKILL SteamRIP com" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let records = load_pc_records(&cfg, &state);
+        assert_eq!(records.len(), 1);
     }
 }

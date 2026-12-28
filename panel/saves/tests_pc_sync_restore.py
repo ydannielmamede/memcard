@@ -710,3 +710,59 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             self.assertTrue(target_sav.is_file())
             self.assertEqual(target_sav.read_bytes(), sav_bytes)
             self.assertEqual((iso_cfg_dir / "GameUserSettings.ini").read_bytes(), ini_bytes)
+
+    def test_deduplicate_pc_game_entries_and_find_config_game_handle_release_noise(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            save_dir = Path(tmp) / "ultrakill-saves"
+            save_dir.mkdir(parents=True)
+            noisy = mod.PcGameEntry(
+                name="ULTRAKILL SteamRIP com",
+                launcher="steam",
+                app_id="424242",
+                app_ids=["424242"],
+                is_non_steam=True,
+                pre_registered=True,
+                wrapped=True,
+                auto_sync_disabled=False,
+                exe_path="/games/ULTRAKILL/ULTRAKILL.exe",
+                preferred_prefix_path="/mnt/ssd/prefixes/ultrakill",
+                shortcuts_vdf_path="/steam/shortcuts.vdf",
+                custom_save_paths=["/custom/ultrakill"],
+                process_names=["ULTRAKILL.exe"],
+            )
+            clean = mod.PcGameEntry(
+                name="Ultrakill",
+                launcher="ludusavi",
+                pre_registered=False,
+                wrapped=False,
+                save_dirs=[str(save_dir)],
+                process_names=["ultrakill.exe"],
+            )
+            other = mod.PcGameEntry(name="Portal 2", launcher="steam", app_id="620")
+            p1 = mod.PcGameEntry(name="Portal", launcher="steam", app_id="400")
+
+            deduped, merged = mod.deduplicate_pc_game_entries([noisy, clean, other, p1])
+            self.assertEqual(merged, 1)
+            self.assertEqual(len(deduped), 3)
+
+            uk = deduped[0]
+            self.assertEqual(uk.name, "Ultrakill")
+            self.assertEqual(uk.launcher, "steam")
+            self.assertEqual(uk.app_id, "424242")
+            self.assertTrue(uk.wrapped)
+            self.assertFalse(uk.pre_registered)
+            self.assertEqual(uk.save_dirs, [str(save_dir)])
+            self.assertEqual(uk.custom_save_paths, ["/custom/ultrakill"])
+            self.assertEqual(uk.exe_path, "/games/ULTRAKILL/ULTRAKILL.exe")
+            self.assertEqual(uk.preferred_prefix_path, "/mnt/ssd/prefixes/ultrakill")
+
+            # Legacy LaunchOptions with noisy name must still resolve to merged clean entry
+            found = mod._find_config_game(deduped, "ULTRAKILL SteamRIP com")
+            self.assertIsNotNone(found)
+            self.assertEqual(found.name, "Ultrakill")
+
+            self.assertEqual(mod.canonical_game_key("Rune Factory 4 Special"), "rune factory 4 special")
+            self.assertEqual(mod.canonical_game_key("X-COM"), "x com")
+            self.assertNotEqual(mod.canonical_game_key("Portal"), mod.canonical_game_key("Portal 2"))
+            self.assertNotEqual(mod.canonical_game_key("Hades"), mod.canonical_game_key("Hades II"))

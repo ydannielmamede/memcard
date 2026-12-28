@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import zipfile
@@ -52,7 +53,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.7"
+AGENT_VERSION = "1.3.8"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -73,6 +74,449 @@ logger = logging.getLogger("memcard-pc-sync")
 def slugify_name(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
     return slug or "game"
+
+
+_KNOWN_RELEASE_EXTENSIONS = (
+    ".tar.gz",
+    ".tar.xz",
+    ".tar.zst",
+    ".tar.bz2",
+    ".tgz",
+    ".tbz2",
+    ".txz",
+    ".zip",
+    ".7z",
+    ".rar",
+    ".tar",
+    ".exe",
+    ".appimage",
+    ".sh",
+)
+
+_KNOWN_RELEASE_DOMAINS = (
+    "steamrip.com",
+    "steamunlocked.net",
+    "steamgg.net",
+    "ankergames.net",
+    "ovagames.com",
+    "igggames.com",
+    "igg-games.com",
+    "gog-games.to",
+    "gog-games.com",
+    "online-fix.me",
+    "fitgirl-repacks.site",
+    "dodi-repacks.site",
+    "cs.rin.ru",
+    "elamigos.site",
+    "skidrowreloaded.com",
+    "skidrowcodex.net",
+    "codex-pc.com",
+    "gamebounty.world",
+    "rexagames.com",
+    "pivigames.blog",
+    "game3rb.com",
+    "cracked-games.org",
+    "ipcgames.com",
+    "oceanofgames.com",
+    "koyso.com",
+    "gload.to",
+    "torlock.com",
+    "1337x.to",
+)
+
+_GENERIC_TLDS = frozenset(
+    {"com", "net", "org", "to", "site", "me", "ru", "gg", "cc", "xyz", "info", "world", "blog"}
+)
+
+_TRUNCATE_SINGLE_TOKENS = frozenset(
+    {
+        "steamrip",
+        "fitgirl",
+        "dodi",
+        "elamigos",
+        "steamunlocked",
+        "steamgg",
+        "ankergames",
+        "ovagames",
+        "igggames",
+        "goggames",
+        "onlinefix",
+        "skidrowreloaded",
+        "insaneramzes",
+        "xatab",
+        "chovka",
+        "repack",
+        "repacks",
+        "preinstalled",
+        "cracked",
+        "tenoke",
+        "codex",
+        "hoodlum",
+        "razor1911",
+        "skidrow",
+        "cpy",
+        "p2p",
+        "dix18",
+        "tinyiso",
+        "kaos",
+        "0xdeadcode",
+    }
+)
+
+_TRUNCATE_TOKEN_PAIRS = frozenset(
+    {
+        ("online", "fix"),
+        ("gog", "games"),
+        ("pre", "installed"),
+        ("all", "dlc"),
+        ("all", "dlcs"),
+        ("incl", "dlc"),
+        ("incl", "dlcs"),
+        ("by", "fitgirl"),
+        ("by", "dodi"),
+        ("by", "xatab"),
+        ("by", "elamigos"),
+        ("by", "chovka"),
+        ("by", "kaos"),
+    }
+)
+
+_TRAILING_TECH_TOKENS = frozenset(
+    {
+        "setup",
+        "install",
+        "installer",
+        "portable",
+        "gog",
+        "win64",
+        "win32",
+        "x64",
+        "x86",
+        "linux",
+        "macos",
+        "osx",
+        "arm64",
+        "rune",
+        "plaza",
+        "reloaded",
+        "flt",
+        "empress",
+        "goldberg",
+        "build",
+        "update",
+        "hotfix",
+        "patch",
+    }
+)
+
+_GENERIC_EXECUTABLE_NAMES = frozenset(
+    {
+        "flatpak",
+        "retroarch",
+        "sh",
+        "bash",
+        "python3",
+        "env",
+        "memcard-pc-sync",
+        "memcard-switch-sync",
+    }
+)
+
+
+def _fold_ascii_key(raw: str) -> str:
+    norm = unicodedata.normalize("NFD", raw or "")
+    stripped = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", stripped.lower())).strip()
+
+
+def _strip_trailing_release_domains(name: str) -> str:
+    seps = "-_. \t"
+    while True:
+        name = name.rstrip()
+        low = name.lower()
+        stripped_any = False
+        for domain in _KNOWN_RELEASE_DOMAINS:
+            for cand in (f"www.{domain}", domain):
+                if low.endswith(cand):
+                    prefix_len = len(low) - len(cand)
+                    prefix = name[:prefix_len]
+                    if prefix_len > 0 and prefix[-1] in seps:
+                        clean_prefix = prefix.rstrip(seps).strip()
+                        if clean_prefix:
+                            name = clean_prefix
+                            stripped_any = True
+                            break
+            if stripped_any:
+                break
+        if stripped_any:
+            continue
+        dot_pos = low.rfind(".")
+        if dot_pos > 0:
+            tld = low[dot_pos + 1 :]
+            if tld in _GENERIC_TLDS:
+                before = low[:dot_pos]
+                sep_idx = max((before.rfind(s) for s in seps), default=-1)
+                host = before[sep_idx + 1 :]
+                if (
+                    sep_idx > 0
+                    and host
+                    and re.fullmatch(r"[a-z0-9-]+", host)
+                    and before[sep_idx] in seps
+                ):
+                    clean_prefix = name[:sep_idx].rstrip(seps).strip()
+                    if clean_prefix:
+                        if clean_prefix.lower().endswith("www"):
+                            w_prefix = clean_prefix[:-3]
+                            if w_prefix and w_prefix[-1] in seps:
+                                w_trimmed = w_prefix.rstrip(seps).strip()
+                                if w_trimmed:
+                                    clean_prefix = w_trimmed
+                        name = clean_prefix
+                        stripped_any = True
+        if not stripped_any:
+            return name
+
+
+def clean_game_name_for_dedup(raw: str) -> str:
+    """Remove extensões, domínios de sites de release/repack, tags e versões para deduplicação."""
+    original = (raw or "").strip()
+    if not original:
+        return ""
+    name = original
+    low_name = name.lower()
+    for ext in _KNOWN_RELEASE_EXTENSIONS:
+        if low_name.endswith(ext) and len(name) > len(ext):
+            name = name[: -len(ext)]
+            break
+    name = _strip_trailing_release_domains(name)
+    out_chars: list[str] = []
+    b_depth = 0
+    p_depth = 0
+    for ch in name:
+        if ch == "[":
+            b_depth += 1
+        elif ch == "]":
+            b_depth = max(0, b_depth - 1)
+        elif ch == "(":
+            p_depth += 1
+        elif ch == ")":
+            p_depth = max(0, p_depth - 1)
+        elif b_depth == 0 and p_depth == 0:
+            out_chars.append(" " if ch in "._-" else ch)
+    raw_tokens = "".join(out_chars).split()
+    tokens: list[str] = []
+    for idx, tok in enumerate(raw_tokens):
+        low = tok.lower()
+        if tokens:
+            if (low.startswith("v") and len(low) > 1 and low[1].isdigit()) or (
+                low.startswith("multi") and len(low) > 5 and low[5:].isdigit()
+            ):
+                break
+            if low == "build" and idx + 1 < len(raw_tokens) and raw_tokens[idx + 1][:1].isdigit():
+                break
+            if low in _TRUNCATE_SINGLE_TOKENS:
+                break
+            if idx + 1 < len(raw_tokens) and (low, raw_tokens[idx + 1].lower()) in _TRUNCATE_TOKEN_PAIRS:
+                break
+        tokens.append(tok)
+    while len(tokens) > 1 and tokens[-1].lower() in _TRAILING_TECH_TOKENS:
+        tokens.pop()
+    cleaned = " ".join(tokens).strip()
+    return cleaned or original
+
+
+def canonical_game_key(raw: str) -> str:
+    """Chave canônica alfanumérica sem ruído de release/repack nem acentos."""
+    return _fold_ascii_key(clean_game_name_for_dedup(raw))
+
+
+def name_has_release_noise(raw: str) -> bool:
+    basic = _fold_ascii_key(raw)
+    canon = canonical_game_key(raw)
+    return bool(basic and canon and basic != canon)
+
+
+def _normalize_exe_for_dedup(raw: str) -> str:
+    clean = (raw or "").strip().strip('"').strip().replace("\\", "/").lower()
+    if not clean:
+        return ""
+    if clean.rsplit("/", 1)[-1] in _GENERIC_EXECUTABLE_NAMES:
+        return ""
+    return clean
+
+
+def _collect_game_numeric_ids(game: "PcGameEntry") -> list[str]:
+    out: list[str] = []
+    for raw in [game.app_id, *game.app_ids]:
+        s = str(raw or "").strip()
+        if s and s != "0" and s.isdigit() and s not in out:
+            out.append(s)
+    return out
+
+
+def _dedup_entry_score(game: "PcGameEntry", idx: int) -> tuple[int, int, int]:
+    score = 0
+    if game.name.strip() and not name_has_release_noise(game.name):
+        score += 1000
+    if not game.pre_registered:
+        score += 200
+    has_existing_save = any(
+        _expand_path(p).exists() for p in game.save_dirs if (p or "").strip()
+    )
+    if has_existing_save:
+        score += 150
+    elif game.save_dirs:
+        score += 80
+    if game.wrapped:
+        score += 40
+    if game.launcher == "steam" and game.app_id.strip():
+        score += 20
+    return (score, -len(game.name.strip()), -idx)
+
+
+def _merge_unique_strs(groups: list[list[str]], *, case_insensitive: bool = False) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for items in groups:
+        for raw in items:
+            s = str(raw or "").strip()
+            if not s:
+                continue
+            key = s.lower() if case_insensitive else s
+            if key not in seen:
+                seen.add(key)
+                out.append(s)
+    return out
+
+
+def deduplicate_pc_game_entries(games: list["PcGameEntry"]) -> tuple[list["PcGameEntry"], int]:
+    """Mescla entradas equivalentes (chave canônica, executável não genérico ou app_id) sem perder metadados."""
+    n = len(games)
+    if n <= 1:
+        return list(games), 0
+
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_canon: dict[str, int] = {}
+    by_exe: dict[str, int] = {}
+    by_appid: dict[str, int] = {}
+
+    for idx, g in enumerate(games):
+        ckey = canonical_game_key(g.name)
+        if ckey:
+            if ckey in by_canon:
+                union(by_canon[ckey], idx)
+            else:
+                by_canon[ckey] = idx
+        exe_norm = _normalize_exe_for_dedup(g.exe_path)
+        if exe_norm:
+            if exe_norm in by_exe:
+                union(by_exe[exe_norm], idx)
+            else:
+                by_exe[exe_norm] = idx
+        for aid in _collect_game_numeric_ids(g):
+            if aid in by_appid:
+                union(by_appid[aid], idx)
+            else:
+                by_appid[aid] = idx
+
+    groups: dict[int, list[int]] = {}
+    for idx in range(n):
+        groups.setdefault(find(idx), []).append(idx)
+
+    if len(groups) == n:
+        return list(games), 0
+
+    merged_rows: list[tuple[int, PcGameEntry]] = []
+    for idxs in groups.values():
+        first_pos = min(idxs)
+        if len(idxs) == 1:
+            merged_rows.append((first_pos, games[idxs[0]]))
+            continue
+        ordered = sorted(idxs, key=lambda i: _dedup_entry_score(games[i], i), reverse=True)
+        winner = games[ordered[0]]
+        all_entries = [games[i] for i in ordered]
+        losers = all_entries[1:]
+
+        merged_save_dirs = _merge_unique_strs([e.save_dirs for e in all_entries])
+        merged_custom_paths = _merge_unique_strs([e.custom_save_paths for e in all_entries])
+        merged_app_ids = _merge_unique_strs([e.app_ids for e in all_entries])
+        merged_procs = _merge_unique_strs(
+            [e.process_names for e in all_entries], case_insensitive=True
+        )
+
+        launcher = winner.launcher
+        if launcher in {"", "ludusavi"}:
+            for loser in losers:
+                if loser.launcher in {"steam", "heroic", "lutris"}:
+                    launcher = loser.launcher
+                    break
+
+        winner_had_app_id = bool(winner.app_id.strip())
+        app_id = winner.app_id.strip() or next(
+            (loser.app_id.strip() for loser in losers if loser.app_id.strip()), ""
+        )
+
+        def pick_path(attr: str) -> str:
+            cur = str(getattr(winner, attr) or "").strip()
+            if cur and _expand_path(cur).exists():
+                return cur
+            for loser in losers:
+                cand = str(getattr(loser, attr) or "").strip()
+                if cand and _expand_path(cand).exists():
+                    return cand
+            return cur or next(
+                (
+                    str(getattr(loser, attr) or "").strip()
+                    for loser in losers
+                    if str(getattr(loser, attr) or "").strip()
+                ),
+                "",
+            )
+
+        conflict_policy = winner.conflict_policy or next(
+            (loser.conflict_policy for loser in losers if loser.conflict_policy), ""
+        )
+        is_non_steam = (
+            winner.is_non_steam
+            if winner_had_app_id
+            else any(e.is_non_steam for e in all_entries)
+        )
+        merged = PcGameEntry(
+            name=winner.name,
+            launcher=launcher,
+            app_id=app_id,
+            save_dirs=merged_save_dirs,
+            enabled=any(e.enabled for e in all_entries),
+            wrapped=any(e.wrapped for e in all_entries),
+            config_path=pick_path("config_path"),
+            app_ids=merged_app_ids,
+            process_names=merged_procs,
+            conflict_policy=conflict_policy,
+            is_non_steam=is_non_steam,
+            shortcuts_vdf_path=pick_path("shortcuts_vdf_path"),
+            auto_sync_disabled=all(e.auto_sync_disabled for e in all_entries),
+            preferred_prefix_path=pick_path("preferred_prefix_path"),
+            pre_registered=all(e.pre_registered for e in all_entries),
+            custom_save_paths=merged_custom_paths,
+            exe_path=pick_path("exe_path"),
+        )
+        merged_rows.append((first_pos, merged))
+
+    merged_rows.sort(key=lambda pair: pair[0])
+    out = [entry for _, entry in merged_rows]
+    return out, n - len(out)
 
 
 def _is_ephemeral_mount_path(path: str | Path) -> bool:
@@ -3543,7 +3987,7 @@ def _publish_converged_pc_resolution(
 
 
 def _find_config_game(games: list[PcGameEntry], query: str) -> PcGameEntry | None:
-    """Resolve `--game` aceitando diferenças entre `:`, `_`, `-` e espaços."""
+    """Resolve `--game` aceitando diferenças entre `:`, `_`, `-`, espaços e tags de release."""
     clean = (query or "").strip()
     if not clean:
         return None
@@ -3559,6 +4003,11 @@ def _find_config_game(games: list[PcGameEntry], query: str) -> PcGameEntry | Non
     for g in games:
         if _ludusavi_safe_dir_name(g.name).casefold() == q_safe:
             return g
+    q_canon = canonical_game_key(clean)
+    if q_canon:
+        for g in games:
+            if canonical_game_key(g.name) == q_canon:
+                return g
     return None
 
 
@@ -5949,9 +6398,33 @@ def main(argv: list[str] | None = None) -> int:
     ) -> tuple[list[PcGameEntry], int, bool]:
         found = scan_installed_pc_games(ludusavi_bin=config.ludusavi_bin)
         existing_map = {g.slug: g for g in config.games}
+        canon_map: dict[str, PcGameEntry] = {}
+        appid_map: dict[str, PcGameEntry] = {}
+        for g in config.games:
+            ck = canonical_game_key(g.name)
+            if ck and ck not in canon_map:
+                canon_map[ck] = g
+            for aid in _collect_game_numeric_ids(g):
+                if aid not in appid_map:
+                    appid_map[aid] = g
         for entry in found:
-            if entry.slug in existing_map:
-                existing = existing_map[entry.slug]
+            entry_canon = canonical_game_key(entry.name)
+            entry_ids = _collect_game_numeric_ids(entry)
+            existing = existing_map.get(entry.slug)
+            if existing is None and entry_canon:
+                existing = canon_map.get(entry_canon)
+            if existing is None:
+                for aid in entry_ids:
+                    if aid in appid_map:
+                        existing = appid_map[aid]
+                        break
+            if existing is not None:
+                if name_has_release_noise(existing.name) and not name_has_release_noise(entry.name):
+                    old_slug = existing.slug
+                    existing.name = entry.name
+                    if old_slug in existing_map and existing_map[old_slug] is existing:
+                        del existing_map[old_slug]
+                    existing_map[existing.slug] = existing
                 if entry.save_dirs:
                     existing.save_dirs = entry.save_dirs
                 if entry.launcher != "ludusavi":
@@ -5967,9 +6440,16 @@ def main(argv: list[str] | None = None) -> int:
                     existing.is_non_steam = entry.is_non_steam or existing.is_non_steam
                     if entry.shortcuts_vdf_path:
                         existing.shortcuts_vdf_path = entry.shortcuts_vdf_path
+                existing.pre_registered = existing.pre_registered and entry.pre_registered
             else:
                 config.games.append(entry)
                 existing_map[entry.slug] = entry
+                if entry_canon and entry_canon not in canon_map:
+                    canon_map[entry_canon] = entry
+                for aid in entry_ids:
+                    if aid not in appid_map:
+                        appid_map[aid] = entry
+        config.games, _merged_dups = deduplicate_pc_game_entries(config.games)
         wrapped_now = 0
         steam_pending = False
         persistent_bin = resolve_persistent_sync_bin(sync_bin) if (allow_auto_wrap and config.auto_wrap) else None

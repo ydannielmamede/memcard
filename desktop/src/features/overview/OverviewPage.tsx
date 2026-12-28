@@ -20,6 +20,7 @@ import type {
   GameSyncComparisonDto,
 } from "../../services/types";
 import { TimelineIcon } from "../games/components/TimelineIcons";
+import { normalizeGameKey } from "../games/localGames";
 import { AttentionBanner } from "./components/AttentionBanner";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { ConnectionStatesRow } from "./components/ConnectionStatesRow";
@@ -44,17 +45,6 @@ function formatBytes(bytes: number | null | undefined): string {
 
 function formatCount(value: number): string {
   return value.toLocaleString("pt-BR");
-}
-
-function normalizeGameKey(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[:_\-/]+/g, " ")
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 const MOCK_RECENT_ACTIVITY = [

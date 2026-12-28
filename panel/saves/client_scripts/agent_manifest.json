@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "commit": "d5574d20410e6c57e6303a68b8db7b28fc8cd0ee",
+  "commit": "b5d35d1a99a14ed1676d20b52a99c55e71261984",
   "agents": [
     {
       "name": "switch",
@@ -14,9 +14,9 @@
       "name": "pc",
       "source": "panel/saves/client_scripts/pc_save_sync.py",
       "artifact": "scripts/pc-save-sync.py",
-      "version": "1.3.7",
-      "sha256": "e9398bffb585aaa21ddf0fa4ce3025aa7b5cf8f90dfcfa0417277875011e84ff",
-      "size": 251929
+      "version": "1.3.8",
+      "sha256": "a6723bd3022332116ff9ecbd387c50bf9b386c6ce21c503c7479aa1afff1fee8",
+      "size": 266973
     }
   ]
 }

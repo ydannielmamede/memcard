@@ -68,71 +68,9 @@ fn normalize_text(raw: &str) -> String {
         .join(" ")
 }
 
-/// Remove extensões, tags de versão e colchetes para sugerir um nome limpo a partir do arquivo/pasta.
+/// Remove extensões, domínios de release/repack, tags de versão e colchetes para sugerir um nome limpo.
 pub fn clean_game_name_from_filename(raw: &str) -> String {
-    let mut name = raw.trim().to_string();
-    for ext in [
-        ".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tgz", ".tbz2", ".txz", ".zip", ".7z",
-        ".rar", ".tar", ".exe", ".appimage", ".sh",
-    ] {
-        if name.to_lowercase().ends_with(ext) {
-            let new_len = name.len() - ext.len();
-            name.truncate(new_len);
-            break;
-        }
-    }
-
-    // Remove conteúdo entre colchetes [...] e parênteses de release comuns.
-    let mut cleaned = String::with_capacity(name.len());
-    let mut bracket_depth = 0usize;
-    let mut paren_depth = 0usize;
-    for ch in name.chars() {
-        match ch {
-            '[' => bracket_depth += 1,
-            ']' => bracket_depth = bracket_depth.saturating_sub(1),
-            '(' => paren_depth += 1,
-            ')' => paren_depth = paren_depth.saturating_sub(1),
-            _ if bracket_depth == 0 && paren_depth == 0 => {
-                if ch == '.' || ch == '_' || ch == '-' {
-                    cleaned.push(' ');
-                } else {
-                    cleaned.push(ch);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut tokens: Vec<&str> = Vec::new();
-    for tok in cleaned.split_whitespace() {
-        let low = tok.to_ascii_lowercase();
-        let is_version = low.starts_with('v')
-            && low[1..]
-                .chars()
-                .next()
-                .map(|c| c.is_ascii_digit())
-                .unwrap_or(false);
-        if !tokens.is_empty() && is_version {
-            // Everything after a `v1.0.2` marker is version/build metadata.
-            break;
-        }
-        if matches!(
-            low.as_str(),
-            "setup" | "install" | "installer" | "portable" | "repack" | "gog" | "win64" | "x64"
-                | "linux" | "x86"
-        ) && !tokens.is_empty()
-        {
-            continue;
-        }
-        tokens.push(tok);
-    }
-
-    let out = tokens.join(" ").trim().to_string();
-    if out.is_empty() {
-        raw.trim().to_string()
-    } else {
-        out
-    }
+    crate::domain::game_name::clean_game_name(raw)
 }
 
 fn detect_archive_format(path: &Path) -> Option<String> {
@@ -1444,6 +1382,35 @@ mod tests {
             clean_game_name_from_filename("Another_Game_2_Portable.zip"),
             "Another Game 2"
         );
+        assert_eq!(
+            clean_game_name_from_filename("ULTRAKILL-SteamRIP.com"),
+            "ULTRAKILL"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("ULTRAKILL SteamRIP com"),
+            "ULTRAKILL"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("Hollow.Knight.v1.5-GOG"),
+            "Hollow Knight"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("Hades II [FitGirl Repack]"),
+            "Hades II"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("Elden.Ring.v1.12.3-RUNE"),
+            "Elden Ring"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("Celeste.Build.123456.GOG-Games.to.rar"),
+            "Celeste"
+        );
+        assert_eq!(
+            clean_game_name_from_filename("Rune Factory 4 Special"),
+            "Rune Factory 4 Special"
+        );
+        assert_eq!(clean_game_name_from_filename("X-COM"), "X COM");
     }
 
     #[test]

@@ -298,16 +298,29 @@ export function GameDetailPage({
   const localOnlyTarget = (() => {
     if (!localOnly || !slug) return null;
     const rawSlug = slug.trim().toLowerCase();
+    const rawCanonSlug = slugifyLocalGame(normalizeGameKey(rawSlug.replace(/-(?:pc|recomp)$/, "")));
     const pcMatch =
       backend.pcAgent?.games.find(
         (g) => slugifyLocalGame(g.name) === rawSlug || `${slugifyLocalGame(g.name)}-pc` === rawSlug,
-      ) ?? null;
+      ) ??
+      (rawCanonSlug
+        ? backend.pcAgent?.games.find(
+            (g) => slugifyLocalGame(normalizeGameKey(g.name)) === rawCanonSlug,
+          )
+        : undefined) ??
+      null;
     if (pcMatch) return { kind: "pc" as const, pcGame: pcMatch, switchGame: null, name: pcMatch.name };
     const swMatch =
       backend.switchAgent?.games.find(
         (g) =>
           slugifyLocalGame(g.name) === rawSlug || `${slugifyLocalGame(g.name)}-recomp` === rawSlug,
-      ) ?? null;
+      ) ??
+      (rawCanonSlug
+        ? backend.switchAgent?.games.find(
+            (g) => slugifyLocalGame(normalizeGameKey(g.name)) === rawCanonSlug,
+          )
+        : undefined) ??
+      null;
     if (swMatch) return { kind: "recomp" as const, pcGame: null, switchGame: swMatch, name: swMatch.name };
     return null;
   })();

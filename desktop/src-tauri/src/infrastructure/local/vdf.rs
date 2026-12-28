@@ -526,7 +526,7 @@ pub fn upsert_shortcut_in_vdf(path: &Path, spec: &ShortcutUpsertSpec) -> AppResu
     };
 
     let want_id = spec.app_id.to_string();
-    let matched_idx = items.iter().position(|(_, item)| {
+    let mut matched_idx = items.iter().position(|(_, item)| {
         if let Some(app_val) = item.get_ci("appid") {
             if let Some((unsigned, _)) = raw_extract_app_id(app_val) {
                 if unsigned == want_id {
@@ -537,9 +537,50 @@ pub fn upsert_shortcut_in_vdf(path: &Path, spec: &ShortcutUpsertSpec) -> AppResu
         false
     });
 
+    if matched_idx.is_none() {
+        let want_exe = spec.exe.trim().trim_matches('"').trim().replace('\\', "/").to_ascii_lowercase();
+        let exe_base = Path::new(&want_exe).file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let is_generic_exe = matches!(
+            exe_base,
+            "" | "flatpak" | "retroarch" | "sh" | "bash" | "python3" | "env" | "memcard-pc-sync" | "memcard-switch-sync"
+        );
+        let want_canon = crate::domain::game_name::canonical_game_key(&spec.app_name);
+        if !is_generic_exe && !want_canon.is_empty() {
+            matched_idx = items.iter().position(|(_, item)| {
+                let item_exe = item
+                    .get_ci("exe")
+                    .and_then(RawVdfValue::as_str)
+                    .map(|s| s.trim().trim_matches('"').trim().replace('\\', "/").to_ascii_lowercase())
+                    .unwrap_or_default();
+                let item_name = item
+                    .get_ci("appname")
+                    .and_then(RawVdfValue::as_str)
+                    .unwrap_or("");
+                item_exe == want_exe
+                    && crate::domain::game_name::canonical_game_key(item_name) == want_canon
+            });
+        }
+    }
+
     if let Some(idx) = matched_idx {
         let (_, target) = &mut items[idx];
         let mut changed = false;
+        if let Some(entries) = target.as_object_mut() {
+            let new_id_bytes = spec.app_id.to_le_bytes();
+            if let Some((_, existing_id)) = entries
+                .iter_mut()
+                .find(|(k, _)| k.eq_ignore_ascii_case("appid"))
+            {
+                let next_id = RawVdfValue::Fixed4(2, new_id_bytes);
+                if *existing_id != next_id {
+                    *existing_id = next_id;
+                    changed = true;
+                }
+            } else {
+                entries.push(("appid".to_string(), RawVdfValue::Fixed4(2, new_id_bytes)));
+                changed = true;
+            }
+        }
         changed |= target.set_ci_string("AppName", spec.app_name.clone());
         changed |= target.set_ci_string("Exe", quote_vdf_path(&spec.exe));
         changed |= target.set_ci_string("StartDir", quote_vdf_path(&spec.start_dir));
@@ -1331,5 +1372,50 @@ mod tests {
         assert_eq!(hk.icon, "/cache/hk_icon.ico");
         assert_eq!(hk.launch_options, spec1.launch_options);
         assert_eq!(other.icon, "/cache/other_icon.ico");
+    }
+
+    #[test]
+    fn upsert_shortcut_updates_existing_entry_for_same_exe_and_canonical_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shortcuts.vdf");
+        let exe = "/games/ULTRAKILL/ULTRAKILL.exe";
+        let noisy_id = compute_steam_shortcut_app_id(exe, "ULTRAKILL SteamRIP com");
+        let clean_id = compute_steam_shortcut_app_id(exe, "Ultrakill");
+        assert_ne!(noisy_id, clean_id);
+
+        assert!(upsert_shortcut_in_vdf(
+            &path,
+            &ShortcutUpsertSpec {
+                app_id: noisy_id,
+                app_name: "ULTRAKILL SteamRIP com".into(),
+                exe: exe.into(),
+                start_dir: "/games/ULTRAKILL".into(),
+                icon: "/cache/old.ico".into(),
+                launch_options: String::new(),
+                tags: vec!["MemCard".into()],
+            }
+        )
+        .unwrap());
+
+        assert!(upsert_shortcut_in_vdf(
+            &path,
+            &ShortcutUpsertSpec {
+                app_id: clean_id,
+                app_name: "Ultrakill".into(),
+                exe: exe.into(),
+                start_dir: "/games/ULTRAKILL".into(),
+                icon: "/cache/new.ico".into(),
+                launch_options: "--wrap".into(),
+                tags: vec!["MemCard".into()],
+            }
+        )
+        .unwrap());
+
+        let entries = parse_shortcuts_file(&path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].app_id, clean_id.to_string());
+        assert_eq!(entries[0].name, "Ultrakill");
+        assert_eq!(entries[0].icon, "/cache/new.ico");
+        assert_eq!(entries[0].launch_options, "--wrap");
     }
 }

@@ -410,6 +410,166 @@ def search_query_name(game_name: str) -> str:
     return game_name
 
 
+_PC_RELEASE_DOMAINS = (
+    "steamrip.com",
+    "steamunlocked.net",
+    "steamgg.net",
+    "ankergames.net",
+    "ovagames.com",
+    "igggames.com",
+    "igg-games.com",
+    "gog-games.to",
+    "gog-games.com",
+    "online-fix.me",
+    "fitgirl-repacks.site",
+    "dodi-repacks.site",
+    "cs.rin.ru",
+    "elamigos.site",
+    "skidrowreloaded.com",
+)
+_PC_GENERIC_TLDS = frozenset(
+    {"com", "net", "org", "to", "site", "me", "ru", "gg", "cc", "xyz", "info", "world", "blog"}
+)
+_PC_TRUNCATE_TOKENS = frozenset(
+    {
+        "steamrip",
+        "fitgirl",
+        "dodi",
+        "elamigos",
+        "steamunlocked",
+        "steamgg",
+        "ankergames",
+        "ovagames",
+        "igggames",
+        "goggames",
+        "onlinefix",
+        "skidrowreloaded",
+        "insaneramzes",
+        "xatab",
+        "chovka",
+        "repack",
+        "repacks",
+        "preinstalled",
+        "cracked",
+        "tenoke",
+        "codex",
+        "hoodlum",
+        "razor1911",
+        "skidrow",
+        "cpy",
+        "p2p",
+        "dix18",
+        "tinyiso",
+        "kaos",
+        "0xdeadcode",
+    }
+)
+_PC_TRUNCATE_PAIRS = frozenset(
+    {
+        ("online", "fix"),
+        ("gog", "games"),
+        ("pre", "installed"),
+        ("all", "dlc"),
+        ("all", "dlcs"),
+        ("incl", "dlc"),
+        ("incl", "dlcs"),
+        ("by", "fitgirl"),
+        ("by", "dodi"),
+        ("by", "xatab"),
+        ("by", "elamigos"),
+        ("by", "chovka"),
+        ("by", "kaos"),
+    }
+)
+_PC_TRAILING_TECH_TOKENS = frozenset(
+    {
+        "setup",
+        "install",
+        "installer",
+        "portable",
+        "gog",
+        "win64",
+        "win32",
+        "x64",
+        "x86",
+        "linux",
+        "macos",
+        "osx",
+        "arm64",
+        "rune",
+        "plaza",
+        "reloaded",
+        "flt",
+        "empress",
+        "goldberg",
+        "build",
+        "update",
+        "hotfix",
+        "patch",
+    }
+)
+
+
+def _clean_pc_release_name(raw_name: str) -> str:
+    """Remove domínios e tags de release/repack de nomes de jogos de PC (não afeta ROMs retrô)."""
+    original = (raw_name or "").strip()
+    if not original:
+        return original
+    name = original
+    seps = "-_. \t"
+    while True:
+        name = name.rstrip()
+        low = name.lower()
+        stripped = False
+        for domain in _PC_RELEASE_DOMAINS:
+            for cand in (f"www.{domain}", domain):
+                if low.endswith(cand):
+                    plen = len(low) - len(cand)
+                    prefix = name[:plen]
+                    if plen > 0 and prefix[-1] in seps:
+                        clean_prefix = prefix.rstrip(seps).strip()
+                        if clean_prefix:
+                            name = clean_prefix
+                            stripped = True
+                            break
+            if stripped:
+                break
+        if stripped:
+            continue
+        dot_pos = low.rfind(".")
+        if dot_pos > 0 and low[dot_pos + 1 :] in _PC_GENERIC_TLDS:
+            before = low[:dot_pos]
+            sep_idx = max((before.rfind(s) for s in seps), default=-1)
+            host = before[sep_idx + 1 :]
+            if sep_idx > 0 and host and re.fullmatch(r"[a-z0-9-]+", host) and before[sep_idx] in seps:
+                clean_prefix = name[:sep_idx].rstrip(seps).strip()
+                if clean_prefix:
+                    name = clean_prefix
+                    stripped = True
+        if not stripped:
+            break
+
+    raw_tokens = re.sub(r"[._-]+", " ", name).split()
+    tokens: list[str] = []
+    for idx, tok in enumerate(raw_tokens):
+        low = tok.lower()
+        if tokens:
+            if (low.startswith("v") and len(low) > 1 and low[1].isdigit()) or (
+                low.startswith("multi") and len(low) > 5 and low[5:].isdigit()
+            ):
+                break
+            if low == "build" and idx + 1 < len(raw_tokens) and raw_tokens[idx + 1][:1].isdigit():
+                break
+            if low in _PC_TRUNCATE_TOKENS:
+                break
+            if idx + 1 < len(raw_tokens) and (low, raw_tokens[idx + 1].lower()) in _PC_TRUNCATE_PAIRS:
+                break
+        tokens.append(tok)
+    while len(tokens) > 1 and tokens[-1].lower() in _PC_TRAILING_TECH_TOKENS:
+        tokens.pop()
+    return " ".join(tokens).strip() or original
+
+
 def make_canonical_key(game_name: str) -> str:
     normalized = search_query_name(game_name).lower()
     key = NON_ALNUM_RE.sub("-", normalized).strip("-")
@@ -576,7 +736,7 @@ def parse_save_path(
         if suffix_lower != ".zip":
             return None
         raw_game = parts[1] if len(parts) >= 3 else filename
-        game_name = clean_game_name(raw_game)
+        game_name = _clean_pc_release_name(clean_game_name(_clean_pc_release_name(raw_game)))
         return ParsedSavePath(
             relative_path=norm,
             game_name=game_name,

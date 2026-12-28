@@ -75,6 +75,28 @@ pub fn scan_libraries_for_new_games(
             }
         }
     }
+    let pc_cfg_path = default_pc_agent_config_path();
+    if let Ok(raw) = fs::read_to_string(&pc_cfg_path) {
+        if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(games) = doc.get("games").and_then(|v| v.as_array()) {
+                for g in games {
+                    if let Some(exe) = g.get("exe_path").and_then(|v| v.as_str()) {
+                        let clean = exe.trim().trim_matches('"').trim();
+                        if !clean.is_empty() {
+                            if let Some(parent) = Path::new(clean).parent() {
+                                known_paths.insert(
+                                    parent
+                                        .to_string_lossy()
+                                        .trim_end_matches('/')
+                                        .to_lowercase(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let mut newly_detected = Vec::new();
     let mut tracker = stability_tracker;
@@ -289,12 +311,22 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let events_path = state_dir.join("events.jsonl");
         let config_path = default_pc_agent_config_path();
 
-        // Ensure managed agents/tools exist before startup reconciliation.
+        // Ensure managed agents/tools exist and heal duplicate config entries before reconciliation.
         let res_dir = state.resource_dir();
-        let _ = tokio::task::spawn_blocking(move || {
+        let cfg_for_dedup = config_path.clone();
+        let dedup_merged = tokio::task::spawn_blocking(move || {
             reconcile_managed_agents_and_tools(res_dir.as_deref());
+            crate::infrastructure::local::pc_agent::deduplicate_pc_agent_config(&cfg_for_dedup)
+                .unwrap_or(0)
         })
-        .await;
+        .await
+        .unwrap_or(0);
+        if dedup_merged > 0 {
+            state.logger.info(
+                Some("pc-agent-dedup"),
+                &format!("Autocura: {dedup_merged} entrada(s) duplicada(s) mesclada(s) em config.json."),
+            );
+        }
 
         let (startup_applied, startup_queued) =
             crate::application::use_cases::reconcile_autosync_wrappers(&state, false).await;
