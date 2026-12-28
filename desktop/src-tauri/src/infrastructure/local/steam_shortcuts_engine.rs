@@ -24,8 +24,8 @@ use crate::infrastructure::local::prefixes::{
 };
 use crate::infrastructure::local::proton_health::set_compat_tool_mapping_in_config_vdf;
 use crate::infrastructure::local::srm::{
-    detect_steam_and_srm, steam_rungameid_64, sync_desktop_launchers_with_options,
-    write_file_atomic,
+    detect_steam_and_srm, is_valid_image_magic, steam_rungameid_64,
+    sync_desktop_launchers_with_options, write_file_atomic,
 };
 use crate::infrastructure::local::storage_libraries::agent_sync::sync_ludusavi_with_extra_prefixes;
 use crate::infrastructure::local::storage_libraries::disks::parse_proc_mounts;
@@ -35,11 +35,12 @@ use crate::infrastructure::local::switch_agent::{
     default_switch_agent_binary_path, default_switch_agent_config_path, upsert_native_recomp_game,
 };
 use crate::infrastructure::local::vdf::{
-    compute_steam_shortcut_app_id, upsert_shortcut_in_vdf, upsert_steam_compat_data_path,
-    ShortcutUpsertSpec,
+    compute_steam_shortcut_app_id, parse_shortcuts_file, update_shortcut_icon_in_vdf,
+    upsert_shortcut_in_vdf, upsert_steam_compat_data_path, ShortcutUpsertSpec,
 };
 use crate::infrastructure::network::sgdb_client::{
-    detect_image_extension_from_magic, download_and_validate_image, icon_cache_dir,
+    detect_image_extension_from_magic, download_and_validate_image, find_cached_sgdb_icon,
+    icon_cache_dir, search_sgdb_artwork,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,12 +298,188 @@ fn default_desktop_dirs() -> (PathBuf, PathBuf) {
     (apps_dir, desktop_dir)
 }
 
+pub fn should_autofetch_sgdb_artwork(input: &GameCommitPipelineInputDto) -> bool {
+    input.cover_url.is_none()
+        && input.horizontal_grid_url.is_none()
+        && input.hero_url.is_none()
+        && input.logo_url.is_none()
+        && input.icon_url.is_none()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingGridSlots {
+    pub vertical: bool,
+    pub horizontal: bool,
+    pub hero: bool,
+    pub logo: bool,
+    pub icon: bool,
+}
+
+impl MissingGridSlots {
+    pub fn any(&self) -> bool {
+        self.vertical || self.horizontal || self.hero || self.logo || self.icon
+    }
+}
+
+fn find_valid_grid_asset(grid_dir: &Path, app_id: &str, suffix: &str, exts: &[&str]) -> Option<PathBuf> {
+    for ext in exts {
+        let candidate = grid_dir.join(format!("{app_id}{suffix}.{ext}"));
+        if candidate.is_file() && is_valid_image_magic(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub fn missing_grid_slots(grid_dir: &Path, app_id: &str) -> MissingGridSlots {
+    let img_exts = ["png", "jpg", "jpeg", "webp"];
+    let icon_exts = ["ico", "png", "jpg", "jpeg", "webp"];
+    MissingGridSlots {
+        vertical: find_valid_grid_asset(grid_dir, app_id, "p", &img_exts).is_none(),
+        horizontal: find_valid_grid_asset(grid_dir, app_id, "", &img_exts).is_none(),
+        hero: find_valid_grid_asset(grid_dir, app_id, "_hero", &img_exts).is_none(),
+        logo: find_valid_grid_asset(grid_dir, app_id, "_logo", &img_exts).is_none(),
+        icon: find_valid_grid_asset(grid_dir, app_id, "_icon", &icon_exts).is_none(),
+    }
+}
+
+/// Faz backfill somente de artes ausentes em `config/grid/` e opcionalmente preenche `icon` vazio em `shortcuts.vdf`.
+/// Nunca sobrescreve imagens válidas existentes. Retorna `(grid_files_written, icons_updated_in_vdf)`.
+pub async fn backfill_missing_steam_grid_artwork(
+    state: &AppState,
+    steam_roots: &[PathBuf],
+    allow_vdf_icon_write: bool,
+) -> (usize, usize) {
+    let account_dirs = discover_steam_account_config_dirs(steam_roots);
+    if account_dirs.is_empty() {
+        return (0, 0);
+    }
+
+    let mut grid_written = 0usize;
+    let mut icons_updated = 0usize;
+    let mut search_cache: std::collections::HashMap<
+        String,
+        Option<crate::domain::models::SgdbArtworkBundleDto>,
+    > = std::collections::HashMap::new();
+
+    for cfg_dir in &account_dirs {
+        let sc_path = cfg_dir.join("shortcuts.vdf");
+        let Ok(entries) = parse_shortcuts_file(&sc_path) else {
+            continue;
+        };
+        let grid_dir = cfg_dir.join("grid");
+        let can_write_vdf = allow_vdf_icon_write && !is_steam_running();
+
+        for entry in entries {
+            let missing = missing_grid_slots(&grid_dir, &entry.app_id);
+            let icon_field_missing = entry.icon.trim().is_empty()
+                || !Path::new(entry.icon.trim()).is_file();
+
+            if !missing.any() && (!icon_field_missing || !can_write_vdf) {
+                continue;
+            }
+
+            let mut resolved_icon_path = find_cached_sgdb_icon(&entry.app_id)
+                .or_else(|| find_valid_grid_asset(&grid_dir, &entry.app_id, "_icon", &["ico", "png", "jpg", "jpeg", "webp"]));
+
+            if missing.any() {
+                let cache_key = entry.name.trim().to_ascii_lowercase();
+                let bundle_opt = if let Some(cached) = search_cache.get(&cache_key) {
+                    cached.clone()
+                } else {
+                    let fetched = search_sgdb_artwork(state, &entry.name).await.ok();
+                    search_cache.insert(cache_key, fetched.clone());
+                    fetched
+                };
+
+                if let Some(bundle) = bundle_opt {
+                    let slots: [(&str, bool, Option<&str>); 5] = [
+                        (
+                            "p",
+                            missing.vertical,
+                            bundle.vertical_grids.first().map(|a| a.url.as_str()),
+                        ),
+                        (
+                            "",
+                            missing.horizontal,
+                            bundle.horizontal_grids.first().map(|a| a.url.as_str()),
+                        ),
+                        (
+                            "_hero",
+                            missing.hero,
+                            bundle.heroes.first().map(|a| a.url.as_str()),
+                        ),
+                        (
+                            "_logo",
+                            missing.logo,
+                            bundle.logos.first().map(|a| a.url.as_str()),
+                        ),
+                        (
+                            "_icon",
+                            missing.icon,
+                            bundle.icons.first().map(|a| a.url.as_str()),
+                        ),
+                    ];
+
+                    for (suffix, is_missing, url_opt) in slots {
+                        if !is_missing {
+                            continue;
+                        }
+                        if suffix == "_icon" {
+                            if let Some(existing_cached) = find_cached_sgdb_icon(&entry.app_id) {
+                                if let Ok(bytes) = fs::read(&existing_cached) {
+                                    if let Some(ext) = detect_image_extension_from_magic(&bytes) {
+                                        let target = grid_dir.join(format!("{}_icon.{ext}", entry.app_id));
+                                        if write_file_atomic(&target, &bytes, Some(0o644)).is_ok() {
+                                            grid_written += 1;
+                                            resolved_icon_path = Some(existing_cached);
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let Some(url) = url_opt else {
+                            continue;
+                        };
+                        if let Ok((bytes, ext)) = download_and_validate_image(url).await {
+                            let target = grid_dir.join(format!("{}{suffix}.{ext}", entry.app_id));
+                            if write_file_atomic(&target, &bytes, Some(0o644)).is_ok() {
+                                grid_written += 1;
+                            }
+                            if suffix == "_icon" {
+                                let cached = icon_cache_dir().join(format!("{}_icon.{ext}", entry.app_id));
+                                if write_file_atomic(&cached, &bytes, Some(0o644)).is_ok() {
+                                    resolved_icon_path = Some(cached);
+                                } else if resolved_icon_path.is_none() {
+                                    resolved_icon_path = Some(target);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if can_write_vdf && icon_field_missing {
+                if let Some(icon_p) = resolved_icon_path {
+                    let icon_str = icon_p.to_string_lossy();
+                    if update_shortcut_icon_in_vdf(&sc_path, &entry.app_id, &icon_str).unwrap_or(false) {
+                        icons_updated += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    (grid_written, icons_updated)
+}
+
 /// Orquestra o pipeline completo de 1 clique:
 /// (movimentação opcional) -> prefixo isolado -> pré-registro Auto Sync -> artes grid -> Steam/fila -> .desktop.
 pub async fn commit_game_pipeline<R: Runtime>(
     state: &AppState,
     _app: Option<AppHandle<R>>,
-    input: GameCommitPipelineInputDto,
+    mut input: GameCommitPipelineInputDto,
 ) -> AppResult<GameCommitPipelineResultDto> {
     let game_name = input.game_name.trim().to_string();
     if game_name.is_empty() {
@@ -456,6 +633,44 @@ pub async fn commit_game_pipeline<R: Runtime>(
         .unwrap_or_else(|| app_id_str.clone());
 
     // 4. Artes SteamGridDB / locais -> grid/
+    if should_autofetch_sgdb_artwork(&input) {
+        match search_sgdb_artwork(state, &game_name).await {
+            Ok(bundle) => {
+                if input.local_cover_path.is_none() && input.cover_url.is_none() {
+                    input.cover_url = bundle.vertical_grids.first().map(|a| a.url.clone());
+                }
+                if input.horizontal_grid_url.is_none() {
+                    input.horizontal_grid_url =
+                        bundle.horizontal_grids.first().map(|a| a.url.clone());
+                }
+                if input.hero_url.is_none() {
+                    input.hero_url = bundle.heroes.first().map(|a| a.url.clone());
+                }
+                if input.logo_url.is_none() {
+                    input.logo_url = bundle.logos.first().map(|a| a.url.clone());
+                }
+                if input.local_icon_path.is_none() && input.icon_url.is_none() {
+                    input.icon_url = bundle.icons.first().map(|a| a.url.clone());
+                }
+                if bundle.source == "none"
+                    || (input.cover_url.is_none()
+                        && input.horizontal_grid_url.is_none()
+                        && input.hero_url.is_none()
+                        && input.logo_url.is_none()
+                        && input.icon_url.is_none())
+                {
+                    warnings.push(format!(
+                        "Nenhuma arte SteamGridDB encontrada automaticamente para '{game_name}' (fonte: {}).",
+                        bundle.source
+                    ));
+                }
+            }
+            Err(e) => warnings.push(format!(
+                "Busca automática de artes SteamGridDB falhou para '{game_name}': {e}"
+            )),
+        }
+    }
+
     let (grid_files_written, resolved_icon, art_warnings) =
         save_grid_artwork_for_accounts(&account_dirs, &app_id_str, &input).await;
     warnings.extend(art_warnings);
@@ -765,9 +980,12 @@ pub async fn shutdown_and_apply_steam_queue(
     let mut desktop_launchers_synced = 0usize;
     let mut orphans_removed = 0usize;
     let settings = state.repo.get_settings().unwrap_or_default();
+    let det = detect_steam_and_srm(&[], None);
+    let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
+    if !steam_roots.is_empty() {
+        let _ = backfill_missing_steam_grid_artwork(state, &steam_roots, true).await;
+    }
     if settings.auto_sync_desktop_launchers {
-        let det = detect_steam_and_srm(&[], None);
-        let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
         let (apps_dir, desktop_dir) = default_desktop_dirs();
         match sync_desktop_launchers_with_options(
             state,
@@ -808,4 +1026,75 @@ pub async fn shutdown_and_apply_steam_queue(
         steam_reopened,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_commit_input() -> GameCommitPipelineInputDto {
+        GameCommitPipelineInputDto {
+            game_name: "Hollow Knight".to_string(),
+            game_kind: "windows".to_string(),
+            exe_path: "/games/Hollow Knight/hollow_knight.exe".to_string(),
+            start_dir: None,
+            move_to_library_id: None,
+            prefix_mode: "isolated_library".to_string(),
+            prefix_library_id: None,
+            existing_prefix_path: None,
+            proton_tool_id: None,
+            ludusavi_title: None,
+            custom_save_paths: vec![],
+            switch_jksv_folder: None,
+            arm_auto_sync: true,
+            cover_url: None,
+            hero_url: None,
+            logo_url: None,
+            horizontal_grid_url: None,
+            icon_url: None,
+            local_cover_path: None,
+            local_icon_path: None,
+            detected_game_id: None,
+            close_steam_first: false,
+            reopen_steam: false,
+        }
+    }
+
+    #[test]
+    fn should_autofetch_sgdb_artwork_detects_missing_urls() {
+        let mut input = empty_commit_input();
+        assert!(should_autofetch_sgdb_artwork(&input));
+
+        input.cover_url = Some("https://cdn2.steamgriddb.com/grid/1.png".to_string());
+        assert!(!should_autofetch_sgdb_artwork(&input));
+    }
+
+    #[test]
+    fn missing_grid_slots_validates_image_magic() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = dir.path().join("grid");
+        fs::create_dir_all(&grid).unwrap();
+
+        let all_missing = missing_grid_slots(&grid, "2448599789");
+        assert!(all_missing.any());
+        assert!(
+            all_missing.vertical
+                && all_missing.horizontal
+                && all_missing.hero
+                && all_missing.logo
+                && all_missing.icon
+        );
+
+        let png = b"\x89PNG\r\n\x1a\nfake-png-body";
+        fs::write(grid.join("2448599789p.png"), png).unwrap();
+        fs::write(grid.join("2448599789_hero.png"), b"not-an-image").unwrap();
+        fs::write(grid.join("2448599789_icon.ico"), [0, 0, 1, 0, 1, 0, 0, 0]).unwrap();
+
+        let partial = missing_grid_slots(&grid, "2448599789");
+        assert!(!partial.vertical);
+        assert!(partial.horizontal);
+        assert!(partial.hero, "invalid magic should be treated as missing");
+        assert!(partial.logo);
+        assert!(!partial.icon);
+    }
 }

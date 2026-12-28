@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
@@ -118,6 +118,12 @@ export function AddGameSheet({
   const [installedPrefixPath, setInstalledPrefixPath] = useState<string | null>(null);
 
   const previewCacheRef = useMemo(() => new Map<string, string>(), []);
+  const sgdbRequestIdRef = useRef(0);
+  const lastSearchedSgdbNameRef = useRef("");
+  const localCoverPathRef = useRef<string | null>(null);
+  const localIconPathRef = useRef<string | null>(null);
+  localCoverPathRef.current = localCoverPath;
+  localIconPathRef.current = localIconPath;
 
   const coverSource = localCoverPath ?? selectedCoverUrl;
   const iconSource = localIconPath ?? selectedIconUrl;
@@ -267,9 +273,34 @@ export function AddGameSheet({
     };
   }, []);
 
+  const searchSgdbForName = async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    lastSearchedSgdbNameRef.current = trimmed;
+    const reqId = ++sgdbRequestIdRef.current;
+    try {
+      const bundle = await tauriClient.gameSearchSgdbArtwork(trimmed);
+      if (reqId !== sgdbRequestIdRef.current) return;
+      if (bundle) {
+        setSgdbBundle(bundle);
+        setThumbPreviews({});
+        if (!localCoverPathRef.current) {
+          setSelectedCoverUrl(bundle.verticalGrids[0]?.url ?? null);
+        }
+        if (!localIconPathRef.current) {
+          setSelectedIconUrl(bundle.icons[0]?.url ?? null);
+        }
+      }
+    } catch {
+      if (reqId !== sgdbRequestIdRef.current) return;
+      setSgdbBundle(null);
+    }
+  };
+
   const hydrateReviewMetadata = async (name: string, kind: GameExecutionKind) => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    lastSearchedSgdbNameRef.current = trimmed;
     if (kind === "windows") {
       try {
         const matches = await tauriClient.gameLookupLudusaviTitles(trimmed);
@@ -283,21 +314,19 @@ export function AddGameSheet({
         setLudusaviMatches([]);
       }
     }
-    try {
-      const bundle = await tauriClient.gameSearchSgdbArtwork(trimmed);
-      if (bundle) {
-        setSgdbBundle(bundle);
-        if (bundle.verticalGrids.length > 0) {
-          setSelectedCoverUrl(bundle.verticalGrids[0].url);
-        }
-        if (bundle.icons.length > 0) {
-          setSelectedIconUrl(bundle.icons[0].url);
-        }
-      }
-    } catch {
-      setSgdbBundle(null);
-    }
+    await searchSgdbForName(trimmed);
   };
+
+  useEffect(() => {
+    if (step !== 2) return;
+    const trimmed = gameName.trim();
+    if (!trimmed || trimmed === lastSearchedSgdbNameRef.current) return;
+    const timer = window.setTimeout(() => {
+      void searchSgdbForName(trimmed);
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, gameName]);
 
   useEffect(() => {
     if (!initialDetectedGame) return;
@@ -973,6 +1002,12 @@ export function AddGameSheet({
                   </span>
                 )}
                 <div className={styles.footerLeft}>
+                  <Button
+                    disabled={busy || !gameName.trim()}
+                    onClick={() => void searchSgdbForName(gameName)}
+                  >
+                    Buscar novamente
+                  </Button>
                   <Button onClick={() => void handlePickLocalCover()}>Capa local…</Button>
                   <Button onClick={() => void handlePickLocalIcon()}>Ícone local…</Button>
                 </div>

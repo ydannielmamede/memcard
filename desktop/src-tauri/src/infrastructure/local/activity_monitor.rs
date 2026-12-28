@@ -535,12 +535,38 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                                         close_steam_first: false,
                                         reopen_steam: false,
                                     };
-                                    let _ = crate::infrastructure::local::steam_shortcuts_engine::commit_game_pipeline(
+                                    let log_name = input.game_name.clone();
+                                    match crate::infrastructure::local::steam_shortcuts_engine::commit_game_pipeline(
                                         &state,
                                         Some(app.clone()),
                                         input,
                                     )
-                                    .await;
+                                    .await
+                                    {
+                                        Ok(res) => {
+                                            if !res.warnings.is_empty() || res.grid_files_written == 0 {
+                                                state.logger.warn(
+                                                    Some("auto-import"),
+                                                    &format!(
+                                                        "Auto-import '{}' concluído com {} arte(s) gravada(s). Avisos: {}",
+                                                        res.game_name,
+                                                        res.grid_files_written,
+                                                        if res.warnings.is_empty() {
+                                                            "nenhum".to_string()
+                                                        } else {
+                                                            res.warnings.join(" | ")
+                                                        }
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                        Err(err) => {
+                                            state.logger.warn(
+                                                Some("auto-import"),
+                                                &format!("Auto-import '{}' falhou: {err}", log_name),
+                                            );
+                                        }
+                                    }
                                 }
                             } else {
                                 let _ = app.emit(GAME_DETECTED_EVENT_NAME, &game);

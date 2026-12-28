@@ -20,8 +20,10 @@ use crate::infrastructure::local::ludusavi_manifest::lookup_ludusavi_titles;
 use crate::infrastructure::local::srm::{
     detect_steam_and_srm, sync_desktop_launchers_with_options,
 };
+use crate::infrastructure::local::pc_agent::is_steam_running;
 use crate::infrastructure::local::steam_shortcuts_engine::{
-    commit_game_pipeline, list_pending_steam_queue_dtos, shutdown_and_apply_steam_queue,
+    backfill_missing_steam_grid_artwork, commit_game_pipeline, list_pending_steam_queue_dtos,
+    shutdown_and_apply_steam_queue,
 };
 use crate::infrastructure::network::sgdb_client::{
     fetch_image_preview_data_url, search_sgdb_artwork, sgdb_auth_status,
@@ -216,6 +218,9 @@ pub async fn desktop_launchers_sync_now(
         .into_iter()
         .map(|r| r.app_id)
         .collect();
+    if !steam_roots.is_empty() {
+        let _ = backfill_missing_steam_grid_artwork(&state, &steam_roots, !is_steam_running()).await;
+    }
     sync_desktop_launchers_with_options(
         &state,
         &steam_roots,

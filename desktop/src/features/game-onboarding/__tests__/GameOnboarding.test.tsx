@@ -422,4 +422,103 @@ describe("game-onboarding components (dynamic, zero Figma hardcoding)", () => {
     const libSelect = screen.getByLabelText("Biblioteca do prefixo") as HTMLSelectElement;
     expect(libSelect.value).toBe("lib-home");
   });
+
+  it("AddGameSheet re-searches SGDB artwork when game name is edited in Step 2", async () => {
+    const user = userEvent.setup();
+    const detected: DetectedLibraryGameDto = {
+      ...sampleDetected,
+      folderName: "Hollow",
+    };
+    const sgdbQueries: string[] = [];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: { query?: string }) => {
+      if (cmd === "game_inspect_source") {
+        return {
+          sourceType: "folder",
+          sourcePath: detected.folderPath,
+          suggestedName: "Hollow",
+          suggestedKind: "windows",
+          sizeBytes: 500000,
+          archiveFormat: null,
+          extractorAvailable: true,
+          candidates: [
+            {
+              path: detected.candidateExe,
+              relativePath: "hollow_knight.exe",
+              kind: "windows",
+              score: 95,
+              sizeBytes: 500000,
+              isRecommended: true,
+            },
+          ],
+          ignoredAuxCount: 0,
+          ignoredAuxSamples: [],
+          computedAppId: "2448599789",
+          computedLaunchId: "2448599789",
+        };
+      }
+      if (cmd === "game_lookup_ludusavi_titles") return [];
+      if (cmd === "game_search_sgdb_artwork") {
+        const q = args?.query ?? "";
+        sgdbQueries.push(q);
+        if (q === "Hollow Knight") {
+          return {
+            source: "keyring",
+            sgdbGameId: "123",
+            sgdbGameName: "Hollow Knight",
+            verticalGrids: [{ url: "https://cdn2.steamgriddb.com/grid/hk.png", thumb: "https://cdn2.steamgriddb.com/grid/hk.png", width: 600, height: 900, mime: "image/png" }],
+            horizontalGrids: [],
+            heroes: [],
+            logos: [],
+            icons: [],
+          };
+        }
+        return {
+          source: "none",
+          sgdbGameId: null,
+          sgdbGameName: null,
+          verticalGrids: [],
+          horizontalGrids: [],
+          heroes: [],
+          logos: [],
+          icons: [],
+        };
+      }
+      if (cmd === "game_fetch_image_preview") {
+        return "data:image/png;base64,iVBORw0KGgo=";
+      }
+      return undefined;
+    });
+
+    render(
+      <AddGameSheet
+        steamRunning={false}
+        libraries={[sampleLibrary]}
+        protonTools={[sampleProton]}
+        initialDetectedGame={detected}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    const nameInput = await screen.findByLabelText("Nome na Steam");
+    await waitFor(() => expect(sgdbQueries).toContain("Hollow"));
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Hollow Knight");
+
+    await waitFor(
+      () => {
+        expect(sgdbQueries).toContain("Hollow Knight");
+      },
+      { timeout: 1500 },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText("Capa de Hollow Knight")).toHaveAttribute(
+        "src",
+        "data:image/png;base64,iVBORw0KGgo=",
+      );
+    });
+  });
 });

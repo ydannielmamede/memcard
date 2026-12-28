@@ -277,9 +277,101 @@ fn parse_asset_list(val: Option<&Value>) -> Vec<SgdbAssetOptionDto> {
     out
 }
 
+fn percent_encode_path_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.trim().bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(format!("{byte:02X}").chars().next().unwrap());
+            out.push(format!("{byte:02X}").chars().nth(1).unwrap());
+        }
+    }
+    out
+}
+
+fn norm_sgdb_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                cur.push(lc);
+            }
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn pick_best_sgdb_match<'a>(items: &'a [Value], query: &str) -> Option<&'a Value> {
+    if items.is_empty() {
+        return None;
+    }
+    let q_tokens_vec = norm_sgdb_tokens(query);
+    let q_norm = q_tokens_vec.join(" ");
+    let q_tokens: std::collections::HashSet<&str> =
+        q_tokens_vec.iter().map(String::as_str).collect();
+
+    let mut best: Option<(f64, usize, &'a Value)> = None;
+    for (idx, item) in items.iter().enumerate() {
+        let cand_name = item.get("name").and_then(Value::as_str).unwrap_or("");
+        let c_tokens_vec = norm_sgdb_tokens(cand_name);
+        let c_norm = c_tokens_vec.join(" ");
+        let c_tokens: std::collections::HashSet<&str> =
+            c_tokens_vec.iter().map(String::as_str).collect();
+
+        let mut score = 0.0f64;
+        if !q_norm.is_empty() && c_norm == q_norm {
+            score += 100.0;
+        } else if !q_norm.is_empty() && (c_norm.starts_with(&q_norm) || c_norm.contains(&q_norm)) {
+            score += 45.0;
+        }
+
+        if !q_tokens.is_empty() && !c_tokens.is_empty() {
+            let intersection = q_tokens.intersection(&c_tokens).count() as f64;
+            let denom = q_tokens.len().max(c_tokens.len()) as f64;
+            score += (intersection / denom) * 50.0;
+        }
+
+        if item
+            .get("verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            score += 5.0;
+        }
+
+        let replace = match best {
+            None => true,
+            Some((best_score, best_idx, _)) => {
+                score > best_score || ((score - best_score).abs() < f64::EPSILON && idx < best_idx)
+            }
+        };
+        if replace {
+            best = Some((score, idx, item));
+        }
+    }
+
+    best.map(|(_, _, item)| item)
+}
+
+fn bundle_has_any_artwork(bundle: &SgdbArtworkBundleDto) -> bool {
+    !bundle.vertical_grids.is_empty()
+        || !bundle.horizontal_grids.is_empty()
+        || !bundle.heroes.is_empty()
+        || !bundle.logos.is_empty()
+        || !bundle.icons.is_empty()
+}
+
 async fn fetch_direct_sgdb(api_key: &str, query: &str, source_label: &str) -> AppResult<SgdbArtworkBundleDto> {
     let client = build_sgdb_http_client(15)?;
-    let encoded: String = url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
+    let encoded = percent_encode_path_segment(query);
     let search_url = format!("{SGDB_API_BASE}/search/autocomplete/{encoded}");
     let search_resp = client
         .get(&search_url)
@@ -300,7 +392,7 @@ async fn fetch_direct_sgdb(api_key: &str, query: &str, source_label: &str) -> Ap
     let Some(first) = search_json
         .get("data")
         .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
+        .and_then(|arr| pick_best_sgdb_match(arr, query))
     else {
         return Ok(SgdbArtworkBundleDto {
             source: source_label.to_string(),
@@ -358,11 +450,20 @@ async fn fetch_direct_sgdb(api_key: &str, query: &str, source_label: &str) -> Ap
         fetch_json(format!("{SGDB_API_BASE}/icons/game/{id_str}?types=static")),
     );
 
+    let mut vertical_grids = parse_asset_list(v_json.as_ref().and_then(|j| j.get("data")));
+    if vertical_grids.is_empty() {
+        let fallback_v = fetch_json(format!(
+            "{SGDB_API_BASE}/grids/game/{id_str}?types=static"
+        ))
+        .await;
+        vertical_grids = parse_asset_list(fallback_v.as_ref().and_then(|j| j.get("data")));
+    }
+
     Ok(SgdbArtworkBundleDto {
         source: source_label.to_string(),
         sgdb_game_id: sgdb_id,
         sgdb_game_name: sgdb_name,
-        vertical_grids: parse_asset_list(v_json.as_ref().and_then(|j| j.get("data"))),
+        vertical_grids,
         horizontal_grids: parse_asset_list(h_json.as_ref().and_then(|j| j.get("data"))),
         heroes: parse_asset_list(hero_json.as_ref().and_then(|j| j.get("data"))),
         logos: parse_asset_list(logo_json.as_ref().and_then(|j| j.get("data"))),
@@ -470,6 +571,8 @@ pub async fn search_sgdb_artwork(state: &AppState, query: &str) -> AppResult<Sgd
         });
     }
 
+    let mut fallback_bundle: Option<SgdbArtworkBundleDto> = None;
+
     // 1. Keyring do Desktop
     if let Some(key) = state
         .credentials
@@ -480,23 +583,38 @@ pub async fn search_sgdb_artwork(state: &AppState, query: &str) -> AppResult<Sgd
         .filter(|s| !s.is_empty())
     {
         if let Ok(bundle) = fetch_direct_sgdb(&key, clean, "keyring").await {
-            return Ok(bundle);
+            if bundle_has_any_artwork(&bundle) {
+                return Ok(bundle);
+            }
+            if fallback_bundle.is_none() {
+                fallback_bundle = Some(bundle);
+            }
         }
     }
 
     // 2. Proxy autenticado no servidor MemCard conectado
     if let Ok(Some(bundle)) = fetch_via_server_proxy(state, clean).await {
-        return Ok(bundle);
+        if bundle_has_any_artwork(&bundle) {
+            return Ok(bundle);
+        }
+        if fallback_bundle.is_none() {
+            fallback_bundle = Some(bundle);
+        }
     }
 
     // 3. Chave local do Steam ROM Manager (somente-leitura)
     if let Some(srm_key) = read_srm_local_sgdb_key() {
         if let Ok(bundle) = fetch_direct_sgdb(&srm_key, clean, "srm_local").await {
-            return Ok(bundle);
+            if bundle_has_any_artwork(&bundle) {
+                return Ok(bundle);
+            }
+            if fallback_bundle.is_none() {
+                fallback_bundle = Some(bundle);
+            }
         }
     }
 
-    Ok(SgdbArtworkBundleDto {
+    Ok(fallback_bundle.unwrap_or(SgdbArtworkBundleDto {
         source: "none".to_string(),
         sgdb_game_id: None,
         sgdb_game_name: None,
@@ -505,7 +623,7 @@ pub async fn search_sgdb_artwork(state: &AppState, query: &str) -> AppResult<Sgd
         heroes: vec![],
         logos: vec![],
         icons: vec![],
-    })
+    }))
 }
 
 /// Busca/baixa um ícone real do SGDB e grava em `~/.cache/memcard-desktop/icons/<appId>_icon.<ext>`.
@@ -634,5 +752,27 @@ mod tests {
         assert!(fetch_image_preview_data_url("https://evil.example.com/x.png")
             .await
             .is_err());
+    }
+
+    #[test]
+    fn percent_encodes_path_segments_with_rfc3986() {
+        let encoded = percent_encode_path_segment("Hollow Knight: Void-Heart_1.0~test");
+        assert_eq!(encoded, "Hollow%20Knight%3A%20Void-Heart_1.0~test");
+        assert!(!encoded.contains('+'));
+        assert!(percent_encode_path_segment("  A B  ") == "A%20B");
+    }
+
+    #[test]
+    fn picks_exact_sgdb_match_over_prefix_sequel() {
+        let items = vec![
+            serde_json::json!({ "id": 999, "name": "Hollow Knight: Silksong", "verified": true }),
+            serde_json::json!({ "id": 111, "name": "Hollow Knight", "verified": true }),
+        ];
+        let best = pick_best_sgdb_match(&items, "Hollow Knight").expect("should pick match");
+        assert_eq!(best.get("id").and_then(Value::as_u64), Some(111));
+        assert_eq!(
+            best.get("name").and_then(Value::as_str),
+            Some("Hollow Knight")
+        );
     }
 }

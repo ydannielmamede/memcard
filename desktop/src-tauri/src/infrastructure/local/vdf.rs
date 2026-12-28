@@ -613,6 +613,64 @@ pub fn remove_shortcut_from_vdf(path: &Path, app_id: &str) -> AppResult<bool> {
     Ok(true)
 }
 
+/// Atualiza o campo `icon` de um atalho em `shortcuts.vdf` de forma lossless e atômica.
+pub fn update_shortcut_icon_in_vdf(
+    path: &Path,
+    target_app_id: &str,
+    icon_path: &str,
+) -> AppResult<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let want_id = target_app_id.trim();
+    let new_icon = icon_path.trim();
+    if want_id.is_empty() || new_icon.is_empty() {
+        return Ok(false);
+    }
+    let data = std::fs::read(path).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao ler {}: {err}", path.display()))
+    })?;
+    let (root_key, mut root_val) = parse_raw_binary_vdf(&data)?;
+    if !root_key.eq_ignore_ascii_case("shortcuts") {
+        return Err(DomainError::Validation(
+            "Estrutura shortcuts.vdf inesperada.".into(),
+        ));
+    }
+    let Some(items) = root_val.as_object_mut() else {
+        return Err(DomainError::Validation(
+            "Objeto raiz shortcuts.vdf inválido.".into(),
+        ));
+    };
+
+    let matched_idx = items.iter().position(|(_, item)| {
+        if let Some(app_val) = item.get_ci("appid") {
+            if let Some((unsigned, raw)) = raw_extract_app_id(app_val) {
+                if unsigned == want_id || raw == want_id {
+                    return true;
+                }
+            }
+        }
+        false
+    });
+
+    let Some(idx) = matched_idx else {
+        return Ok(false);
+    };
+
+    let (_, target_item) = &mut items[idx];
+    if !target_item.set_ci_string("icon", new_icon.to_string()) {
+        return Ok(false);
+    }
+
+    let backup = path.with_file_name("shortcuts.vdf.memcard.bak");
+    if !backup.exists() {
+        let _ = std::fs::copy(path, &backup);
+    }
+    let serialized = serialize_raw_binary_vdf(&root_key, &root_val)?;
+    write_file_atomic(path, &serialized, Some(0o644))?;
+    Ok(true)
+}
+
 /// Atualiza `LaunchOptions` de um atalho em `shortcuts.vdf` de forma lossless e atômica.
 pub fn update_shortcut_compat_data_path(
     path: &Path,
@@ -1231,5 +1289,47 @@ mod tests {
             parse_raw_binary_vdf(truncated_root).expect("should parse without final root 0x08");
         let healed = serialize_raw_binary_vdf(&root_key, &root_val).expect("reserialize");
         assert_eq!(healed, valid);
+    }
+
+    #[test]
+    fn update_shortcut_icon_preserves_other_fields_and_shortcuts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("shortcuts.vdf");
+
+        let id1 = compute_steam_shortcut_app_id("/games/HK/hollow_knight.exe", "Hollow Knight");
+        let id2 = compute_steam_shortcut_app_id("/games/Other/Other.exe", "Other Game");
+
+        let spec1 = ShortcutUpsertSpec {
+            app_id: id1,
+            app_name: "Hollow Knight".into(),
+            exe: "/games/HK/hollow_knight.exe".into(),
+            start_dir: "/games/HK".into(),
+            icon: String::new(),
+            launch_options: "STEAM_COMPAT_DATA_PATH=\"/pfx/hk\" %command%".into(),
+            tags: vec!["MemCard".into()],
+        };
+        let spec2 = ShortcutUpsertSpec {
+            app_id: id2,
+            app_name: "Other Game".into(),
+            exe: "/games/Other/Other.exe".into(),
+            start_dir: "/games/Other".into(),
+            icon: "/cache/other_icon.ico".into(),
+            launch_options: String::new(),
+            tags: vec![],
+        };
+        assert!(upsert_shortcut_in_vdf(&path, &spec1).unwrap());
+        assert!(upsert_shortcut_in_vdf(&path, &spec2).unwrap());
+
+        assert!(update_shortcut_icon_in_vdf(&path, &id1.to_string(), "/cache/hk_icon.ico").unwrap());
+        assert!(!update_shortcut_icon_in_vdf(&path, &id1.to_string(), "/cache/hk_icon.ico").unwrap());
+        assert!(!update_shortcut_icon_in_vdf(&path, &id1.to_string(), "   ").unwrap());
+
+        let entries = parse_shortcuts_file(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        let hk = entries.iter().find(|e| e.app_id == id1.to_string()).unwrap();
+        let other = entries.iter().find(|e| e.app_id == id2.to_string()).unwrap();
+        assert_eq!(hk.icon, "/cache/hk_icon.ico");
+        assert_eq!(hk.launch_options, spec1.launch_options);
+        assert_eq!(other.icon, "/cache/other_icon.ico");
     }
 }
