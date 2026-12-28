@@ -16,6 +16,7 @@ use crate::domain::models::{
 use crate::infrastructure::local::pc_agent::{default_pc_agent_config_path, is_steam_running};
 use crate::infrastructure::local::prefix_runtimes::{
     ensure_vcredist_x64_installer_async, install_vcredist_with_proton, is_vcrun2022_installed,
+    read_pe_file_version,
 };
 use crate::infrastructure::local::prefixes;
 use crate::infrastructure::local::srm::detect_steam_and_srm;
@@ -207,6 +208,16 @@ pub async fn prefix_assign_game(
                 .await
                 {
                     Ok(installer) => {
+                        let ver_label = read_pe_file_version(&installer)
+                            .map(|(maj, min, build, rev)| format!("{maj}.{min}.{build}.{rev}"))
+                            .unwrap_or_else(|| "desconhecida".to_string());
+                        state_arc.logger.info(
+                            Some("prefix-runtime"),
+                            &format!(
+                                "Instalador VC++ 2015-2022 selecionado: {} (versão PE {ver_label}).",
+                                installer.display()
+                            ),
+                        );
                         let app_id_clone = result.binding.app_id.clone();
                         let eff_pfx_for_log = eff_pfx.clone();
                         let install_res = tokio::task::spawn_blocking(move || {

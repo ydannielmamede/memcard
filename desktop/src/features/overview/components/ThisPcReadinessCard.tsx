@@ -46,6 +46,11 @@ export function ThisPcReadinessCard({
           ? "Ativo"
           : "Inativo";
 
+  const canSyncPc = Boolean(pcAgent?.installed && pcAgent.configExists !== false);
+  const canSyncSwitch = Boolean(
+    switchAgent?.installed && switchAgent.configExists && switchAgent.rcloneRemoteConfigured,
+  );
+
   return (
     <section className={styles.pcCard} aria-label="Auto Sync · Local">
       <div className={styles.pcHeader}>
@@ -62,7 +67,7 @@ export function ThisPcReadinessCard({
       <div className={styles.pcActions}>
         <Button
           tone={usePrimaryStyle ? "accent" : "default"}
-          disabled={syncing || (!pcAgent?.installed && !switchAgent?.installed)}
+          disabled={syncing || (!canSyncPc && !canSyncSwitch)}
           onClick={onSyncNow}
         >
           <TimelineIcon name="sync" size={14} />

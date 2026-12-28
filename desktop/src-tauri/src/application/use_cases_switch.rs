@@ -8,8 +8,8 @@ use crate::domain::models::{
 };
 use crate::infrastructure::local::switch_agent::{
     default_switch_agent_binary_path, default_switch_agent_config_path,
-    default_switch_agent_state_dir, inspect_switch_agent_with_resources,
-    install_persistent_switch_agent,
+    default_switch_agent_state_dir, ensure_default_switch_sync_config,
+    inspect_switch_agent_with_resources, install_persistent_switch_agent,
     is_switch_missing_local_mapping_error, list_switch_game_profiles, provision_rclone_jksv_remote,
     read_switch_remote_name, run_switch_agent_command, run_switch_agent_resolved,
     set_switch_game_profile_with_auto_emulators, set_switch_watch_service_enabled,
@@ -112,6 +112,11 @@ pub async fn switch_agent_run_scan(state: &AppState) -> AppResult<OperationRecor
         )
     })
     .await?;
+    let cfg_path = default_switch_agent_config_path();
+    if let Err(err) = blocking(move || ensure_default_switch_sync_config(&cfg_path)).await {
+        guard.fail(&err);
+        return Err(err);
+    }
     let binary = default_switch_agent_binary_path();
     let res_dir = state.resource_dir();
     match run_switch_agent_resolved(
@@ -144,6 +149,12 @@ pub async fn switch_agent_run_sync(
     if !matches!(mode_clean.as_str(), "sync" | "pull" | "push") {
         return Err(DomainError::Validation(
             "Modo de sincronização inválido (use sync, pull ou push).".to_string(),
+        ));
+    }
+    if !default_switch_agent_config_path().is_file() {
+        return Err(DomainError::Validation(
+            "Sincronização de Nativos / Recompilados ainda não está configurada neste PC. Abra Jogos no PC → Nativos / Recompilados para configurar."
+                .to_string(),
         ));
     }
     let ops = state.operations.clone();
@@ -193,6 +204,12 @@ pub async fn switch_agent_force_pull(
             "Informe o nome do jogo para baixar da nuvem.".to_string(),
         ));
     }
+    if !default_switch_agent_config_path().is_file() {
+        return Err(DomainError::Validation(
+            "Sincronização de Nativos / Recompilados ainda não está configurada neste PC. Abra Jogos no PC → Nativos / Recompilados para configurar."
+                .to_string(),
+        ));
+    }
     let ops = state.operations.clone();
     let guard = blocking(move || {
         ops.begin(
@@ -229,6 +246,12 @@ pub async fn switch_agent_force_push(
     if trimmed.is_empty() {
         return Err(DomainError::Validation(
             "Informe o nome do jogo para enviar deste PC para a nuvem.".to_string(),
+        ));
+    }
+    if !default_switch_agent_config_path().is_file() {
+        return Err(DomainError::Validation(
+            "Sincronização de Nativos / Recompilados ainda não está configurada neste PC. Abra Jogos no PC → Nativos / Recompilados para configurar."
+                .to_string(),
         ));
     }
     let ops = state.operations.clone();

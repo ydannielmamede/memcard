@@ -369,14 +369,23 @@ export function OverviewPage({ variant }: { variant?: string }) {
   };
 
   const handleSyncLocalAll = async () => {
+    const canSyncPc = Boolean(backend.pcAgent?.installed && backend.pcAgent.configExists !== false);
+    const canSyncSwitch = Boolean(
+      backend.switchAgent?.installed &&
+        backend.switchAgent.configExists &&
+        backend.switchAgent.rcloneRemoteConfigured,
+    );
+    if (!canSyncPc && !canSyncSwitch) {
+      return;
+    }
     setSyncingAll(true);
     setActionErr(null);
     setFeedbackMsg(null);
     try {
-      if (backend.pcAgent?.installed) {
+      if (canSyncPc) {
         await tauriClient.runPcAgentSync();
       }
-      if (backend.switchAgent?.installed) {
+      if (canSyncSwitch) {
         await tauriClient.runSwitchAgentSync();
       }
       const msg = "Sincronização local concluída.";

@@ -767,6 +767,29 @@ pub async fn pc_agent_set_game_wrapper(
             &config_path,
             &clean_name,
         ) {
+            if enabled
+                && probe.is_non_steam
+                && !probe.matched
+                && !crate::infrastructure::local::pc_agent::configured_game_has_existing_exe(
+                    &config_path,
+                    &clean_name,
+                )
+            {
+                let cfg_rb = config_path.clone();
+                let name_rb = clean_name.clone();
+                let _ = blocking(move || {
+                    crate::infrastructure::local::pc_agent::set_pc_game_auto_sync_disabled(
+                        &cfg_rb, &name_rb, true,
+                    )
+                })
+                .await;
+                let _ = state.repo.remove_pending_wrapper_op(&clean_name);
+                let err = DomainError::Validation(format!(
+                    "Não foi possível ativar o Auto sync de '{clean_name}': o atalho não foi encontrado na Steam (shortcuts.vdf) e o executável não existe no disco."
+                ));
+                guard.fail(&err);
+                return Err(err);
+            }
             if enabled && probe.active {
                 let _ = state.repo.remove_pending_wrapper_op(&clean_name);
                 return Ok(guard.complete(
@@ -820,6 +843,30 @@ pub async fn pc_agent_set_game_wrapper(
     })
     .await;
 
+    if enabled && is_steam_game {
+        let binding = state
+            .repo
+            .get_game_prefix_binding(&crate::infrastructure::local::prefixes::make_game_key(
+                "steam",
+                &clean_name,
+            ))
+            .ok()
+            .flatten();
+        let binding_prefix = binding.as_ref().and_then(|b| b.prefix_path.clone());
+        let binding_proton = binding.as_ref().and_then(|b| b.proton_tool.clone());
+        let cfg_ensure = config_path.clone();
+        let name_ensure = clean_name.clone();
+        let _ = blocking(move || {
+            crate::infrastructure::local::pc_agent::ensure_configured_non_steam_shortcut(
+                &cfg_ensure,
+                &name_ensure,
+                binding_prefix.as_deref(),
+                binding_proton.as_deref(),
+            )
+        })
+        .await;
+    }
+
     let args: Vec<&str> = if enabled {
         vec!["--game", &clean_name, "--install-wrappers"]
     } else {
@@ -835,6 +882,36 @@ pub async fn pc_agent_set_game_wrapper(
     .await
     {
         Ok(output) => {
+            if is_steam_game {
+                let probe =
+                    crate::infrastructure::local::pc_agent::probe_configured_steam_game_wrapper(
+                        &config_path,
+                        &clean_name,
+                    );
+                if enabled && !probe.as_ref().is_some_and(|p| p.active) {
+                    let cfg_rb = config_path.clone();
+                    let name_rb = clean_name.clone();
+                    let _ = blocking(move || {
+                        crate::infrastructure::local::pc_agent::set_pc_game_auto_sync_disabled(
+                            &cfg_rb, &name_rb, true,
+                        )
+                    })
+                    .await;
+                    let _ = state.repo.remove_pending_wrapper_op(&clean_name);
+                    let err = DomainError::Validation(format!(
+                        "Não foi possível ativar o Auto sync de '{clean_name}': o atalho não foi encontrado na Steam (shortcuts.vdf). Adicione o jogo novamente na Central Steam e tente de novo."
+                    ));
+                    guard.fail(&err);
+                    return Err(err);
+                }
+                if !enabled && probe.as_ref().is_some_and(|p| p.active) {
+                    let err = DomainError::Unexpected(format!(
+                        "O wrapper de '{clean_name}' continuou ativo na Steam após a remoção. Feche a Steam completamente e tente novamente."
+                    ));
+                    guard.fail(&err);
+                    return Err(err);
+                }
+            }
             let _ = state.repo.remove_pending_wrapper_op(&clean_name);
             Ok(guard.complete("Concluído", Some(output)))
         }
@@ -878,6 +955,31 @@ pub async fn reconcile_autosync_wrappers(state: &AppState, notify: bool) -> (usi
                 // Re-check before invoking agent in case Steam just started.
                 if is_steam_running() {
                     break;
+                }
+                if op.enabled {
+                    let binding = state
+                        .repo
+                        .get_game_prefix_binding(
+                            &crate::infrastructure::local::prefixes::make_game_key(
+                                "steam",
+                                &op.game_name,
+                            ),
+                        )
+                        .ok()
+                        .flatten();
+                    let binding_prefix = binding.as_ref().and_then(|b| b.prefix_path.clone());
+                    let binding_proton = binding.as_ref().and_then(|b| b.proton_tool.clone());
+                    let cfg_ensure = config_path.clone();
+                    let name_ensure = op.game_name.clone();
+                    let _ = blocking(move || {
+                        crate::infrastructure::local::pc_agent::ensure_configured_non_steam_shortcut(
+                            &cfg_ensure,
+                            &name_ensure,
+                            binding_prefix.as_deref(),
+                            binding_proton.as_deref(),
+                        )
+                    })
+                    .await;
                 }
                 let flag = if op.enabled {
                     "--install-wrappers"
@@ -1014,6 +1116,11 @@ pub async fn reconcile_autosync_wrappers(state: &AppState, notify: bool) -> (usi
                 )
             {
                 if !probe.active
+                    && (probe.matched
+                        || crate::infrastructure::local::pc_agent::configured_game_has_existing_exe(
+                            &config_path,
+                            &g.name,
+                        ))
                     && state.repo.upsert_pending_wrapper_op(&g.name, true).is_ok()
                 {
                     queued += 1;

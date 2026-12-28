@@ -366,6 +366,19 @@ pub fn read_switch_remote_name(config_path: &Path) -> String {
     DEFAULT_SWITCH_REMOTE.to_string()
 }
 
+/// Cria um `switch-sync.json` padrão caso ainda não exista (ex.: antes do primeiro `--scan`).
+pub fn ensure_default_switch_sync_config(config_path: &Path) -> AppResult<bool> {
+    if config_path.is_file() {
+        return Ok(false);
+    }
+    let serialized = serde_json::to_string_pretty(&Value::Object(default_switch_sync_object()))
+        .map_err(|err| {
+            DomainError::Unexpected(format!("Falha ao serializar switch-sync.json: {err}"))
+        })?;
+    atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
+    Ok(true)
+}
+
 pub fn write_switch_sync_config(
     config_path: &Path,
     input: &SwitchAgentConfigInputDto,
@@ -1846,5 +1859,28 @@ mod tests {
         assert!(val["games"]["zelda"].get("last_synced_hash").is_none());
         assert!(val["games"]["zelda"].get("last_remote_zip").is_none());
         assert!(val["games"]["zelda"].get("last_deleted_at").is_some());
+    }
+
+    #[test]
+    fn ensure_default_switch_sync_config_creates_once_and_preserves_existing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("memcard/switch-sync.json");
+
+        assert!(ensure_default_switch_sync_config(&cfg_path).expect("create default"));
+        let parsed: Value =
+            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(parsed["remote"], "memcard-jksv:");
+        assert_eq!(parsed["games"], json!([]));
+
+        let custom = json!({
+            "remote": "custom-remote",
+            "games": [{ "name": "Zelda", "jksv_folder": "Zelda", "local_dir": "/tmp/z" }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&custom).unwrap()).unwrap();
+
+        assert!(!ensure_default_switch_sync_config(&cfg_path).expect("preserve existing"));
+        let after: Value =
+            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(after, custom);
     }
 }

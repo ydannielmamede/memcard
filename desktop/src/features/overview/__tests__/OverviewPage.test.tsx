@@ -139,6 +139,7 @@ describe("OverviewPage (live Tauri)", () => {
       local: { exists: boolean; source: string; modifiedAt: string | null; size: number | null; sha256: string | null };
       server: { exists: boolean; device: string | null; modifiedAt: string | null; size: number | null; sha256: string | null };
     }>;
+    switchAgent?: Record<string, unknown> | null;
   }) {
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "app_get_status") {
@@ -173,7 +174,7 @@ describe("OverviewPage (live Tauri)", () => {
       if (cmd === "pc_agent_status") {
         return { installed: true, games: [{ name: "Hades II", path: "/saves/hades2" }], wrappedCount: 1 };
       }
-      if (cmd === "switch_agent_status") return null;
+      if (cmd === "switch_agent_status") return opts.switchAgent ?? null;
       if (cmd === "srm_detect") {
         return { steamRoots: [], srmUserDataDirs: [], srmConfigExists: false, srmRunning: false, shortcutsFiles: [] };
       }
@@ -221,6 +222,12 @@ describe("OverviewPage (live Tauri)", () => {
       }
       if (cmd === "pc_agent_force_pull") {
         return { id: "op-1", kind: "pc_pull", status: "succeeded", message: "Save atualizado." };
+      }
+      if (cmd === "pc_agent_run_sync") {
+        return { id: "op-pc", kind: "pc_agent_sync", status: "completed", message: "OK" };
+      }
+      if (cmd === "switch_agent_run_sync") {
+        return { id: "op-sw", kind: "switch_agent_sync", status: "completed", message: "OK" };
       }
       if (cmd === "server_get_game_media") return null;
       return null;
@@ -333,6 +340,98 @@ describe("OverviewPage (live Tauri)", () => {
     await user.click(screen.getByRole("button", { name: "Confirmar download" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", { gameName: "Hades II" });
+    });
+  });
+
+  it("Sincronizar agora skips unconfigured bundled switchAgent and only syncs pcAgent", async () => {
+    const user = userEvent.setup();
+    setupTauriOverviewMock({
+      openConflicts: 0,
+      games: [
+        {
+          id: 1,
+          name: "Stardew Valley",
+          platform: "pc",
+          openConflicts: 0,
+          versionsCount: 5,
+          lastModified: "2026-12-26T14:50:00Z",
+        },
+      ],
+      comparisons: [
+        {
+          gameId: 1,
+          state: "synced",
+          label: "Sincronizado",
+          description: "Local e servidor estão idênticos.",
+          local: { exists: true, source: "pc_agent", modifiedAt: "2026-12-26T14:50:00Z", size: 4096, sha256: "abc" },
+          server: { exists: true, device: "Deck", modifiedAt: "2026-12-26T14:50:00Z", size: 4096, sha256: "abc" },
+        },
+      ],
+      switchAgent: {
+        installed: true,
+        configExists: false,
+        rcloneRemoteConfigured: false,
+        games: [],
+        wrappedCount: 0,
+      },
+    });
+
+    renderAt("/overview");
+
+    const syncBtn = await screen.findByRole("button", { name: "Sincronizar agora" });
+    await user.click(syncBtn);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_run_sync", { gameName: undefined });
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("switch_agent_run_sync", expect.anything());
+    expect((await screen.findAllByText("Sincronização local concluída.")).length).toBeGreaterThan(0);
+  });
+
+  it("Sincronizar agora syncs both pcAgent and switchAgent when switchAgent is configured", async () => {
+    const user = userEvent.setup();
+    setupTauriOverviewMock({
+      openConflicts: 0,
+      games: [
+        {
+          id: 1,
+          name: "Stardew Valley",
+          platform: "pc",
+          openConflicts: 0,
+          versionsCount: 5,
+          lastModified: "2026-12-26T14:50:00Z",
+        },
+      ],
+      comparisons: [
+        {
+          gameId: 1,
+          state: "synced",
+          label: "Sincronizado",
+          description: "Local e servidor estão idênticos.",
+          local: { exists: true, source: "pc_agent", modifiedAt: "2026-12-26T14:50:00Z", size: 4096, sha256: "abc" },
+          server: { exists: true, device: "Deck", modifiedAt: "2026-12-26T14:50:00Z", size: 4096, sha256: "abc" },
+        },
+      ],
+      switchAgent: {
+        installed: true,
+        configExists: true,
+        rcloneRemoteConfigured: true,
+        games: [],
+        wrappedCount: 0,
+      },
+    });
+
+    renderAt("/overview");
+
+    const syncBtn = await screen.findByRole("button", { name: "Sincronizar agora" });
+    await user.click(syncBtn);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_run_sync", { gameName: undefined });
+      expect(invokeMock).toHaveBeenCalledWith("switch_agent_run_sync", {
+        gameName: undefined,
+        mode: undefined,
+      });
     });
   });
 });

@@ -887,6 +887,7 @@ fn extract_game_path(item: &serde_json::Map<String, Value>) -> Option<String> {
 pub struct SteamWrapperProbe {
     pub is_non_steam: bool,
     pub active: bool,
+    pub matched: bool,
     pub target_label: String,
     pub stale_path: bool,
 }
@@ -1325,6 +1326,7 @@ pub fn probe_steam_game_wrapper_in_files(
         return Some(SteamWrapperProbe {
             is_non_steam: true,
             active: sc_all_active,
+            matched: true,
             target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
             stale_path: sc_stale,
         });
@@ -1333,6 +1335,7 @@ pub fn probe_steam_game_wrapper_in_files(
         return Some(SteamWrapperProbe {
             is_non_steam: true,
             active: false,
+            matched: false,
             target_label: "shortcuts.vdf (Non-Steam / SRM)".to_string(),
             stale_path: false,
         });
@@ -1361,6 +1364,7 @@ pub fn probe_steam_game_wrapper_in_files(
         return Some(SteamWrapperProbe {
             is_non_steam: false,
             active: lc_all_active,
+            matched: true,
             target_label: "localconfig.vdf (Steam nativo)".to_string(),
             stale_path: lc_stale,
         });
@@ -1428,6 +1432,336 @@ pub fn probe_configured_steam_game_wrapper(
         .and_then(Value::as_str)
         .unwrap_or("");
     probe_steam_game_wrapper(&ids, is_non_steam, sc_path)
+}
+
+pub fn configured_game_has_existing_exe(config_path: &Path, game_name: &str) -> bool {
+    let Ok(raw) = fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let Some(obj) = doc
+        .get("games")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find(|g| {
+                g.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+            })
+        })
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let exe = obj
+        .get("exe_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    !exe.is_empty() && expand_tilde(exe).is_file()
+}
+
+fn update_pc_sync_shortcut_ref(
+    config_path: &Path,
+    game_name: &str,
+    live_app_id: &str,
+    sc_path: &Path,
+) -> AppResult<bool> {
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::Unexpected(format!("Falha ao ler configuração PC Sync: {e}"))
+    })?;
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| DomainError::Validation(format!("Configuração PC Sync inválida: {e}")))?;
+    let Some(games) = doc.get_mut("games").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    let sc_str = sc_path.to_string_lossy().into_owned();
+    for g in games.iter_mut() {
+        if g.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+        {
+            if let Some(obj) = g.as_object_mut() {
+                if obj.get("app_id").and_then(Value::as_str) != Some(live_app_id) {
+                    obj.insert("app_id".to_string(), Value::String(live_app_id.to_string()));
+                    changed = true;
+                }
+                let mut ids: Vec<String> = obj
+                    .get("app_ids")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !ids.iter().any(|x| x == live_app_id) {
+                    ids.insert(0, live_app_id.to_string());
+                    obj.insert(
+                        "app_ids".to_string(),
+                        Value::Array(ids.into_iter().map(Value::String).collect()),
+                    );
+                    changed = true;
+                }
+                if obj.get("shortcuts_vdf_path").and_then(Value::as_str) != Some(sc_str.as_str()) {
+                    obj.insert("shortcuts_vdf_path".to_string(), Value::String(sc_str.clone()));
+                    changed = true;
+                }
+            }
+            break;
+        }
+    }
+    if changed {
+        let serialized = serde_json::to_string_pretty(&doc).map_err(|e| {
+            DomainError::Unexpected(format!("Falha ao serializar configuração PC Sync: {e}"))
+        })?;
+        atomic_write_bytes(config_path, format!("{serialized}\n").as_bytes(), false)?;
+    }
+    Ok(changed)
+}
+
+/// Garante que um jogo Non-Steam exista em `shortcuts.vdf`:
+/// 1. Se o `app_id` já existir, retorna `Ok(Some(id))`.
+/// 2. Se o atalho existir com outro `app_id` (match por `exe` ou nome normalizado), revincula em `config.json`.
+/// 3. Se estiver ausente mas `exe_path` existir em disco, recria em `shortcuts.vdf` preservando prefixo e Proton.
+/// 4. Caso contrário, retorna `Ok(None)`.
+pub fn ensure_non_steam_shortcut_in_vdf(
+    config_path: &Path,
+    game_name: &str,
+    binding_prefix_path: Option<&str>,
+    binding_proton_tool: Option<&str>,
+    shortcuts_files: &[PathBuf],
+    steam_roots: &[PathBuf],
+) -> AppResult<Option<String>> {
+    if !config_path.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| {
+        DomainError::Unexpected(format!("Falha ao ler configuração PC Sync: {e}"))
+    })?;
+    let doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| DomainError::Validation(format!("Configuração PC Sync inválida: {e}")))?;
+    let Some(obj) = doc
+        .get("games")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find(|g| {
+                g.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+            })
+        })
+        .and_then(Value::as_object)
+    else {
+        return Ok(None);
+    };
+
+    let launcher = obj
+        .get("launcher")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let is_non_steam = obj
+        .get("is_non_steam")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if launcher != "steam" || !is_non_steam {
+        return Ok(None);
+    }
+
+    let entry_name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(game_name.trim())
+        .to_string();
+    let mut app_ids: Vec<String> = Vec::new();
+    if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
+        if !id.is_empty() {
+            app_ids.push(id.to_string());
+        }
+    }
+    if let Some(arr) = obj.get("app_ids").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str().map(str::trim) {
+                if !s.is_empty() && !app_ids.iter().any(|x| x == s) {
+                    app_ids.push(s.to_string());
+                }
+            }
+        }
+    }
+    let exe_path = obj
+        .get("exe_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .trim_matches('"')
+        .trim()
+        .to_string();
+    let preferred_prefix_path = obj
+        .get("preferred_prefix_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let shortcuts_vdf_path = obj
+        .get("shortcuts_vdf_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+
+    let norm_exe = exe_path.to_ascii_lowercase();
+    let entry_slug = crate::infrastructure::filesystem::path_safety::slugify(&entry_name);
+
+    let mut fallback_match: Option<(String, PathBuf)> = None;
+    for sc_file in shortcuts_files {
+        let Ok(entries) = crate::infrastructure::local::vdf::parse_shortcuts_file(sc_file) else {
+            continue;
+        };
+        for sc in &entries {
+            if app_ids
+                .iter()
+                .any(|aid| sc.app_id == *aid || sc.raw_app_id == *aid)
+            {
+                return Ok(Some(sc.app_id.clone()));
+            }
+            if fallback_match.is_none() {
+                let sc_exe_norm = sc.exe.trim().trim_matches('"').trim().to_ascii_lowercase();
+                let exe_hit = !norm_exe.is_empty() && sc_exe_norm == norm_exe;
+                let name_hit = !entry_slug.is_empty()
+                    && crate::infrastructure::filesystem::path_safety::slugify(&sc.name)
+                        == entry_slug;
+                if exe_hit || name_hit {
+                    fallback_match = Some((sc.app_id.clone(), sc_file.clone()));
+                }
+            }
+        }
+    }
+
+    if let Some((live_id, sc_file)) = fallback_match {
+        let _ = update_pc_sync_shortcut_ref(config_path, &entry_name, &live_id, &sc_file)?;
+        return Ok(Some(live_id));
+    }
+
+    if !exe_path.is_empty() && expand_tilde(&exe_path).is_file() {
+        let target_sc = {
+            let from_cfg = if shortcuts_vdf_path.is_empty() {
+                None
+            } else {
+                let p = PathBuf::from(&shortcuts_vdf_path);
+                if p.parent().is_some_and(Path::is_dir) {
+                    Some(p)
+                } else {
+                    None
+                }
+            };
+            from_cfg.or_else(|| shortcuts_files.first().cloned())
+        };
+        let Some(target_sc) = target_sc else {
+            return Ok(None);
+        };
+
+        let app_id: u32 = app_ids
+            .iter()
+            .filter_map(|s| s.parse::<u32>().ok())
+            .find(|id| *id != 0)
+            .unwrap_or_else(|| {
+                crate::infrastructure::local::vdf::compute_steam_shortcut_app_id(
+                    &exe_path,
+                    &entry_name,
+                )
+            });
+
+        let resolved_prefix = binding_prefix_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(preferred_prefix_path.as_deref());
+        let launch_options = if let Some(pfx) = resolved_prefix {
+            crate::infrastructure::local::vdf::upsert_steam_compat_data_path("", Some(pfx), false)
+        } else {
+            String::new()
+        };
+        let start_dir = Path::new(&exe_path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        crate::infrastructure::local::vdf::upsert_shortcut_in_vdf(
+            &target_sc,
+            &crate::infrastructure::local::vdf::ShortcutUpsertSpec {
+                app_id,
+                app_name: entry_name.clone(),
+                exe: exe_path.clone(),
+                start_dir,
+                icon: String::new(),
+                launch_options,
+                tags: vec!["MemCard".to_string()],
+            },
+        )?;
+
+        if let Some(tool) = binding_proton_tool.map(str::trim).filter(|s| !s.is_empty()) {
+            let aid_str = app_id.to_string();
+            for root in steam_roots {
+                let cfg_vdf = root.join("config/config.vdf");
+                if cfg_vdf.is_file() {
+                    let _ = crate::infrastructure::local::proton_health::set_compat_tool_mapping_in_config_vdf(
+                        &cfg_vdf,
+                        &aid_str,
+                        Some(tool),
+                    );
+                }
+            }
+        }
+
+        let aid_str = app_id.to_string();
+        let _ = update_pc_sync_shortcut_ref(config_path, &entry_name, &aid_str, &target_sc)?;
+        return Ok(Some(aid_str));
+    }
+
+    Ok(None)
+}
+
+pub fn ensure_configured_non_steam_shortcut(
+    config_path: &Path,
+    game_name: &str,
+    binding_prefix_path: Option<&str>,
+    binding_proton_tool: Option<&str>,
+) -> AppResult<Option<String>> {
+    let sc_hint = fs::read_to_string(config_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|doc| {
+            doc.get("games")
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter().find(|g| {
+                        g.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| n.eq_ignore_ascii_case(game_name.trim()))
+                    })
+                })
+                .and_then(|g| g.get("shortcuts_vdf_path"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let sc_files = discover_steam_vdf_files("shortcuts.vdf", Some(&sc_hint));
+    let det = crate::infrastructure::local::srm::detect_steam_and_srm(&[], None);
+    let steam_roots: Vec<PathBuf> = det.steam_roots.into_iter().map(PathBuf::from).collect();
+    ensure_non_steam_shortcut_in_vdf(
+        config_path,
+        game_name,
+        binding_prefix_path,
+        binding_proton_tool,
+        &sc_files,
+        &steam_roots,
+    )
 }
 
 /// Persiste a preferência explícita de auto sync por jogo em `config.json`.
@@ -3058,5 +3392,166 @@ mod tests {
         .unwrap();
         let v2: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
         assert!(v2["games"][0].get("preferred_prefix_path").is_none());
+    }
+
+    #[test]
+    fn ensure_non_steam_shortcut_restores_missing_shortcut_with_prefix_and_proton() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe_path = dir.path().join("games/REANIMAL/REANIMAL.exe");
+        fs::create_dir_all(exe_path.parent().unwrap()).unwrap();
+        fs::write(&exe_path, b"MZ").unwrap();
+
+        let steam_root = dir.path().join("Steam");
+        let sc_path = steam_root.join("userdata/1/config/shortcuts.vdf");
+        fs::create_dir_all(sc_path.parent().unwrap()).unwrap();
+        fs::write(
+            &sc_path,
+            build_sample_shortcuts_vdf(&[(111111, "Other Game", "")]),
+        )
+        .unwrap();
+
+        let cfg_vdf = steam_root.join("config/config.vdf");
+        fs::create_dir_all(cfg_vdf.parent().unwrap()).unwrap();
+        fs::write(
+            &cfg_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let cfg_path = dir.path().join("config.json");
+        let cfg = serde_json::json!({
+            "games": [{
+                "name": "Reanimal",
+                "launcher": "steam",
+                "app_id": "4222491526",
+                "app_ids": ["4222491526"],
+                "is_non_steam": true,
+                "exe_path": exe_path.to_string_lossy(),
+                "preferred_prefix_path": "/mnt/hd/prefixes/reanimal",
+                "shortcuts_vdf_path": sc_path.to_string_lossy(),
+            }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        let restored = ensure_non_steam_shortcut_in_vdf(
+            &cfg_path,
+            "Reanimal",
+            None,
+            Some("proton_11"),
+            &[sc_path.clone()],
+            &[steam_root],
+        )
+        .expect("restore ok");
+        assert_eq!(restored.as_deref(), Some("4222491526"));
+
+        let entries = crate::infrastructure::local::vdf::parse_shortcuts_file(&sc_path).unwrap();
+        let entry = entries
+            .iter()
+            .find(|e| e.app_id == "4222491526")
+            .expect("restored shortcut");
+        assert_eq!(entry.name, "Reanimal");
+        assert!(entry
+            .launch_options
+            .contains("STEAM_COMPAT_DATA_PATH=\"/mnt/hd/prefixes/reanimal\""));
+
+        let cfg_vdf_text = fs::read_to_string(&cfg_vdf).unwrap();
+        assert!(cfg_vdf_text.contains("\"4222491526\""));
+        assert!(cfg_vdf_text.contains("\"proton_11\""));
+    }
+
+    #[test]
+    fn ensure_non_steam_shortcut_relinks_changed_appid_by_exe_or_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe_path = dir.path().join("games/REANIMAL/REANIMAL.exe");
+        fs::create_dir_all(exe_path.parent().unwrap()).unwrap();
+        fs::write(&exe_path, b"MZ").unwrap();
+
+        let sc_path = dir.path().join("shortcuts.vdf");
+        crate::infrastructure::local::vdf::upsert_shortcut_in_vdf(
+            &sc_path,
+            &crate::infrastructure::local::vdf::ShortcutUpsertSpec {
+                app_id: 999999999,
+                app_name: "REANIMAL".into(),
+                exe: exe_path.to_string_lossy().into_owned(),
+                start_dir: exe_path.parent().unwrap().to_string_lossy().into_owned(),
+                icon: String::new(),
+                launch_options: String::new(),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let cfg_path = dir.path().join("config.json");
+        let cfg = serde_json::json!({
+            "games": [{
+                "name": "Reanimal",
+                "launcher": "steam",
+                "app_id": "4222491526",
+                "app_ids": ["4222491526"],
+                "is_non_steam": true,
+                "exe_path": exe_path.to_string_lossy(),
+                "shortcuts_vdf_path": sc_path.to_string_lossy(),
+            }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        let relinked = ensure_non_steam_shortcut_in_vdf(
+            &cfg_path,
+            "Reanimal",
+            None,
+            None,
+            &[sc_path.clone()],
+            &[],
+        )
+        .expect("relink ok");
+        assert_eq!(relinked.as_deref(), Some("999999999"));
+
+        let after_entries =
+            crate::infrastructure::local::vdf::parse_shortcuts_file(&sc_path).unwrap();
+        assert_eq!(after_entries.len(), 1);
+
+        let after_cfg: Value =
+            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(after_cfg["games"][0]["app_id"].as_str(), Some("999999999"));
+        assert!(after_cfg["games"][0]["app_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("999999999")));
+    }
+
+    #[test]
+    fn ensure_non_steam_shortcut_returns_none_when_exe_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sc_path = dir.path().join("shortcuts.vdf");
+        fs::write(
+            &sc_path,
+            build_sample_shortcuts_vdf(&[(111111, "Other Game", "")]),
+        )
+        .unwrap();
+
+        let cfg_path = dir.path().join("config.json");
+        let cfg = serde_json::json!({
+            "games": [{
+                "name": "Ghost Game",
+                "launcher": "steam",
+                "app_id": "4222491526",
+                "is_non_steam": true,
+                "exe_path": dir.path().join("missing.exe").to_string_lossy(),
+                "shortcuts_vdf_path": sc_path.to_string_lossy(),
+            }]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+
+        let res = ensure_non_steam_shortcut_in_vdf(
+            &cfg_path,
+            "Ghost Game",
+            None,
+            None,
+            &[sc_path],
+            &[],
+        )
+        .expect("no error");
+        assert_eq!(res, None);
     }
 }

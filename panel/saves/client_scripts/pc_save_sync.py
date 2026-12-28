@@ -52,7 +52,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.6"
+AGENT_VERSION = "1.3.7"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -2579,6 +2579,8 @@ def apply_wrappers_to_games(
     steam_vdfs: list[Path] | None = None
     shortcut_vdfs: list[Path] | None = None
     shortcut_app_ids_map: dict[str, list[Path]] | None = None
+    shortcut_by_exe: dict[str, tuple[str, Path]] = {}
+    shortcut_by_slug: dict[str, tuple[str, Path]] = {}
     steam_running: bool | None = None
     standalone_candidates: list[PcGameEntry] = []
 
@@ -2597,6 +2599,18 @@ def apply_wrappers_to_games(
                             aid = _shortcut_entry_app_id(val)
                             if aid:
                                 mapping.setdefault(aid, []).append(sp)
+                                for k, tk, tv in val:
+                                    if tk != 1:
+                                        continue
+                                    kl = k.lower()
+                                    if kl == "exe":
+                                        exe_norm = str(tv).strip().strip('"').strip().lower()
+                                        if exe_norm:
+                                            shortcut_by_exe.setdefault(exe_norm, (aid, sp))
+                                    elif kl == "appname":
+                                        nm_slug = slugify_name(str(tv))
+                                        if nm_slug:
+                                            shortcut_by_slug.setdefault(nm_slug, (aid, sp))
             except (OSError, ValueError):
                 continue
         shortcut_app_ids_map = mapping
@@ -2615,6 +2629,22 @@ def apply_wrappers_to_games(
             if steam_vdfs is None:
                 steam_vdfs = discover_steam_localconfigs(steam_roots=steam_roots)
             sc_map = _get_shortcut_map()
+            if g.is_non_steam and not any(aid in sc_map for aid in app_ids):
+                relinked: tuple[str, Path] | None = None
+                exe_norm = g.exe_path.strip().strip('"').strip().lower() if g.exe_path else ""
+                if exe_norm:
+                    relinked = shortcut_by_exe.get(exe_norm)
+                if relinked is None:
+                    nm_slug = slugify_name(g.name)
+                    if nm_slug:
+                        relinked = shortcut_by_slug.get(nm_slug)
+                if relinked is not None:
+                    live_aid, live_sp = relinked
+                    app_ids = [live_aid, *[aid for aid in app_ids if aid != live_aid]]
+                    g.app_id = live_aid
+                    if live_aid not in g.app_ids:
+                        g.app_ids = [live_aid, *g.app_ids]
+                    g.shortcuts_vdf_path = str(live_sp)
             if steam_running:
                 all_verified = True
                 for app_id in app_ids:
@@ -2645,8 +2675,11 @@ def apply_wrappers_to_games(
                 continue
             applied_here = False
             wrapped_app_ids: set[str] = set()
+            matched_live_ids: set[str] = set()
             for app_id in app_ids:
                 sc_targets = list(sc_map.get(app_id, []))
+                if app_id in sc_map:
+                    matched_live_ids.add(app_id)
                 if g.shortcuts_vdf_path:
                     gp = Path(g.shortcuts_vdf_path)
                     if gp.is_file() and gp not in sc_targets:
@@ -2687,7 +2720,10 @@ def apply_wrappers_to_games(
             if applied_here:
                 changed += 1
             if not dry_run:
-                g.wrapped = len(wrapped_app_ids) == len(app_ids)
+                if g.is_non_steam:
+                    g.wrapped = bool(matched_live_ids) and matched_live_ids.issubset(wrapped_app_ids)
+                else:
+                    g.wrapped = len(wrapped_app_ids) == len(app_ids)
         elif g.launcher == "heroic" and g.config_path:
             if not dry_run and wrap_heroic_game_config(
                 Path(g.config_path), game_name=g.name, sync_bin=persistent_sync_bin, app_id=g.app_id
