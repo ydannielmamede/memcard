@@ -2915,27 +2915,57 @@ pub fn inspect_pc_agent_with_resources(
     };
     let config_exists = config_path.is_file();
 
-    let (games, config_warning) = if config_exists {
+    let (games, config_warning, config_device_name) = if config_exists {
         match fs::metadata(config_path) {
             Ok(meta) if meta.len() > MAX_CONFIG_BYTES => (
                 Vec::new(),
                 Some("config.json excede o limite de 4 MiB.".to_string()),
+                None,
             ),
             Ok(_) => match fs::read_to_string(config_path) {
-                Ok(raw) => match parse_configured_games(&raw) {
-                    Ok(list) => (list, None),
-                    Err(err) => (Vec::new(), Some(redact_secrets(&err.to_string()))),
-                },
-                Err(err) => (Vec::new(), Some(format!("Falha ao ler config.json: {err}"))),
+                Ok(raw) => {
+                    let dev_name = serde_json::from_str::<Value>(&raw)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("device_name")
+                                .or_else(|| v.get("device_id"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        });
+                    match parse_configured_games(&raw) {
+                        Ok(list) => (list, None, dev_name),
+                        Err(err) => (Vec::new(), Some(redact_secrets(&err.to_string())), dev_name),
+                    }
+                }
+                Err(err) => (
+                    Vec::new(),
+                    Some(format!("Falha ao ler config.json: {err}")),
+                    None,
+                ),
             },
             Err(err) => (
                 Vec::new(),
                 Some(format!("Falha ao inspecionar config.json: {err}")),
+                None,
             ),
         }
     } else {
-        (Vec::new(), None)
+        (Vec::new(), None, None)
     };
+    let local_device_name = config_device_name.or_else(|| {
+        std::env::var("HOSTNAME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+    });
 
     let mut missing_deps = Vec::new();
     if source == "bundled" && !python3_available {
@@ -2987,6 +3017,7 @@ pub fn inspect_pc_agent_with_resources(
         games,
         last_sync_at,
         pending_count,
+        local_device_name,
         last_error,
         active_game,
         recent_events,

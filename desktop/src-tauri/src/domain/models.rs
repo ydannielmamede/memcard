@@ -700,6 +700,8 @@ pub struct PcAgentStatusDto {
     #[serde(default)]
     pub pending_count: usize,
     #[serde(default)]
+    pub local_device_name: Option<String>,
+    #[serde(default)]
     pub last_error: Option<String>,
     #[serde(default)]
     pub active_game: Option<String>,

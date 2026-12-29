@@ -135,17 +135,40 @@ function getBadgeMeta(state: SaveSyncOriginState, longLabel: boolean) {
 export const SyncOriginBadge = memo(function SyncOriginBadge({
   state,
   long = false,
+  labelOverride,
   className,
 }: {
   state: SaveSyncOriginState;
   long?: boolean;
+  labelOverride?: string;
   className?: string;
 }) {
+  if (state === "synced") {
+    return (
+      <span
+        className={[styles.syncedCheck, className].filter(Boolean).join(" ")}
+        role="img"
+        aria-label="Sincronizado"
+        title="Sincronizado"
+      >
+        <svg className={styles.checkIcon} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="M3.2 8.4 6.4 11.6 12.8 4.4"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span className="sr-only">Sincronizado</span>
+      </span>
+    );
+  }
   const meta = getBadgeMeta(state, long);
   return (
     <span className={[styles.badge, meta.className, className].filter(Boolean).join(" ")}>
       {meta.icon}
-      <span>{meta.label}</span>
+      <span>{labelOverride ?? meta.label}</span>
     </span>
   );
 });

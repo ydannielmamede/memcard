@@ -543,6 +543,7 @@ export type PcAgentStatusDto = {
   games: PcConfiguredGameDto[];
   lastSyncAt?: string | null;
   pendingCount?: number;
+  localDeviceName?: string | null;
   lastError?: string | null;
   activeGame?: string | null;
   recentEvents?: AutoSyncEventDto[];

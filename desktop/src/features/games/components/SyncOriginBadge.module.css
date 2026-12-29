@@ -17,6 +17,23 @@
   flex-shrink: 0;
 }
 
+.syncedCheck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  color: var(--text-success);
+  flex-shrink: 0;
+}
+
+.checkIcon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
 .synced {
   background: var(--surface-success);
   border-color: var(--border-success);

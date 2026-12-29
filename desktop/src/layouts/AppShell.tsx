@@ -13,6 +13,7 @@ import styles from "./AppShell.module.css";
 export type RouteHandle = { session?: SessionState; profileLabel?: string };
 
 const NARROW_ROUTE_PREFIXES = ["/integrations", "/connect", "/settings"];
+const OVERVIEW_ROUTE_PREFIXES = ["/overview"];
 
 /** Estrutura da janela (Sidebar retrátil + Topbar com Ctrl+K + conteúdo fluido). */
 export function AppShell() {
@@ -51,6 +52,9 @@ export function AppShell() {
   const session = handles.map((h) => h?.session).find(Boolean) ?? "connected";
   const profileLabel = handles.map((h) => h?.profileLabel).find(Boolean);
   const isNarrow = NARROW_ROUTE_PREFIXES.some((prefix) => location.pathname.startsWith(prefix));
+  const isOverview =
+    location.pathname === "/" ||
+    OVERVIEW_ROUTE_PREFIXES.some((prefix) => location.pathname.startsWith(prefix));
 
   return (
     <BackendProvider>
@@ -71,7 +75,7 @@ export function AppShell() {
               <main id="main-content" tabIndex={-1} className={styles.scroll}>
                 <div
                   className={styles.page}
-                  data-page-width={isNarrow ? "narrow" : "wide"}
+                  data-page-width={isOverview ? "overview" : isNarrow ? "narrow" : "wide"}
                 >
                   <Outlet />
                 </div>

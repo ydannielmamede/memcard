@@ -1,8 +1,20 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { BackendProvider } from "../../../app/providers/BackendContext";
 import { DialogProvider } from "../../../app/providers/Dialogs";
 import { GamesPage } from "../GamesPage";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
 
 function renderGames(initialPath: string, variant?: string) {
   return render(
@@ -130,5 +142,146 @@ describe("GamesPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Atividade ▾" }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-dialog-id", "2:3305");
+  });
+});
+
+describe("GamesPage (live Tauri Switch vs Recompilados filter & discreet SyncOriginBadge)", () => {
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    invokeMock.mockReset();
+  });
+
+  test("separates Switch and Recompilados pills and filters Recompilados strictly", async () => {
+    const user = userEvent.setup();
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+
+    const sampleGames = [
+      {
+        id: 1,
+        name: "Mario Kart 8 Deluxe",
+        platform: "Nintendo Switch",
+        isFavorite: false,
+        versionCount: 2,
+        openConflicts: 0,
+        lastModified: "2026-12-28T14:10:00Z",
+        latestRelativePath: "jksv/Mario Kart 8 Deluxe/switch-01.zip",
+      },
+      {
+        id: 2,
+        name: "Tears of the Kingdom",
+        platform: "Nintendo Switch",
+        isFavorite: false,
+        versionCount: 1,
+        openConflicts: 0,
+        lastModified: "2026-12-28T15:20:00Z",
+        latestRelativePath: "jksv/Tears of the Kingdom/switch-02.zip",
+      },
+      {
+        id: 3,
+        name: "Super Mario Odyssey",
+        platform: "Nintendo Switch",
+        isFavorite: false,
+        versionCount: 3,
+        openConflicts: 0,
+        lastModified: "2026-12-28T22:05:00Z",
+        latestRelativePath: "jksv/SuperMarioOdyssey/pc-01.zip",
+      },
+    ];
+
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "app_get_status") {
+        return {
+          appVersion: "0.4.0",
+          dataDir: "/tmp/d",
+          logPath: "/tmp/d/l",
+          dbPath: "/tmp/d/db",
+          keyring: { available: true, backend: "secret-service", message: "OK" },
+          server: {
+            baseUrl: "http://127.0.0.1:8000",
+            credentialRef: "memcard-server-token",
+            allowInsecureLocalHttp: true,
+            apiVersion: "memcard-v1",
+            userName: "daniel",
+            userRole: "admin",
+            scopes: ["read", "write"],
+            allowRestore: true,
+            status: "connected",
+          },
+          hasCachedOverview: false,
+          pcAgentInstalled: true,
+          steamDetected: false,
+          retroarchDetected: false,
+          webdavConfigured: true,
+        };
+      }
+      if (cmd === "settings_get") return { theme: "dark", compact: false, allowInsecureLocalHttp: true };
+      if (cmd === "automations_list") return [];
+      if (cmd === "steam_detect") return { steamRoots: [], shortcutsFiles: [] };
+      if (cmd === "webdav_get_profile") return null;
+      if (cmd === "operations_list") return [];
+      if (cmd === "pc_agent_status") return { installed: true, configPath: "", configExists: true, stateDir: "", games: [], message: "" };
+      if (cmd === "switch_agent_status") {
+        return {
+          installed: true,
+          configPath: "",
+          configExists: true,
+          rcloneRemoteConfigured: true,
+          games: [
+            { name: "Odyssey Port", jksvFolder: "SuperMarioOdyssey", source: "recomp", profile: "default", localDir: "", exists: true, wrapped: false },
+          ],
+          message: "",
+        };
+      }
+      if (cmd === "server_fetch_me") return { apiVersion: "1", authType: "token", userName: "daniel", userRole: "admin", scopes: ["read", "write"], allowRestore: true, tokenPrefix: "abc" };
+      if (cmd === "server_get_overview") return { gamesCount: 3, versionsCount: 6, openConflicts: 0, savesBytes: 1024, diskFreeBytes: 1024, dbOk: true, scannerAlive: true, agentsOnline: 1, agentsTotal: 1, pendingJobs: 0, fromCache: false, fetchedAt: "2026-12-29T01:44:00Z" };
+      if (cmd === "server_list_games") {
+        return { games: sampleGames, page: 1, numPages: 1, total: 3, fromCache: false, fetchedAt: "2026-12-29T01:44:00Z" };
+      }
+      if (cmd === "games_local_sync_statuses") {
+        return sampleGames.map((g) => ({ gameId: g.id, state: "synced", recommendedAction: "none", reason: "ok", confidence: "exact_hash" }));
+      }
+      return null;
+    });
+
+    render(
+      <BackendProvider>
+        <DialogProvider>
+          <MemoryRouter initialEntries={["/games"]}>
+            <Routes>
+              <Route path="/games" element={<GamesPage />} />
+              <Route path="/games/:id" element={<div>Detalhe</div>} />
+            </Routes>
+          </MemoryRouter>
+        </DialogProvider>
+      </BackendProvider>,
+    );
+
+    const switchPill = await screen.findByRole("button", { name: "Switch" });
+    const recompPill = screen.getByRole("button", { name: "Recompilados" });
+    expect(switchPill).toBeInTheDocument();
+    expect(recompPill).toBeInTheDocument();
+
+    // Switch to table/list view to verify exact platform column labels
+    await user.click(screen.getByRole("button", { name: "Lista" }));
+    await waitFor(() => {
+      expect(screen.getByText("Mario Kart 8 Deluxe")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("Switch").length).toBeGreaterThanOrEqual(2);
+
+    // Filter strictly by Recompilados -> excludes Mario Kart and Tears of the Kingdom
+    await user.click(recompPill);
+    await waitFor(() => {
+      expect(screen.queryByText("Mario Kart 8 Deluxe")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText("Tears of the Kingdom")).not.toBeInTheDocument();
+    expect(screen.getByText("Super Mario Odyssey")).toBeInTheDocument();
+
+    // Filter strictly by Switch -> excludes Super Mario Odyssey
+    await user.click(switchPill);
+    await waitFor(() => {
+      expect(screen.getByText("Mario Kart 8 Deluxe")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Tears of the Kingdom")).toBeInTheDocument();
+    expect(screen.queryByText("Super Mario Odyssey")).not.toBeInTheDocument();
   });
 });

@@ -33,3 +33,13 @@
 .page[data-page-width="narrow"] {
   --page-max-width: 1040px;
 }
+
+.page[data-page-width="overview"] {
+  --page-max-width: 980px;
+  gap: 18px;
+  padding: 28px 40px;
+}
+
+:global([data-compact="true"]) .page[data-page-width="overview"] {
+  padding: 20px 24px;
+}

@@ -107,6 +107,19 @@
   cursor: pointer;
 }
 
+.statusButtonNeutral > span {
+  background: var(--surface-button);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.statusButtonNeutral:hover > span {
+  background: var(--surface-button-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
 .statusButton:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;

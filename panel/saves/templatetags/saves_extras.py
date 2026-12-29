@@ -30,5 +30,5 @@ def get_item(mapping, key):
 def display_platform(value) -> str:
     text = (value or "").strip()
     if text.lower() in {"nintendo switch", "switch"}:
-        return "Recompilados"
+        return "Switch"
     return text

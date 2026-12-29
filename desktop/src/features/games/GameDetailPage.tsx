@@ -28,7 +28,7 @@ import { HeroMoreMenu } from "./components/HeroMoreMenu";
 import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
 import { TimelineIcon } from "./components/TimelineIcons";
-import { formatPlatformLabel } from "../../services/platformLabels";
+import { resolveGamePlatformLabel } from "../../services/platformLabels";
 import type { PendingSteamShortcutDto } from "../../services/types";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
@@ -1140,7 +1140,11 @@ export function GameDetailPage({
       syncComparison?.state === "server_ahead" ||
       syncComparison?.state === "server_only",
   );
-  const heroHasConflict = syncComparison?.state === "diverged";
+  const detailOpenConflicts =
+    (detail as (GameDetailDto & { openConflicts?: number }) | null)?.openConflicts ?? 0;
+  const heroHasServerConflict = Boolean(
+    detailOpenConflicts > 0 || (syncComparison?.server?.openConflicts ?? 0) > 0,
+  );
 
   if (localOnly) {
     if (!localOnlyTarget) {
@@ -1485,7 +1489,15 @@ export function GameDetailPage({
               <div className={styles.steamHeroMeta}>
                 {detail ? (
                   <>
-                    <Tag tone="selection">{formatPlatformLabel(detail.platform)}</Tag>
+                    <Tag tone="selection">
+                      {resolveGamePlatformLabel(
+                        {
+                          platform: detail.platform,
+                          latestRelativePath: detail.versions[0]?.relativePath ?? null,
+                        },
+                        backend.switchAgent?.games,
+                      )}
+                    </Tag>
                     {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
                     <span className={styles.meta}>
                       {pluralize(detail.versions.length, "versão", "versões")}
@@ -1502,7 +1514,7 @@ export function GameDetailPage({
               </div>
               {detail ? (
                 <div className={styles.steamHeroCtas}>
-                  {heroHasConflict ? (
+                  {heroHasServerConflict ? (
                     <Button
                       tone="danger"
                       disabled={syncActionBusy || deleteBusy || restoreBusy}
@@ -1651,11 +1663,19 @@ export function GameDetailPage({
           busy={syncActionBusy}
           canPush={canPushFromComparison}
           canPull={canPullFromComparison}
-          hideRecommendedActionButton={heroHasConflict || canSyncFromHero}
+          hideRecommendedActionButton={
+            heroHasServerConflict || (canSyncFromHero && syncComparison?.state !== "diverged")
+          }
           autoSync={autoSyncConfig}
           onPush={() => void handleComparisonPush()}
           onPull={() => void handleComparisonPull()}
-          onResolveConflict={() => navigate("/conflicts")}
+          onResolveConflict={heroHasServerConflict ? () => navigate("/conflicts") : undefined}
+          onUploadManual={canRestore ? () => setUploadDialogOpen(true) : undefined}
+          onDownloadLatest={
+            detail.versions[0]
+              ? () => void handleDownload(detail.versions[0].id, detail.versions[0].sha256)
+              : undefined
+          }
         />
       ) : null}
 

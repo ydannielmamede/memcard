@@ -877,3 +877,45 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             restored = pc2_root / "Saves/Slot1/generalprogress.bepis"
             self.assertTrue(restored.is_file())
             self.assertEqual(restored.read_bytes(), save_payload)
+
+    def test_up_to_date_persists_ludusavi_resolved_paths_without_mutating_save_dirs(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_file = root / "home/u/VampireSurvivors/SaveData.sav"
+            save_file.parent.mkdir(parents=True)
+            save_file.write_bytes(b"vs-save-bytes")
+            rel = f"drive-0/{save_file.as_posix().lstrip('/')}"
+
+            ludusavi = _FakeLudusavi(backup_files=[save_file])
+            # Remote stage matches local byte-for-byte -> action == "up_to_date"
+            backend = _FakeBackend(remote_files={rel: b"vs-save-bytes"})
+            game = mod.PcGameEntry(name="Vampire Survivors", save_dirs=[])
+            cfg = mod.PcSyncConfig(state_dir=root / "state")
+            state: dict = {"games": {}}
+
+            res = mod.sync_pc_game(
+                game,
+                config=cfg,
+                backend=backend,
+                ludusavi=ludusavi,
+                state=state,
+                mode="sync",
+            )
+            self.assertEqual(res.action, "up_to_date")
+            self.assertEqual(game.save_dirs, [])
+            gstate = state["games"][game.slug]
+            self.assertEqual(gstate["ludusavi_resolved_dirs"], [str(save_file.parent)])
+            self.assertEqual(
+                gstate["ludusavi_stage_files"],
+                [{"rel": rel, "path": str(save_file)}],
+            )
+
+    def test_display_platform_returns_switch_without_forcing_recompilados(self):
+        from saves.templatetags.saves_extras import display_platform
+
+        self.assertEqual(display_platform("Nintendo Switch"), "Switch")
+        self.assertEqual(display_platform(" switch "), "Switch")
+        self.assertEqual(display_platform("Recompilados"), "Recompilados")
+        self.assertEqual(display_platform("SNES"), "SNES")
+        self.assertEqual(display_platform("GBA"), "GBA")

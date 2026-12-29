@@ -64,10 +64,17 @@ function headlineAndBadge(comparison: GameSyncComparisonDto): {
         badgeLabel: "Só no servidor",
       };
     case "diverged":
+      if ((comparison.server?.openConflicts ?? 0) > 0) {
+        return {
+          headline: "Este PC e o servidor mudaram — compare as versões antes de decidir.",
+          tone: "danger",
+          badgeLabel: "Conflito",
+        };
+      }
       return {
-        headline: "Este PC e o servidor mudaram — compare as versões antes de decidir.",
+        headline: "O arquivo neste PC difere do servidor — escolha qual versão manter.",
         tone: "danger",
-        badgeLabel: "Conflito",
+        badgeLabel: "Divergência local",
       };
     case "unverified":
       return {
@@ -108,6 +115,8 @@ export type SaveOriginComparisonCardProps = {
   onPush?: () => void;
   onPull?: () => void;
   onResolveConflict?: () => void;
+  onUploadManual?: () => void;
+  onDownloadLatest?: () => void;
 };
 
 export function SaveOriginComparisonCard({
@@ -121,6 +130,8 @@ export function SaveOriginComparisonCard({
   onPush,
   onPull,
   onResolveConflict,
+  onUploadManual,
+  onDownloadLatest,
 }: SaveOriginComparisonCardProps) {
   if (loading && !comparison) {
     return (
@@ -168,7 +179,28 @@ export function SaveOriginComparisonCard({
 
         {!hideRecommendedActionButton ? (
           <div>
-            {comparison.recommendedAction === "push" && onPush ? (
+            {comparison.state === "diverged" && (comparison.server?.openConflicts ?? 0) === 0 ? (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {canPush && onPush ? (
+                  <Button disabled={busy} onClick={onPush}>
+                    Enviar deste PC
+                  </Button>
+                ) : onUploadManual ? (
+                  <Button disabled={busy} onClick={onUploadManual}>
+                    Enviar deste PC…
+                  </Button>
+                ) : null}
+                {canPull && onPull ? (
+                  <Button disabled={busy} onClick={onPull}>
+                    Baixar do servidor
+                  </Button>
+                ) : onDownloadLatest ? (
+                  <Button disabled={busy} onClick={onDownloadLatest}>
+                    Baixar do servidor
+                  </Button>
+                ) : null}
+              </div>
+            ) : comparison.recommendedAction === "push" && onPush ? (
               <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
                 Enviar para o servidor
               </Button>
@@ -180,7 +212,9 @@ export function SaveOriginComparisonCard({
               >
                 Baixar para o local
               </Button>
-            ) : comparison.recommendedAction === "resolve_conflict" && onResolveConflict ? (
+            ) : comparison.recommendedAction === "resolve_conflict" &&
+              (comparison.server?.openConflicts ?? 0) > 0 &&
+              onResolveConflict ? (
               <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
                 Comparar e resolver
               </Button>

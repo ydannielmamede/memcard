@@ -1,192 +1,126 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   width: 100%;
 }
 
-.headerActions {
+/* Bloco unificado de prontidão no topo */
+.readinessCard {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.calmBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-success);
-  background: var(--surface-success);
-  color: var(--text-success);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-/* Faixa de atenção inteligente */
-.attentionBanner {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
-  flex-wrap: wrap;
-  animation: mc-banner-in var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
-  transition: box-shadow var(--dur-slow, 360ms) var(--ease-smooth, ease-out);
+  transition: border-color var(--dur-normal, 240ms) ease-out,
+    background-color var(--dur-normal, 240ms) ease-out;
 }
 
-.attentionConflict {
-  border-color: var(--border-error);
-  background: var(--surface-error);
-  box-shadow: var(--glow-danger);
+.readinessReady {
+  border-color: var(--border-success);
+  background: var(--surface-success);
 }
 
-.attentionWarn {
+.readinessWarn {
   border-color: var(--border-warning);
   background: var(--surface-warning);
 }
 
-.attentionInfo {
-  border-color: var(--border-info);
-  background: var(--surface-info);
-  box-shadow: var(--glow-info);
+.readinessError {
+  border-color: var(--border-error);
+  background: var(--surface-error);
 }
 
-.attentionIcon {
+.readinessSyncing {
+  border-color: var(--border-info);
+  background: var(--surface-panel);
+}
+
+.readinessNeutral {
+  border-color: var(--border-default);
+  background: var(--surface-panel);
+}
+
+.readinessTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.readinessLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.readinessIcon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--text-primary);
 }
 
-.attentionConflict .attentionIcon {
-  color: var(--status-danger);
+.readinessIconOk {
+  color: var(--text-success);
 }
 
-.attentionWarn .attentionIcon {
+.readinessIconWarn {
   color: var(--text-warning);
 }
 
-.attentionInfo .attentionIcon {
+.readinessIconError {
+  color: var(--text-error);
+}
+
+.readinessIconInfo {
   color: var(--text-info);
 }
 
-.attentionCopy {
+.readinessIconNeutral {
+  color: var(--text-secondary);
+}
+
+.readinessCopy {
   display: flex;
-  flex: 1 1 280px;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
 }
 
-.attentionTitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.attentionBody {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.attentionActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.updateChip {
-  font-size: 12px;
-}
-
-.recentRowPlaying {
-  border-color: var(--border-success);
-  box-shadow: var(--glow-accent);
-}
-
-.recentPlayingBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid rgba(185, 244, 120, 0.45);
-  background: var(--surface-success);
-  color: var(--text-accent);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.recentPlayingDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--surface-accent);
-  animation: mc-pulse-dot 1.4s ease-in-out infinite;
-}
-
-.spinning {
-  display: inline-flex;
-  animation: mc-spin 0.85s linear infinite;
-}
-
-/* Grid principal 2 colunas */
-.dashboardGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-@media (max-width: 1020px) {
-  .dashboardGrid {
-    grid-template-columns: 1fr;
-  }
-}
-
-:global([data-compact="true"]) .dashboardGrid {
-  grid-template-columns: 1fr;
-}
-
-/* Coluna esquerda: Jogos com atividade recente */
-.recentCard {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 18px 20px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-panel);
-  min-width: 0;
-}
-
-.recentHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 8px;
-}
-
-.recentTitle {
+.readinessTitle {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text-primary);
 }
 
-.recentMoreLink {
+.readinessMeta {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.readinessMetaWarn {
+  color: var(--text-warning);
+}
+
+.readinessActions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.readinessSideLink {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
@@ -194,56 +128,170 @@
   white-space: nowrap;
 }
 
-.recentMoreLink:hover {
+.readinessSideLink:hover {
   color: var(--text-primary);
+}
+
+.readinessProgressTrack {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel-elevated);
+  overflow: hidden;
+}
+
+.readinessProgressFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--text-info);
+  transition: width 240ms ease-out;
+}
+
+.agentErrorStrip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-error);
+  background: var(--surface-error);
+  flex-wrap: wrap;
+}
+
+.agentErrorIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-error);
+  flex-shrink: 0;
+}
+
+.agentErrorText {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-error);
+}
+
+.spinning {
+  display: inline-flex;
+  animation: mc-spin 0.85s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
+
+/* Seções compactas ("Precisa de atenção" e "Atividade recente") */
+.sectionCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 18px 8px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  min-width: 0;
+}
+
+.sectionCardMuted {
+  opacity: 0.84;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sectionCount {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sectionMoreLink {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sectionMoreLink:hover {
+  color: var(--text-primary);
+}
+
+.sectionFooter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .recentEmpty {
   margin: 0;
-  padding: 20px 0;
+  padding: 18px 0 12px;
   font-size: 13px;
   color: var(--text-secondary);
 }
 
-.recentList {
+.compactList {
   display: flex;
   flex-direction: column;
 }
 
-.recentRowWrap {
+.compactRowWrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   border-top: 1px solid var(--border-subtle);
-  padding: 12px 0;
+  padding: 7px 0;
 }
 
-.recentRow {
+.compactRowWrap:first-child {
+  border-top: 0;
+}
+
+.compactRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
-@media (max-width: 760px) {
-  .recentRow {
+@media (max-width: 640px) {
+  .compactRow {
     flex-wrap: wrap;
   }
 }
 
-.recentGameLink {
+.compactGameLink {
   display: flex;
   align-items: center;
-  gap: 14px;
-  flex: 1 1 240px;
+  gap: 12px;
+  flex: 1 1 220px;
   min-width: 0;
   text-decoration: none;
 }
 
-.recentCover {
-  width: 44px;
-  height: 66px;
+.compactCover {
+  width: 32px;
+  height: 48px;
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid var(--image-outline);
@@ -251,14 +299,14 @@
   flex-shrink: 0;
 }
 
-.recentInfo {
+.compactInfo {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
 }
 
-.recentNameLine {
+.compactNameLine {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -266,8 +314,8 @@
   flex-wrap: wrap;
 }
 
-.recentGameName {
-  font-size: 14.5px;
+.compactGameName {
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
@@ -275,7 +323,7 @@
   white-space: nowrap;
 }
 
-.recentPlatform {
+.compactPlatform {
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--surface-tag);
@@ -285,18 +333,19 @@
   white-space: nowrap;
 }
 
-.recentMeta {
-  font-size: 12.5px;
+.compactMeta {
+  font-size: 12px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.recentRight {
+.compactRight {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -309,12 +358,38 @@
   border-radius: var(--radius-sm);
   color: var(--text-muted-soft);
   text-decoration: none;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .recentArrowLink:hover {
   color: var(--text-primary);
   background: var(--surface-panel-elevated);
+}
+
+.recentRowPlaying {
+  border-color: var(--border-success);
+}
+
+.recentPlayingBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-success);
+  background: var(--surface-success);
+  color: var(--text-success);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.recentPlayingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-success);
+  animation: mc-pulse-dot 1.4s ease-in-out infinite;
 }
 
 .inlinePullConfirm {
@@ -341,73 +416,70 @@
   gap: 8px;
 }
 
-/* Coluna direita: Auto Sync · Local + KPIs + Diagnóstico */
-.sideColumn {
+/* Estado vazio (primeiro uso sem jogos) */
+.emptyCard {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-
-.pcCard {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 52px 32px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
+  text-align: center;
 }
 
-.pcHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.emptyIcon {
+  color: var(--text-muted-soft);
 }
 
-.pcTitle {
+.emptyTitle {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.pcLines {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pcLines p {
-  margin: 0;
-  font-size: 12.5px;
+.emptyBody {
+  margin: 0 0 6px;
+  max-width: 460px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
-.pcActions {
+/* Faixa discreta de resumo no rodapé (Versões sem link + Armazenamento →) */
+.footerSummaryStrip {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 2px 2px 0;
   flex-wrap: wrap;
 }
 
-.pcManageLink {
-  font-size: 12.5px;
+.footerMetricText {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.footerSep {
+  font-size: 12px;
+  color: var(--text-muted-soft);
+}
+
+.footerMetricLink {
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
   text-decoration: none;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.pcManageLink:hover {
+.footerMetricLink:hover {
   color: var(--text-primary);
-}
-
-.kpiGrid2x2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
 }
 
 .diagBody {
@@ -425,7 +497,34 @@
   color: var(--text-secondary);
 }
 
-/* Modo preview (!isTauri) */
+/* Mantém estilos legados usados em modo preview (!isTauri) e componentes auxiliares */
+.attentionBanner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  flex-wrap: wrap;
+}
+.attentionConflict { border-color: var(--border-error); background: var(--surface-error); }
+.attentionWarn { border-color: var(--border-warning); background: var(--surface-warning); }
+.attentionInfo { border-color: var(--border-info); background: var(--surface-info); }
+.attentionIcon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.attentionCopy { display: flex; flex: 1 1 280px; flex-direction: column; gap: 3px; min-width: 0; }
+.attentionTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.attentionBody { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.attentionActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.updateChip { font-size: 12px; }
+.pcCard { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--surface-panel); }
+.pcHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pcTitle { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.pcLines { display: flex; flex-direction: column; gap: 4px; }
+.pcLines p { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.pcActions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pcManageLink { font-size: 12.5px; font-weight: 500; color: var(--text-secondary); text-decoration: none; white-space: nowrap; }
+
 .kpiGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

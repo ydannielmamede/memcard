@@ -54,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.9"
+AGENT_VERSION = "1.3.10"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -5498,6 +5498,26 @@ def _format_restore_detail(
     return msg
 
 
+def _record_ludusavi_resolved_paths(gstate: dict, local_game_dir: Path) -> None:
+    """Persiste no state.json os caminhos reais resolvidos pelo Ludusavi sem tocar em config.json."""
+    stage_files: list[dict[str, str]] = []
+    dirs_seen: set[str] = set()
+    for logical, staged in _iter_ludusavi_stage_files(local_game_dir):
+        if not logical.startswith("/"):
+            continue
+        p = Path(logical)
+        if not p.is_file():
+            continue
+        rel = staged.relative_to(local_game_dir).as_posix()
+        stage_files.append({"rel": rel, "path": str(p)})
+        dirs_seen.add(str(p.parent))
+        if len(stage_files) >= 64:
+            break
+    if stage_files:
+        gstate["ludusavi_stage_files"] = stage_files
+        gstate["ludusavi_resolved_dirs"] = sorted(dirs_seen)[:20]
+
+
 def sync_pc_game(
     game: PcGameEntry,
     *,
@@ -5582,6 +5602,7 @@ def sync_pc_game(
 
             if local_hash:
                 game.pre_registered = False
+                _record_ludusavi_resolved_paths(gstate, local_game_dir)
 
             if safe_dir_name != game.name and hasattr(backend, "migrate_legacy_game_alias"):
                 try:
@@ -5685,6 +5706,7 @@ def sync_pc_game(
                     _native, propagated_files, propagated_dirs = restore_remote_game_dir(
                         ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
                     )
+                    _record_ludusavi_resolved_paths(gstate, remote_game_dir)
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
@@ -5707,6 +5729,7 @@ def sync_pc_game(
                     _native, propagated_files, propagated_dirs = restore_remote_game_dir(
                         ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
                     )
+                    _record_ludusavi_resolved_paths(gstate, remote_game_dir)
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
@@ -5876,6 +5899,7 @@ def sync_pc_game(
                     _native, propagated_files, propagated_dirs = restore_remote_game_dir(
                         ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
                     )
+                    _record_ludusavi_resolved_paths(gstate, remote_game_dir)
                 gstate["last_synced_hash"] = remote_hash
                 gstate["last_synced_at"] = datetime.now(timezone.utc).isoformat()
                 return PcSyncResult(
@@ -5938,6 +5962,7 @@ def sync_pc_game(
                     _native, propagated_files, propagated_dirs = restore_remote_game_dir(
                         ludusavi, game, remote_stage_root, remote_game_dir, local_game_dir
                     )
+                    _record_ludusavi_resolved_paths(gstate, remote_game_dir)
                 gstate["last_synced_hash"] = remote_hash
                 return PcSyncResult(
                     game=game.name,

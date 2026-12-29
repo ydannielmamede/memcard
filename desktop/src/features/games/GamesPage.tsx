@@ -10,7 +10,10 @@ import { Panel } from "../../components/ui/Panel";
 import { GameCardSkeletonGrid } from "../../components/ui/Skeleton";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
-import { formatPlatformLabel, isRecompPlatform } from "../../services/platformLabels";
+import {
+  isRecompPlatform,
+  resolveGamePlatformLabel,
+} from "../../services/platformLabels";
 import { formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { GameSummaryDto, GameSyncComparisonDto, GamesPageDto } from "../../services/types";
@@ -99,6 +102,7 @@ export function GamesPage({ variant }: { variant?: string }) {
   const rowsPerPage = Math.max(4, Math.ceil(28 / gridCols));
   const itemsPerPage = viewMode === "table" ? 24 : rowsPerPage * gridCols;
 
+  const isDisplaySplitPlatform = platform === "Switch" || platform === "Recompilados";
   const hasActiveServerFilters = Boolean(query.trim() || platform.trim() || favoritesOnly);
   const needsFullCatalogIndex = Boolean(backend.isTauri && data && hasActiveServerFilters);
 
@@ -131,9 +135,11 @@ export function GamesPage({ variant }: { variant?: string }) {
     setLoading(true);
     setErrorMsg(null);
     try {
+      const serverPlatformParam =
+        platform.trim() && !isDisplaySplitPlatform ? platform.trim() : undefined;
       const first = await tauriClient.listGames({
         query: query.trim() || undefined,
-        platform: platform.trim() || undefined,
+        platform: serverPlatformParam,
         favoritesOnly,
         page: 1,
         perPage: 100,
@@ -145,7 +151,7 @@ export function GamesPage({ variant }: { variant?: string }) {
           Array.from({ length: maxPages - 1 }, (_, i) =>
             tauriClient.listGames({
               query: query.trim() || undefined,
-              platform: platform.trim() || undefined,
+              platform: serverPlatformParam,
               favoritesOnly,
               page: i + 2,
               perPage: 100,
@@ -179,7 +185,7 @@ export function GamesPage({ variant }: { variant?: string }) {
         setLoading(false);
       }
     }
-  }, [backend.isTauri, favoritesOnly, hasActiveServerFilters, platform, query]);
+  }, [backend.isTauri, favoritesOnly, hasActiveServerFilters, isDisplaySplitPlatform, platform, query]);
 
   useEffect(() => {
     if (!backend.isTauri) return;
@@ -213,7 +219,11 @@ export function GamesPage({ variant }: { variant?: string }) {
 
   const livePlatforms = useMemo(() => {
     const source = catalogIndexGames ?? data?.games ?? [];
-    const base = new Set(source.map((g) => g.platform.trim()).filter(Boolean));
+    const base = new Set(
+      source
+        .map((g) => resolveGamePlatformLabel(g, backend.switchAgent?.games).trim())
+        .filter(Boolean),
+    );
     if (
       (backend.pcAgent?.games.length ?? 0) > 0 ||
       (backend.switchAgent?.games.length ?? 0) > 0
@@ -221,7 +231,7 @@ export function GamesPage({ variant }: { variant?: string }) {
       base.add("PC");
     }
     return Array.from(base).sort();
-  }, [backend.pcAgent?.games.length, backend.switchAgent?.games.length, catalogIndexGames, data]);
+  }, [backend.pcAgent?.games.length, backend.switchAgent?.games, catalogIndexGames, data]);
 
   const localOnlyGames = useMemo<LocalOnlyGame[]>(() => {
     if (!backend.isTauri) return [];
@@ -269,6 +279,11 @@ export function GamesPage({ variant }: { variant?: string }) {
 
   const displayedLiveGames = useMemo(() => {
     let base = data?.games ?? [];
+    if (isDisplaySplitPlatform) {
+      base = base.filter(
+        (g) => resolveGamePlatformLabel(g, backend.switchAgent?.games) === platform,
+      );
+    }
     if (conflictsOnly) base = base.filter((g) => g.openConflicts > 0);
     if (pendingOnly) {
       base = base.filter(
@@ -276,7 +291,7 @@ export function GamesPage({ variant }: { variant?: string }) {
       );
     }
     return base;
-  }, [conflictsOnly, data, pendingOnly, syncStatusMap]);
+  }, [backend.switchAgent?.games, conflictsOnly, data, isDisplaySplitPlatform, pendingOnly, platform, syncStatusMap]);
 
   const unifiedItems = useMemo<UnifiedGameItem[]>(() => {
     const locals: UnifiedGameItem[] = filteredLocalOnlyGames.map((local) => ({
@@ -500,7 +515,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                   setPlatform((cur) => (cur === plat ? "" : plat));
                 }}
               >
-                {formatPlatformLabel(plat)}
+                {plat}
               </button>
             ))}
             <button
@@ -627,7 +642,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                      {formatPlatformLabel(game.platform)}
+                      {resolveGamePlatformLabel(game, backend.switchAgent?.games)}
                     </span>
                     <span role="cell">{game.versionCount}</span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>

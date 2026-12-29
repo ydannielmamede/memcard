@@ -54,6 +54,10 @@ pub fn detect_retroarch_saves_dir(custom_path: Option<&str>) -> Option<PathBuf> 
 
 const MAX_HASH_FILE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
 
+#[cfg(test)]
+static TEST_HASH_RECOMPUTES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn sha256_file_hex(path: &Path) -> AppResult<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -83,6 +87,9 @@ fn sha256_file_hex(path: &Path) -> AppResult<String> {
             }
         }
     }
+
+    #[cfg(test)]
+    TEST_HASH_RECOMPUTES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
     let mut file = File::open(path).map_err(|err| match err.kind() {
         std::io::ErrorKind::PermissionDenied => DomainError::PermissionDenied(format!(
@@ -560,5 +567,34 @@ mod tests {
         let items = manifest.as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["path"], "saves/Snes9x/Chrono.srm");
+    }
+
+    #[test]
+    fn sha256_file_hex_hits_cache_until_size_or_mtime_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let save = dir.path().join("cache_check.srm");
+        fs::write(&save, b"initial-bytes").unwrap();
+
+        let before = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let h1 = sha256_file_hex(&save).unwrap();
+        let after_first = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let h2 = sha256_file_hex(&save).unwrap();
+        let after_second = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(h1, h2);
+        assert_eq!(after_first, before + 1);
+        assert_eq!(after_second, after_first, "unchanged file must hit HASH_CACHE");
+        assert_eq!(
+            h1,
+            hex::encode(Sha256::digest(b"initial-bytes")),
+            "cached hash must match digest"
+        );
+
+        // Alterando o tamanho/conteúdo do arquivo, o hash deve ser recalculado imediatamente.
+        fs::write(&save, b"updated-bytes-different-size").unwrap();
+        let h3 = sha256_file_hex(&save).unwrap();
+        let after_update = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(after_update, after_second + 1);
+        assert_eq!(h3, hex::encode(Sha256::digest(b"updated-bytes-different-size")));
+        assert_ne!(h1, h3);
     }
 }

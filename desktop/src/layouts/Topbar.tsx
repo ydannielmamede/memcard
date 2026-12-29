@@ -9,10 +9,10 @@ import { LiveGamePill } from "./LiveGamePill";
 import { topbarStates, type SessionState } from "./topbarStates";
 import styles from "./Topbar.module.css";
 
-function mapLiveStatus(state: LiveConnectionState): { label: string; tone: TagTone; dot: boolean } {
+function mapLiveStatus(state: LiveConnectionState): { label: string; tone: TagTone; dot: boolean; neutral?: boolean } {
   switch (state) {
     case "connected":
-      return { label: "Conectado", tone: "success", dot: true };
+      return { label: "Conectado", tone: "panel", dot: true, neutral: true };
     case "revalidating":
       return { label: "Sincronizando…", tone: "info", dot: true };
     case "connecting":
@@ -156,7 +156,9 @@ export const Topbar = memo(function Topbar({
           <button
             ref={triggerRef}
             type="button"
-            className={styles.statusButton}
+            className={[styles.statusButton, status.neutral ? styles.statusButtonNeutral : ""]
+              .filter(Boolean)
+              .join(" ")}
             aria-haspopup="dialog"
             aria-expanded={popoverOpen}
             aria-label={`Estado da conexão: ${status.label}`}
