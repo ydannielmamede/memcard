@@ -18,6 +18,60 @@ class RootStorageProvider(private val bridge: ShizukuBridge) :
     override fun isAvailable(): Boolean =
         bridge.isRootActive() || runCatching { Shell.isAppGrantedRoot() == true }.getOrDefault(false)
 
+    override fun exists(path: String): Boolean {
+        if (bridge.isRootActive()) return super.exists(path)
+        if (Shell.isAppGrantedRoot() != true) return false
+        return runCatching { Shell.cmd("test -e ${shellQuote(path)}").exec().isSuccess }.getOrDefault(false)
+    }
+
+    override fun listChildren(path: String): List<StorageEntry> {
+        if (bridge.isRootActive()) return super.listChildren(path)
+        if (Shell.isAppGrantedRoot() != true) return emptyList()
+        val cmd = "find ${shellQuote(path)} -mindepth 1 -maxdepth 1 -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null"
+        val res = runCatching { Shell.cmd(cmd).exec() }.getOrNull() ?: return emptyList()
+        if (!res.isSuccess) return emptyList()
+        return res.out
+            .mapNotNull { parseStatLine(it, rootPrefix = null) }
+            .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+    }
+
+    override fun listFilesRecursive(rootPath: String, maxDepth: Int): List<StorageEntry> {
+        if (bridge.isRootActive()) return super.listFilesRecursive(rootPath, maxDepth)
+        if (Shell.isAppGrantedRoot() != true) return emptyList()
+        val cleanRoot = rootPath.trimEnd('/')
+        val cmd = "find ${shellQuote(cleanRoot)} -maxdepth ${maxDepth.coerceAtLeast(1)} -type f -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null"
+        val res = runCatching { Shell.cmd(cmd).exec() }.getOrNull() ?: return emptyList()
+        if (!res.isSuccess) return emptyList()
+        return res.out
+            .mapNotNull { parseStatLine(it, rootPrefix = cleanRoot) }
+            .sortedBy { it.relativePath }
+    }
+
+    private fun parseStatLine(line: String, rootPrefix: String?): StorageEntry? {
+        val parts = line.split('|', limit = 4)
+        if (parts.size < 4) return null
+        val type = parts[0].trim().lowercase()
+        val size = parts[1].trim().toLongOrNull() ?: 0L
+        val mtimeSec = parts[2].trim().toLongOrNull() ?: 0L
+        val absPath = parts[3].trim()
+        if (absPath.isEmpty()) return null
+        val name = absPath.substringAfterLast('/')
+        val isDir = type.contains("directory")
+        val rel = if (rootPrefix != null && absPath.startsWith("$rootPrefix/")) {
+            absPath.removePrefix("$rootPrefix/")
+        } else {
+            name
+        }
+        return StorageEntry(
+            name = name,
+            absolutePath = absPath,
+            relativePath = rel,
+            isDirectory = isDir,
+            sizeBytes = if (isDir) 0L else size,
+            lastModifiedMs = mtimeSec * 1000L,
+        )
+    }
+
     override fun writeFromFileAtomic(src: File, destPath: String) {
         if (bridge.isRootActive()) {
             super.writeFromFileAtomic(src, destPath)

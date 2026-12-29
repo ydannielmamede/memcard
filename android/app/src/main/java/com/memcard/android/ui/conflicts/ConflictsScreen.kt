@@ -39,13 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.memcard.android.MemCardApp
 import com.memcard.android.data.db.CachedConflictEntity
 import com.memcard.android.domain.model.ConflictResolutionAction
 import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.ui.theme.CompactPill
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.SafetyConfirmBottomSheet
@@ -59,6 +59,7 @@ import java.util.Locale
 /** Tela 06 · Conflitos (cards empilhados verticalmente em 390dp — Q27). */
 @Composable
 fun ConflictsScreen() {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -74,7 +75,7 @@ fun ConflictsScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .padding(horizontal = 16.dp),
     ) {
         Row(
@@ -84,7 +85,7 @@ fun ConflictsScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Conflitos", style = MaterialTheme.typography.headlineMedium, color = MemCardTokens.TextPrimaryDark)
+            Text("Conflitos", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
             if (conflicts.isNotEmpty()) {
                 StatusBadge(SyncStateBadge.CONFLICT, "${conflicts.size} aberto(s)")
             }
@@ -92,15 +93,15 @@ fun ConflictsScreen() {
 
         if (active == null) {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     "Nenhum conflito aberto. Todos os seus saves estão protegidos.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MemCardTokens.TextSecondaryDark,
+                    color = c.TextSecondary,
                     modifier = Modifier.padding(18.dp),
                 )
             }
@@ -111,14 +112,14 @@ fun ConflictsScreen() {
             items(conflicts, key = { it.id }) { item ->
                 val sel = item.id == active.id
                 Surface(
-                    color = if (sel) MemCardTokens.SurfaceError else MemCardTokens.PanelDark,
+                    color = if (sel) c.SurfaceError else c.Panel,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, if (sel) MemCardTokens.StatusDanger else MemCardTokens.BorderDark),
+                    border = BorderStroke(1.dp, if (sel) c.StatusDanger else c.Border),
                     modifier = Modifier.clickable { selectedId = item.id },
                 ) {
                     Text(
                         item.gameTitle,
-                        color = if (sel) MemCardTokens.TextPrimaryDark else MemCardTokens.TextSecondaryDark,
+                        color = if (sel) c.TextPrimary else c.TextSecondary,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
@@ -136,9 +137,9 @@ fun ConflictsScreen() {
         ) {
             item {
                 Surface(
-                    color = MemCardTokens.SurfaceError,
+                    color = c.SurfaceError,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderDanger),
+                    border = BorderStroke(1.dp, c.BorderDanger),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -146,10 +147,10 @@ fun ConflictsScreen() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = MemCardTokens.StatusDanger, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = c.StatusDanger, modifier = Modifier.size(18.dp))
                         Text(
                             "Dois aparelhos alteraram este save. Escolha qual versão manter — nada foi sobrescrito.",
-                            color = MemCardTokens.TextPrimaryDark,
+                            color = c.TextPrimary,
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -170,9 +171,9 @@ fun ConflictsScreen() {
 
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MemCardTokens.BorderDark)
-                    CompactPill("VS", MemCardTokens.ElevatedDark, MemCardTokens.TextSecondaryDark, MemCardTokens.BorderDark)
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MemCardTokens.BorderDark)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = c.Border)
+                    CompactPill("VS", c.Elevated, c.TextSecondary, c.Border)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = c.Border)
                 }
             }
 
@@ -190,9 +191,9 @@ fun ConflictsScreen() {
 
             item {
                 Surface(
-                    color = MemCardTokens.SurfaceSuccess,
+                    color = c.SurfaceSuccess,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderSuccess),
+                    border = BorderStroke(1.dp, c.BorderSuccess),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -200,10 +201,10 @@ fun ConflictsScreen() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Shield, contentDescription = null, tint = MemCardTokens.StatusOk, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Shield, contentDescription = null, tint = c.StatusOk, modifier = Modifier.size(16.dp))
                         Text(
                             "Um backup local (slot 1/5) será criado automaticamente antes de substituir.",
-                            color = MemCardTokens.TextSuccess,
+                            color = c.TextSuccess,
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -211,7 +212,7 @@ fun ConflictsScreen() {
             }
 
             if (feedback != null) {
-                item { Text(feedback!!, color = MemCardTokens.TextInfo, style = MaterialTheme.typography.labelMedium) }
+                item { Text(feedback!!, color = c.TextInfo, style = MaterialTheme.typography.labelMedium) }
             }
         }
 
@@ -231,21 +232,21 @@ fun ConflictsScreen() {
                     feedback = app.syncEngine.resolveConflict(active, ConflictResolutionAction.DownloadCopy).message
                 }
             }) {
-                Text("Baixar cópia para testar (Downloads)", color = MemCardTokens.TextInfo)
+                Text("Baixar cópia para testar (Downloads)", color = c.TextInfo)
             }
         }
     }
 
-    showCloudConfirm?.let { c ->
+    showCloudConfirm?.let { conflict ->
         SafetyConfirmBottomSheet(
             title = "Substituir save local?",
-            description = "A versão da nuvem (${c.remoteDeviceName}) substituirá o save atual de ${c.gameTitle} neste Android.",
+            description = "A versão da nuvem (${conflict.remoteDeviceName}) substituirá o save atual de ${conflict.gameTitle} neste Android.",
             backupSlotNote = "Backup local salvo automaticamente no slot 1/5 antes da troca.",
             confirmLabel = "Usar versão da nuvem",
             onConfirm = {
                 showCloudConfirm = null
                 scope.launch {
-                    feedback = app.syncEngine.resolveConflict(c, ConflictResolutionAction.UseCloud).message
+                    feedback = app.syncEngine.resolveConflict(conflict, ConflictResolutionAction.UseCloud).message
                 }
             },
             onDismiss = { showCloudConfirm = null },
@@ -263,27 +264,28 @@ private fun ComparisonCard(
     isNewer: Boolean,
     context: Context,
 ) {
+    val c = MemCardThemeColors
     Surface(
-        color = MemCardTokens.PanelDark,
+        color = c.Panel,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(if (isNewer) 1.5.dp else 1.dp, if (isNewer) MemCardTokens.ElectricLime else MemCardTokens.BorderDark),
+        border = BorderStroke(if (isNewer) 1.5.dp else 1.dp, if (isNewer) c.ElectricLime else c.Border),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = MemCardTokens.TextPrimaryDark)
-                    Text(device, style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSecondaryDark)
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = c.TextPrimary)
+                    Text(device, style = MaterialTheme.typography.labelMedium, color = c.TextSecondary)
                 }
                 if (isNewer) {
-                    CompactPill("Mais recente", MemCardTokens.ElectricLime, MemCardTokens.TextOnLime, MemCardTokens.ElectricLime)
+                    CompactPill("Mais recente", c.ElectricLime, c.TextOnLime, c.ElectricLime)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(whenText, style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextPrimaryDark)
-                Text(sizeText, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSecondaryDark)
+                Text(whenText, style = MaterialTheme.typography.labelMedium, color = c.TextPrimary)
+                Text(sizeText, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelMedium, color = c.TextSecondary)
             }
-            Surface(color = MemCardTokens.ElevatedDark, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = c.Elevated, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -292,7 +294,7 @@ private fun ComparisonCard(
                         "SHA-256  ${hash.take(16)}…",
                         fontFamily = MemCardTokens.MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MemCardTokens.TextSecondaryDark,
+                        color = c.TextSecondary,
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(
@@ -302,7 +304,7 @@ private fun ComparisonCard(
                         },
                         modifier = Modifier.size(28.dp),
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copiar hash", tint = MemCardTokens.TextSecondaryDark, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copiar hash", tint = c.TextSecondary, modifier = Modifier.size(14.dp))
                     }
                 }
             }

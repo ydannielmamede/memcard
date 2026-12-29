@@ -61,6 +61,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.memcard.android.MemCardApp
 import com.memcard.android.data.network.PairingInputNormalizer
 import com.memcard.android.ui.theme.BrandMark
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.SecondaryNeutralButton
@@ -72,6 +73,7 @@ fun PairingScreen(
     initialDeepLink: Uri? = null,
     onPaired: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -129,11 +131,11 @@ fun PairingScreen(
     LaunchedEffect(initialDeepLink) {
         if (initialDeepLink != null && initialDeepLink.scheme == "memcard" && initialDeepLink.host == "pair") {
             val srv = initialDeepLink.getQueryParameter("server").orEmpty()
-            val c = initialDeepLink.getQueryParameter("code").orEmpty()
-            if (srv.isNotBlank() && c.isNotBlank()) {
+            val cParam = initialDeepLink.getQueryParameter("code").orEmpty()
+            if (srv.isNotBlank() && cParam.isNotBlank()) {
                 serverUrl = srv
-                code = c
-                submitPairing(srv, c)
+                code = cParam
+                submitPairing(srv, cParam)
             }
         }
     }
@@ -145,7 +147,7 @@ fun PairingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 32.dp),
@@ -154,11 +156,11 @@ fun PairingScreen(
     ) {
         BrandMark(sizeDp = 56)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Conectar ao MemCard", style = MaterialTheme.typography.headlineMedium, color = MemCardTokens.TextPrimaryDark)
+            Text("Conectar ao MemCard", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
             Text(
                 "Sincronize seus saves de Android, RetroArch e Recomps com seu servidor pessoal.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MemCardTokens.TextSecondaryDark,
+                color = c.TextSecondary,
                 textAlign = TextAlign.Center,
             )
         }
@@ -170,21 +172,21 @@ fun PairingScreen(
                     val uri = runCatching { Uri.parse(raw) }.getOrNull()
                     if (uri != null && uri.scheme == "memcard" && uri.host == "pair") {
                         val srv = uri.getQueryParameter("server").orEmpty()
-                        val c = uri.getQueryParameter("code").orEmpty()
+                        val cParam = uri.getQueryParameter("code").orEmpty()
                         serverUrl = srv
-                        code = c
-                        submitPairing(srv, c)
+                        code = cParam
+                        submitPairing(srv, cParam)
                     } else {
                         errorMsg = "QR Code não reconhecido. Use o código da aba Conectar do Painel Web."
                     }
                 },
             )
-            TextButton(onClick = { scanning = false }) { Text("Cancelar câmera", color = MemCardTokens.TextSecondaryDark) }
+            TextButton(onClick = { scanning = false }) { Text("Cancelar câmera", color = c.TextSecondary) }
         } else if (showManual) {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -229,9 +231,9 @@ fun PairingScreen(
             }
         } else {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -239,18 +241,23 @@ fun PairingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = MemCardTokens.ElectricLime, modifier = Modifier.size(96.dp))
+                    Icon(
+                        Icons.Default.QrCodeScanner,
+                        contentDescription = null,
+                        tint = if (c.IsDark) c.ElectricLime else c.TextOnLime,
+                        modifier = Modifier.size(96.dp),
+                    )
                     Text(
                         "Abra a aba Conectar → Mobile no Painel Web e aponte a câmera para o QR Code.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MemCardTokens.TextSecondaryDark,
+                        color = c.TextSecondary,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         "memcard://pair?server=…",
                         fontFamily = MemCardTokens.MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MemCardTokens.TextMutedDark,
+                        color = c.TextMuted,
                     )
                 }
             }
@@ -258,14 +265,14 @@ fun PairingScreen(
 
         if (errorMsg != null) {
             Surface(
-                color = MemCardTokens.SurfaceError,
-                border = BorderStroke(1.dp, MemCardTokens.BorderDanger),
+                color = c.SurfaceError,
+                border = BorderStroke(1.dp, c.BorderDanger),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     errorMsg!!,
-                    color = MemCardTokens.StatusDanger,
+                    color = c.StatusDanger,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -295,8 +302,8 @@ fun PairingScreen(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = MemCardTokens.TextMutedDark, modifier = Modifier.size(13.dp))
-            Text("Tokens protegidos pelo Android Keystore", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark)
+            Icon(Icons.Default.Lock, contentDescription = null, tint = c.TextMuted, modifier = Modifier.size(13.dp))
+            Text("Tokens protegidos pelo Android Keystore", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
         }
     }
 }

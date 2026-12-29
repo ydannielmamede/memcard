@@ -76,6 +76,7 @@ fun PrimaryLimeButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val c = MemCardThemeColors
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -84,10 +85,10 @@ fun PrimaryLimeButton(
             .height(48.dp),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MemCardTokens.ElectricLime,
-            contentColor = MemCardTokens.TextOnLime,
-            disabledContainerColor = MemCardTokens.BorderDark,
-            disabledContentColor = MemCardTokens.TextMutedDark,
+            containerColor = c.ElectricLime,
+            contentColor = c.TextOnLime,
+            disabledContainerColor = c.Border,
+            disabledContentColor = c.TextMuted,
         ),
         contentPadding = PaddingValues(horizontal = 18.dp),
     ) {
@@ -102,6 +103,7 @@ fun SecondaryNeutralButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val c = MemCardThemeColors
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
@@ -109,10 +111,10 @@ fun SecondaryNeutralButton(
             .fillMaxWidth()
             .height(48.dp),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, c.Border),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = MemCardTokens.ElevatedDark,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = c.Elevated,
+            contentColor = c.TextPrimary,
         ),
         contentPadding = PaddingValues(horizontal = 18.dp),
     ) {
@@ -126,22 +128,24 @@ fun StatusBadge(
     overrideLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val c = MemCardThemeColors
     val (bg, fg, bd, icon) = when (state) {
-        SyncStateBadge.SYNCED -> Quad(MemCardTokens.SurfaceSuccess, MemCardTokens.TextSuccess, MemCardTokens.BorderSuccess, Icons.Default.Check)
-        SyncStateBadge.PUSH_NEEDED -> Quad(MemCardTokens.SurfaceWarning, MemCardTokens.StatusWarning, MemCardTokens.BorderWarning, Icons.Default.ArrowUpward)
-        SyncStateBadge.PULL_NEEDED -> Quad(MemCardTokens.SurfaceInfo, MemCardTokens.TextInfo, MemCardTokens.BorderInfo, Icons.Default.ArrowDownward)
-        SyncStateBadge.CONFLICT -> Quad(MemCardTokens.SurfaceError, MemCardTokens.StatusDanger, MemCardTokens.BorderDanger, Icons.Default.Warning)
-        SyncStateBadge.CLOUD_ONLY, SyncStateBadge.BLOCKED_ROOT -> Quad(MemCardTokens.ElevatedDark, MemCardTokens.TextSecondaryDark, MemCardTokens.BorderDark, Icons.Default.Cloud)
+        SyncStateBadge.SYNCED -> Quad(c.SurfaceSuccess, c.TextSuccess, c.BorderSuccess, Icons.Default.Check)
+        SyncStateBadge.PUSH_NEEDED -> Quad(c.SurfaceWarning, c.StatusWarning, c.BorderWarning, Icons.Default.ArrowUpward)
+        SyncStateBadge.PULL_NEEDED -> Quad(c.SurfaceInfo, c.TextInfo, c.BorderInfo, Icons.Default.ArrowDownward)
+        SyncStateBadge.CONFLICT -> Quad(c.SurfaceError, c.StatusDanger, c.BorderDanger, Icons.Default.Warning)
+        SyncStateBadge.CLOUD_ONLY, SyncStateBadge.BLOCKED_ROOT -> Quad(c.Elevated, c.TextSecondary, c.Border, Icons.Default.Cloud)
     }
     CompactPill(overrideLabel ?: state.label, bg, fg, bd, icon, modifier)
 }
 
 @Composable
 fun LayerChip(layer: AccessLayer, modifier: Modifier = Modifier) {
+    val c = MemCardThemeColors
     val (bg, fg, bd, icon) = when (layer) {
-        AccessLayer.PUBLIC, AccessLayer.SAF -> Quad(MemCardTokens.ElevatedDark, MemCardTokens.TextSecondaryDark, MemCardTokens.BorderDark, null)
-        AccessLayer.SHIZUKU -> Quad(MemCardTokens.SurfaceInfo, MemCardTokens.TextInfo, MemCardTokens.BorderInfo, Icons.Default.Security)
-        AccessLayer.ROOT -> Quad(MemCardTokens.SurfaceWarning, MemCardTokens.StatusWarning, MemCardTokens.BorderWarning, Icons.Default.Warning)
+        AccessLayer.PUBLIC, AccessLayer.SAF -> Quad(c.Elevated, c.TextSecondary, c.Border, null)
+        AccessLayer.SHIZUKU -> Quad(c.SurfaceInfo, c.TextInfo, c.BorderInfo, Icons.Default.Security)
+        AccessLayer.ROOT -> Quad(c.SurfaceWarning, c.StatusWarning, c.BorderWarning, Icons.Default.Warning)
     }
     CompactPill(layer.label, bg, fg, bd, icon, modifier)
 }
@@ -173,18 +177,19 @@ fun CompactPill(
 
 @Composable
 fun BrandMark(sizeDp: Int = 28) {
+    val c = MemCardThemeColors
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(RoundedCornerShape((sizeDp / 4).dp))
-            .background(MemCardTokens.ElectricLime),
+            .background(c.ElectricLime),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .size(width = (sizeDp * 0.5).dp, height = (sizeDp * 0.61).dp)
                 .clip(RoundedCornerShape((sizeDp * 0.1).dp))
-                .background(MemCardTokens.TextOnLime),
+                .background(c.TextOnLime),
         ) {
             Box(
                 modifier = Modifier
@@ -192,7 +197,7 @@ fun BrandMark(sizeDp: Int = 28) {
                     .fillMaxWidth()
                     .height((sizeDp * 0.16).dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(MemCardTokens.ElectricLime),
+                    .background(c.ElectricLime),
             )
         }
     }
@@ -218,10 +223,11 @@ fun MemCardNavBar(
     openConflictsCount: Int,
     onNavigate: (String) -> Unit,
 ) {
+    val c = MemCardThemeColors
     NavigationBar(
-        containerColor = MemCardTokens.NavBarDark,
+        containerColor = c.NavBar,
         tonalElevation = 0.dp,
-        modifier = Modifier.border(BorderStroke(1.dp, MemCardTokens.BorderSubtleDark)),
+        modifier = Modifier.border(BorderStroke(1.dp, c.BorderSubtle)),
     ) {
         MemCardTabs.forEach { tab ->
             val selected = currentRoute == tab.route
@@ -241,12 +247,12 @@ fun MemCardNavBar(
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clip(CircleShape)
-                                    .background(MemCardTokens.StatusDanger),
+                                    .background(c.StatusDanger),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     openConflictsCount.coerceAtMost(99).toString(),
-                                    color = Color(0xFF181014),
+                                    color = if (c.IsDark) Color(0xFF181014) else Color.White,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -263,11 +269,11 @@ fun MemCardNavBar(
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MemCardTokens.ElectricLime,
-                    selectedTextColor = MemCardTokens.ElectricLime,
-                    indicatorColor = MemCardTokens.LimeContainer,
-                    unselectedIconColor = MemCardTokens.TextMutedDark,
-                    unselectedTextColor = MemCardTokens.TextMutedDark,
+                    selectedIconColor = if (c.IsDark) c.ElectricLime else c.TextOnLime,
+                    selectedTextColor = if (c.IsDark) c.ElectricLime else c.TextPrimary,
+                    indicatorColor = c.LimeContainer,
+                    unselectedIconColor = c.TextMuted,
+                    unselectedTextColor = c.TextMuted,
                 ),
             )
         }
@@ -284,11 +290,12 @@ fun SafetyConfirmBottomSheet(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MemCardTokens.ElevatedDark,
+        containerColor = c.Elevated,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -306,12 +313,12 @@ fun SafetyConfirmBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = MemCardTokens.TextPrimaryDark)
-            Text(description, style = MaterialTheme.typography.bodyMedium, color = MemCardTokens.TextSecondaryDark)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = c.TextPrimary)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = c.TextSecondary)
             Surface(
-                color = MemCardTokens.SurfaceSuccess,
+                color = c.SurfaceSuccess,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderSuccess),
+                border = BorderStroke(1.dp, c.BorderSuccess),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -319,8 +326,8 @@ fun SafetyConfirmBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Default.Shield, contentDescription = null, tint = MemCardTokens.StatusOk, modifier = Modifier.size(16.dp))
-                    Text(backupSlotNote, color = MemCardTokens.TextSuccess, style = MaterialTheme.typography.bodyMedium)
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = c.StatusOk, modifier = Modifier.size(16.dp))
+                    Text(backupSlotNote, color = c.TextSuccess, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             PrimaryLimeButton(confirmLabel, onClick = onConfirm)

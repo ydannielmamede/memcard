@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,6 +58,7 @@ import com.memcard.android.domain.model.AccessLayer
 import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.ui.theme.GameCoverThumb
 import com.memcard.android.ui.theme.LayerChip
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.SafetyConfirmBottomSheet
@@ -71,6 +75,7 @@ fun GameDetailScreen(
     onBack: () -> Unit,
     onOpenTimeline: (Long) -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -81,6 +86,7 @@ fun GameDetailScreen(
     var busy by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<LocalSafetyBackupEntity?>(null) }
     var showPullConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var bannerBitmap by remember(gameId) { mutableStateOf<ImageBitmap?>(null) }
     var resolvedRemoteId by remember(gameId) { mutableStateOf<Long?>(null) }
     var remoteVersionCount by remember(gameId) { mutableStateOf<Int?>(null) }
@@ -107,7 +113,7 @@ fun GameDetailScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -119,9 +125,9 @@ fun GameDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = MemCardTokens.TextPrimaryDark)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = c.TextPrimary)
                 }
-                Text("Jogos", style = MaterialTheme.typography.titleMedium, color = MemCardTokens.TextPrimaryDark)
+                Text("Jogos", style = MaterialTheme.typography.titleMedium, color = c.TextPrimary)
             }
         }
 
@@ -145,7 +151,7 @@ fun GameDetailScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, MemCardTokens.WindowDark.copy(alpha = 0.85f)),
+                                    colors = listOf(Color.Transparent, c.Window.copy(alpha = 0.85f)),
                                 ),
                             ),
                     )
@@ -167,8 +173,8 @@ fun GameDetailScreen(
                     fallbackColor = Color(0xFF4F46E5),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(g.title, style = MaterialTheme.typography.titleLarge, color = MemCardTokens.TextPrimaryDark)
-                    Text("${g.category} · /${g.remoteTargetPath}", color = MemCardTokens.TextSecondaryDark, style = MaterialTheme.typography.labelMedium)
+                    Text(g.title, style = MaterialTheme.typography.titleLarge, color = c.TextPrimary)
+                    Text("${g.category} · /${g.remoteTargetPath}", color = c.TextSecondary, style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LayerChip(layer)
                         StatusBadge(state)
@@ -180,40 +186,40 @@ fun GameDetailScreen(
         // Cartão Este Android × Servidor
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Este Android × Servidor", style = MaterialTheme.typography.titleMedium, color = MemCardTokens.TextPrimaryDark)
+                        Text("Este Android × Servidor", style = MaterialTheme.typography.titleMedium, color = c.TextPrimary)
                         Text(
                             g.lastSyncedAt?.let { fmt.format(Date(it)) } ?: "Nunca sincronizado",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MemCardTokens.TextMutedDark,
+                            color = c.TextMuted,
                         )
                     }
                     Surface(
-                        color = MemCardTokens.ElevatedDark,
+                        color = c.Elevated,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                        border = BorderStroke(1.dp, c.Border),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Este Android", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextPrimaryDark, fontWeight = FontWeight.SemiBold)
-                            Text(g.rootPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextSecondaryDark)
+                            Text("Este Android", style = MaterialTheme.typography.labelMedium, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text(g.rootPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = c.TextSecondary)
                         }
                     }
                     Surface(
-                        color = MemCardTokens.ElevatedDark,
+                        color = c.Elevated,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                        border = BorderStroke(1.dp, c.Border),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Servidor · /${g.serverBucket}/", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSecondaryDark, fontWeight = FontWeight.SemiBold)
-                            Text(g.remoteTargetPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark)
+                            Text("Servidor · /${g.serverBucket}/", style = MaterialTheme.typography.labelMedium, color = c.TextSecondary, fontWeight = FontWeight.SemiBold)
+                            Text(g.remoteTargetPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                     }
                     PrimaryLimeButton(
@@ -249,17 +255,17 @@ fun GameDetailScreen(
                         ) { Text("Baixar (Pull)") }
                     }
                     if (feedback != null) {
-                        Text(feedback!!, style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSuccess)
+                        Text(feedback!!, style = MaterialTheme.typography.labelMedium, color = c.TextSuccess)
                     }
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text("Auto sync", style = MaterialTheme.typography.bodyLarge, color = MemCardTokens.TextPrimaryDark, fontWeight = FontWeight.SemiBold)
-                            Text("Sincronizar ao abrir e fechar o jogo", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark)
+                            Text("Auto sync", style = MaterialTheme.typography.bodyLarge, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text("Sincronizar ao abrir e fechar o jogo", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                         Switch(
                             checked = g.syncMode == "AUTO",
@@ -267,12 +273,13 @@ fun GameDetailScreen(
                                 scope.launch {
                                     val mode = if (isAuto) "AUTO" else "MANUAL"
                                     app.database.monitoredGameDao().update(g.copy(syncMode = mode))
-                                    app.sessionCoordinator.syncWatchedUids(true)
+                                    val monitorEnabled = app.settingsPrefs.invisibleMode.value || app.settingsPrefs.persistentOemService.value
+                                    app.sessionCoordinator.syncWatchedUids(monitorEnabled)
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedTrackColor = MemCardTokens.ElectricLime,
-                                checkedThumbColor = MemCardTokens.TextOnLime,
+                                checkedTrackColor = c.ElectricLime,
+                                checkedThumbColor = c.TextOnLime,
                             ),
                         )
                     }
@@ -284,9 +291,9 @@ fun GameDetailScreen(
         if (!g.packageName.isNullOrBlank()) {
             item {
                 Surface(
-                    color = MemCardTokens.PanelDark,
+                    color = c.Panel,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                    border = BorderStroke(1.dp, c.Border),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -295,8 +302,8 @@ fun GameDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Abrir via MemCard", style = MaterialTheme.typography.bodyMedium, color = MemCardTokens.TextPrimaryDark, fontWeight = FontWeight.SemiBold)
-                            Text("Baixa o save novo antes de iniciar o jogo.", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark)
+                            Text("Abrir via MemCard", style = MaterialTheme.typography.bodyMedium, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text("Baixa o save novo antes de iniciar o jogo.", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                         OutlinedButton(
                             onClick = { GameWrapperShortcutActivity.requestPinShortcut(context, g.id, g.title, g.packageName) },
@@ -310,22 +317,22 @@ fun GameDetailScreen(
         // Ring-buffer 5 backups locais offline
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Backups locais offline", style = MaterialTheme.typography.titleMedium, color = MemCardTokens.TextPrimaryDark)
-                Text("${backups.size} / 5 slots", fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSuccess)
+                Text("Backups locais offline", style = MaterialTheme.typography.titleMedium, color = c.TextPrimary)
+                Text("${backups.size} / 5 slots", fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelMedium, color = c.TextSuccess)
             }
         }
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (backups.isEmpty()) {
                     Text(
                         "Os últimos 5 snapshots locais serão salvos automaticamente antes de qualquer Pull ou resolução de conflito.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MemCardTokens.TextSecondaryDark,
+                        color = c.TextSecondary,
                         modifier = Modifier.padding(14.dp),
                     )
                 } else {
@@ -339,14 +346,14 @@ fun GameDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column {
-                                    Text("Slot ${idx + 1} · ${fmt.format(Date(bk.createdAt))}", style = MaterialTheme.typography.bodyMedium, color = MemCardTokens.TextPrimaryDark)
-                                    Text("${bk.trigger} · ${bk.sizeBytes / 1024} KB", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark)
+                                    Text("Slot ${idx + 1} · ${fmt.format(Date(bk.createdAt))}", style = MaterialTheme.typography.bodyMedium, color = c.TextPrimary)
+                                    Text("${bk.trigger} · ${bk.sizeBytes / 1024} KB", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                                 }
                                 OutlinedButton(onClick = { pendingRestore = bk }, shape = RoundedCornerShape(8.dp)) {
                                     Text("Restaurar")
                                 }
                             }
-                            if (idx < backups.lastIndex) HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                            if (idx < backups.lastIndex) HorizontalDivider(color = c.BorderSubtle)
                         }
                     }
                 }
@@ -356,12 +363,11 @@ fun GameDetailScreen(
         // Timeline completa na nuvem (Fase 2)
         item {
             Surface(
-                color = MemCardTokens.SurfacePinned,
+                color = c.SurfacePinned,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderPinned),
+                border = BorderStroke(1.dp, c.BorderPinned),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp)
                     .clickable { onOpenTimeline(g.id) },
             ) {
                 Row(
@@ -369,18 +375,33 @@ fun GameDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Default.PushPin, contentDescription = null, tint = MemCardTokens.TextPinned, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = c.TextPinned, modifier = Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Timeline completa na nuvem", color = MemCardTokens.TextPinned, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Timeline completa na nuvem", color = c.TextPinned, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         val countLabel = remoteVersionCount?.let { "$it versão(ões) · " }.orEmpty()
                         Text(
                             "${countLabel}Ver histórico, fixar versões, notas e restaurar",
-                            color = Color(0xFFA78BFA),
+                            color = c.TextPinned.copy(alpha = 0.8f),
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MemCardTokens.TextPinned)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = c.TextPinned)
                 }
+            }
+        }
+
+        // Remover monitoramento
+        item {
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, c.BorderDanger),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.StatusDanger),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                Text("Remover monitoramento")
             }
         }
     }
@@ -419,6 +440,40 @@ fun GameDetailScreen(
                 }
             },
             onDismiss = { pendingRestore = null },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = c.Elevated,
+            title = { Text("Remover monitoramento?", color = c.TextPrimary) },
+            text = {
+                Text(
+                    "O MemCard deixará de monitorar ${g.title}. Os arquivos de save no disco deste Android e no servidor permanecerão intactos.",
+                    color = c.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            app.database.monitoredGameDao().delete(g)
+                            val monitorEnabled = app.settingsPrefs.invisibleMode.value || app.settingsPrefs.persistentOemService.value
+                            app.sessionCoordinator.syncWatchedUids(monitorEnabled)
+                            onBack()
+                        }
+                    },
+                ) {
+                    Text("Remover", color = c.StatusDanger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancelar", color = c.TextSecondary)
+                }
+            },
         )
     }
 }

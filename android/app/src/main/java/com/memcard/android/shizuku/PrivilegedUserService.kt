@@ -7,20 +7,24 @@ import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
  * UserService executado pelo Shizuku no processo privilegiado :memcard_shizuku
  * (UID 2000 shell ou UID 0 root).
  *
- * - Trava singleton via arquivo PID anti-órfãos (daemon=true quirk).
- * - Streaming de arquivos via ParcelFileDescriptor.createReliablePipe() em chunks de 64 KiB.
+ * - Trava singleton via arquivo PID anti-órfãos (daemon=true quirk), restrita a shell/root.
+ * - Streaming de arquivos via ParcelFileDescriptor.createReliablePipe() em chunks de 64 KiB,
+ *   com barreira CompletableFuture garantindo flush+fsync antes do rename em commitAtomicWrite.
  * - Preservação obrigatória de uid:gid, chmod e restorecon em escrita Camada 3 (Root).
  */
 class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
     private val ioExec = Executors.newCachedThreadPool()
+    private val inflightWrites = ConcurrentHashMap<String, CompletableFuture<Throwable?>>()
     private val watchedUids = ConcurrentHashMap.newKeySet<Int>()
     private val uidToPackage = ConcurrentHashMap<Int, String>()
 
@@ -32,6 +36,8 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
     }
 
     private fun acquireSingletonPidLock() {
+        val myUid = Process.myUid()
+        if (myUid != 2000 && myUid != 0) return
         runCatching {
             val lockFile = File(PID_LOCK_PATH)
             val myPid = Process.myPid()
@@ -50,6 +56,7 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
             }
             lockFile.parentFile?.mkdirs()
             lockFile.writeText(myPid.toString())
+            runCatching { Os.chmod(lockFile.absolutePath, 0b110_000_000) } // 0600
         }.onFailure {
             Log.w(TAG, "Não foi possível gravar trava PID: ${it.message}")
         }
@@ -114,12 +121,16 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
         val target = File(path)
         target.parentFile?.mkdirs()
         val tmpFile = File(target.parentFile, "${target.name}$tmpSuffix")
+        val done = CompletableFuture<Throwable?>()
+        inflightWrites[tmpFile.absolutePath] = done
+
         val pipe = ParcelFileDescriptor.createReliablePipe()
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
 
         ioExec.execute {
-            runCatching {
+            var failure: Throwable? = null
+            try {
                 ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
                     FileOutputStream(tmpFile).use { output ->
                         val buf = ByteArray(STREAM_CHUNK_BYTES)
@@ -134,9 +145,12 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
                 if (preserveOwner && Process.myUid() == 0) {
                     applyOwnerAndMode(target, tmpFile)
                 }
-            }.onFailure { e ->
+            } catch (e: Throwable) {
+                failure = e
                 runCatching { tmpFile.delete() }
                 runCatching { readEnd.closeWithError(e.message ?: "Erro ao gravar arquivo temporário") }
+            } finally {
+                done.complete(failure)
             }
         }
         return writeEnd
@@ -148,6 +162,16 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
         preserveOwner: Boolean,
     ): Boolean = runCatching {
         val tmp = File(tmpPath)
+        val pending = inflightWrites.remove(tmp.absolutePath)
+        if (pending != null) {
+            val err = runCatching { pending.get(WRITE_COMMIT_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+                .getOrElse { it }
+            if (err != null) {
+                Log.w(TAG, "Escrita assíncrona falhou antes do commit ($tmpPath): ${err.message}")
+                runCatching { tmp.delete() }
+                return false
+            }
+        }
         val dst = File(finalPath)
         if (!tmp.exists()) return false
         if (preserveOwner && Process.myUid() == 0) {
@@ -166,8 +190,11 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
         true
     }.getOrDefault(false)
 
-    override fun abortAtomicWrite(tmpPath: String): Boolean =
-        runCatching { File(tmpPath).delete() }.getOrDefault(false)
+    override fun abortAtomicWrite(tmpPath: String): Boolean {
+        val tmp = File(tmpPath)
+        inflightWrites.remove(tmp.absolutePath)?.cancel(true)
+        return runCatching { tmp.delete() }.getOrDefault(false)
+    }
 
     override fun forceStopPackage(packageName: String): Boolean {
         if (!PACKAGE_REGEX.matches(packageName)) return false
@@ -207,10 +234,13 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
     override fun destroy() {
         UidObserverCompat.unregister()
         sessionCallback = null
-        runCatching {
-            val lockFile = File(PID_LOCK_PATH)
-            if (lockFile.exists() && lockFile.readText().trim() == Process.myPid().toString()) {
-                lockFile.delete()
+        val myUid = Process.myUid()
+        if (myUid == 2000 || myUid == 0) {
+            runCatching {
+                val lockFile = File(PID_LOCK_PATH)
+                if (lockFile.exists() && lockFile.readText().trim() == Process.myPid().toString()) {
+                    lockFile.delete()
+                }
             }
         }
         ioExec.shutdownNow()
@@ -242,6 +272,7 @@ class PrivilegedUserService : IMemCardPrivilegedService.Stub() {
     companion object {
         private const val TAG = "MemCardShizukuSvc"
         private const val STREAM_CHUNK_BYTES = 64 * 1024
+        private const val WRITE_COMMIT_TIMEOUT_SECONDS = 60L
         private const val PID_LOCK_PATH = "/data/local/tmp/memcard-shizuku.pid"
         private val PACKAGE_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
     }

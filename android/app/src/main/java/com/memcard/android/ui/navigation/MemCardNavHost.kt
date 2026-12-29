@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -26,10 +27,14 @@ import com.memcard.android.ui.manual.ManualAddWizardScreen
 import com.memcard.android.ui.pairing.PairingScreen
 import com.memcard.android.ui.settings.SettingsScreen
 import com.memcard.android.ui.theme.MemCardNavBar
-import com.memcard.android.ui.theme.MemCardTokens
+import com.memcard.android.ui.theme.MemCardThemeColors
 
 @Composable
-fun MemCardNavHost(initialDeepLink: Uri? = null) {
+fun MemCardNavHost(
+    initialDeepLink: Uri? = null,
+    pendingRoute: String? = null,
+    onRouteConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val navController = rememberNavController()
@@ -40,8 +45,20 @@ fun MemCardNavHost(initialDeepLink: Uri? = null) {
     val startDest = if (app.secretStore.isPaired() && initialDeepLink == null) "home" else "pairing"
     val showBottomBar = currentRoute in setOf("home", "games", "conflicts", "settings")
 
+    LaunchedEffect(pendingRoute) {
+        val target = pendingRoute ?: return@LaunchedEffect
+        if (app.secretStore.isPaired()) {
+            navController.navigate(target) {
+                popUpTo("home") { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+        onRouteConsumed()
+    }
+
     Scaffold(
-        containerColor = MemCardTokens.WindowDark,
+        containerColor = MemCardThemeColors.Window,
         bottomBar = {
             if (showBottomBar) {
                 MemCardNavBar(

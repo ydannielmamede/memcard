@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,8 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,7 +42,7 @@ import com.memcard.android.shizuku.ShizukuState
 import com.memcard.android.ui.theme.BrandMark
 import com.memcard.android.ui.theme.CompactPill
 import com.memcard.android.ui.theme.GameCoverThumb
-import com.memcard.android.ui.theme.MemCardTokens
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.StatusBadge
 import kotlinx.coroutines.launch
@@ -56,6 +53,7 @@ fun HomeScreen(
     onOpenConflicts: () -> Unit,
     onOpenGame: (Long) -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -65,6 +63,7 @@ fun HomeScreen(
     val queueCount by app.database.syncQueueDao().observeCount().collectAsState(initial = 0)
     val recentLogs by app.database.syncAuditLogDao().observeRecent(6).collectAsState(initial = emptyList())
     val games by app.database.monitoredGameDao().observeAll().collectAsState(initial = emptyList())
+    val persistentOem by app.settingsPrefs.persistentOemService.collectAsState()
     val remoteIdsByGameId = remember(games) { games.associate { it.id to it.remoteGameId } }
 
     var serverOnline by remember { mutableStateOf<Boolean?>(null) }
@@ -86,7 +85,7 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -100,13 +99,13 @@ fun HomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BrandMark(28)
-                    Text("Início", style = MaterialTheme.typography.headlineMedium, color = MemCardTokens.TextPrimaryDark)
+                    Text("Início", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
                 }
                 CompactPill(
                     label = serverHost,
-                    background = MemCardTokens.PanelDark,
-                    foreground = MemCardTokens.TextSecondaryDark,
-                    border = MemCardTokens.BorderDark,
+                    background = c.Panel,
+                    foreground = c.TextSecondary,
+                    border = c.Border,
                 )
             }
         }
@@ -114,9 +113,9 @@ fun HomeScreen(
         // Card Saúde & Camadas
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -126,7 +125,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Servidor pessoal", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextMutedDark)
+                            Text("Servidor pessoal", style = MaterialTheme.typography.labelMedium, color = c.TextMuted)
                             Text(
                                 when (serverOnline) {
                                     true -> "Conectado · ${latencyMs} ms"
@@ -134,7 +133,7 @@ fun HomeScreen(
                                     null -> "Verificando…"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MemCardTokens.TextPrimaryDark,
+                                color = c.TextPrimary,
                             )
                         }
                         StatusBadge(
@@ -146,29 +145,33 @@ fun HomeScreen(
                         val shzActive = shizukuState == ShizukuState.BOUND_SHELL || shizukuState == ShizukuState.BOUND_ROOT
                         CompactPill(
                             label = if (shzActive) "Shizuku ativo" else "Sem Shizuku",
-                            background = if (shzActive) MemCardTokens.SurfaceInfo else MemCardTokens.ElevatedDark,
-                            foreground = if (shzActive) MemCardTokens.TextInfo else MemCardTokens.TextMutedDark,
-                            border = if (shzActive) MemCardTokens.BorderInfo else MemCardTokens.BorderDark,
+                            background = if (shzActive) c.SurfaceInfo else c.Elevated,
+                            foreground = if (shzActive) c.TextInfo else c.TextMuted,
+                            border = if (shzActive) c.BorderInfo else c.Border,
                             icon = Icons.Default.Security,
                         )
                         CompactPill(
                             label = "Público",
-                            background = MemCardTokens.ElevatedDark,
-                            foreground = MemCardTokens.TextSecondaryDark,
-                            border = MemCardTokens.BorderDark,
+                            background = c.Elevated,
+                            foreground = c.TextSecondary,
+                            border = c.Border,
                             icon = Icons.Default.Folder,
                         )
                         CompactPill(
                             label = if (shizukuState == ShizukuState.BOUND_ROOT) "Root" else "Sem Root",
-                            background = MemCardTokens.ElevatedDark,
-                            foreground = if (shizukuState == ShizukuState.BOUND_ROOT) MemCardTokens.StatusWarning else MemCardTokens.TextMutedDark,
-                            border = MemCardTokens.BorderDark,
+                            background = c.Elevated,
+                            foreground = if (shizukuState == ShizukuState.BOUND_ROOT) c.StatusWarning else c.TextMuted,
+                            border = c.Border,
                         )
                     }
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Limite móvel 10 MB", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextSecondaryDark)
-                        Text("Fila offline: $queueCount", style = MaterialTheme.typography.labelMedium, color = if (queueCount > 0) MemCardTokens.StatusWarning else MemCardTokens.TextMutedDark)
+                        Text("Limite móvel 10 MB", style = MaterialTheme.typography.labelMedium, color = c.TextSecondary)
+                        Text(
+                            "Fila offline: $queueCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (queueCount > 0) c.StatusWarning else c.TextMuted,
+                        )
                     }
                 }
             }
@@ -178,9 +181,9 @@ fun HomeScreen(
         if (openConflicts > 0) {
             item {
                 Surface(
-                    color = MemCardTokens.SurfaceError,
+                    color = c.SurfaceError,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderDanger),
+                    border = BorderStroke(1.dp, c.BorderDanger),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenConflicts),
@@ -190,12 +193,17 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = MemCardTokens.StatusDanger, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = c.StatusDanger, modifier = Modifier.size(18.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("$openConflicts conflito(s) aguardando decisão", color = MemCardTokens.StatusDanger, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text("Nenhum save foi sobrescrito.", color = Color(0xFFD9A4B0), style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "$openConflicts conflito(s) aguardando decisão",
+                                color = c.StatusDanger,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text("Nenhum save foi sobrescrito.", color = c.TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
-                        Text("Revisar →", color = MemCardTokens.StatusDanger, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Revisar →", color = c.StatusDanger, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -213,23 +221,23 @@ fun HomeScreen(
         // Atividade recente
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Atividade recente", style = MaterialTheme.typography.titleMedium, color = MemCardTokens.TextPrimaryDark)
-                Text("Histórico local", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextMutedDark)
+                Text("Atividade recente", style = MaterialTheme.typography.titleMedium, color = c.TextPrimary)
+                Text("Histórico local", style = MaterialTheme.typography.labelMedium, color = c.TextMuted)
             }
         }
 
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (recentLogs.isEmpty()) {
                     Text(
                         "Nenhuma sincronização registrada ainda. Adicione um jogo na aba Jogos para começar.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MemCardTokens.TextSecondaryDark,
+                        color = c.TextSecondary,
                         modifier = Modifier.padding(16.dp),
                     )
                 } else {
@@ -255,13 +263,13 @@ fun HomeScreen(
                                     cornerDp = 10,
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(log.gameTitle, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(log.detail, color = MemCardTokens.TextSecondaryDark, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Text(log.gameTitle, color = c.TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(log.detail, color = c.TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                                 StatusBadge(badgeState, log.action.replaceFirstChar { it.uppercase() })
                             }
                             if (idx < recentLogs.lastIndex) {
-                                HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                                HorizontalDivider(color = c.BorderSubtle)
                             }
                         }
                     }
@@ -271,9 +279,13 @@ fun HomeScreen(
 
         item {
             Text(
-                "0 leituras durante jogos ativos · Modo invisível ativo",
+                if (persistentOem) {
+                    "0 leituras durante jogos ativos · Monitoramento OEM visível"
+                } else {
+                    "0 leituras durante jogos ativos · Modo invisível ativo"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MemCardTokens.TextMutedDark,
+                color = c.TextMuted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()

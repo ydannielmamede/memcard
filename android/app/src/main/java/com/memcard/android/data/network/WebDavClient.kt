@@ -142,7 +142,11 @@ class WebDavClient(
             }
         }
 
-    suspend fun uploadFileAtomic(localFile: File, remotePath: String, contentType: String = "application/octet-stream"): Unit =
+    suspend fun uploadFileAtomic(
+        localFile: File,
+        remotePath: String,
+        contentType: String = "application/octet-stream",
+    ): String? =
         withContext(Dispatchers.IO) {
             val parent = remotePath.trim('/').substringBeforeLast('/', "")
             if (parent.isNotEmpty()) ensureCollection(parent)
@@ -156,6 +160,7 @@ class WebDavClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("Upload WebDAV falhou: HTTP ${resp.code}")
                 }
+                resp.header("ETag")?.trim('"')?.takeIf { it.isNotBlank() }
             }
         }
 

@@ -10,6 +10,7 @@ import com.memcard.android.domain.model.AccessLayer
 import com.memcard.android.domain.model.DiscoveredGameCandidate
 import com.memcard.android.domain.model.GameCategory
 import com.memcard.android.domain.model.ServerBucket
+import com.memcard.android.sync.RetroArchConfigLocator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,10 +35,16 @@ class DiscoverGamesUseCase(
             val seenPackages = mutableSetOf<String>()
 
             // Nível 1: Catálogo curado
+            val retroArchInspection = RetroArchConfigLocator.inspect(router, userId)
             for (preset in presets) {
                 val matchedPkg = preset.packageNames.firstOrNull { installedByPkg.containsKey(it) }
                 val appInfo = matchedPkg?.let { installedByPkg[it] }
-                for (template in preset.candidatePaths) {
+                val candidateTemplates = if (preset.id == "retroarch" && retroArchInspection?.config?.savefileDirectory != null) {
+                    listOf(retroArchInspection.config.savefileDirectory) + preset.candidatePaths
+                } else {
+                    preset.candidatePaths
+                }
+                for (template in candidateTemplates) {
                     val expanded = AndroidUserPaths.expandTemplate(template, matchedPkg ?: preset.packageNames.firstOrNull(), userId)
                     val layerName = AndroidUserPaths.inferRequiredLayer(expanded)
                     val layer = runCatching { AccessLayer.valueOf(layerName) }.getOrDefault(AccessLayer.PUBLIC)

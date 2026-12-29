@@ -59,7 +59,11 @@ class PeriodicReconcileWorker(
                 app.database.syncQueueDao().remove(item)
                 continue
             }
-            val outcome = app.syncEngine.syncGame(game, forceDirection = item.direction.takeIf { it != "sync" })
+            val outcome = app.syncEngine.syncGame(
+                game = game,
+                forceDirection = item.direction.takeIf { it != "sync" },
+                isManualTrigger = false,
+            )
             if (outcome.success || outcome.conflictOpened) {
                 app.database.syncQueueDao().remove(item)
                 if (outcome.conflictOpened) app.notificationHelper.notifyConflict(game.id, game.title)
@@ -69,7 +73,7 @@ class PeriodicReconcileWorker(
         // Reconciliação leve de jogos públicos (Camada 1)
         for (game in games.filter { it.accessLayer == "PUBLIC" || it.accessLayer == "SAF" }) {
             if (wifiOnlyAlways && !isUnmetered) break
-            val outcome = app.syncEngine.syncGame(game)
+            val outcome = app.syncEngine.syncGame(game, isManualTrigger = false)
             if (outcome.conflictOpened) app.notificationHelper.notifyConflict(game.id, game.title)
         }
 

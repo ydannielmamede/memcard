@@ -16,7 +16,7 @@ class StandaloneDirectAdapter : BucketAdapter {
             filename = latest.name,
             sizeBytes = entries.sumOf { it.sizeBytes },
             modifiedAtMs = latest.modifiedAtMs,
-            etag = latest.etag,
+            etag = BucketAdapter.computeDirectoryRemoteTag(entries),
             sourceDevice = "Standalone",
         )
     }

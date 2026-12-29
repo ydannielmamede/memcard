@@ -55,6 +55,7 @@ import com.memcard.android.MemCardApp
 import com.memcard.android.data.network.RemoteVersionItem
 import com.memcard.android.domain.usecase.RemoteGameMatcher
 import com.memcard.android.ui.theme.CompactPill
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.SafetyConfirmBottomSheet
@@ -73,6 +74,7 @@ fun GameTimelineScreen(
     gameId: Long,
     onBack: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -132,7 +134,7 @@ fun GameTimelineScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .padding(horizontal = 16.dp),
     ) {
         Row(
@@ -147,19 +149,19 @@ fun GameTimelineScreen(
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Voltar",
-                        tint = MemCardTokens.TextPrimaryDark,
+                        tint = c.TextPrimary,
                     )
                 }
                 Column {
                     Text(
                         "Timeline",
                         style = MaterialTheme.typography.titleLarge,
-                        color = MemCardTokens.TextPrimaryDark,
+                        color = c.TextPrimary,
                     )
                     Text(
                         g.title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MemCardTokens.TextSecondaryDark,
+                        color = c.TextSecondary,
                         maxLines = 1,
                     )
                 }
@@ -168,23 +170,23 @@ fun GameTimelineScreen(
                 Icon(
                     Icons.Default.Refresh,
                     contentDescription = "Atualizar histórico",
-                    tint = MemCardTokens.TextPrimaryDark,
+                    tint = c.TextPrimary,
                 )
             }
         }
 
         if (feedback != null) {
             Surface(
-                color = MemCardTokens.SurfaceSuccess,
+                color = c.SurfaceSuccess,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderSuccess),
+                border = BorderStroke(1.dp, c.BorderSuccess),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             ) {
                 Text(
                     feedback!!,
-                    color = MemCardTokens.TextSuccess,
+                    color = c.TextSuccess,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(12.dp),
                 )
@@ -193,16 +195,16 @@ fun GameTimelineScreen(
 
         if (errorMsg != null) {
             Surface(
-                color = MemCardTokens.SurfaceError,
+                color = c.SurfaceError,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDanger),
+                border = BorderStroke(1.dp, c.BorderDanger),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             ) {
                 Text(
                     errorMsg!!,
-                    color = MemCardTokens.StatusDanger,
+                    color = c.StatusDanger,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(12.dp),
                 )
@@ -212,15 +214,15 @@ fun GameTimelineScreen(
         when {
             loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MemCardTokens.ElectricLime)
+                    CircularProgressIndicator(color = c.ElectricLime)
                 }
             }
 
             remoteGameId == null -> {
                 Surface(
-                    color = MemCardTokens.PanelDark,
+                    color = c.Panel,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                    border = BorderStroke(1.dp, c.Border),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp),
@@ -236,18 +238,18 @@ fun GameTimelineScreen(
                             Icon(
                                 Icons.Default.CloudOff,
                                 contentDescription = null,
-                                tint = MemCardTokens.TextMutedDark,
+                                tint = c.TextMuted,
                             )
                             Text(
                                 "Jogo ainda não indexado na nuvem",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MemCardTokens.TextPrimaryDark,
+                                color = c.TextPrimary,
                             )
                         }
                         Text(
                             "Envie um save primeiro ou execute uma varredura no servidor para vincular este jogo ao catálogo remoto.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MemCardTokens.TextSecondaryDark,
+                            color = c.TextSecondary,
                         )
                         PrimaryLimeButton(
                             text = if (busy) "Disparando varredura…" else "Sincronizar catálogo (scan)",
@@ -281,14 +283,14 @@ fun GameTimelineScreen(
                     items(filters) { filter ->
                         val selected = filter == activeFilter
                         Surface(
-                            color = if (selected) MemCardTokens.TextPrimaryDark else MemCardTokens.PanelDark,
+                            color = if (selected) c.TextPrimary else c.Panel,
                             shape = RoundedCornerShape(999.dp),
-                            border = if (selected) null else BorderStroke(1.dp, MemCardTokens.BorderDark),
+                            border = if (selected) null else BorderStroke(1.dp, c.Border),
                             modifier = Modifier.clickable { activeFilter = filter },
                         ) {
                             Text(
                                 filter,
-                                color = if (selected) MemCardTokens.WindowDark else MemCardTokens.TextSecondaryDark,
+                                color = if (selected) c.Window else c.TextSecondary,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -304,9 +306,9 @@ fun GameTimelineScreen(
                     if (filtered.isEmpty()) {
                         item {
                             Surface(
-                                color = MemCardTokens.PanelDark,
+                                color = c.Panel,
                                 shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                                border = BorderStroke(1.dp, c.Border),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -315,7 +317,7 @@ fun GameTimelineScreen(
                                     } else {
                                         "Nenhuma versão corresponde ao filtro selecionado."
                                     },
-                                    color = MemCardTokens.TextSecondaryDark,
+                                    color = c.TextSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.padding(16.dp),
                                 )
@@ -427,8 +429,9 @@ private fun TimelineVersionCard(
     onRestore: () -> Unit,
     onDownloadCopy: () -> Unit,
 ) {
-    val borderColor = if (version.pinned) MemCardTokens.BorderPinned else MemCardTokens.BorderDark
-    val surfaceColor = if (version.pinned) MemCardTokens.SurfacePinned else MemCardTokens.PanelDark
+    val c = MemCardThemeColors
+    val borderColor = if (version.pinned) c.BorderPinned else c.Border
+    val surfaceColor = if (version.pinned) c.SurfacePinned else c.Panel
     val formattedDate = remember(version.modifiedAt) { formatIsoDate(version.modifiedAt) }
 
     Surface(
@@ -446,35 +449,35 @@ private fun TimelineVersionCard(
                 if (version.pinned) {
                     CompactPill(
                         label = "Fixada",
-                        background = MemCardTokens.SurfacePinned,
-                        foreground = MemCardTokens.TextPinned,
-                        border = MemCardTokens.BorderPinned,
+                        background = c.SurfacePinned,
+                        foreground = c.TextPinned,
+                        border = c.BorderPinned,
                         icon = Icons.Default.PushPin,
                     )
                 }
                 if (!version.device.isNullOrBlank()) {
                     CompactPill(
                         label = version.device,
-                        background = MemCardTokens.ElevatedDark,
-                        foreground = MemCardTokens.TextSecondaryDark,
-                        border = MemCardTokens.BorderDark,
+                        background = c.Elevated,
+                        foreground = c.TextSecondary,
+                        border = c.Border,
                     )
                 }
                 if (version.integrityStatus != "ok") {
                     CompactPill(
                         label = version.integrityStatus,
-                        background = MemCardTokens.SurfaceWarning,
-                        foreground = MemCardTokens.StatusWarning,
-                        border = MemCardTokens.BorderWarning,
+                        background = c.SurfaceWarning,
+                        foreground = c.StatusWarning,
+                        border = c.BorderWarning,
                         icon = Icons.Default.Warning,
                     )
                 }
                 if (version.pruned) {
                     CompactPill(
                         label = "Arquivada",
-                        background = MemCardTokens.ElevatedDark,
-                        foreground = MemCardTokens.TextMutedDark,
-                        border = MemCardTokens.BorderDark,
+                        background = c.Elevated,
+                        foreground = c.TextMuted,
+                        border = c.Border,
                     )
                 }
             }
@@ -482,39 +485,39 @@ private fun TimelineVersionCard(
             Text(
                 version.filename.ifBlank { version.relativePath },
                 style = MaterialTheme.typography.bodyLarge,
-                color = MemCardTokens.TextPrimaryDark,
+                color = c.TextPrimary,
                 fontWeight = FontWeight.SemiBold,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     formattedDate,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MemCardTokens.TextSecondaryDark,
+                    color = c.TextSecondary,
                 )
                 Text(
                     formatBytes(version.sizeBytes),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MemCardTokens.TextSecondaryDark,
+                    color = c.TextSecondary,
                 )
                 Text(
                     version.sha256.take(10),
                     fontFamily = MemCardTokens.MonoFontFamily,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MemCardTokens.TextMutedDark,
+                    color = c.TextMuted,
                 )
             }
 
             if (version.note.isNotBlank()) {
                 Surface(
-                    color = MemCardTokens.ElevatedDark,
+                    color = c.Elevated,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                    border = BorderStroke(1.dp, c.Border),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         version.note,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MemCardTokens.TextPrimaryDark,
+                        color = c.TextPrimary,
                         modifier = Modifier.padding(10.dp),
                     )
                 }
@@ -569,6 +572,7 @@ private fun PinNoteBottomSheet(
     onSave: (Boolean, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pinned by remember(version.id) { mutableStateOf(version.pinned) }
     var note by remember(version.id) { mutableStateOf(version.note) }
@@ -576,7 +580,7 @@ private fun PinNoteBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MemCardTokens.ElevatedDark,
+        containerColor = c.Elevated,
     ) {
         Column(
             modifier = Modifier
@@ -588,13 +592,13 @@ private fun PinNoteBottomSheet(
             Text(
                 "Fixar versão e nota",
                 style = MaterialTheme.typography.titleLarge,
-                color = MemCardTokens.TextPrimaryDark,
+                color = c.TextPrimary,
             )
             Text(
                 version.filename,
                 fontFamily = MemCardTokens.MonoFontFamily,
                 style = MaterialTheme.typography.labelSmall,
-                color = MemCardTokens.TextMutedDark,
+                color = c.TextMuted,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -605,21 +609,21 @@ private fun PinNoteBottomSheet(
                     Text(
                         "Manter versão fixada",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MemCardTokens.TextPrimaryDark,
+                        color = c.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         "Protege esta versão contra retenção automática.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MemCardTokens.TextMutedDark,
+                        color = c.TextMuted,
                     )
                 }
                 Switch(
                     checked = pinned,
                     onCheckedChange = { pinned = it },
                     colors = SwitchDefaults.colors(
-                        checkedTrackColor = MemCardTokens.ElectricLime,
-                        checkedThumbColor = MemCardTokens.TextOnLime,
+                        checkedTrackColor = c.ElectricLime,
+                        checkedThumbColor = c.TextOnLime,
                     ),
                 )
             }

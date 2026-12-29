@@ -22,4 +22,9 @@ interface SaveStorageProvider {
     fun readToStream(path: String, consumer: (InputStream) -> Unit)
     fun readToFile(path: String, dest: File)
     fun writeFromFileAtomic(src: File, destPath: String)
+
+    fun writeRelativeFileAtomic(rootPath: String, relativePath: String, src: File) {
+        val cleanRel = relativePath.replace('\\', '/').trimStart('/')
+        writeFromFileAtomic(src, "${rootPath.trimEnd('/')}/$cleanRel")
+    }
 }

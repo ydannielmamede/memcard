@@ -77,8 +77,8 @@ class LudusaviPcZipAdapter(private val templateCacheDir: File) : BucketAdapter {
         }
 
         val remotePath = "$dir/$zipName"
-        webDav.uploadFileAtomic(zipFile, remotePath, "application/zip")
-        return RemoteSaveMeta(remotePath, zipName, zipFile.length(), System.currentTimeMillis(), null, sourceDevice = deviceSlug)
+        val etag = webDav.uploadFileAtomic(zipFile, remotePath, "application/zip")
+        return RemoteSaveMeta(remotePath, zipName, zipFile.length(), System.currentTimeMillis(), etag, sourceDevice = deviceSlug)
     }
 
     override suspend fun pullAndUnpack(

@@ -21,7 +21,7 @@ class RetroArchDirectAdapter : BucketAdapter {
             filename = latest.name,
             sizeBytes = filtered.sumOf { it.sizeBytes },
             modifiedAtMs = latest.modifiedAtMs,
-            etag = latest.etag,
+            etag = BucketAdapter.computeDirectoryRemoteTag(filtered),
             sourceDevice = "RetroArch",
         )
     }

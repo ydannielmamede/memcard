@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -69,6 +70,12 @@ interface SyncQueueDao {
 
     @Query("DELETE FROM sync_queue WHERE gameId = :gameId")
     suspend fun clearForGame(gameId: Long)
+
+    @Transaction
+    suspend fun replaceForGame(item: SyncQueueEntity) {
+        clearForGame(item.gameId)
+        enqueue(item)
+    }
 }
 
 @Dao
@@ -105,6 +112,9 @@ interface CachedConflictDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(conflict: CachedConflictEntity): Long
+
+    @Update
+    suspend fun update(conflict: CachedConflictEntity)
 
     @Query("UPDATE cached_conflicts SET resolved = 1 WHERE id = :conflictId")
     suspend fun markResolved(conflictId: Long)

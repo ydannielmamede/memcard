@@ -72,4 +72,25 @@ class SafDocumentProvider(private val context: Context) : SaveStorageProvider {
             out.flush()
         } ?: throw IllegalStateException("Não foi possível gravar via SAF: $destPath")
     }
+
+    override fun writeRelativeFileAtomic(rootPath: String, relativePath: String, src: File) {
+        val rootTree = DocumentFile.fromTreeUri(context, Uri.parse(rootPath))
+            ?: throw IllegalStateException("Árvore SAF inválida: $rootPath")
+        val segments = relativePath.replace('\\', '/').trim('/').split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) throw IllegalArgumentException("Caminho relativo vazio para escrita SAF.")
+        var dir = rootTree
+        for (segment in segments.dropLast(1)) {
+            dir = dir.findFile(segment)?.takeIf { it.isDirectory }
+                ?: dir.createDirectory(segment)
+                ?: throw IllegalStateException("Não foi possível criar diretório SAF: $segment")
+        }
+        val fileName = segments.last()
+        val target = dir.findFile(fileName)
+            ?: dir.createFile("application/octet-stream", fileName)
+            ?: throw IllegalStateException("Não foi possível criar arquivo SAF: $fileName")
+        context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            src.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
+            out.flush()
+        } ?: throw IllegalStateException("Não foi possível gravar arquivo SAF: $relativePath")
+    }
 }

@@ -19,11 +19,18 @@ import com.memcard.android.data.security.SecretStore
 import com.memcard.android.data.update.AppUpdater
 import com.memcard.android.domain.usecase.DiscoverGamesUseCase
 import com.memcard.android.shizuku.ShizukuBridge
+import com.memcard.android.shizuku.ShizukuState
 import com.memcard.android.sync.SyncEngine
 import com.memcard.android.widget.MemCardSyncWidgetProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class MemCardApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var secretStore: SecretStore
         private set
     lateinit var settingsPrefs: SettingsPrefs
@@ -73,6 +80,8 @@ class MemCardApp : Application() {
             db = database,
             secretStore = secretStore,
             router = storageRouter,
+            apiClient = apiClient,
+            settingsPrefs = settingsPrefs,
             onSyncCompleted = { MemCardSyncWidgetProvider.requestRefresh(this) },
         )
         cloudCatalogRepository = CloudCatalogRepository(
@@ -101,6 +110,29 @@ class MemCardApp : Application() {
 
         shizukuBridge.startListening()
         PeriodicReconcileWorker.schedule(this)
+
+        appScope.launch {
+            shizukuBridge.state.collect { state ->
+                if (state == ShizukuState.BOUND_SHELL || state == ShizukuState.BOUND_ROOT) {
+                    val monitorEnabled = settingsPrefs.invisibleMode.value || settingsPrefs.persistentOemService.value
+                    sessionCoordinator.syncWatchedUids(monitorEnabled)
+                    val hasShizukuQueue = database.syncQueueDao()
+                        .getDue(System.currentTimeMillis())
+                        .any { it.requiresShizuku }
+                    if (hasShizukuQueue && secretStore.isPaired()) {
+                        runCatching {
+                            com.memcard.android.automation.DataSyncForegroundService.startDrainQueue(this@MemCardApp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (settingsPrefs.persistentOemService.value && secretStore.isPaired()) {
+            runCatching {
+                com.memcard.android.automation.DataSyncForegroundService.startPersistentMonitor(this)
+            }
+        }
     }
 
     override fun onTerminate() {

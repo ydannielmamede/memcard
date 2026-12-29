@@ -2,8 +2,10 @@ package com.memcard.android.sync.adapters
 
 import com.memcard.android.data.db.MonitoredGameEntity
 import com.memcard.android.data.network.WebDavClient
+import com.memcard.android.data.network.WebDavEntry
 import com.memcard.android.domain.model.RemoteSaveMeta
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,5 +37,22 @@ interface BucketAdapter {
 
         fun sanitizeName(raw: String): String =
             raw.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "jogo" }
+
+        /**
+         * Calcula uma tag determinística para diretórios com múltiplos arquivos
+         * (RetroArch / Standalone), independente da ordem retornada pelo PROPFIND.
+         */
+        fun computeDirectoryRemoteTag(entries: List<WebDavEntry>): String {
+            val canonical = entries
+                .filter { !it.isDirectory }
+                .sortedBy { it.name.lowercase(Locale.ROOT) }
+                .joinToString("\n") { entry ->
+                    val token = entry.etag?.trim('"')?.takeIf { it.isNotBlank() } ?: entry.modifiedAtMs.toString()
+                    "${entry.name}|${entry.sizeBytes}|$token"
+                }
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(canonical.toByteArray(Charsets.UTF_8))
+            return "dir-" + digest.joinToString("") { "%02x".format(it) }.take(32)
+        }
     }
 }

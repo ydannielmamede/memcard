@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -55,7 +56,7 @@ import com.memcard.android.domain.model.DiscoveredGameCandidate
 import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.ui.theme.GameCoverThumb
 import com.memcard.android.ui.theme.LayerChip
-import com.memcard.android.ui.theme.MemCardTokens
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.StatusBadge
 import kotlinx.coroutines.launch
 
@@ -66,6 +67,7 @@ fun GamesScreen(
     onOpenGame: (Long) -> Unit,
     onOpenManualWizard: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
@@ -76,10 +78,23 @@ fun GamesScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var discovered by remember { mutableStateOf<List<DiscoveredGameCandidate>?>(null) }
     var discovering by remember { mutableStateOf(false) }
+    var includeAllApps by remember { mutableStateOf(false) }
 
     LaunchedEffect(allGames.size) {
         allGames.filter { it.remoteGameId == null }.forEach { game ->
             app.cloudCatalogRepository.resolveRemoteGameId(game)
+        }
+    }
+
+    fun runDiscovery(showAllApps: Boolean) {
+        if (discovering) return
+        discovering = true
+        scope.launch {
+            runCatching { app.presetRepository.refreshFromServer() }
+            val existingPaths = allGames.map { it.rootPath.trimEnd('/') }.toSet()
+            discovered = app.discoverGamesUseCase.discover(includeAllApps = showAllApps)
+                .filterNot { it.rootPath.trimEnd('/') in existingPaths }
+            discovering = false
         }
     }
 
@@ -98,12 +113,12 @@ fun GamesScreen(
     }
 
     Scaffold(
-        containerColor = MemCardTokens.WindowDark,
+        containerColor = c.Window,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showAddSheet = true },
-                containerColor = MemCardTokens.ElectricLime,
-                contentColor = MemCardTokens.TextOnLime,
+                containerColor = c.ElectricLime,
+                contentColor = c.TextOnLime,
                 shape = RoundedCornerShape(16.dp),
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Adicionar", fontWeight = FontWeight.SemiBold) },
@@ -124,8 +139,8 @@ fun GamesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Jogos", style = MaterialTheme.typography.headlineMedium, color = MemCardTokens.TextPrimaryDark)
-                Text("${allGames.size} monitorados", style = MaterialTheme.typography.labelMedium, color = MemCardTokens.TextMutedDark)
+                Text("Jogos", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
+                Text("${allGames.size} monitorados", style = MaterialTheme.typography.labelMedium, color = c.TextMuted)
             }
 
             OutlinedTextField(
@@ -142,14 +157,14 @@ fun GamesScreen(
                 items(filters) { filter ->
                     val selected = filter == activeFilter
                     Surface(
-                        color = if (selected) MemCardTokens.TextPrimaryDark else MemCardTokens.PanelDark,
+                        color = if (selected) c.TextPrimary else c.Panel,
                         shape = RoundedCornerShape(999.dp),
-                        border = if (selected) null else BorderStroke(1.dp, MemCardTokens.BorderDark),
+                        border = if (selected) null else BorderStroke(1.dp, c.Border),
                         modifier = Modifier.clickable { activeFilter = filter },
                     ) {
                         Text(
                             filter,
-                            color = if (selected) MemCardTokens.WindowDark else MemCardTokens.TextSecondaryDark,
+                            color = if (selected) c.Window else c.TextSecondary,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -165,14 +180,14 @@ fun GamesScreen(
                 if (filtered.isEmpty()) {
                     item {
                         Surface(
-                            color = MemCardTokens.PanelDark,
+                            color = c.Panel,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                            border = BorderStroke(1.dp, c.Border),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 "Nenhum jogo monitorado ainda. Toque em “+ Adicionar” para descobrir jogos automaticamente ou adicionar uma pasta manualmente.",
-                                color = MemCardTokens.TextSecondaryDark,
+                                color = c.TextSecondary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(16.dp),
                             )
@@ -195,7 +210,7 @@ fun GamesScreen(
                 discovered = null
             },
             sheetState = sheetState,
-            containerColor = MemCardTokens.ElevatedDark,
+            containerColor = c.Elevated,
         ) {
             Column(
                 modifier = Modifier
@@ -204,45 +219,63 @@ fun GamesScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Adicionar jogo", style = MaterialTheme.typography.titleLarge, color = MemCardTokens.TextPrimaryDark)
+                Text("Adicionar jogo", style = MaterialTheme.typography.titleLarge, color = c.TextPrimary)
 
                 if (discovered == null) {
                     SheetOptionCard(
                         title = if (discovering) "Buscando jogos…" else "Descobrir jogos automaticamente",
-                        description = "Presets curados + scanner leve via Shizuku.",
+                        description = "Presets atualizados + scanner leve via Shizuku.",
                         icon = Icons.Default.AutoAwesome,
-                        iconTint = MemCardTokens.TextInfo,
-                        iconBg = MemCardTokens.SurfaceInfo,
-                        onClick = {
-                            if (discovering) return@SheetOptionCard
-                            discovering = true
-                            scope.launch {
-                                discovered = app.discoverGamesUseCase.discover()
-                                discovering = false
-                            }
-                        },
+                        iconTint = c.TextInfo,
+                        iconBg = c.SurfaceInfo,
+                        onClick = { runDiscovery(includeAllApps) },
                     )
                     SheetOptionCard(
                         title = "Adicionar jogo ou pasta manualmente",
                         description = "Qualquer jogo, pasta ou vínculo Cross-Save (3 passos).",
                         icon = Icons.Default.CreateNewFolder,
-                        iconTint = MemCardTokens.ElectricLime,
-                        iconBg = MemCardTokens.LimeContainer,
+                        iconTint = if (c.IsDark) c.ElectricLime else c.TextOnLime,
+                        iconBg = c.LimeContainer,
                         onClick = {
                             showAddSheet = false
                             onOpenManualWizard()
                         },
                     )
                 } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = includeAllApps,
+                            onClick = {
+                                val next = !includeAllApps
+                                includeAllApps = next
+                                runDiscovery(next)
+                            },
+                            label = { Text("Mostrar todos os apps") },
+                        )
+                        Text(
+                            "${discovered!!.size} novo(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.TextMuted,
+                        )
+                    }
+
                     val found = discovered!!
                     if (found.isEmpty()) {
-                        Text("Nenhum preset novo encontrado. Use a adição manual para apontar qualquer pasta.", color = MemCardTokens.TextSecondaryDark)
+                        Text(
+                            "Nenhum jogo novo encontrado. Ative “Mostrar todos os apps” ou use a adição manual.",
+                            color = c.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     } else {
                         found.forEach { cand ->
                             Surface(
-                                color = MemCardTokens.PanelDark,
+                                color = c.Panel,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                                border = BorderStroke(1.dp, c.Border),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -275,10 +308,10 @@ fun GamesScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(cand.title, color = MemCardTokens.TextPrimaryDark, fontWeight = FontWeight.SemiBold)
+                                        Text(cand.title, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             if (cand.requiresRoot) "Requer Root · ${cand.rootPath}" else "${cand.fileCount} arquivo(s) · ${cand.bucket.pathPrefix}",
-                                            color = MemCardTokens.TextSecondaryDark,
+                                            color = c.TextSecondary,
                                             style = MaterialTheme.typography.labelSmall,
                                         )
                                     }
@@ -295,12 +328,13 @@ fun GamesScreen(
 
 @Composable
 private fun GameCard(game: MonitoredGameEntity, onClick: () -> Unit) {
+    val c = MemCardThemeColors
     val state = runCatching { SyncStateBadge.valueOf(game.lastKnownStatus) }.getOrDefault(SyncStateBadge.CLOUD_ONLY)
     val layer = runCatching { AccessLayer.valueOf(game.accessLayer) }.getOrDefault(AccessLayer.PUBLIC)
-    val borderColor = if (state == SyncStateBadge.CONFLICT) MemCardTokens.BorderDanger else MemCardTokens.BorderDark
+    val borderColor = if (state == SyncStateBadge.CONFLICT) c.BorderDanger else c.Border
 
     Surface(
-        color = MemCardTokens.PanelDark,
+        color = c.Panel,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
@@ -319,10 +353,10 @@ private fun GameCard(game: MonitoredGameEntity, onClick: () -> Unit) {
                 cornerDp = 12,
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(game.title, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(game.title, color = c.TextPrimary, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 Text(
                     "${if (game.syncMode == "AUTO") "Auto" else "Manual"} · /${game.serverBucket}/",
-                    color = MemCardTokens.TextMutedDark,
+                    color = c.TextMuted,
                     style = MaterialTheme.typography.labelMedium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -330,7 +364,7 @@ private fun GameCard(game: MonitoredGameEntity, onClick: () -> Unit) {
                     LayerChip(layer)
                 }
             }
-            Icon(Icons.Default.MoreVert, contentDescription = "Abrir detalhes", tint = MemCardTokens.TextMutedDark)
+            Icon(Icons.Default.MoreVert, contentDescription = "Abrir detalhes", tint = c.TextMuted)
         }
     }
 }
@@ -344,10 +378,11 @@ private fun SheetOptionCard(
     iconBg: Color,
     onClick: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     Surface(
-        color = MemCardTokens.PanelDark,
+        color = c.Panel,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+        border = BorderStroke(1.dp, c.Border),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
@@ -367,10 +402,10 @@ private fun SheetOptionCard(
                 Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text(description, color = MemCardTokens.TextSecondaryDark, style = MaterialTheme.typography.labelSmall)
+                Text(title, color = c.TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(description, color = c.TextSecondary, style = MaterialTheme.typography.labelSmall)
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MemCardTokens.TextMutedDark)
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = c.TextMuted)
         }
     }
 }

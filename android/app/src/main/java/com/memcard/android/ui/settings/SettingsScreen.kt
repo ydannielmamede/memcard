@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,26 +41,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.memcard.android.BuildConfig
 import com.memcard.android.MemCardApp
+import com.memcard.android.automation.DataSyncForegroundService
 import com.memcard.android.data.repository.ManualMappingPortability
 import com.memcard.android.data.update.InstallLaunchResult
 import com.memcard.android.data.update.UpdateCheckResult
 import com.memcard.android.data.update.UpdateDownloadResult
 import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.shizuku.ShizukuState
+import com.memcard.android.sync.RetroArchConfigLocator
+import com.memcard.android.sync.RetroArchInspection
+import com.memcard.android.ui.theme.MemCardThemeColors
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.StatusBadge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Tela 07 · Configurações & Permissões (espelhando Figma 165:241). */
 @Composable
 fun SettingsScreen(
     onRepair: () -> Unit,
 ) {
+    val c = MemCardThemeColors
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
     val scope = rememberCoroutineScope()
 
     val shizukuState by app.shizukuBridge.state.collectAsState()
+    val darkMode by app.settingsPrefs.darkMode.collectAsState()
     val wifiOnly by app.settingsPrefs.wifiOnlyAlways.collectAsState()
     val invisibleMode by app.settingsPrefs.invisibleMode.collectAsState()
     val persistentOem by app.settingsPrefs.persistentOemService.collectAsState()
@@ -70,6 +79,13 @@ fun SettingsScreen(
     var downloadProgress by remember { mutableStateOf(0f) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
+    var retroArchInspection by remember { mutableStateOf<RetroArchInspection?>(null) }
+
+    LaunchedEffect(shizukuState) {
+        retroArchInspection = withContext(Dispatchers.IO) {
+            RetroArchConfigLocator.inspect(app.storageRouter)
+        }
+    }
 
     val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -104,7 +120,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MemCardTokens.WindowDark)
+            .background(c.Window)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -112,7 +128,7 @@ fun SettingsScreen(
             Text(
                 "Configurações",
                 style = MaterialTheme.typography.headlineMedium,
-                color = MemCardTokens.TextPrimaryDark,
+                color = c.TextPrimary,
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
@@ -120,9 +136,9 @@ fun SettingsScreen(
         // Servidor pareado
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -132,9 +148,9 @@ fun SettingsScreen(
                                 app.secretStore.getServerUrl() ?: "Não pareado",
                                 fontFamily = MemCardTokens.MonoFontFamily,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MemCardTokens.TextPrimaryDark,
+                                color = c.TextPrimary,
                             )
-                            Text("Dispositivo: ${app.secretStore.getDeviceName()}", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextSecondaryDark)
+                            Text("Dispositivo: ${app.secretStore.getDeviceName()}", style = MaterialTheme.typography.labelSmall, color = c.TextSecondary)
                         }
                         StatusBadge(
                             if (app.secretStore.isPaired()) SyncStateBadge.SYNCED else SyncStateBadge.CLOUD_ONLY,
@@ -148,12 +164,29 @@ fun SettingsScreen(
             }
         }
 
-        item { Text("PERMISSÕES E EXECUÇÃO", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark) }
+        item { Text("APARÊNCIA", style = MaterialTheme.typography.labelSmall, color = c.TextMuted) }
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SettingSwitchRow(
+                    title = "Tema escuro",
+                    subtitle = if (darkMode) "Obsidian + Electric Lime (padrão)" else "Modo claro ativo",
+                    checked = darkMode,
+                    onCheckedChange = { app.settingsPrefs.setDarkMode(it) },
+                )
+            }
+        }
+
+        item { Text("PERMISSÕES E EXECUÇÃO", style = MaterialTheme.typography.labelSmall, color = c.TextMuted) }
+        item {
+            Surface(
+                color = c.Panel,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
@@ -171,7 +204,7 @@ fun SettingsScreen(
                             }) { Text("Liberar") }
                         },
                     )
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     SettingRow(
                         title = "Shizuku (/Android/data)",
                         subtitle = "UID 2000 · Depuração sem fio",
@@ -187,7 +220,7 @@ fun SettingsScreen(
                             }) { Text("Ativar") }
                         },
                     )
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     SettingRow(
                         title = "Otimização de bateria",
                         subtitle = "Evita encerrar sync pós-jogo",
@@ -200,49 +233,70 @@ fun SettingsScreen(
                             }) { Text("Liberar") }
                         },
                     )
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
-                    SettingSwitchRow("Modo invisível", "Sem notificação fixa 24/7 (padrão)", invisibleMode) {
-                        app.settingsPrefs.setInvisibleMode(it)
-                        if (!it) app.shizukuBridge.unbindAndDestroyDaemon()
+                    HorizontalDivider(color = c.BorderSubtle)
+                    SettingSwitchRow("Modo invisível", "Sem notificação fixa 24/7 (padrão)", invisibleMode) { enabled ->
+                        app.settingsPrefs.setInvisibleMode(enabled)
+                        if (enabled || persistentOem) {
+                            app.sessionCoordinator.syncWatchedUids(true)
+                        } else {
+                            app.sessionCoordinator.syncWatchedUids(false)
+                            app.shizukuBridge.unbindAndDestroyDaemon()
+                        }
                     }
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
-                    SettingSwitchRow("Forçar serviço visível", "Para OEMs que matam IPC em segundo plano", persistentOem) {
-                        app.settingsPrefs.setPersistentOemService(it)
+                    HorizontalDivider(color = c.BorderSubtle)
+                    SettingSwitchRow("Forçar serviço visível", "Para OEMs que matam IPC em segundo plano", persistentOem) { enabled ->
+                        app.settingsPrefs.setPersistentOemService(enabled)
+                        if (enabled) {
+                            DataSyncForegroundService.startPersistentMonitor(context)
+                            app.sessionCoordinator.syncWatchedUids(true)
+                        } else {
+                            DataSyncForegroundService.stopPersistentMonitor(context)
+                            app.sessionCoordinator.syncWatchedUids(invisibleMode)
+                        }
                     }
                 }
             }
         }
 
-        item { Text("REDE E RETROARCH", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark) }
+        item { Text("REDE E RETROARCH", style = MaterialTheme.typography.labelSmall, color = c.TextMuted) }
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
                     SettingSwitchRow("Somente Wi-Fi sempre", "Padrão: ≤ 10 MB em dados móveis", wifiOnly) {
                         app.settingsPrefs.setWifiOnlyAlways(it)
                     }
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     SettingSwitchRow("Save States (.state*)", "Opt-in · maior uso de dados e risco ARM64/x86", syncStatesOptIn) {
                         app.settingsPrefs.setSyncStatesOptIn(it)
                     }
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
-                    SettingRow("Trava Cloud Sync nativo", "Bloqueia colisão no retroarch.cfg", trailing = {
-                        StatusBadge(SyncStateBadge.SYNCED, "Protegido")
-                    })
+                    HorizontalDivider(color = c.BorderSubtle)
+                    val ra = retroArchInspection
+                    SettingRow(
+                        title = "Trava Cloud Sync nativo",
+                        subtitle = ra?.configPath ?: "retroarch.cfg não encontrado",
+                        trailing = {
+                            when {
+                                ra == null -> StatusBadge(SyncStateBadge.CLOUD_ONLY, "Não encontrado")
+                                ra.config.isCloudSyncCollisionBlocked -> StatusBadge(SyncStateBadge.CONFLICT, "Colisão ativa")
+                                else -> StatusBadge(SyncStateBadge.SYNCED, "Protegido")
+                            }
+                        },
+                    )
                 }
             }
         }
 
-        item { Text("PORTABILIDADE E ATUALIZAÇÃO", style = MaterialTheme.typography.labelSmall, color = MemCardTokens.TextMutedDark) }
+        item { Text("PORTABILIDADE E ATUALIZAÇÃO", style = MaterialTheme.typography.labelSmall, color = c.TextMuted) }
         item {
             Surface(
-                color = MemCardTokens.PanelDark,
+                color = c.Panel,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MemCardTokens.BorderDark),
+                border = BorderStroke(1.dp, c.Border),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 24.dp),
@@ -258,7 +312,7 @@ fun SettingsScreen(
                             }
                         },
                     )
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     SettingRow(
                         title = "Cache de capas e banners",
                         subtitle = "Armazenado localmente para economizar dados",
@@ -272,7 +326,7 @@ fun SettingsScreen(
                             ) { Text("Limpar cache") }
                         },
                     )
-                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    HorizontalDivider(color = c.BorderSubtle)
                     SettingRow(
                         title = "Versão instalada (mobile-apk)",
                         subtitle = "v${BuildConfig.VERSION_NAME} · verificação SHA-256 obrigatória",
@@ -309,13 +363,13 @@ fun SettingsScreen(
                                 "SHA-256: ${availableRelease.sha256.take(16)}…",
                                 fontFamily = MemCardTokens.MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MemCardTokens.TextMutedDark,
+                                color = c.TextMuted,
                             )
                             if (downloadingUpdate) {
                                 LinearProgressIndicator(
                                     progress = { downloadProgress },
-                                    color = MemCardTokens.ElectricLime,
-                                    trackColor = MemCardTokens.BorderDark,
+                                    color = c.ElectricLime,
+                                    trackColor = c.Border,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -355,7 +409,7 @@ fun SettingsScreen(
                         Text(
                             updateMessage!!,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (updateResult is UpdateCheckResult.Error) MemCardTokens.StatusDanger else MemCardTokens.TextSuccess,
+                            color = if (updateResult is UpdateCheckResult.Error) c.StatusDanger else c.TextSuccess,
                             modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                         )
                     }
@@ -364,7 +418,7 @@ fun SettingsScreen(
         }
 
         if (feedback != null) {
-            item { Text(feedback!!, color = MemCardTokens.TextSuccess, style = MaterialTheme.typography.labelMedium) }
+            item { Text(feedback!!, color = c.TextSuccess, style = MaterialTheme.typography.labelMedium) }
         }
     }
 }
@@ -375,6 +429,7 @@ private fun SettingRow(
     subtitle: String,
     trailing: @Composable () -> Unit,
 ) {
+    val c = MemCardThemeColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -383,8 +438,8 @@ private fun SettingRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = MemCardTokens.TextMutedDark, style = MaterialTheme.typography.labelSmall)
+            Text(title, color = c.TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = c.TextMuted, style = MaterialTheme.typography.labelSmall)
         }
         trailing()
     }
@@ -397,6 +452,7 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val c = MemCardThemeColors
     SettingRow(
         title = title,
         subtitle = subtitle,
@@ -405,8 +461,8 @@ private fun SettingSwitchRow(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
-                    checkedTrackColor = MemCardTokens.ElectricLime,
-                    checkedThumbColor = MemCardTokens.TextOnLime,
+                    checkedTrackColor = c.ElectricLime,
+                    checkedThumbColor = c.TextOnLime,
                 ),
             )
         },

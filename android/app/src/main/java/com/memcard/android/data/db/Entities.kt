@@ -29,6 +29,7 @@ data class MonitoredGameEntity(
     val syncMode: String = "MANUAL",
     val conflictPolicy: String = "ask",
     val lastSyncedHash: String? = null,
+    val lastSyncedRemoteTag: String? = null,
     val lastSyncedAt: Long? = null,
     val lastKnownStatus: String = "CLOUD_ONLY",
     val enabled: Boolean = true,
