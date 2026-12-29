@@ -306,3 +306,89 @@ class AndroidBackendStage0Tests(TestCase):
         )
         self.assertEqual(r2.status_code, 200, r2.content)
         self.assertTrue(r2.json()["ok"])
+
+    def test_api_v1_releases_and_download(self):
+        unauth = self.client.get("/api/v1/releases/", HTTP_HOST="localhost")
+        self.assertEqual(unauth.status_code, 401)
+
+        unauth_dl = self.client.get(
+            "/api/v1/releases/mobile-apk/download/", HTTP_HOST="localhost"
+        )
+        self.assertEqual(unauth_dl.status_code, 401)
+
+        _tok, raw = create_api_token(
+            name="Android: Updater",
+            scopes=("readonly",),
+            created_by=self.user,
+        )
+
+        invalid = self.client.get(
+            "/api/v1/releases/unknown/download/",
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+            HTTP_HOST="localhost",
+        )
+        self.assertEqual(invalid.status_code, 404)
+        self.assertEqual(invalid.json()["error"], "invalid_platform")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            apk_bytes = b"PK\x03\x04fake-android-release-1.1.0"
+            apk = tmp_path / "memcard-android-1.1.0.apk"
+            apk.write_bytes(apk_bytes)
+            sha = hashlib.sha256(apk_bytes).hexdigest()
+            (tmp_path / "SHA256SUMS").write_text(f"{sha}  {apk.name}\n", encoding="utf-8")
+
+            with (
+                mock.patch.object(app_releases, "_releases_dir", return_value=tmp_path / "empty"),
+                mock.patch.object(app_releases, "_repo_android_releases_dir", return_value=tmp_path),
+                mock.patch.object(app_releases, "_fetch_github_latest_release", return_value=None),
+            ):
+                resp = self.client.get(
+                    "/api/v1/releases/?refresh=1",
+                    HTTP_AUTHORIZATION=f"Bearer {raw}",
+                    HTTP_HOST="localhost",
+                )
+                self.assertEqual(resp.status_code, 200, resp.content)
+                data = resp.json()
+                self.assertTrue(data["ok"])
+                mobile = data["mobile_apk"]
+                self.assertTrue(mobile["available"])
+                self.assertEqual(mobile["version"], "1.1.0")
+                self.assertEqual(mobile["sha256"], sha)
+                self.assertEqual(
+                    mobile["api_download_url"],
+                    "/api/v1/releases/mobile-apk/download/",
+                )
+
+                dl_resp = self.client.get(
+                    "/api/v1/releases/mobile-apk/download/",
+                    HTTP_AUTHORIZATION=f"Bearer {raw}",
+                    HTTP_HOST="localhost",
+                )
+                self.assertEqual(dl_resp.status_code, 200)
+                self.assertEqual(dl_resp["X-MemCard-SHA256"], sha)
+                self.assertEqual(b"".join(dl_resp.streaming_content), apk_bytes)
+
+    def test_api_v1_games_index_includes_media_flags(self):
+        Game.objects.create(
+            name="Zelda Test",
+            canonical_key="zelda-test",
+            platform="Android",
+        )
+        _tok, raw = create_api_token(
+            name="Android: Media Flags",
+            scopes=("readonly",),
+            created_by=self.user,
+        )
+        resp = self.client.get(
+            "/api/v1/games/index/",
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+            HTTP_HOST="localhost",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        games = resp.json()["games"]
+        self.assertEqual(len(games), 1)
+        self.assertIn("has_cover", games[0])
+        self.assertIn("has_banner", games[0])
+        self.assertFalse(games[0]["has_cover"])
+        self.assertFalse(games[0]["has_banner"])

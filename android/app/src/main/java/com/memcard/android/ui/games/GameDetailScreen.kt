@@ -1,6 +1,7 @@
 package com.memcard.android.ui.games
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,15 +39,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.memcard.android.MemCardApp
 import com.memcard.android.automation.GameWrapperShortcutActivity
 import com.memcard.android.data.db.LocalSafetyBackupEntity
+import com.memcard.android.data.media.MediaKind
 import com.memcard.android.domain.model.AccessLayer
 import com.memcard.android.domain.model.SyncStateBadge
+import com.memcard.android.ui.theme.GameCoverThumb
 import com.memcard.android.ui.theme.LayerChip
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
@@ -60,6 +69,7 @@ import java.util.Locale
 fun GameDetailScreen(
     gameId: Long,
     onBack: () -> Unit,
+    onOpenTimeline: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as MemCardApp
@@ -71,11 +81,28 @@ fun GameDetailScreen(
     var busy by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<LocalSafetyBackupEntity?>(null) }
     var showPullConfirm by remember { mutableStateOf(false) }
+    var bannerBitmap by remember(gameId) { mutableStateOf<ImageBitmap?>(null) }
+    var resolvedRemoteId by remember(gameId) { mutableStateOf<Long?>(null) }
+    var remoteVersionCount by remember(gameId) { mutableStateOf<Int?>(null) }
 
     val g = game ?: return
     val state = runCatching { SyncStateBadge.valueOf(g.lastKnownStatus) }.getOrDefault(SyncStateBadge.CLOUD_ONLY)
     val layer = runCatching { AccessLayer.valueOf(g.accessLayer) }.getOrDefault(AccessLayer.PUBLIC)
     val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale("pt", "BR")) }
+
+    LaunchedEffect(g.id, g.remoteGameId) {
+        val rid = app.cloudCatalogRepository.resolveRemoteGameId(g)
+        resolvedRemoteId = rid
+        if (rid != null) {
+            val bmp = app.mediaCacheManager.loadBitmap(MediaKind.BANNER, rid, maxDimensionPx = 960)
+            bannerBitmap = bmp?.asImageBitmap()
+            val srv = app.secretStore.getServerUrl()
+            val tok = app.secretStore.getApiToken()
+            if (!srv.isNullOrBlank() && !tok.isNullOrBlank()) {
+                remoteVersionCount = app.apiClient.fetchGameDetail(srv, tok, rid)?.versions?.size
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -98,22 +125,47 @@ fun GameDetailScreen(
             }
         }
 
-        // Hero compacto
+        // Banner (Fase 2) + Hero compacto
+        bannerBitmap?.let { banner ->
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(16.dp)),
+                ) {
+                    Image(
+                        bitmap = banner,
+                        contentDescription = g.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, MemCardTokens.WindowDark.copy(alpha = 0.85f)),
+                                ),
+                            ),
+                    )
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF4F46E5)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(g.title.take(2).uppercase(), color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.titleLarge)
-                }
+                GameCoverThumb(
+                    remoteGameId = resolvedRemoteId ?: g.remoteGameId,
+                    title = g.title,
+                    sizeDp = 58,
+                    cornerDp = 14,
+                    fallbackColor = Color(0xFF4F46E5),
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(g.title, style = MaterialTheme.typography.titleLarge, color = MemCardTokens.TextPrimaryDark)
                     Text("${g.category} · /${g.remoteTargetPath}", color = MemCardTokens.TextSecondaryDark, style = MaterialTheme.typography.labelMedium)
@@ -301,7 +353,7 @@ fun GameDetailScreen(
             }
         }
 
-        // Gancho Fase 2 (Timeline)
+        // Timeline completa na nuvem (Fase 2)
         item {
             Surface(
                 color = MemCardTokens.SurfacePinned,
@@ -309,7 +361,8 @@ fun GameDetailScreen(
                 border = BorderStroke(1.dp, MemCardTokens.BorderPinned),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 24.dp)
+                    .clickable { onOpenTimeline(g.id) },
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -319,7 +372,12 @@ fun GameDetailScreen(
                     Icon(Icons.Default.PushPin, contentDescription = null, tint = MemCardTokens.TextPinned, modifier = Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Timeline completa na nuvem", color = MemCardTokens.TextPinned, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text("Fixar versões e notas · previsto para Fase 2", color = Color(0xFFA78BFA), style = MaterialTheme.typography.labelSmall)
+                        val countLabel = remoteVersionCount?.let { "$it versão(ões) · " }.orEmpty()
+                        Text(
+                            "${countLabel}Ver histórico, fixar versões, notas e restaurar",
+                            color = Color(0xFFA78BFA),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MemCardTokens.TextPinned)
                 }

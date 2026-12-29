@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.memcard.android.BuildConfig
 import com.memcard.android.MemCardApp
 import com.memcard.android.data.repository.ManualMappingPortability
+import com.memcard.android.data.update.InstallLaunchResult
+import com.memcard.android.data.update.UpdateCheckResult
+import com.memcard.android.data.update.UpdateDownloadResult
 import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.shizuku.ShizukuState
 import com.memcard.android.ui.theme.MemCardTokens
@@ -61,6 +65,11 @@ fun SettingsScreen(
     val persistentOem by app.settingsPrefs.persistentOemService.collectAsState()
     val syncStatesOptIn by app.settingsPrefs.syncStatesOptIn.collectAsState()
     var feedback by remember { mutableStateOf<String?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
 
     val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -251,10 +260,105 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
                     SettingRow(
-                        title = "Versão instalada (mobile-apk)",
-                        subtitle = "Auto-update com SHA-256 na Fase 2",
-                        trailing = { StatusBadge(SyncStateBadge.SYNCED, "v${BuildConfig.VERSION_NAME}") },
+                        title = "Cache de capas e banners",
+                        subtitle = "Armazenado localmente para economizar dados",
+                        trailing = {
+                            OutlinedButton(
+                                onClick = {
+                                    val reclaimed = app.mediaCacheManager.clearCache()
+                                    val kb = (reclaimed / 1024L).coerceAtLeast(0L)
+                                    feedback = "Cache de mídia limpo ($kb KB liberados)."
+                                },
+                            ) { Text("Limpar cache") }
+                        },
                     )
+                    HorizontalDivider(color = MemCardTokens.BorderSubtleDark)
+                    SettingRow(
+                        title = "Versão instalada (mobile-apk)",
+                        subtitle = "v${BuildConfig.VERSION_NAME} · verificação SHA-256 obrigatória",
+                        trailing = {
+                            OutlinedButton(
+                                enabled = !checkingUpdate && !downloadingUpdate,
+                                onClick = {
+                                    checkingUpdate = true
+                                    updateMessage = null
+                                    scope.launch {
+                                        val res = app.appUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+                                        updateResult = res
+                                        updateMessage = when (res) {
+                                            is UpdateCheckResult.UpToDate -> "Você já está na versão mais recente."
+                                            is UpdateCheckResult.Unavailable -> res.reason
+                                            is UpdateCheckResult.Error -> res.message
+                                            is UpdateCheckResult.Available -> "Nova versão v${res.release.version} disponível (${res.release.sizeLabel})."
+                                        }
+                                        checkingUpdate = false
+                                    }
+                                },
+                            ) { Text(if (checkingUpdate) "Buscando…" else "Verificar") }
+                        },
+                    )
+                    val availableRelease = (updateResult as? UpdateCheckResult.Available)?.release
+                    if (availableRelease != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "SHA-256: ${availableRelease.sha256.take(16)}…",
+                                fontFamily = MemCardTokens.MonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MemCardTokens.TextMutedDark,
+                            )
+                            if (downloadingUpdate) {
+                                LinearProgressIndicator(
+                                    progress = { downloadProgress },
+                                    color = MemCardTokens.ElectricLime,
+                                    trackColor = MemCardTokens.BorderDark,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            OutlinedButton(
+                                enabled = !downloadingUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    downloadingUpdate = true
+                                    downloadProgress = 0f
+                                    updateMessage = "Baixando v${availableRelease.version} e validando SHA-256…"
+                                    scope.launch {
+                                        when (
+                                            val dl = app.appUpdater.downloadAndVerify(availableRelease) { copied, total ->
+                                                if (total > 0L) downloadProgress = (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                            }
+                                        ) {
+                                            is UpdateDownloadResult.Failed -> {
+                                                updateMessage = dl.reason
+                                            }
+                                            is UpdateDownloadResult.Verified -> {
+                                                when (val launch = app.appUpdater.launchInstaller(context, dl.apkFile)) {
+                                                    is InstallLaunchResult.Launched -> updateMessage = "Instalador aberto (SHA-256 validado)."
+                                                    is InstallLaunchResult.PermissionRequired -> updateMessage = "Autorize a instalação de apps deste app e toque novamente."
+                                                    is InstallLaunchResult.Error -> updateMessage = launch.message
+                                                }
+                                            }
+                                        }
+                                        downloadingUpdate = false
+                                    }
+                                },
+                            ) {
+                                Text(if (downloadingUpdate) "Baixando…" else "Baixar e instalar v${availableRelease.version}")
+                            }
+                        }
+                    }
+                    if (!updateMessage.isNullOrBlank()) {
+                        Text(
+                            updateMessage!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (updateResult is UpdateCheckResult.Error) MemCardTokens.StatusDanger else MemCardTokens.TextSuccess,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        )
+                    }
                 }
             }
         }

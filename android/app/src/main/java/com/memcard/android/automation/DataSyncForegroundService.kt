@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import com.memcard.android.MemCardApp
+import com.memcard.android.widget.MemCardSyncWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +56,7 @@ class DataSyncForegroundService : Service() {
                     }
                 }
             }
+            MemCardSyncWidgetProvider.requestRefresh(applicationContext)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
         }

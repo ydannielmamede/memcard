@@ -44,6 +44,7 @@ import com.memcard.android.domain.model.SyncStateBadge
 import com.memcard.android.shizuku.ShizukuState
 import com.memcard.android.ui.theme.BrandMark
 import com.memcard.android.ui.theme.CompactPill
+import com.memcard.android.ui.theme.GameCoverThumb
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.PrimaryLimeButton
 import com.memcard.android.ui.theme.StatusBadge
@@ -64,6 +65,7 @@ fun HomeScreen(
     val queueCount by app.database.syncQueueDao().observeCount().collectAsState(initial = 0)
     val recentLogs by app.database.syncAuditLogDao().observeRecent(6).collectAsState(initial = emptyList())
     val games by app.database.monitoredGameDao().observeAll().collectAsState(initial = emptyList())
+    val remoteIdsByGameId = remember(games) { games.associate { it.id to it.remoteGameId } }
 
     var serverOnline by remember { mutableStateOf<Boolean?>(null) }
     var latencyMs by remember { mutableStateOf(0L) }
@@ -246,20 +248,12 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF334155)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        log.gameTitle.take(2).uppercase(),
-                                        color = MemCardTokens.TextPrimaryDark,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
+                                GameCoverThumb(
+                                    remoteGameId = log.gameId?.let { remoteIdsByGameId[it] },
+                                    title = log.gameTitle,
+                                    sizeDp = 36,
+                                    cornerDp = 10,
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(log.gameTitle, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                     Text(log.detail, color = MemCardTokens.TextSecondaryDark, style = MaterialTheme.typography.labelSmall, maxLines = 1)

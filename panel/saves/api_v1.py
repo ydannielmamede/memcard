@@ -124,6 +124,8 @@ def api_v1_index(request):
                 "agents": "GET /api/v1/agents/",
                 "jobs": "GET /api/v1/jobs/",
                 "android_presets": "GET /api/v1/presets/android/",
+                "releases": "GET /api/v1/releases/?refresh=1",
+                "release_download": "GET /api/v1/releases/<platform>/download/",
                 "devices": "GET|POST /api/v1/devices/ (POST: admin)",
                 "tokens": "GET /api/v1/tokens/ (admin)",
                 "token_revoke": "POST /api/v1/tokens/<id>/revoke/ (admin)",
@@ -162,6 +164,8 @@ def api_v1_games_index(request):
             "is_favorite": g.is_favorite,
             "version_count": g.version_count,
             "open_conflicts": g.open_conflicts_count,
+            "has_cover": bool(g.cover),
+            "has_banner": bool(g.banner),
             "last_modified": g.last_modified.isoformat() if g.last_modified else None,
             "latest_version_id": g.latest_version_id,
             "latest_device": g.latest_device,
@@ -801,4 +805,80 @@ def api_v1_android_presets(request):
         return resp
     resp = HttpResponse(raw_bytes, content_type="application/json; charset=utf-8")
     resp["ETag"] = etag
+    return resp
+
+
+@require_GET
+@_api_v1_required
+def api_v1_releases(request):
+    """Lista releases oficiais (pc-appimage / mobile-apk) via API v1 com Bearer token."""
+    from .services.app_releases import get_app_releases
+
+    force_refresh = request.GET.get("refresh") == "1"
+    raw = get_app_releases(force_refresh=force_refresh)
+
+    def _enrich(entry: dict, platform: str) -> dict:
+        out = dict(entry)
+        if out.get("available"):
+            out["api_download_url"] = f"/api/v1/releases/{platform}/download/"
+        return out
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "repo": raw.get("repo", ""),
+            "pc_appimage": _enrich(raw.get("pc_appimage") or {}, "pc-appimage"),
+            "mobile_apk": _enrich(raw.get("mobile_apk") or {}, "mobile-apk"),
+        }
+    )
+
+
+@require_GET
+@_api_v1_required
+def api_v1_release_download(request, platform: str):
+    """Entrega binário local de release com X-MemCard-SHA256 ou redireciona para GitHub."""
+    from django.http import FileResponse, HttpResponseRedirect
+
+    from .services.app_releases import get_app_releases, resolve_local_release_file
+
+    if platform not in {"pc-appimage", "mobile-apk"}:
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": "invalid_platform",
+                "detail": "Plataforma inválida (use 'pc-appimage' ou 'mobile-apk').",
+            },
+            status=404,
+        )
+
+    releases = get_app_releases()
+    entry = releases.get("pc_appimage" if platform == "pc-appimage" else "mobile_apk") or {}
+    if entry.get("source") == "github" and str(entry.get("download_url") or "").startswith(
+        "https://"
+    ):
+        return HttpResponseRedirect(entry["download_url"])
+
+    local_path = resolve_local_release_file(platform)
+    if local_path is None or not local_path.is_file():
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": "release_unavailable",
+                "status": entry.get("status", "unavailable"),
+            },
+            status=404,
+        )
+
+    content_type = (
+        "application/vnd.android.package-archive"
+        if platform == "mobile-apk"
+        else "application/octet-stream"
+    )
+    resp = FileResponse(
+        local_path.open("rb"),
+        as_attachment=True,
+        filename=local_path.name,
+        content_type=content_type,
+    )
+    resp["X-MemCard-SHA256"] = str(entry.get("sha256") or "")
     return resp

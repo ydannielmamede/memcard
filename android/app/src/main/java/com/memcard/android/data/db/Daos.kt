@@ -118,6 +118,9 @@ interface SyncAuditLogDao {
     @Query("SELECT * FROM sync_audit_log ORDER BY timestampMs DESC LIMIT :limit")
     fun observeRecent(limit: Int = 20): Flow<List<SyncAuditLogEntity>>
 
+    @Query("SELECT * FROM sync_audit_log ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun getLatest(): SyncAuditLogEntity?
+
     @Insert
     suspend fun insert(entry: SyncAuditLogEntity): Long
 

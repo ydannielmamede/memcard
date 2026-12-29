@@ -10,13 +10,18 @@ import com.memcard.android.automation.NotificationHelper
 import com.memcard.android.automation.PeriodicReconcileWorker
 import com.memcard.android.automation.SessionSyncCoordinator
 import com.memcard.android.data.db.MemCardDatabase
+import com.memcard.android.data.media.MediaCacheManager
 import com.memcard.android.data.network.MemCardApiClient
+import com.memcard.android.data.repository.CloudCatalogRepository
 import com.memcard.android.data.repository.PresetRepository
 import com.memcard.android.data.repository.SettingsPrefs
 import com.memcard.android.data.security.SecretStore
+import com.memcard.android.data.update.AppUpdater
 import com.memcard.android.domain.usecase.DiscoverGamesUseCase
 import com.memcard.android.shizuku.ShizukuBridge
 import com.memcard.android.sync.SyncEngine
+import com.memcard.android.widget.MemCardSyncWidgetProvider
+import java.io.File
 
 class MemCardApp : Application() {
     lateinit var secretStore: SecretStore
@@ -41,6 +46,12 @@ class MemCardApp : Application() {
         private set
     lateinit var sessionCoordinator: SessionSyncCoordinator
         private set
+    lateinit var cloudCatalogRepository: CloudCatalogRepository
+        private set
+    lateinit var mediaCacheManager: MediaCacheManager
+        private set
+    lateinit var appUpdater: AppUpdater
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -57,7 +68,28 @@ class MemCardApp : Application() {
         )
         presetRepository = PresetRepository(this, apiClient, secretStore)
         discoverGamesUseCase = DiscoverGamesUseCase(this, presetRepository, storageRouter)
-        syncEngine = SyncEngine(this, database, secretStore, storageRouter)
+        syncEngine = SyncEngine(
+            context = this,
+            db = database,
+            secretStore = secretStore,
+            router = storageRouter,
+            onSyncCompleted = { MemCardSyncWidgetProvider.requestRefresh(this) },
+        )
+        cloudCatalogRepository = CloudCatalogRepository(
+            apiClient = apiClient,
+            secretStore = secretStore,
+            gameDao = database.monitoredGameDao(),
+        )
+        mediaCacheManager = MediaCacheManager(
+            cacheRoot = File(cacheDir, "media_cache"),
+            apiClient = apiClient,
+            secretStore = secretStore,
+        )
+        appUpdater = AppUpdater(
+            apiClient = apiClient,
+            secretStore = secretStore,
+            updatesDir = File(cacheDir, "updates"),
+        )
         notificationHelper = NotificationHelper(this).also { it.ensureChannels() }
         sessionCoordinator = SessionSyncCoordinator(
             context = this,

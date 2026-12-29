@@ -5,4 +5,7 @@
     <string name="notif_channel_session">Alertas de sessão</string>
     <string name="notif_channel_conflicts">Conflitos</string>
     <string name="notif_channel_system">Sistema e Shizuku</string>
+    <string name="widget_description">Mostra o status do MemCard e sincroniza saves em 1 toque.</string>
+    <string name="widget_idle_status">Pronto para sincronizar</string>
+    <string name="widget_sync_action">Sincronizar</string>
 </resources>

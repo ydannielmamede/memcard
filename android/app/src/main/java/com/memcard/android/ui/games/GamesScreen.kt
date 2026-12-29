@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import com.memcard.android.data.db.MonitoredGameEntity
 import com.memcard.android.domain.model.AccessLayer
 import com.memcard.android.domain.model.DiscoveredGameCandidate
 import com.memcard.android.domain.model.SyncStateBadge
+import com.memcard.android.ui.theme.GameCoverThumb
 import com.memcard.android.ui.theme.LayerChip
 import com.memcard.android.ui.theme.MemCardTokens
 import com.memcard.android.ui.theme.StatusBadge
@@ -74,6 +76,12 @@ fun GamesScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var discovered by remember { mutableStateOf<List<DiscoveredGameCandidate>?>(null) }
     var discovering by remember { mutableStateOf(false) }
+
+    LaunchedEffect(allGames.size) {
+        allGames.filter { it.remoteGameId == null }.forEach { game ->
+            app.cloudCatalogRepository.resolveRemoteGameId(game)
+        }
+    }
 
     val filters = listOf("Todos", "Automático", "Manual", "Cross-Save")
     val filtered = remember(allGames, query, activeFilter) {
@@ -304,15 +312,12 @@ private fun GameCard(game: MonitoredGameEntity, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF334155)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(game.title.take(2).uppercase(), color = MemCardTokens.TextPrimaryDark, fontWeight = FontWeight.Bold)
-            }
+            GameCoverThumb(
+                remoteGameId = game.remoteGameId,
+                title = game.title,
+                sizeDp = 46,
+                cornerDp = 12,
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(game.title, color = MemCardTokens.TextPrimaryDark, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 Text(

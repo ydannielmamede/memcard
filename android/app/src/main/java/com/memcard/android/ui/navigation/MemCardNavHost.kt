@@ -19,6 +19,7 @@ import androidx.navigation.navArgument
 import com.memcard.android.MemCardApp
 import com.memcard.android.ui.conflicts.ConflictsScreen
 import com.memcard.android.ui.games.GameDetailScreen
+import com.memcard.android.ui.games.GameTimelineScreen
 import com.memcard.android.ui.games.GamesScreen
 import com.memcard.android.ui.home.HomeScreen
 import com.memcard.android.ui.manual.ManualAddWizardScreen
@@ -104,6 +105,17 @@ fun MemCardNavHost(initialDeepLink: Uri? = null) {
                 ) { entry ->
                     val id = entry.arguments?.getLong("gameId") ?: return@composable
                     GameDetailScreen(
+                        gameId = id,
+                        onBack = { navController.popBackStack() },
+                        onOpenTimeline = { targetId -> navController.navigate("game/$targetId/timeline") },
+                    )
+                }
+                composable(
+                    route = "game/{gameId}/timeline",
+                    arguments = listOf(navArgument("gameId") { type = NavType.LongType }),
+                ) { entry ->
+                    val id = entry.arguments?.getLong("gameId") ?: return@composable
+                    GameTimelineScreen(
                         gameId = id,
                         onBack = { navController.popBackStack() },
                     )

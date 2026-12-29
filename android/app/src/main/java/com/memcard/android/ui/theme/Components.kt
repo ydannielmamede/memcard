@@ -1,6 +1,7 @@
 package com.memcard.android.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -45,14 +47,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.memcard.android.MemCardApp
+import com.memcard.android.data.media.MediaKind
 import com.memcard.android.domain.model.AccessLayer
 import com.memcard.android.domain.model.SyncStateBadge
 
@@ -317,3 +330,51 @@ fun SafetyConfirmBottomSheet(
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+fun GameCoverThumb(
+    remoteGameId: Long?,
+    title: String,
+    sizeDp: Int = 46,
+    cornerDp: Int = 12,
+    fallbackColor: Color = Color(0xFF334155),
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as? MemCardApp }
+    var imageBitmap by remember(remoteGameId) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(remoteGameId) {
+        if (remoteGameId == null || app == null) {
+            imageBitmap = null
+            return@LaunchedEffect
+        }
+        val bmp = app.mediaCacheManager.loadBitmap(MediaKind.COVER, remoteGameId, maxDimensionPx = 256)
+        imageBitmap = bmp?.asImageBitmap()
+    }
+
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(cornerDp.dp))
+            .background(fallbackColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = imageBitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = title.take(2).uppercase(),
+                color = MemCardTokens.TextPrimaryDark,
+                style = if (sizeDp >= 54) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}

@@ -39,6 +39,7 @@ class SyncEngine(
     private val secretStore: SecretStore,
     private val router: StorageProviderRouter,
     val ringBuffer: SafetyRingBuffer = SafetyRingBuffer(File(context.filesDir, "safety_backups")),
+    private val onSyncCompleted: (() -> Unit)? = null,
 ) {
     private val ludusaviCache = File(context.filesDir, "ludusavi_templates")
 
@@ -330,6 +331,7 @@ class SyncEngine(
             ),
         )
         db.syncAuditLogDao().trimToRecent()
+        onSyncCompleted?.invoke()
         return SyncOutcome(game.id, success, action, message, bytes, duration, conflictOpened)
     }
 

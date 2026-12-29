@@ -37,6 +37,12 @@ urlpatterns = [
     path("api/v1/games/", api_v1.api_v1_games, name="api_v1_games"),
     path("api/v1/games/index/", api_v1.api_v1_games_index, name="api_v1_games_index"),
     path("api/v1/presets/android/", api_v1.api_v1_android_presets, name="api_v1_android_presets"),
+    path("api/v1/releases/", api_v1.api_v1_releases, name="api_v1_releases"),
+    path(
+        "api/v1/releases/<str:platform>/download/",
+        api_v1.api_v1_release_download,
+        name="api_v1_release_download",
+    ),
     path("api/v1/sgdb/search/", api_v1.api_v1_sgdb_search, name="api_v1_sgdb_search"),
     path(
         "api/v1/sgdb/assets/<int:sgdb_game_id>/",
