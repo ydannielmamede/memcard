@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.5"
+AGENT_VERSION = "2.6.6"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -5009,32 +5009,60 @@ class BoundedSwitchQueue:
         self._lock = threading.Lock()
         if journal is not None:
             journal.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(journal or ":memory:", check_same_thread=False, timeout=1)
+        # Lifetime lease on a separate file: only one consumer may recover
+        # interrupted rows, but wrappers must still be able to submit work.
+        self._owner = sqlite3.connect(str(journal) + ".owner" if journal else ":memory:",
+                                      check_same_thread=False, timeout=0)
         try:
-            # A second watcher must not reclaim the first watcher's outstanding work.
-            self._db.execute("PRAGMA locking_mode=EXCLUSIVE")
-            self._db.execute("PRAGMA cache_size=-256")
-            with self._db as db:
-                db.execute("BEGIN EXCLUSIVE")
+            self._owner.execute("BEGIN EXCLUSIVE")
+            self._db = self._open(journal, recover=True)
+        except Exception:
+            self._owner.close()
+            raise
+
+    @staticmethod
+    def _open(journal: Path | None, *, recover: bool) -> sqlite3.Connection:
+        db = sqlite3.connect(journal or ":memory:", check_same_thread=False, timeout=3)
+        try:
+            db.execute("PRAGMA cache_size=-256")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE IF NOT EXISTS pending (
                     slug TEXT PRIMARY KEY, changed REAL NOT NULL,
                     running INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, retry_at REAL DEFAULT 0
                 )""")
-                # Monotonic clocks cannot be compared across boots.
-                db.execute("UPDATE pending SET running=0, changed=0")
+                if recover:
+                    # Monotonic clocks cannot be compared across boots.
+                    db.execute("UPDATE pending SET running=0, changed=0")
+            return db
         except Exception:
-            self._db.close()
+            db.close()
             raise
+
+    @classmethod
+    def submit(cls, journal: Path, key: str) -> None:
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        db = cls._open(journal, recover=False)
+        try:
+            with db:
+                cls._enqueue(db, key, time.monotonic())
+        finally:
+            db.close()
+
+    @staticmethod
+    def _enqueue(db: sqlite3.Connection, slug: str, ts: float) -> None:
+        db.execute("""INSERT INTO pending(slug, changed) VALUES (?, ?)
+            ON CONFLICT(slug) DO UPDATE SET changed=excluded.changed, running=0""", (slug, ts))
 
     def enqueue(self, slug: str, now_ts: float | None = None) -> None:
         ts = time.monotonic() if now_ts is None else float(now_ts)
         with self._lock, self._db as db:
-            db.execute("""INSERT INTO pending(slug, changed) VALUES (?, ?)
-                ON CONFLICT(slug) DO UPDATE SET changed=excluded.changed, running=0""", (slug, ts))
+            self._enqueue(db, slug, ts)
 
     def pop_ready(self, debounce_seconds: float, now_ts: float | None = None) -> list[str]:
         now = time.monotonic() if now_ts is None else float(now_ts)
         with self._lock, self._db as db:
+            db.execute("BEGIN IMMEDIATE")
             rows = db.execute("""SELECT slug FROM pending WHERE running=0
                 AND changed<=? AND retry_at<=? ORDER BY changed, rowid LIMIT ?""",
                 (now - max(0.0, debounce_seconds), datetime.now(timezone.utc).timestamp(), self.max_size)
@@ -5068,6 +5096,7 @@ class BoundedSwitchQueue:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+            self._owner.close()
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:

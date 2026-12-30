@@ -148,6 +148,25 @@ class UniversalSyncTests(SimpleTestCase):
         switch = _load_switch_pc_sync()
         return [(self.pc, self.pc.BoundedWatcherQueue), (switch, switch.BoundedSwitchQueue)]
 
+    def test_external_writer_does_not_recover_running_jobs_or_lose_new_events(self):
+        for mod, queue_cls in self.queues():
+            with self.subTest(queue=queue_cls):
+                journal = self.root / queue_cls.__name__
+                queue_cls.submit(journal, "first")
+                consumer = queue_cls(journal=journal)
+                try:
+                    self.assertEqual(consumer.pop_ready(0), ["first"])
+                    with self.assertRaises(mod.sqlite3.OperationalError):
+                        queue_cls(journal=journal)
+                    queue_cls.submit(journal, "second")
+                    self.assertEqual(consumer.pop_ready(0), ["second"])
+                    queue_cls.submit(journal, "first")
+                    consumer.complete("first")
+                    consumer.complete("second")
+                    self.assertEqual(consumer.pop_ready(0), ["first"])
+                finally:
+                    consumer.close()
+
     def test_watcher_recovery_overflow_and_edit_during_sync(self):
         for mod, queue_cls in self.queues():
             with self.subTest(queue=queue_cls):
