@@ -15,6 +15,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
 
 - [x] 1F. Preservar progresso e cópias de segurança diante de uma exclusão remota em PC e recompilados.
+- [x] 1G. Validar destinos e conteúdo de restauração nos recompilados. Reverter falhas de escrita e bloquear o envio de conjuntos parciais após interrupção.
 
 ## 2 · Contrato de sincronização
 
@@ -101,3 +102,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2H** · 103 testes passaram. Um envio offline de Alice sobrevive ao reinício com Bob, bloqueia a varredura automática desse jogo e volta a funcionar com Alice. O teste de sessão ativa não lê o conteúdo do jogo.
 
 - **2I** · 19 testes universais passaram. Com rclone real local, o PC simulou A → B → A com duas bases, o mesmo caminho e Ludusavi simulado. A resposta perdida não criou um terceiro ZIP. Nos recompilados um byte alterado na confirmação bloqueou o avanço do estado e a repetição encontrou o ZIP correto. A confirmação adiciona uma leitura remota por envio.
+
+- **1G** · 105 testes direcionados e 21 testes universais em rodada posterior passaram. Falha no segundo arquivo desfez as escritas, saída abrupta manteve o marcador e a cópia local. A recuperação de um conjunto parcial pede conferência do backup. Não houve ensaio com corte de energia real.

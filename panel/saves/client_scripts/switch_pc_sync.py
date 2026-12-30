@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.8"
+AGENT_VERSION = "2.6.9"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1346,12 +1346,14 @@ def collect_local_payload(game: GameMapping) -> dict[str, bytes]:
             if _is_meta_file(rel) or _matches_any(rel, game.ignore_patterns):
                 continue
             switch_rel = game.pc_to_switch_rel(rel)
+            if switch_rel in payload or _safe_zip_member(switch_rel) != switch_rel:
+                raise ValueError(f"Mapeamento de slot inválido ou duplicado: {switch_rel}")
             payload[switch_rel] = full.read_bytes()
     return payload
 
 
 def read_jksv_zip(
-    zip_path: Path, ignore_patterns: tuple[str, ...]
+    zip_path: Path, ignore_patterns: tuple[str, ...], *, strict: bool = False
 ) -> tuple[dict[str, bytes], dict[str, bytes]]:
     """Lê um `.zip` do JKSV e separa (arquivos_de_save, arquivos_de_metadados)."""
     saves: dict[str, bytes] = {}
@@ -1369,11 +1371,16 @@ def read_jksv_zip(
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise ValueError("Link simbólico não permitido no ZIP de save.")
             safe_rel = _safe_zip_member(info.filename)
+            if strict and (safe_rel is None or safe_rel != info.filename.replace("\\", "/")
+                           or safe_rel in saves):
+                raise ValueError(f"Entrada inválida ou repetida no save: {info.filename}")
             if safe_rel is None:
                 logger.warning("Entrada insegura ignorada no zip: %s", info.filename)
                 continue
             data = zf.read(info)
             if _is_meta_file(safe_rel):
+                if strict and PurePosixPath(safe_rel).name in meta:
+                    raise ValueError(f"Metadados ambíguos no save: {safe_rel}")
                 meta[PurePosixPath(safe_rel).name] = data
                 continue
             if _matches_any(safe_rel, ignore_patterns):
@@ -1464,7 +1471,7 @@ def _backup_local_dir(state_dir: Path, game: GameMapping) -> Path | None:
         backup_dest = backup_root / f"{stamp}-{suffix}"
         suffix += 1
     backup_dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(game.local_dir, backup_dest)
+    shutil.copytree(game.local_dir, backup_dest, symlinks=True)
 
     # Mantém apenas os últimos MAX_LOCAL_BACKUPS
     existing = sorted(p for p in backup_root.iterdir() if p.is_dir())
@@ -1473,11 +1480,52 @@ def _backup_local_dir(state_dir: Path, game: GameMapping) -> Path | None:
     return backup_dest
 
 
-def _apply_payload_to_local(game: GameMapping, payload: dict[str, bytes]) -> None:
-    game.local_dir.mkdir(parents=True, exist_ok=True)
+def _restore_targets(game: GameMapping, payload: dict[str, bytes]) -> dict[str, bytes]:
+    targets: dict[str, bytes] = {}
+    paths: set[str] = set()
+    for switch_rel, data in payload.items():
+        rel = game.switch_to_pc_rel(switch_rel)
+        if (_safe_zip_member(rel) != rel or ":" in rel or game.pc_to_switch_rel(rel) != switch_rel
+                or _matches_any(rel, game.ignore_patterns) or _is_meta_file(rel)):
+            raise ValueError(f"Destino inválido para {switch_rel}")
+        path = game.local_dir
+        for part in PurePosixPath(rel).parts:
+            path = path / part
+            if path.is_symlink():
+                raise ValueError(f"Link simbólico no destino de {rel}")
+        if path.exists() and not path.is_file():
+            raise ValueError(f"Destino ocupado para {rel}")
+        key = rel.casefold()
+        if key in paths:
+            raise ValueError(f"Destinos de save duplicados: {rel}")
+        paths.add(key)
+        targets[rel] = data
+    for key in paths:
+        if any(parent.as_posix() in paths for parent in PurePosixPath(key).parents):
+            raise ValueError(f"Arquivo e diretório no mesmo caminho: {key}")
+    return targets
 
-    # Remove apenas arquivos gerenciados (não-ignorados, não-meta) que deixaram de existir no zip
-    target_pc_paths = {game.switch_to_pc_rel(rel) for rel in payload}
+
+def _apply_payload_to_local(game: GameMapping, payload: dict[str, bytes]) -> None:
+    targets = _restore_targets(game, payload)
+    game.local_dir.mkdir(parents=True, exist_ok=True)
+    for pc_rel, data in targets.items():
+        dest = (game.local_dir / pc_rel).resolve()
+        dest.relative_to(game.local_dir.resolve())
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".pull-", dir=dest.parent)
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, dest)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+    # Defer removal of obsolete managed slots until every replacement succeeded.
     for root, dirnames, filenames in os.walk(game.local_dir):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fname in filenames:
@@ -1487,23 +1535,8 @@ def _apply_payload_to_local(game: GameMapping, payload: dict[str, bytes]) -> Non
             rel = full.relative_to(game.local_dir).as_posix()
             if _is_meta_file(rel) or _matches_any(rel, game.ignore_patterns):
                 continue
-            if rel not in target_pc_paths:
+            if rel not in targets:
                 full.unlink(missing_ok=True)
-
-    for switch_rel, data in payload.items():
-        pc_rel = game.switch_to_pc_rel(switch_rel)
-        dest = (game.local_dir / pc_rel).resolve()
-        dest.relative_to(game.local_dir.resolve())
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".pull-", dir=dest.parent)
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp_path, dest)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
 
 
 def _newest_local_mtime(game: GameMapping) -> float:
@@ -1766,6 +1799,15 @@ def sync_game(
 
     local_payload = collect_local_payload(game)
     local_hash = _hash_payload_map(local_payload)
+    recovery = _session_dir(config, game) / "restore.json"
+    if recovery.is_file():
+        interrupted = json.loads(recovery.read_text(encoding="utf-8"))
+        if local_hash in (interrupted["before"], interrupted["after"]):
+            if not dry_run:
+                recovery.unlink()
+        elif not force_pull:
+            return GameSyncResult(game.name, "conflict", "Restauração interrompida. Confira a cópia em "
+                                  + (interrupted.get("backup") or str(config.state_dir)))
 
     remote_folder, remote_entries = _resolve_remote_folder_and_zips(
         backend, game.jksv_folder, effective_profile, config.pc_prefix
@@ -1790,7 +1832,7 @@ def sync_game(
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:
                 zip_tmp = Path(tmpdir) / latest_remote.name
                 backend.download_file(remote_folder, latest_remote.name, zip_tmp)
-                remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns)
+                remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns, strict=True)
                 remote_hash = _hash_payload_map(remote_payload)
                 if not dry_run and remote_meta:
                     _cache_meta_files(config.state_dir, game.slug, remote_meta)
@@ -1822,7 +1864,7 @@ def sync_game(
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:
                 zip_tmp = Path(tmpdir) / latest_remote.name
                 backend.download_file(remote_folder, latest_remote.name, zip_tmp)
-                remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns)
+                remote_payload, remote_meta = read_jksv_zip(zip_tmp, game.ignore_patterns, strict=True)
                 if not dry_run and remote_meta:
                     _cache_meta_files(config.state_dir, game.slug, remote_meta)
         if not force_pull:
@@ -1839,8 +1881,25 @@ def sync_game(
                 detail=f"[dry-run] Puxaria '{latest_remote.name}' para {game.local_dir}.",
                 remote_zip=latest_remote.name,
             )
+        if not remote_payload or validate_required_files(game, remote_payload):
+            return GameSyncResult(game.name, "error", "Pacote incompleto. Save local preservado.")
+        _restore_targets(game, remote_payload)
+        _restore_targets(game, local_payload)
         backup_dir = _backup_local_dir(config.state_dir, game)
-        _apply_payload_to_local(game, remote_payload or {})
+        if _hash_payload_map(collect_local_payload(game)) != local_hash:
+            return GameSyncResult(game.name, "conflict", "O save local mudou durante a preparação.")
+        _atomic_write_json(recovery, {"before": local_hash, "after": remote_hash,
+                                      "backup": str(backup_dir or "")})
+        try:
+            _apply_payload_to_local(game, remote_payload)
+            if _hash_payload_map(collect_local_payload(game)) != remote_hash:
+                raise OSError("Falha ao conferir o conjunto restaurado.")
+        except Exception:
+            _apply_payload_to_local(game, local_payload)
+            if _hash_payload_map(collect_local_payload(game)) == local_hash:
+                recovery.unlink()
+            raise
+        recovery.unlink()
         _record_state(remote_hash, latest_remote.name, latest_remote.mod_time)
         extra = f" (backup local em {backup_dir})" if backup_dir else ""
         return GameSyncResult(

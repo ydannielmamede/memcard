@@ -310,6 +310,63 @@ class UniversalSyncTests(SimpleTestCase):
         self.assertEqual(queue.snapshot_len(), 0)
         self.assertEqual(sw._load_state(path)["games"][game.slug]["last_profile"], "Alice")
 
+    def test_recomp_restore_rolls_back_io_failure_and_blocks_partial_restart(self):
+        sw = _load_switch_pc_sync()
+        local = self.root / "game"
+        local.mkdir()
+        game = sw.GameMapping("Demo", "Demo", local)
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (game,))
+        backend = Mock()
+        backend.list_zips.return_value = [sw.RemoteZipEntry("Demo.zip", "today", 200)]
+        backend.download_root_file.return_value = False
+        before = {"a": b"first", "b": b"second", "older": b"progress"}
+        after = {"a": b"new first", "b": b"new second"}
+        for key, data in before.items():
+            (local / key).write_bytes(data)
+        state = {"games": {game.slug: {"last_synced_hash": sw._hash_payload_map(before)}}}
+        backend.download_file.side_effect = lambda folder, name, dest: sw.write_jksv_zip(dest, after, {})
+
+        def sync():
+            return sw.sync_game(game, config=cfg, backend=backend, state=state, ignore_running=True)
+
+        replace = sw.os.replace
+        for fault in (OSError("disk"), SystemExit("power")):
+            with self.subTest(fault=type(fault)):
+                def interrupt(src, dest):
+                    if dest == local / "b" and Path(src).read_bytes() == after["b"]:
+                        raise fault
+                    return replace(src, dest)
+                with patch.object(sw.os, "replace", side_effect=interrupt):
+                    with self.assertRaises(type(fault)):
+                        sync()
+                self.assertEqual(state["games"][game.slug]["last_synced_hash"], sw._hash_payload_map(before))
+                marker = sw._session_dir(cfg, game) / "restore.json"
+                if isinstance(fault, OSError):
+                    self.assertEqual(sw.collect_local_payload(game), before)
+                    self.assertFalse(marker.exists())
+                else:
+                    self.assertTrue(marker.is_file())
+                    self.assertEqual(sync().action, "conflict")
+                    backend.upload_file.assert_not_called()
+                    backups = list((cfg.state_dir / "backups" / game.slug).iterdir())
+                    for backup in backups:
+                        self.assertEqual((backup / "a").read_bytes(), before["a"])
+                    self.assertTrue(backups)
+
+    def test_recomp_restore_rejects_ambiguous_targets_before_changing_any_file(self):
+        sw = _load_switch_pc_sync()
+        game = sw.GameMapping("Demo", "Demo", self.root)
+        for key in ("Slot", "slot/child", "../other"):
+            with self.assertRaises(ValueError):
+                sw._apply_payload_to_local(game, {"slot": b"one", key: b"two"})
+            self.assertEqual(list(self.root.iterdir()), [self.slot])
+        archive = self.root / "invalid.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("slot", b"one")
+            zf.writestr("../other", b"two")
+        with self.assertRaises(ValueError):
+            sw.read_jksv_zip(archive, (), strict=True)
+
     def test_profile_switch_cannot_publish_unsynced_progress_to_another_player(self):
         sw = _load_switch_pc_sync()
         game = sw.GameMapping("Demo", "Demo", self.root)
