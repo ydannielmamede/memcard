@@ -62,6 +62,7 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino local. O PC registrou 46,36 MB de RSS e 0,050% de um núcleo. O agente de recompilados registrou 44,90 MB e 0,017%. A medição de memória excluiu os filhos. Uso em rede, bateria e impacto durante partidas continuam em aberto.
 
 - [x] 2A.1. Medir repouso e reduzir a memória dos dois monitores Linux com destino local.
+- [x] 2B.1. Evitar processos por consulta ausente em bibliotecas locais de recompilados.
 - [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
 - [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
 - [ ] **2C. Reduzir o trabalho por sincronização.** Consultar revisões antes de preparar ZIPs. Processar arquivos em blocos, limitar operações simultâneas e indexar caminhos alterados. Invalidar o índice quando a evidência de conteúdo ficar inconclusiva. Preservar a conferência de integridade.
@@ -138,3 +139,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **1C.4** · Oito testes Linux passaram. Uma troca concluída é conferida e preservada. Uma troca parcial com arquivos reconhecidos reverte pelo backup verificado na sincronização seguinte. Se houver edição externa ou backup danificado, o marcador continua bloqueando. O atalho bloqueia enquanto houver marcador, sincronize com o jogo fechado para recuperar.
 
 - **2A.1** · Em três janelas de 10 s por agente e um jogo, os picos com inotify caíram de 46,52 para 29,74 MB no PC e de 44,86 para 29,67 MB nos recompilados. CPU máxima entre janelas de 0,199% e 0,100% de um núcleo. Com varredura, 29,60 e 29,57 MB. Amostragem a cada 250 ms com RSS dos filhos diretos separado. Ainda faltam rede, desktop minimizado, carga real e teste prolongado. Passaram 97 testes.
+
+- **2B.1** · Em 100 jogos com diretórios locais vazios, a mediana até o primeiro estado do monitor Switch caiu de 20,028 para 0,501 s. Em três janelas de 10 s, RSS máximo de 29,74 MB no PC e 29,72 no Switch entre inotify e varredura. Os 45 testes passaram. A medida é de inicialização do monitor em disco local, sem equivalência com latência de abertura de jogo ou WebDAV.

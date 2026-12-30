@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.12"
+AGENT_VERSION = "2.6.13"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1187,6 +1187,17 @@ class RcloneBackend:
 
     def list_zips(self, jksv_folder: str) -> list[RemoteZipEntry]:
         target = self._remote_folder(jksv_folder)
+        if os.path.isabs(self.remote):
+            # Preserve rclone's timestamp spelling for existing archives. Only
+            # short-circuit a successful scan of an empty local destination.
+            try:
+                with os.scandir(target) as entries:
+                    if not any(item.name.lower().endswith(".zip") for item in entries):
+                        return []
+            except FileNotFoundError:
+                if not Path(self.remote).is_dir():
+                    raise
+                return []
         proc = subprocess.run(
             [self.rclone_bin, "lsjson", "--files-only", target],
             capture_output=True,
@@ -1275,6 +1286,13 @@ class RcloneBackend:
         """Baixa um arquivo da raiz de `/jksv/` (ex.: `.memcard-switch-sync.json`). Retorna False se não existir."""
         base = self.remote.rstrip("/")
         src = f"{base}{filename}" if base.endswith(":") else f"{base}/{filename}"
+        if os.path.isabs(self.remote):
+            try:
+                os.lstat(src)
+            except FileNotFoundError:
+                if not Path(self.remote).is_dir():
+                    raise
+                return False
         dest.parent.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
             [self.rclone_bin, "copyto", src, str(dest)],

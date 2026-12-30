@@ -26,6 +26,23 @@ class UniversalSyncTests(SimpleTestCase):
         self.rel = "drive-0/" + self.slot.as_posix().lstrip("/")
         self.ludu = _FakeLudusavi([self.slot])
 
+    def test_local_empty_library_does_not_spawn_per_game_processes(self):
+        sw = _load_switch_pc_sync()
+        backend = sw.RcloneBackend(str(self.root))
+        folder = self.root / "Pilot"
+        folder.mkdir()
+        with patch.object(sw.subprocess, "run", side_effect=AssertionError("rclone")):
+            self.assertEqual(backend.list_zips("Pilot"), [])
+            self.assertFalse(backend.download_root_file(".markers/absent", self.root / "test"))
+        (folder / "slot.ZIP").write_bytes(b"example")
+        with patch.object(sw.subprocess, "run", return_value=SimpleNamespace(
+            returncode=0, stdout='[{"Name":"slot.ZIP","Size":7,"ModTime":"test"}]'
+        )) as run:
+            self.assertEqual(backend.list_zips("Pilot")[0].mod_time, "test")
+            run.assert_called_once()
+        with self.assertRaises(FileNotFoundError):
+            sw.RcloneBackend(str(self.root / "missing")).list_zips("Pilot")
+
     def test_stale_process_reads_latest_base_and_preserves_other_games(self):
         backend = _FakeBackend({self.rel: self.slot.read_bytes()})
         stale = self.pc._load_state(self.cfg.state_dir)
