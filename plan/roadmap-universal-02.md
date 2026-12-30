@@ -64,6 +64,7 @@ Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino l
 
 - [x] 2A.1. Medir repouso e reduzir a memória dos dois monitores Linux com destino local.
 - [x] 2B.1. Evitar processos por consulta ausente em bibliotecas locais de recompilados.
+- [x] 2C.1. Evitar releitura de conteúdo em revisões Linux já confirmadas e estáveis.
 - [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
 - [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
 - [ ] **2C. Reduzir o trabalho por sincronização.** Consultar revisões antes de preparar ZIPs. Processar arquivos em blocos, limitar operações simultâneas e indexar caminhos alterados. Invalidar o índice quando a evidência de conteúdo ficar inconclusiva. Preservar a conferência de integridade.
@@ -150,3 +151,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **1C.5** · Os 36 testes JVM e lint de release passaram. O Android verifica a escolha com os dois identificadores de conteúdo disponíveis, relê o destino depois de gravar e só libera uma troca interrompida com conjunto completo ou restauração assistida. As verificações WebDAV dependem dos metadados do servidor e ainda não há transporte Android de conjuntos v1.
 
 - **3B.1** · O desktop soma a fila local e os conflitos no indicador. Android mostra o motivo por jogo e diferencia os aparelhos ao escolher. Os testes React passaram nos 244 casos, e o Android passou em 36 testes JVM e lint de release. A observação de usuários reais continua pendente.
+
+- **2C.1** · A identificação inclui boot, filesystem local conhecido, dispositivo, inode, caminho, tamanho, mtime e ctime em ns. A transferência e a confirmação nova continuam verificando conteúdo. Em 25 comparações de dois slots com Django local, p95 de 14,02 ms e zero bytes de conteúdo de save transferidos. A medição exclui abertura do jogo e cofre.

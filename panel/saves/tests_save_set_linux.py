@@ -26,6 +26,40 @@ class LinuxPilotTests(SimpleTestCase):
         self.addCleanup(self.agent.close)
         self.info = {"set": "demo", "device": 1, "schema": 1, "head": None, "uploads_enabled": True}
 
+    def test_only_verified_unchanged_revision_can_skip_reading_content(self):
+        manifest = pilot._capture(self.roots)
+        receipt = {"content_id": content_id(manifest), "revision": "a"}
+        info = dict(self.info, head={"receipt": receipt, "confirmed_here": True, "manifest": manifest})
+        binding = {"url": self.url, "set": "demo", "device": 1,
+                   "roots": {name: str(path) for name, path in self.roots.items()}}
+        pilot._atomic_write_json(self.agent.state_file, {"binding": binding, "base": receipt})
+        with patch.object(self.agent, "_head", return_value=info), patch.object(
+            pilot, "_fingerprint", return_value="same"
+        ), patch.object(pilot, "_capture", wraps=pilot._capture) as capture:
+            self.assertEqual(self.agent.sync(), "confirm")
+            self.assertEqual(self.agent.sync(), "confirm")
+            self.assertEqual(capture.call_count, 1)
+            with patch.object(pilot, "_fingerprint", return_value=None):
+                self.assertEqual(self.agent.sync(), "confirm")
+                self.assertEqual(capture.call_count, 2)
+            info["head"]["receipt"] = dict(receipt, revision="b")
+            with patch.object(self.agent, "_request", side_effect=TimeoutError):
+                with self.assertRaises(TimeoutError):
+                    self.agent.sync()
+            self.assertEqual(capture.call_count, 3)
+
+    def test_replacing_same_length_file_invalidates_index_even_with_preserved_mtime(self):
+        slot = self.roots["meta"] / "slot"
+        stat = slot.stat()
+        with patch.object(pilot, "_local_devices", return_value={stat.st_dev}), patch.object(
+            pilot.time, "time_ns", return_value=stat.st_ctime_ns + 10**12
+        ):
+            first = pilot._fingerprint(self.roots)
+            slot.write_bytes(b"EDIT")
+            pilot.os.utime(slot, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            second = pilot._fingerprint(self.roots)
+            self.assertFalse(first and first == second)
+
     def test_controlled_session_refuses_concurrent_work_and_blocks_conflicts(self):
         def play():
             with self.assertRaises(TimeoutError):

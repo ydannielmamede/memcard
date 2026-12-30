@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import statistics
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -165,8 +167,18 @@ def check_linux_round_trip(url, game_id):
         assert b.run_session(play_b) == "publish"
         assert a.sync() == "apply"
         verify(a, b"second")
-        with patch.object(a, "_download", side_effect=AssertionError("unnecessary download")):
+        with (
+            patch.object(a, "_download", side_effect=AssertionError("unnecessary download")),
+            patch.object(a, "_publish", side_effect=AssertionError("unnecessary upload")),
+        ):
             assert a.sync() == "confirm"
+            latency = []
+            for _ in range(25):
+                start = time.monotonic()
+                assert a.sync() == "confirm"
+                latency.append(1000 * (time.monotonic() - start))
+            p95 = statistics.quantiles(latency, n=100, method="inclusive")[94]
+            print(f"25 unchanged comparisons over loopback, p95 {p95:.2f} ms, no save payload")
         save(a, b"third")
         original = a._publish
 

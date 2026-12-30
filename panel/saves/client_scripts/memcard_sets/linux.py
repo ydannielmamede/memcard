@@ -10,6 +10,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -100,6 +101,49 @@ class _Reply:
 
 def _fail_scan(error):
     raise error
+
+
+def _local_devices():
+    """Use an unchanged-file shortcut only on known local, fine-grained filesystems."""
+    try:
+        devices = set()
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            meta, fs = line.split(" - ", 1)
+            if fs.split()[0] in {"ext4", "xfs", "btrfs", "tmpfs"}:
+                major, minor = meta.split()[2].split(":")
+                devices.add(os.makedev(int(major), int(minor)))
+        return devices
+    except (OSError, ValueError, IndexError):
+        return set()
+
+
+def _fingerprint(roots):
+    """Advisory fast path for an already acknowledged, unchanged revision only."""
+    devices = _local_devices()
+    entries = []
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        for root, directory in roots.items():
+            if directory.is_symlink() or not directory.is_dir():
+                return None
+            for parent, dirs, names in os.walk(directory, onerror=_fail_scan):
+                if any((Path(parent) / name).is_symlink() for name in dirs):
+                    return None
+                for name in names:
+                    source = Path(parent) / name
+                    st = source.lstat()
+                    if (st.st_dev not in devices or not stat.S_ISREG(st.st_mode)
+                            or st.st_nlink != 1 or st.st_ctime_ns % 1_000_000 == 0
+                            or st.st_ctime_ns >= time.time_ns() - 10_000_000
+                            or not os.access(source, os.R_OK) or len(entries) >= MAX_FILES):
+                        return None
+                    entries.append([root, source.relative_to(directory).as_posix(), st.st_dev,
+                                    st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size])
+        if entries and boot:
+            return hashlib.sha256(json.dumps([boot, sorted(entries)]).encode()).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _capture(roots, destination=None):
@@ -467,6 +511,10 @@ class LinuxSaveSet:
             _atomic_write_json(self.state_file, state)
         base = state["base"]
         head = info["head"]
+        confirmed = head and head["confirmed_here"] and head["receipt"] == base
+        fingerprint = _fingerprint(self.roots) if confirmed else None
+        if fingerprint and fingerprint == state.get("fingerprint") and not state.get("pending"):
+            return "confirm"
         local = _capture(self.roots)
         local_id = _identity(local)
         remote_id = head["receipt"]["content_id"] if head else None
@@ -512,7 +560,11 @@ class LinuxSaveSet:
                 _apply(self.roots, self.state_dir, local, head["manifest"], stage)
         if action == "publish" and _identity(_capture(self.roots)) != receipt["content_id"]:
             raise InvalidSet("Alteração local antes da confirmação.")
-        if action == "confirm" and head["confirmed_here"] and base == receipt:
+        if action == "confirm" and confirmed:
+            if fingerprint and fingerprint == _fingerprint(self.roots):
+                _atomic_write_json(self.state_file, {
+                    "binding": binding, "base": receipt, "fingerprint": fingerprint,
+                })
             return "confirm"
         _atomic_write_json(self.state_file, {"binding": binding, "base": receipt})
         revision = receipt["revision"]
