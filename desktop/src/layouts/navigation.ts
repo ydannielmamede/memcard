@@ -37,25 +37,19 @@ export type NavGroup = { label?: string; items: NavItem[] };
 /** Destinos unificados (Conectar foi fundido em Conexões). */
 export const navGroups: NavGroup[] = [
   {
-    label: "JOGOS",
+    items: [
+      { id: "nav2", label: "Jogos", to: "/games", icon: navGames },
+      { id: "nav3", label: "Pendências", to: "/conflicts", icon: navConflicts },
+      { id: "nav8", label: "Ajustes", to: "/settings", icon: navSettings },
+    ],
+  },
+  {
+    label: "FERRAMENTAS",
     items: [
       { id: "nav1", label: "Visão geral", to: "/overview", icon: navOverview },
-      { id: "nav2", label: "Jogos", to: "/games", icon: navGames },
-      { id: "nav3", label: "Conflitos", to: "/conflicts", icon: navConflicts },
-    ],
-  },
-  {
-    label: "SINCRONIZAÇÃO",
-    items: [
       { id: "nav4", label: "Este PC", to: "/pc-sync", icon: navPcSync },
       { id: "nav6", label: "Conexões", to: "/integrations", icon: navIntegrations },
-    ],
-  },
-  {
-    label: "SISTEMA",
-    items: [
       { id: "nav7", label: "Armazenamento", to: "/storage", icon: navStorage },
-      { id: "nav8", label: "Configurações", to: "/settings", icon: navSettings },
     ],
   },
 ];

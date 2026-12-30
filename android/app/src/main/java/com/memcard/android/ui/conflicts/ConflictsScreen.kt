@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,6 +66,9 @@ fun ConflictsScreen() {
     val scope = rememberCoroutineScope()
 
     val conflicts by app.database.cachedConflictDao().observeOpen().collectAsState(initial = emptyList())
+    val queue by app.database.syncQueueDao().observeAll().collectAsState(initial = emptyList())
+    val games by app.database.monitoredGameDao().observeAll().collectAsState(initial = emptyList())
+    val titles = games.associate { it.id to it.title }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var showCloudConfirm by remember { mutableStateOf<CachedConflictEntity?>(null) }
@@ -85,9 +89,23 @@ fun ConflictsScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Conflitos", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
+            Text("Pendências", style = MaterialTheme.typography.headlineMedium, color = c.TextPrimary)
             if (conflicts.isNotEmpty()) {
                 StatusBadge(SyncStateBadge.CONFLICT, "${conflicts.size} aberto(s)")
+            }
+        }
+
+        if (queue.isNotEmpty()) {
+            Text("Aguardando sincronização · ${queue.size}", color = c.TextPrimary)
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)) {
+                items(queue.size) { index ->
+                    val task = queue[index]
+                    Text(
+                        "${titles[task.gameId] ?: "Jogo"} · ${task.reason}",
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        color = c.TextSecondary,
+                    )
+                }
             }
         }
 
@@ -99,7 +117,7 @@ fun ConflictsScreen() {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    "Nenhum conflito aberto. Todos os seus saves estão protegidos.",
+                    feedback ?: "Nenhum conflito aberto.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.TextSecondary,
                     modifier = Modifier.padding(18.dp),
@@ -221,8 +239,8 @@ fun ConflictsScreen() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PrimaryLimeButton("Usar versão da nuvem", onClick = { showCloudConfirm = active })
-            SecondaryNeutralButton("Manter save deste Android", onClick = {
+            PrimaryLimeButton("Continuar de ${active.remoteDeviceName.ifBlank { "outro aparelho" }}", onClick = { showCloudConfirm = active })
+            SecondaryNeutralButton("Continuar deste Android", onClick = {
                 scope.launch {
                     feedback = app.syncEngine.resolveConflict(active, ConflictResolutionAction.KeepLocal).message
                 }
@@ -241,7 +259,7 @@ fun ConflictsScreen() {
         SafetyConfirmBottomSheet(
             title = "Substituir save local?",
             description = "A versão da nuvem (${conflict.remoteDeviceName}) substituirá o save atual de ${conflict.gameTitle} neste Android.",
-            backupSlotNote = "Backup local salvo automaticamente no slot 1/5 antes da troca.",
+            backupSlotNote = "Antes da troca, o MemCard salva uma cópia do progresso local disponível.",
             confirmLabel = "Usar versão da nuvem",
             onConfirm = {
                 showCloudConfirm = null

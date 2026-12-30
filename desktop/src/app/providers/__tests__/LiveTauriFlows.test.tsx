@@ -967,7 +967,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
   });
 
-  it("Sidebar hides Conflitos badge when openConflicts is 0", async () => {
+  it("Sidebar hides Pendências badge when openConflicts is 0", async () => {
     const prevImpl = invokeMock.getMockImplementation();
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "server_get_overview") {
@@ -977,10 +977,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/shell");
-    await waitFor(() => expect(screen.getByText("Conflitos")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Pendências")).toBeInTheDocument());
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("server_get_overview", { forceRefresh: true }));
-    const conflictsLink = screen.getByRole("link", { name: "Conflitos" });
-    expect(conflictsLink.textContent).toBe("Conflitos");
+    const conflictsLink = screen.getByRole("link", { name: "Pendências" });
+    expect(conflictsLink.textContent).toBe("Pendências");
   });
 
   it("Sidebar displays live openConflicts count from server instead of static 2", async () => {
@@ -993,7 +993,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prevImpl?.(cmd, args);
     });
     renderLive("/shell");
-    await waitFor(() => expect(screen.getByRole("link", { name: /Conflitos.*3/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("link", { name: /Pendências.*3/ })).toBeInTheDocument());
   });
 
   it("UiPrefs follows system light theme in Tauri mode without manual toggle button", async () => {

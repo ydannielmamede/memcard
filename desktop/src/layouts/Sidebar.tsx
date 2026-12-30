@@ -10,7 +10,9 @@ export const Sidebar = memo(function Sidebar() {
   const { theme, sidebarCollapsed, isAutoCollapsed, toggleSidebarCollapsed } = useUiPrefs();
   const backend = useBackend();
   const brandIcon = theme === "light" ? shellIconsLight.brandMemory : shellIcons.brandMemory;
-  const openConflictsCount = backend.overview?.openConflicts ?? 0;
+  const pendingCount = (backend.overview?.openConflicts ?? 0)
+    + (backend.pcAgent?.watcherStatus?.queueLen ?? 0)
+    + (backend.switchAgent?.watcherStatus?.queueLen ?? 0);
 
   return (
     <nav
@@ -53,8 +55,8 @@ export const Sidebar = memo(function Sidebar() {
               ) : null}
               {group.items.map((item) => {
                 const badge =
-                  item.id === "nav3" && openConflictsCount > 0
-                    ? String(openConflictsCount)
+                  item.id === "nav3" && pendingCount > 0
+                    ? String(pendingCount)
                     : undefined;
                 return (
                   <NavLink

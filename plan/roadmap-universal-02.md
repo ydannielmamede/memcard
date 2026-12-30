@@ -83,6 +83,7 @@ Medir também o tempo entre fechar em A e ficar disponível em B por tamanho de 
 
 - [x] 3A.1. Oferecer seleção em lote de atalhos locais na tela Jogos e revisar o modo manual a cada item.
 - [ ] **3A. Parear e ativar.** Oferecer QR ou URL, detectar instalações, explicar permissões quando necessárias e agrupar jogos prontos, jogos que precisam de acesso e jogos com outra nuvem ativa. Permitir ativação em lote dos compatíveis e respeitar o modo manual.
+- [x] 3B.1. Reunir fila e conflitos em Pendências, destacar Jogos e Ajustes e manter as ferramentas disponíveis.
 - [ ] **3B. Simplificar o uso diário.** Organizar desktop e Android em Jogos, Pendências e Ajustes. Manter ferramentas avançadas acessíveis. Indicar por jogo o modo disponível, a origem do progresso e a última confirmação. Explicar quando o monitor precisa estar ativo ou o jogo precisa ser aberto pelo atalho.
 - [ ] **3C. Resolver exceções.** Apresentar as versões por aparelho, perfil e horário. Oferecer ações como “Continuar do PC”, “Continuar do celular” e “Desfazer”. Revalidar a revisão no momento da escolha. Diferenciar cópia local disponível, envio pendente, escolha registrada e aplicação confirmada.
 - [ ] **3D. Testar a compreensão.** Observar pessoas usando o produto pela primeira vez. Medir tempo, erros, pedidos de ajuda e entendimento sobre qual save será usado. Testar teclado, leitor de tela, texto ampliado e telas pequenas.
@@ -147,3 +148,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **3A.1** · A seleção de atalhos .desktop, Lutris e não Steam exige confirmação sobre outra nuvem. A verificação local rejeita pastas inacessíveis, mudança de perfil configurado e nomes ambíguos. O resultado diferencia atalho ativo, Steam aberta e falta de confirmação. Foram 244 testes React e 204 Rust. Detecção automática de outras nuvens e pareamento físico seguem em aberto.
 
 - **1C.5** · Os 36 testes JVM e lint de release passaram. O Android verifica a escolha com os dois identificadores de conteúdo disponíveis, relê o destino depois de gravar e só libera uma troca interrompida com conjunto completo ou restauração assistida. As verificações WebDAV dependem dos metadados do servidor e ainda não há transporte Android de conjuntos v1.
+
+- **3B.1** · O desktop soma a fila local e os conflitos no indicador. Android mostra o motivo por jogo e diferencia os aparelhos ao escolher. Os testes React passaram nos 244 casos, e o Android passou em 36 testes JVM e lint de release. A observação de usuários reais continua pendente.

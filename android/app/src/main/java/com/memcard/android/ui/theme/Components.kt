@@ -213,8 +213,8 @@ data class NavTabItem(
 val MemCardTabs = listOf(
     NavTabItem("home", "Início", Icons.Filled.Home, Icons.Outlined.Home),
     NavTabItem("games", "Jogos", Icons.Filled.Gamepad, Icons.Outlined.Gamepad),
-    NavTabItem("conflicts", "Conflitos", Icons.Filled.Warning, Icons.Outlined.WarningAmber),
-    NavTabItem("settings", "Configurações", Icons.Filled.Settings, Icons.Outlined.Settings),
+    NavTabItem("conflicts", "Pendências", Icons.Filled.Warning, Icons.Outlined.WarningAmber),
+    NavTabItem("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
 @Composable

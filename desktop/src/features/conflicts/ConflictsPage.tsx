@@ -114,7 +114,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     return (
       <>
         <PageHeader
-          title="Conflitos"
+          title="Pendências"
           subtitle="Compare o que mudou e escolha qual versão manter."
         />
         <div className={styles.content}>
@@ -194,9 +194,11 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
       });
       setNote("");
       setConfirmText("");
-      const text = `Conflito #${res.conflictId} resolvido (${res.action})${res.directivePublished ? " · diretiva publicada ao agente." : "."}`;
+      const text = res.directivePublished
+        ? "Escolha enviada. Aguarde a confirmação do aparelho."
+        : "Escolha registrada no servidor. A aplicação no aparelho ainda precisa ser confirmada.";
       setFeedback(text);
-      toast.success(`Conflito #${res.conflictId} resolvido!`);
+      toast.success("Escolha registrada");
       await Promise.all([loadConflicts(), backend.refreshOverview(true)]);
     } catch (err) {
       handleActionError(err);
@@ -214,7 +216,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        title="Conflitos"
+        title="Pendências"
         subtitle="Compare o que mudou e escolha qual versão manter."
         actions={
           <SegmentedControl<"open" | "resolved" | "all">
@@ -239,6 +241,15 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
         }
       />
       <div className={styles.content}>
+        {[
+          { name: "PC", status: backend.pcAgent?.watcherStatus },
+          { name: "Recompilados", status: backend.switchAgent?.watcherStatus },
+        ].map(({ name, status }) => status && status.queueLen > 0 ? (
+          <Callout key={name} tone="warning" title={`${name} · ${status.queueLen} na fila`}
+            actions={<LinkButton to="/pc-sync">Ver monitor</LinkButton>}>
+            {status.paused ? "Monitor pausado." : "Mantenha o monitor ativo para concluir a sincronização."}
+          </Callout>
+        ) : null)}
         <DataStateBanner
           loading={loading}
           error={errorMsg}
