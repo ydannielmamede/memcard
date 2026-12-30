@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.0"
+AGENT_VERSION = "2.6.1"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1726,7 +1726,7 @@ def sync_game(
             and latest_remote.mod_time == last_remote_mtime
             and bool(last_synced_hash)
         )
-        if same_as_last_remote and mode != "pull" and not force_pull:
+        if same_as_last_remote and mode == "sync" and not force_pull:
             remote_hash = last_synced_hash
         else:
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:
@@ -1966,6 +1966,8 @@ def sync_game(
         return res_sw
 
     if mode == "pull":
+        if local_changed and not remote_changed:
+            return GameSyncResult(game=game.name, action="local_ahead", detail="Progresso local preservado para envio.")
         if local_changed and remote_changed:
             msg = (
                 f"Conflito detectado em '{game.name}': tanto Switch ('{latest_remote.name}') "
@@ -1976,6 +1978,8 @@ def sync_game(
         return _do_pull()
 
     if mode == "push":
+        if remote_changed and not local_changed:
+            return GameSyncResult(game=game.name, action="server_ahead", detail="Progresso remoto preservado para a próxima abertura.")
         if local_changed and remote_changed:
             msg = (
                 f"Conflito detectado em '{game.name}': tanto Switch ('{latest_remote.name}') "

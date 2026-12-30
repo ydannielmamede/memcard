@@ -9,7 +9,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 1 · Proteger o progresso
 
 - [x] 1A. Remover limpeza destrutiva e migração implícita no envio. Validar pacotes de outros dispositivos e impedir promoção de layout ambíguo. Exercitar rclone em diretório temporário.
-- [ ] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
+- [x] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
 - [ ] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
 - [ ] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
 - [ ] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
@@ -41,3 +41,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## Registro de validação
 
 - **1A** · 40 testes passaram, incluindo rclone local com ZIP Android, arquivo de terceiro e legado. A migração explícita preserva itens fora do pacote. O layout Android precisa coincidir com uma instalação conhecida.
+
+- **1B** · 59 testes passaram. Incluem divergência prévia, edição concorrente durante a partida, alteração offline de um lado e o relógio simulado do monitor.

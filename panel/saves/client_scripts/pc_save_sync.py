@@ -54,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.11"
+AGENT_VERSION = "1.3.12"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -5935,7 +5935,7 @@ def publish_pc_client_status(
             "wrapped": g.wrapped,
             "local_dir": g.save_dirs[0] if g.save_dirs else "",
             "action": r.action if r else "",
-            "synced_at": now_iso,
+            "synced_at": now_iso if r and r.action in {"up_to_date", "pulled", "pushed"} else "",
         }
     payload = {
         "device_id": device_id,
@@ -6131,9 +6131,17 @@ def run_wrapped_game(
         origin="wrapper",
         active_game=None,
     )
-    post = sync_pc_game(
-        game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="push", dry_run=dry_run
-    )
+    # Never promote the losing side of an unresolved pre-launch conflict.
+    if pre.action in {"conflict", "error", "skipped_corrupt"}:
+        post = pre
+    else:
+        try:
+            post = sync_pc_game(
+                game, config=config, backend=backend, ludusavi=ludusavi, state=state,
+                mode="sync", dry_run=dry_run,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            post = PcSyncResult(game=game.name, action="error", detail=str(exc))
     post_ms = int((time.monotonic() - post_t0) * 1000)
     if post.action == "pushed":
         send_desktop_notification(
@@ -6165,6 +6173,12 @@ def run_wrapped_game(
             enabled=config.notify_on_sync,
             icon="network-offline",
         )
+    elif post.action == "pulled":
+        send_desktop_notification(
+            f"Save de {game.name} atualizado",
+            "O progresso de outro aparelho foi aplicado após o encerramento.",
+            enabled=config.notify_on_sync,
+        )
     elif post.action in {"up_to_date", "noop"}:
         send_desktop_notification(
             f"{game.name} em dia",
@@ -6194,13 +6208,13 @@ def run_wrapped_game(
         phase="post_exit",
         status=(
             "error"
-            if post.action in {"error", "skipped_corrupt"}
+            if post.action in {"error", "skipped_corrupt", "offline_local"}
             else ("conflict" if post.action == "conflict" else "ok")
         ),
         message=post.detail or f"Pós-fechamento: {post.action}",
         origin="wrapper",
         duration_ms=post_ms,
-        last_error=post.detail if post.action in {"error", "skipped_corrupt"} else "",
+        last_error=post.detail if post.action in {"error", "skipped_corrupt", "offline_local"} else "",
         active_game=None,
     )
     _save_state(config.state_dir, state)

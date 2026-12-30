@@ -53,3 +53,57 @@ class UniversalSyncTests(SimpleTestCase):
         self.assertEqual(len(list(remote.iterdir())), 4)
         for path, data in before.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_wrapper_keeps_unresolved_conflict_on_exit(self):
+        backend = _FakeBackend({self.rel: b"CLOUD" * 256})
+        with patch.object(self.pc, "send_desktop_notification"):
+            rc = self.pc.run_wrapped_game(
+                self.game, ["demo"], config=self.cfg, backend=backend, ludusavi=self.ludu,
+                state={}, runner=lambda *a, **kw: SimpleNamespace(returncode=0),
+            )
+        self.assertEqual(rc, 0)
+        self.assertFalse(backend.pushed_dirs)
+        self.assertEqual(self.ludu.restore_calls, 0)
+        self.assertIn('"status": "conflict"', (self.cfg.state_dir / "status.json").read_text())
+
+    def test_concurrent_play_is_not_overwritten_by_wrapper(self):
+        backend = _FakeBackend({self.rel: self.slot.read_bytes()})
+
+        def run_game(*args, **kwargs):
+            self.slot.write_bytes(b"LOCAL-NEW" * 256)
+            backend.remote_files[self.rel] = b"REMOTE-NEW" * 256
+            return SimpleNamespace(returncode=0)
+
+        self.pc.run_wrapped_game(
+            self.game, ["demo"], config=self.cfg, backend=backend, ludusavi=self.ludu,
+            state={}, runner=run_game,
+        )
+        self.assertFalse(backend.pushed_dirs)
+        self.assertEqual(self.slot.read_bytes(), b"LOCAL-NEW" * 256)
+        self.assertEqual(backend.remote_files[self.rel], b"REMOTE-NEW" * 256)
+
+    def test_recomp_direction_cannot_overwrite_only_changed_side(self):
+        sw = _load_switch_pc_sync()
+        game = sw.GameMapping("Demo", "Demo", self.root)
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (game,), notify_on_sync=False)
+        original = b"ORIGINAL" * 128
+
+        class Backend:
+            def list_zips(self, folder):
+                return [sw.RemoteZipEntry("Demo.zip", "2026-12-01T00:00:00Z", len(self.data))]
+
+            def download_file(self, folder, name, dest):
+                with zipfile.ZipFile(dest, "w") as zf:
+                    zf.writestr("slot.sav", self.data)
+
+        backend = Backend()
+        for mode, local, cloud, expected in [
+            ("pull", b"offline-progress", original, "local_ahead"),
+            ("push", original, b"mobile-progress", "server_ahead"),
+        ]:
+            self.slot.write_bytes(local)
+            backend.data = cloud
+            state = {"games": {game.slug: {"last_synced_hash": sw._hash_payload_map({"slot.sav": original})}}}
+            result = sw.sync_game(game, config=cfg, backend=backend, state=state, mode=mode, process_checker=lambda _: [])
+            self.assertEqual(result.action, expected)
+            self.assertEqual(self.slot.read_bytes(), local)

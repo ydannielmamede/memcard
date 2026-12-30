@@ -7742,19 +7742,25 @@ class Section6PcSteamCloudTests(TestCase):
             encoding="utf-8",
         )
 
-        # Init: steam=0.0, update=0.0. Loop ticks: 16, 18, 20, 32, 350, 650.
-        monotonic_values = iter([0.0, 0.0, 16.0, 18.0, 20.0, 32.0, 350.0, 650.0])
-        watcher_calls = {"count": 0}
+        # Drive the worker deterministically, independently from the inotify loop.
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        ticks = iter([0.0, 0.0, 0.0, 16.0, 18.0, 20.0, 32.0, 350.0, 650.0])
+        stop = Mock()
+        stop.is_set.side_effect = [False] * 6 + [True]
+
+        def synchronous_thread(*, target, **kwargs):
+            return SimpleNamespace(start=target, join=lambda timeout: None)
 
         class FakeWatcher:
+            using_inotify = True
+
             def __init__(self, watch_map):
                 self.watch_map = watch_map
 
             def wait_dirty_slugs(self, timeout_s=2.0):
-                watcher_calls["count"] += 1
-                if watcher_calls["count"] > 6:
-                    raise KeyboardInterrupt
-                return set()
+                raise KeyboardInterrupt
 
             def close(self):
                 pass
@@ -7769,7 +7775,10 @@ class Section6PcSteamCloudTests(TestCase):
         with (
             patch.object(mod, "LocalDirWatcher", FakeWatcher),
             patch.object(mod, "RclonePcBackend", FakeBackend),
-            patch.object(mod.time, "monotonic", side_effect=lambda: next(monotonic_values)),
+            patch.object(mod, "time", SimpleNamespace(monotonic=lambda: next(ticks))),
+            patch.object(mod, "threading", SimpleNamespace(
+                Event=lambda: stop, Lock=mod.threading.Lock, Thread=synchronous_thread,
+            )),
             patch.object(mod, "scan_installed_pc_games") as mock_scan,
             patch.object(mod, "_is_steam_running", return_value=True) as mock_steam,
         ):
@@ -7777,8 +7786,8 @@ class Section6PcSteamCloudTests(TestCase):
 
         self.assertEqual(rc, 0)
         mock_scan.assert_not_called()
-        # Called once at startup + at 16.0, 32.0, 350.0, 650.0 (not at 18.0 or 20.0)
-        self.assertEqual(mock_steam.call_count, 5)
+        # Startup and ticks 32, 350, 650 (30 second throttle).
+        self.assertEqual(mock_steam.call_count, 4)
 
     def test_backup_hub_view_and_partial_settings_save(self):
         from saves.services.runtime_settings import get_setting
