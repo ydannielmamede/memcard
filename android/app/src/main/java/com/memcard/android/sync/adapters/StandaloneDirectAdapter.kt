@@ -9,7 +9,7 @@ import java.io.File
 class StandaloneDirectAdapter : BucketAdapter {
     override suspend fun findLatestRemote(game: MonitoredGameEntity, webDav: WebDavClient): RemoteSaveMeta? {
         val dir = game.remoteTargetPath.ifBlank { "standalone/${BucketAdapter.sanitizeName(game.title)}" }.trim('/')
-        val entries = webDav.list(dir).filter { !it.isDirectory }
+        val entries = DirectTree.list(game, dir, webDav::list)
         val latest = entries.maxByOrNull { it.modifiedAtMs } ?: return null
         return RemoteSaveMeta(
             remotePath = latest.relativePath,
@@ -33,7 +33,7 @@ class StandaloneDirectAdapter : BucketAdapter {
         var lastPath = ""
         var lastName = ""
         for ((rel, file) in stagedFiles) {
-            val clean = rel.replace('\\', '/').trimStart('/')
+            val clean = DirectTree.validate(rel.replace('\\', '/'))
             val remotePath = "$dir/$clean"
             webDav.uploadFileAtomic(file, remotePath)
             total += file.length()
@@ -50,13 +50,11 @@ class StandaloneDirectAdapter : BucketAdapter {
         extractDir: File,
     ): List<Pair<String, File>> {
         val dir = game.remoteTargetPath.ifBlank { "standalone/${BucketAdapter.sanitizeName(game.title)}" }.trim('/')
-        val entries = webDav.list(dir).filter { !it.isDirectory }
-        val out = mutableListOf<Pair<String, File>>()
-        for (entry in entries) {
-            val dest = File(extractDir, entry.name)
-            webDav.downloadToFile(entry.relativePath, dest)
-            out.add(entry.name to dest)
+        val entries = DirectTree.list(game, dir, webDav::list)
+        val files = DirectTree.download(entries, remote.etag, extractDir, webDav::downloadToFile)
+        if (findLatestRemote(game, webDav)?.etag != remote.etag) {
+            throw java.io.IOException("A pasta mudou durante o download.")
         }
-        return out
+        return files
     }
 }

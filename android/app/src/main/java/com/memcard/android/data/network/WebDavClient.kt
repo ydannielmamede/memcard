@@ -14,7 +14,8 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
 import java.io.InputStream
 import java.io.StringReader
-import java.net.URLDecoder
+import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -42,9 +43,23 @@ class WebDavClient(
     private val authHeader = Credentials.basic(username, password)
     private val rootUrl = baseUrl.trimEnd('/')
 
-    private fun fullUrl(remotePath: String): String {
+    internal fun fullUrl(remotePath: String): String {
         val clean = remotePath.trimStart('/')
-        return if (clean.isEmpty()) "$rootUrl/" else "$rootUrl/$clean"
+        require(clean.split('/').none { it == "." || it == ".." || '\\' in it })
+        return "$rootUrl/".toHttpUrl().newBuilder().addPathSegments(clean).build().toString()
+    }
+
+    internal fun relativeHref(href: String): String {
+        val base = URI(rootUrl).path.trim('/')
+        val raw = URI(href).rawPath
+        require(!raw.contains("%2f", true) && !raw.contains("%5c", true))
+        val path = URI(href).path.trim('/')
+        val rel = if (base.isEmpty()) path else {
+            require(path == base || path.startsWith("$base/")) { "Resposta fora da raiz WebDAV." }
+            path.removePrefix(base).trimStart('/')
+        }
+        require(rel.split('/').none { it == "." || it == ".." || '\\' in it })
+        return rel
     }
 
     suspend fun ensureCollection(remotePath: String): Boolean = withContext(Dispatchers.IO) {
@@ -208,8 +223,7 @@ class WebDavClient(
                 XmlPullParser.END_TAG -> {
                     if (parser.name.equals("response", ignoreCase = true) && inResponse) {
                         inResponse = false
-                        val decoded = runCatching { URLDecoder.decode(href, "UTF-8") }.getOrDefault(href)
-                        val rel = decoded.trim('/').removePrefix("webdav/").trim('/')
+                        val rel = relativeHref(href)
                         val name = rel.substringAfterLast('/')
                         if (name.isNotEmpty() && rel != baseDir) {
                             entries.add(

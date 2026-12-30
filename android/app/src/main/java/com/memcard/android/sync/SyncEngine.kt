@@ -32,6 +32,7 @@ import com.memcard.android.domain.policy.SanityResult
 import com.memcard.android.domain.policy.SaveSanityCheck
 import com.memcard.android.sync.adapters.AndroidZipAdapter
 import com.memcard.android.sync.adapters.BucketAdapter
+import com.memcard.android.sync.adapters.DirectTree
 import com.memcard.android.sync.adapters.JksvRecompZipAdapter
 import com.memcard.android.sync.adapters.LudusaviPcZipAdapter
 import com.memcard.android.sync.adapters.RetroArchDirectAdapter
@@ -562,6 +563,9 @@ class SyncEngine(
         val stageDir = File(workDir, "stage").apply { mkdirs() }
         val out = mutableListOf<Pair<String, File>>()
         for (entry in entries.filter { it.relativePath in matched }) {
+            if (game.serverBucket.equals("retroarch", true) && !game.syncStatesOptIn &&
+                DirectTree.isState(entry.relativePath)) continue
+            if (entry.relativePath.split('/').any { it.startsWith(".memcard-") || it.endsWith(".part") }) continue
             val dest = ZipSafety.resolveSafeChild(stageDir, entry.relativePath)
             provider.readToFile(entry.absolutePath, dest)
             if (entry.lastModifiedMs > 0) dest.setLastModified(entry.lastModifiedMs)

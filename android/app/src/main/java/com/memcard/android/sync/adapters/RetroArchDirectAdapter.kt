@@ -7,21 +7,18 @@ import java.io.File
 
 /**
  * Adaptador direto para /retroarch/saves/<core>/ (e /states/ opt-in).
- * 100% compatível com Desktop e RetroArch 1.22+.
  */
 class RetroArchDirectAdapter : BucketAdapter {
     override suspend fun findLatestRemote(game: MonitoredGameEntity, webDav: WebDavClient): RemoteSaveMeta? {
         val dir = game.remoteTargetPath.ifBlank { "retroarch/saves" }.trim('/')
-        val entries = webDav.list(dir).filter { !it.isDirectory }
-        if (entries.isEmpty()) return null
-        val filtered = if (game.syncStatesOptIn) entries else entries.filterNot { isStateFile(it.name) }
-        val latest = filtered.maxByOrNull { it.modifiedAtMs } ?: return null
+        val entries = DirectTree.list(game, dir, webDav::list)
+        val latest = entries.maxByOrNull { it.modifiedAtMs } ?: return null
         return RemoteSaveMeta(
             remotePath = latest.relativePath,
             filename = latest.name,
-            sizeBytes = filtered.sumOf { it.sizeBytes },
+            sizeBytes = entries.sumOf { it.sizeBytes },
             modifiedAtMs = latest.modifiedAtMs,
-            etag = BucketAdapter.computeDirectoryRemoteTag(filtered),
+            etag = BucketAdapter.computeDirectoryRemoteTag(entries),
             sourceDevice = "RetroArch",
         )
     }
@@ -38,8 +35,8 @@ class RetroArchDirectAdapter : BucketAdapter {
         var lastPath = ""
         var lastName = ""
         for ((rel, file) in stagedFiles) {
-            if (!game.syncStatesOptIn && isStateFile(rel)) continue
-            val remotePath = "$dir/${rel.replace('\\', '/').trimStart('/')}"
+            if (!game.syncStatesOptIn && DirectTree.isState(rel)) continue
+            val remotePath = "$dir/${DirectTree.validate(rel.replace('\\', '/'))}"
             webDav.uploadFileAtomic(file, remotePath)
             total += file.length()
             lastPath = remotePath
@@ -55,19 +52,11 @@ class RetroArchDirectAdapter : BucketAdapter {
         extractDir: File,
     ): List<Pair<String, File>> {
         val dir = game.remoteTargetPath.ifBlank { "retroarch/saves" }.trim('/')
-        val entries = webDav.list(dir).filter { !it.isDirectory }
-            .filter { game.syncStatesOptIn || !isStateFile(it.name) }
-        val out = mutableListOf<Pair<String, File>>()
-        for (entry in entries) {
-            val dest = File(extractDir, entry.name)
-            webDav.downloadToFile(entry.relativePath, dest)
-            out.add(entry.name to dest)
+        val entries = DirectTree.list(game, dir, webDav::list)
+        val files = DirectTree.download(entries, remote.etag, extractDir, webDav::downloadToFile)
+        if (findLatestRemote(game, webDav)?.etag != remote.etag) {
+            throw java.io.IOException("A pasta mudou durante o download.")
         }
-        return out
-    }
-
-    private fun isStateFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".state") || lower.contains(".state")
+        return files
     }
 }

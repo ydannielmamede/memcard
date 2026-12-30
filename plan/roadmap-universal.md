@@ -42,6 +42,10 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 ## 5 · Compatibilidade e lançamento
 
+- [x] 5A. Preservar caminhos aninhados e slots homônimos dos adaptadores Android diretos.
+- [ ] 5B. Tornar a suíte reproduzível, inclusive o teste Rust com Django temporário.
+- [ ] 5C. Verificar o pacote Linux e os agentes distribuídos.
+
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
 - [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
 - [ ] Tornar a suíte reproduzível em ambiente isolado. Validar Django, Rust, React e Android, empacotar AppImage e testar recuperação com backup independente. Registrar resultados e limitações por fase. Uma avaliação excelente requer evidência em aparelho real.
@@ -67,3 +71,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **3A** · 19 testes passaram com as três opções de conexão, alerta de agente antigo e ferramentas avançadas recolhidas. O catálogo informa presença no servidor e identifica o atalho MemCard. Os testes de interface acompanham o fluxo compacto e verificam os arquivos e instaladores baixados. Validação visual em navegador ainda pendente.
 
 - **3B** · 200 testes Rust aprovados, uma integração externa ignorada. Dos 44 testes Python, 43 passaram diretamente. A asserção sobre as opções de varredura passou na reexecução com a configuração exibida no painel. Novos perfis usam arquivos datados, sem limpeza automática, e pedem decisão na primeira divergência. Instalações com modo fixo e limpeza explícita ainda precisam de migração.
+
+- **5A** · 32 testes JVM e lintRelease passaram. O cenário com dois núcleos e o mesmo nome de slot restaurou os dois conteúdos. O cliente aplica filtros, trata prefixos WebDAV, verifica tamanho e revalida a pasta no download. Uma árvore acima dos limites é recusada. A escrita de vários arquivos ainda não é transacional.
