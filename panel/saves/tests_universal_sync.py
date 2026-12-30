@@ -472,6 +472,21 @@ class UniversalSyncTests(SimpleTestCase):
                                  ["00", "01", "31", "32"])
                 self.assertEqual(write.call_args.args[1]["state"], "paused")
 
+    def test_disabled_remote_checks_still_initialize_local_watcher(self):
+        sw = _load_switch_pc_sync()
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (),
+                            auto_update=False, auto_wrap_desktop=False)
+        backend = Mock()
+        with (
+            patch.object(sw.SyncConfig, "from_file", return_value=cfg),
+            patch.object(sw, "RcloneBackend", return_value=backend),
+            patch.object(sw, "discover_recomp_games", return_value=[]) as discover,
+            patch.object(sw, "publish_pc_sync_status"),
+        ):
+            sw.run_watch_loop(self.root / "config", max_iterations=1, enable_inotify=False, no_remote_config=True)
+        discover.assert_called_once()
+        backend.stat_root_file.assert_not_called()
+
     def test_local_recomp_marker_does_not_spawn_rclone(self):
         sw = _load_switch_pc_sync()
         backend = sw.RcloneBackend(str(self.root))

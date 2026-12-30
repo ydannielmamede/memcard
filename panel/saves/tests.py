@@ -7816,12 +7816,13 @@ class Section6PcSteamCloudTests(TestCase):
             def close(self):
                 pass
 
+        from unittest.mock import Mock
+
         class FakeBackend:
             def __init__(self, remote, rclone_bin="rclone"):
                 pass
 
-            def stat_root_file(self, rel_name):
-                return ""
+            stat_root_file = Mock(return_value="")
 
         with (
             patch.object(mod, "LocalDirWatcher", FakeWatcher),
@@ -7835,6 +7836,7 @@ class Section6PcSteamCloudTests(TestCase):
         ):
             rc = mod.main(["--config", str(cfg_path), "--watch"])
 
+        FakeBackend.stat_root_file.assert_not_called()
         self.assertEqual(rc, 0)
         mock_scan.assert_not_called()
         # Startup and ticks 32, 350, 650 (30 second throttle).

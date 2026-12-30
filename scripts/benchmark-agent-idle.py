@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Measure the real Linux --watch processes against temporary local rclone roots."""
+from contextlib import contextmanager
 import argparse
+import re
 import json
 import os
 from pathlib import Path
@@ -33,12 +35,42 @@ def sample(process, status):
     return cpu, rss, children, status.stat().st_mtime_ns
 
 
-def measure(agent, root, seconds, games, polling):
+@contextmanager
+def local_webdav(root, enabled):
+    """Serve only this test's synthetic files on an ephemeral loopback port."""
+    if not enabled:
+        yield None
+        return
+    log = root / "webdav.log"
+    env = {"HOME": str(root), "PATH": os.environ["PATH"], "RCLONE_CONFIG": str(root / "server.conf")}
+    with log.open("w") as output:
+        server = subprocess.Popen([
+            "rclone", "serve", "webdav", str(root / "remote"),
+            "--addr", "127.0.0.1:0", "--log-level", "INFO",
+        ], stdout=output, stderr=output, env=env)
+        try:
+            deadline = time.monotonic() + 10
+            while server.poll() is None and time.monotonic() < deadline:
+                found = re.search(r"http://127\.0\.0\.1:([1-9]\d*)", log.read_text())
+                if found:
+                    yield found.group()
+                    return
+                time.sleep(0.1)
+            raise RuntimeError(log.read_text()[-500:])
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
+def measure(agent, root, seconds, games, polling, webdav=False, maintenance=False):
     root.mkdir()
     remote = root / "remote"
     saves = root / "local"
-    state = root / "state"
-    status = state / "watcher-status.json"
     remote.mkdir()
     saves.mkdir()
     pc = agent == "pc_save_sync"
@@ -51,10 +83,19 @@ def measure(agent, root, seconds, games, polling):
         library.append({"name": name, "save_dirs": [str(folder)]} if pc else {
             "name": name, "local_dir": str(folder), "jksv_folder": name,
         })
+    with local_webdav(root, webdav) as url:
+        return run_agent(agent, root, seconds, polling, library, url, maintenance)
+
+
+def run_agent(agent, root, seconds, polling, library, url, maintenance):
+    status = root / "state/watcher-status.json"
+    if url:
+        (root / "rclone.conf").write_text(f"[test]\ntype = webdav\nurl = {url}/\nvendor = other\n")
     config = root / "config.json"
     config.write_text(json.dumps({
-        "remote": str(remote) + "/", "state_dir": str(state), "games": library,
-        "auto_update": False, "auto_wrap": False, "auto_wrap_desktop": False,
+        "remote": "test:" if url else str(root / "remote") + "/",
+        "state_dir": str(root / "state"), "games": library,
+        "auto_update": maintenance, "auto_wrap": False, "auto_wrap_desktop": False,
         "auto_scan_mounted_drives": False, "auto_discover_recomps": False,
     }))
     env = {"HOME": str(root), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
@@ -62,13 +103,13 @@ def measure(agent, root, seconds, games, polling):
     cmd = [sys.executable, str(AGENTS / f"{agent}.py"), "--config", str(config), "--watch"]
     if polling:
         cmd.append("--no-inotify")
-    if not pc:
+    if agent != "pc_save_sync" and not maintenance:
         cmd.append("--no-remote-config")
     launch = time.monotonic()
     with (root / "log").open("w") as log:
         process = subprocess.Popen(cmd, env=env, cwd=root, stdout=log, stderr=log)
         try:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + max(30, len(library))
             while not status.exists():
                 if process.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError((root / "log").read_text()[-1000:])
@@ -87,7 +128,8 @@ def measure(agent, root, seconds, games, polling):
                 stamp = new_stamp
             elapsed = time.monotonic() - start
             return {
-                "agent": agent, "games": games,
+                "agent": agent, "games": len(library), "destination": "webdav" if url else "local",
+                "maintenance": maintenance,
                 "startup_observed_s": round(start - launch, 3),
                 "children_peak_sampled_rss_MB": round(children_peak / 1e6, 2),
                 "total_peak_sampled_rss_MB": round(total_peak / 1e6, 2),
@@ -112,6 +154,8 @@ def main():
     parser.add_argument("--seconds", type=int, default=60, help="Sample duration per agent")
     parser.add_argument("--games", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--maintenance", action="store_true", help="Enable remote config and agent update checks")
+    parser.add_argument("--webdav", action="store_true", help="Run a disposable loopback WebDAV server")
     parser.add_argument("--polling", action="store_true")
     args = parser.parse_args()
     if args.games < 1 or args.runs < 1:
@@ -122,7 +166,7 @@ def main():
         for run in range(1, args.runs + 1):
             for agent in ("pc_save_sync", "switch_pc_sync"):
                 root = Path(tmp) / f"{agent}-{run}"
-                result = measure(agent, root, args.seconds, args.games, args.polling)
+                result = measure(agent, root, args.seconds, args.games, args.polling, args.webdav, args.maintenance)
                 print(json.dumps(dict(result, run=run)), flush=True)
 
 

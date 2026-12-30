@@ -67,7 +67,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.25"
+AGENT_VERSION = "1.3.26"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -5679,6 +5679,12 @@ def sync_pc_game(
                 )
 
             if mode == "sync" and not local_hash and remote_hash and not force_push:
+                if (inactive_local_dir is not None
+                        and hash_ludusavi_game_dir(inactive_local_dir) != remote_hash):
+                    return PcSyncResult(
+                        game=game.name, action="conflict", remote_hash=remote_hash,
+                        detail="Outro prefixo contém um progresso diferente. Confira a pasta antes de restaurar.",
+                    )
                 propagated_files = 0
                 propagated_dirs = 0
                 if not dry_run:
@@ -7273,10 +7279,11 @@ def main(argv: list[str] | None = None) -> int:
             last_deferred_check = time.monotonic()
             last_agent_marker = ""
             was_steam_running = _is_steam_running()
-            try:
-                last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
-            except Exception:
-                last_agent_marker = ""
+            if config.auto_update and not args.dry_run:
+                try:
+                    last_agent_marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""
+                except Exception:
+                    last_agent_marker = ""
 
             while not stop_event.is_set():
                 control = load_watcher_control(config.state_dir)
@@ -7382,7 +7389,7 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"[auto-wrap] Steam fechada — {w_cnt} jogo(s) ativado(s) como Steam Cloud.")
                     was_steam_running = steam_now
 
-                if config.auto_update and (now_m - last_update_check >= 180.0):
+                if config.auto_update and not args.dry_run and (now_m - last_update_check >= 180.0):
                     last_update_check = now_m
                     try:
                         marker = backend.stat_root_file(f"{REMOTE_AGENT_DIR}/version.json") or ""

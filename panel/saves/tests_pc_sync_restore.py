@@ -86,6 +86,35 @@ class _FakeBackend:
 
 
 class PcSyncRestoreFixTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", {
+            "HOME": home, "XDG_DATA_HOME": home + "/data",
+            "XDG_CONFIG_HOME": home + "/config", "XDG_STATE_HOME": home + "/state",
+            "STEAM_COMPAT_DATA_PATH": "", "WINEPREFIX": "",
+        }))
+
+    def test_auto_pull_refuses_to_overwrite_a_save_only_found_in_another_prefix(self):
+        mod = _load_pc_save_sync()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active = root / "steamapps/compatdata/9001"
+            active.mkdir(parents=True)
+            slot = root / ".wine/drive_c/users/u/AppData/Local/Pilot/slot.sav"
+            slot.parent.mkdir(parents=True)
+            slot.write_bytes(b"new local progress")
+            game = mod.PcGameEntry(name="Pilot", launcher="steam", app_id="9001", save_dirs=[str(slot.parent)])
+            backend = _FakeBackend({f"drive-0/{slot.as_posix().lstrip('/')}": b"old remote"})
+            ludusavi = _FakeLudusavi([slot])
+            with patch.object(mod, "_resolve_active_prefix_for_game", return_value=active):
+                result = mod.sync_pc_game(game, config=mod.PcSyncConfig(state_dir=root / "state"),
+                                          backend=backend, ludusavi=ludusavi, state={})
+            self.assertEqual(result.action, "conflict")
+            self.assertEqual(ludusavi.restore_calls, 0)
+            self.assertEqual(slot.read_bytes(), b"new local progress")
+            self.assertEqual(backend.pushed_dirs, [])
+
     def test_cross_prefix_wine_archive_propagates_to_steam_proton_save_dir(self):
         mod = _load_pc_save_sync()
         with tempfile.TemporaryDirectory() as tmp:

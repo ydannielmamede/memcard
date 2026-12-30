@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.15"
+AGENT_VERSION = "2.6.16"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -5713,13 +5713,13 @@ def run_watch_loop(
                             except Exception as exc:
                                 logger.warning("[watch] Falha no auto-update do agente: %s", exc)
 
-                    marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME)
+                    poll_config = config.remote_config_sync and not no_remote_config
+                    marker = backend.stat_root_file(REMOTE_CONFIG_FILENAME) if poll_config else None
                     if (not initial_discovery_done) or (marker is not None and marker != last_marker):
-                        initial_discovery_done = True
                         logger.info("[watch] Atualizando descoberta e sincronizando jogos...")
                         try:
                             with acquire_local_lock(config.state_dir, blocking=False):
-                                if not no_remote_config:
+                                if poll_config:
                                     config = refresh_config_from_remote(
                                         config, config_path, backend, dry_run=dry_run
                                     )
@@ -5784,6 +5784,7 @@ def run_watch_loop(
                                 publish_pc_sync_status(
                                     backend, recorded, config=config, dry_run=dry_run
                                 )
+                                initial_discovery_done = True
                                 last_marker = marker
                                 current_remote_interval = base_interval
                         except SyncLockBusyError:

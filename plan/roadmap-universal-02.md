@@ -54,6 +54,7 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 - [x] 1C.5. Proteger o caminho WebDAV do Android contra escolha vencida e gravação interrompida.
 - [x] 1C.6. Interpretar e transferir uma raiz de conjuntos v1 pelo cliente Kotlin.
 - [x] 1C.7. Vincular Android em pasta pública dedicada ao protocolo v1 e exercitar Linux → Kotlin → Linux.
+- [x] 1C.8. Preservar progresso divergente ao mudar o prefixo Wine ou Proton.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -66,6 +67,7 @@ Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino l
 
 - [x] 2A.1. Medir repouso e reduzir a memória dos dois monitores Linux com destino local.
 - [x] 2B.1. Evitar processos por consulta ausente em bibliotecas locais de recompilados.
+- [x] 2B.2. Medir WebDAV local e eliminar sondagens de manutenção desativadas.
 - [x] 2C.1. Evitar releitura de conteúdo em revisões Linux já confirmadas e estáveis.
 - [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
 - [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
@@ -165,3 +167,7 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **1C.6** · O cliente Kotlin verificou o identificador de conteúdo da amostra Python, baixou os bytes em blocos e rejeitou redirecionamento, caminhos inválidos e conteúdo divergente. A suíte JVM com 38 casos e lint de release passou antes da integração da tela.
 
 - **1C.7** · O Django temporário recebeu duas revisões, com confirmação e verificação de bytes no retorno ao Linux. O aplicativo inclui fila, leitura após aplicação, perfil fixo e recusa de estados de emulação no formato SRAM. A integração exercitou transporte e vínculo na JVM. O ciclo pela interface, permissões, callbacks e consumo do aparelho ainda exigem Android real.
+
+- **2B.2** · WebDAV em loopback, um jogo vazio, três janelas de 10 s. Sem manutenção, os picos dos agentes caíram de 34,76 e 36,44 para 29,93 e 29,70 MB. Com manutenção ativa a pilha HTTP ainda ocupou 34,75 e 34,72 MB.
+
+- **1C.8** · Se o prefixo ativo estiver vazio, o agente PC interrompe a restauração quando existe uma cópia divergente em outro prefixo. Uma cópia idêntica continua permitindo a primeira partida. Testes isolam HOME e os caminhos Steam.
