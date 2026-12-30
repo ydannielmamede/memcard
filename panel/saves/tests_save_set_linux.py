@@ -87,9 +87,41 @@ class LinuxPilotTests(SimpleTestCase):
             else:
                 backup = Path(json.loads(marker.read_text())["backup"])
                 self.assertEqual((backup / "meta/slot").read_bytes(), b"meta")
-                with patch.object(self.agent, "_head", side_effect=AssertionError("network")):
-                    with self.assertRaises(InvalidSet):
-                        self.agent.sync()
+                slot = self.roots["slots"] / "slot"
+                for changed in (slot, backup / "meta/slot"):
+                    saved = changed.read_bytes()
+                    changed.write_bytes(b"other")
+                    with self.assertRaises(InvalidSet), self.agent._session():
+                        self.fail("unsafe recovery")
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(changed.read_bytes(), b"other")
+                    changed.write_bytes(saved)
+                with self.agent._session():
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(content_id(pilot._capture(self.roots)), content_id(before))
+                self.assertTrue(backup.is_dir())
+
+    def test_crash_after_last_write_keeps_complete_revision_and_backup(self):
+        before = pilot._capture(self.roots)
+        incoming = self.base / "incoming"
+        for root in self.roots:
+            (incoming / root).mkdir(parents=True)
+            (incoming / root / "slot").write_bytes(b"next")
+        after = pilot._capture({r: incoming / r for r in self.roots})
+        replace = pilot._replace
+
+        def interrupt(source, target):
+            replace(source, target)
+            if source == incoming / "slots/slot":
+                raise SystemExit()
+
+        with patch.object(pilot, "_replace", side_effect=interrupt), self.assertRaises(SystemExit):
+            pilot._apply(self.roots, self.state, before, after, incoming)
+        with self.agent._session():
+            self.assertEqual(content_id(pilot._capture(self.roots)), content_id(after))
+            self.assertFalse((self.state / "restore.json").exists())
+        backup, = (self.state / "backups").iterdir()
+        self.assertEqual((backup / "slots/slot").read_bytes(), b"slots")
 
     def test_invalid_download_is_rejected_without_touching_disk_saves(self):
         head = {"manifest": manifest(entry("slot", b"new")), "receipt": {"revision": "example"}}

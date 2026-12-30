@@ -29,6 +29,14 @@ from .contract import (
 BLOCK = 128 * 1024
 
 
+def _sync_directory(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _atomic_write_json(path, payload):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         staging = Path(tmp.name)
@@ -37,11 +45,7 @@ def _atomic_write_json(path, payload):
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(staging, path)
-            fd = os.open(path.parent, os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            _sync_directory(path.parent)
         finally:
             staging.unlink(missing_ok=True)
 
@@ -184,8 +188,54 @@ def _replace(source, target):
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(tmp_path, target)
+            _sync_directory(target.parent)
         finally:
             tmp_path.unlink(missing_ok=True)
+
+
+def _recover(roots, state_dir):
+    """Finish a complete swap or restore the verified prior tree under the session locks."""
+    marker = state_dir / "restore.json"
+    if not marker.exists():
+        return
+    record = json.loads(marker.read_text())
+    if record.get("roots") != {k: str(v) for k, v in roots.items()}:
+        raise InvalidSet("Confira as pastas originais antes de recuperar.")
+    before = parse_manifest(json.dumps(record["before"])) if record["before"] else None
+    after = parse_manifest(json.dumps(record["after"]))
+    if not _paths(before) <= _paths(after) or set(after["roots"]) != set(roots):
+        raise InvalidSet("Manifesto de recuperação incompatível.")
+    current = _capture(roots)
+    if _identity(current) not in (_identity(before), _identity(after)):
+        backup = Path(record["backup"])
+        if backup.resolve().parent != (state_dir / "backups").resolve() or backup.is_symlink():
+            raise InvalidSet("Pasta de backup inválida.")
+        saved = _capture({key: backup / key for key in roots})
+        if _identity(saved) != _identity(before):
+            raise InvalidSet("O backup não confere. Restauração suspensa.")
+
+        def index(snapshot):
+            return {(f["root"], f["path"]): f for f in snapshot["files"]} if snapshot else {}
+
+        old, new, actual = map(index, (before, after, current))
+        if not old.keys() <= actual.keys() or any(
+            entry not in (old.get(key), new.get(key)) for key, entry in actual.items()
+        ):
+            raise InvalidSet("Mudança externa durante a restauração. Confira o backup.")
+        for (root, path), entry in actual.items():
+            original = old.get((root, path))
+            if entry == original:
+                continue
+            target = local_path(roots, root, path)
+            if original:
+                _replace(backup / root / path, target)
+            else:
+                target.unlink()
+                _sync_directory(target.parent)
+        if _identity(_capture(roots)) != _identity(before):
+            raise InvalidSet("Falha ao conferir o conjunto recuperado.")
+    marker.unlink()
+    _sync_directory(state_dir)
 
 
 def _apply(roots, state_dir, before, after, incoming):
@@ -198,30 +248,29 @@ def _apply(roots, state_dir, before, after, incoming):
         raise InvalidSet("Um destino de save está ocupado.")
     backup = state_dir / "backups" / str(uuid4())
     backup.mkdir(parents=True, mode=0o700)
+    for key in roots:
+        (backup / key).mkdir()
     observed = _capture(roots, backup)
     if _identity(observed) != _identity(before):
         raise InvalidSet("Save local mudou antes da restauração.")
     marker = state_dir / "restore.json"
-    _atomic_write_json(marker, {"backup": str(backup), "before": before, "after": after})
-    changed = []
+    for directory, _, _ in os.walk(backup, topdown=False):
+        _sync_directory(directory)
+    _sync_directory(backup.parent)
+    _atomic_write_json(marker, {
+        "backup": str(backup), "before": before, "after": after,
+        "roots": {k: str(v) for k, v in roots.items()},
+    })
     try:
         for (root, path), target in sorted(targets.items()):
             _replace(incoming / root / path, target)
-            changed.append((root, path))
         if _identity(_capture(roots)) != content_id(after):
             raise InvalidSet("Conjunto local não confere após restauração.")
     except Exception:
-        for root, path in reversed(changed):
-            target = local_path(roots, root, path)
-            original = backup / root / path
-            if original.exists():
-                _replace(original, target)
-            else:
-                target.unlink()
-        if _identity(_capture(roots)) == _identity(before):
-            marker.unlink()
+        _recover(roots, state_dir)
         raise
     marker.unlink()
+    _sync_directory(state_dir)
 
 
 class LinuxSaveSet:
@@ -381,8 +430,7 @@ class LinuxSaveSet:
                 fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 stack.callback(os.close, fd)
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if (self.state_dir / "restore.json").exists():
-                raise InvalidSet("Restauração interrompida. Confira restore.json e o backup.")
+            _recover(self.roots, self.state_dir)
             yield
 
     def sync(self):
