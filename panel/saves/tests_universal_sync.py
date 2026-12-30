@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import shutil
 import zipfile
 
@@ -81,6 +81,68 @@ class UniversalSyncTests(SimpleTestCase):
         self.assertEqual(len(list(remote.iterdir())), 4)
         for path, data in before.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_pc_offline_wrapper_resumes_only_with_matching_enabled_game(self):
+        self.game.wrapped = True
+        self.cfg.games = [self.game]
+        path = self.root / "pc.json"
+        self.cfg.save(path)
+        backend = _FakeBackend({self.rel: self.slot.read_bytes()})
+        journal = self.cfg.state_dir / "pc-pending.sqlite3"
+        queue = self.pc.BoundedWatcherQueue(journal=journal)
+
+        def play(*args, **kwargs):
+            with self.assertRaises(TimeoutError):
+                with self.pc.acquire_game_lock(self.cfg.state_dir, ".session-" + self.game.slug, timeout_s=0):
+                    self.fail("session lock missing")
+            self.slot.write_bytes(b"PROGRESS" * 256)
+            return SimpleNamespace(returncode=7)
+
+        with patch.object(backend, "push_game_dir", side_effect=ConnectionError("offline")), \
+             patch.object(self.pc, "send_desktop_notification"):
+            rc = self.pc.run_wrapped_game(self.game, ["demo"], config=self.cfg, backend=backend,
+                                          state={}, ludusavi=self.ludu, runner=play)
+        self.assertEqual(rc, 7)
+        key, = queue.pop_ready(0)
+        queue.close()  # Restart the monitor while this event is in flight.
+        self.game.auto_sync_disabled = True
+        self.cfg.save(path)
+        self.assertIsNone(self.pc._pc_pending_game(key, self.cfg, path))
+        self.game.auto_sync_disabled = False
+        self.game.save_dirs = ["/different"]
+        self.cfg.save(path)
+        self.assertIsNone(self.pc._pc_pending_game(key, self.cfg, path))
+        self.game.save_dirs = []
+        self.cfg.save(path)
+        target = self.pc._pc_pending_game(key, self.cfg, path)
+        self.assertTrue(target.wrapped)
+        stop = Mock()
+        stop.is_set.side_effect = [False, False, True]
+        watcher = Mock(using_inotify=True)
+        watcher.wait_dirty_slugs.side_effect = KeyboardInterrupt
+
+        def synchronous_thread(*, target, **kwargs):
+            return SimpleNamespace(start=target, join=lambda timeout: None)
+
+        class BackendFactory:
+            def __new__(cls, *args, **kwargs):
+                return backend
+
+        with (
+            patch.object(self.pc, "LocalDirWatcher", return_value=watcher),
+            patch.object(self.pc, "LudusaviRunner", return_value=self.ludu),
+            patch.object(self.pc, "RclonePcBackend", BackendFactory),
+            patch.object(self.pc, "_is_steam_running", return_value=False),
+            patch.object(self.pc, "is_pc_game_running", return_value="stopped"),
+            patch.object(self.pc, "wait_for_stable_save_dir", return_value=(1, 10, 100)),
+            patch.object(self.pc, "threading", SimpleNamespace(
+                Event=lambda: stop, Lock=self.pc.threading.Lock, Thread=synchronous_thread)),
+        ):
+            self.assertEqual(self.pc.main(["--config", str(path), "--watch"]), 0)
+        self.assertEqual(backend.remote_files[self.rel], self.slot.read_bytes())
+        queue = self.pc.BoundedWatcherQueue(journal=journal)
+        self.addCleanup(queue.close)
+        self.assertEqual(queue.snapshot_len(), 0)
 
     def test_wrapper_keeps_unresolved_conflict_on_exit(self):
         backend = _FakeBackend({self.rel: b"CLOUD" * 256})

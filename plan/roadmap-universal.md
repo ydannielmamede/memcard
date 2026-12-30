@@ -27,6 +27,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 2D. Usar a base revisada no envio manual do desktop e validar o recibo do servidor.
 - [x] 2E. Reler a base do PC sob bloqueio e mesclar somente o jogo sincronizado entre processos.
 - [x] 2F. Permitir que processos externos incluam trabalho na fila sem tomar o lugar do monitor.
+- [x] 2G. Reagendar falhas do atalho PC com verificação de pasta, destino e ativação. Evitar a gravação de configuração antiga depois de jogar.
 
 ## 3 · Automação e interface
 
@@ -92,3 +93,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2E** · 83 testes passaram. Duas cópias antigas de estado convergem sem apagar outro jogo. Uma simulação não cria state.json e uma base ilegível bloqueia transferências.
 
 - **2F** · 84 testes passaram. Uma segunda conexão registra edições durante a transferência, um segundo consumidor é recusado e a confirmação antiga preserva a edição nova.
+
+- **2G** · 85 testes passaram. Com rede simulada, o jogo termina com código 7, o monitor reinicia com uma tarefa em andamento e entrega o progresso. A fila fica vazia. Com modo manual ou pasta alterada, o evento fica retido.

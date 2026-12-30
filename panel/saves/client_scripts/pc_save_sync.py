@@ -55,7 +55,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.19"
+AGENT_VERSION = "1.3.20"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -829,7 +829,7 @@ def acquire_game_lock(state_dir: Path, game_slug: str, timeout_s: float = 15.0):
     lock_path = locks_dir / f"{game_slug}.lock"
     fh = lock_path.open("a+b")
     acquired = False
-    deadline = time.monotonic() + max(0.5, timeout_s)
+    deadline = time.monotonic() + max(0.0, timeout_s)
     try:
         while True:
             try:
@@ -1001,11 +1001,7 @@ class PcSyncConfig:
         }
 
     def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        _atomic_write_json(path, self.to_dict())
 
     @classmethod
     def from_dict(cls, raw: dict) -> "PcSyncConfig":
@@ -5999,6 +5995,30 @@ def _format_archive_short_stamp(text: str | None) -> str:
     return f"{m.group(1)}/{m.group(2)} {m.group(4)}:{m.group(5)}"
 
 
+def _pc_pending_key(config: PcSyncConfig, game: PcGameEntry) -> str:
+    binding = [config.remote, game.name, game.launcher, game.app_id, sorted(game.app_ids),
+               sorted(game.save_dirs), sorted(game.custom_save_paths), game.preferred_prefix_path,
+               game.exe_path, game.conflict_policy, config.conflict_policy]
+    digest = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
+    return f"wrap:{game.slug}:{digest}"
+
+
+def _pc_pending_game(key: str, config: PcSyncConfig, cfg_path: Path) -> PcGameEntry | None:
+    try:
+        latest = PcSyncConfig.from_file(cfg_path)
+    except (OSError, ValueError, TypeError):
+        return None
+    if latest.state_dir != config.state_dir or latest.remote != config.remote:
+        return None
+    matches = [g for g in latest.games if g.slug == key.split(":")[1]]
+    if len(matches) != 1:
+        return None
+    game = matches[0]
+    if game.enabled and not game.auto_sync_disabled and _pc_pending_key(config, game) == key == _pc_pending_key(latest, game):
+        return game
+    return None
+
+
 def run_wrapped_game(
     game: PcGameEntry,
     command: list[str],
@@ -6015,6 +6035,22 @@ def run_wrapped_game(
         logger.info("Auto sync desativado explicitamente para %s; executando sem sync.", game.name)
         proc = runner(command)
         return int(proc.returncode)
+    with acquire_game_lock(config.state_dir, ".session-" + game.slug):
+        return _run_pc_session(game, command, config=config, backend=backend, ludusavi=ludusavi,
+                               state=state, dry_run=dry_run, runner=runner)
+
+
+def _run_pc_session(
+    game: PcGameEntry,
+    command: list[str],
+    *,
+    config: PcSyncConfig,
+    backend,
+    ludusavi: LudusaviRunner,
+    state: dict,
+    dry_run: bool = False,
+    runner=subprocess.run,
+) -> int:
     pre_t0 = time.monotonic()
     _write_status_and_event(
         config.state_dir,
@@ -6179,8 +6215,13 @@ def run_wrapped_game(
                 game, config=config, backend=backend, ludusavi=ludusavi, state=state,
                 mode="sync", dry_run=dry_run,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
+        except Exception as exc:
             post = PcSyncResult(game=game.name, action="error", detail=str(exc))
+    if not dry_run and post.action in {"offline_local", "error"}:
+        try:
+            BoundedWatcherQueue.submit(config.state_dir / "pc-pending.sqlite3", _pc_pending_key(config, game))
+        except (OSError, sqlite3.Error) as exc:
+            logger.error("[%s] Falha ao agendar nova tentativa: %s", game.name, exc)
     post_ms = int((time.monotonic() - post_t0) * 1000)
     if post.action == "pushed":
         send_desktop_notification(
@@ -7055,8 +7096,16 @@ def main(argv: list[str] | None = None) -> int:
             state=state,
             dry_run=args.dry_run,
         )
-        if not args.dry_run and target.to_dict() != before_target and target in config.games:
-            config.save(cfg_path)
+        if not args.dry_run and before_target["pre_registered"] and not target.pre_registered:
+            # Never write a pre-launch copy of the configuration after a long session.
+            try:
+                latest = PcSyncConfig.from_file(cfg_path)
+                current = _find_config_game(latest.games, target.name)
+                if current and current.to_dict() == before_target and latest.remote == config.remote:
+                    current.pre_registered = False
+                    latest.save(cfg_path)
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning("Não foi possível atualizar o cadastro de %s: %s", target.name, exc)
         return rc
 
     if args.watch:
@@ -7067,7 +7116,6 @@ def main(argv: list[str] | None = None) -> int:
         stop_event = threading.Event()
         deferred_games: set[str] = set()
         counters = {"success": 0, "error": 0, "last_event_at": None}
-        worker_lock = threading.Lock()
 
         def _publish_status(state_label: str, paused_until: str | None = None, control: dict | None = None) -> None:
             ctrl = control or load_watcher_control(config.state_dir)
@@ -7115,10 +7163,7 @@ def main(argv: list[str] | None = None) -> int:
                     last_deferred_check = now_m
                     for slug in list(deferred_games):
                         g = games_by_slug.get(slug)
-                        if g is None:
-                            deferred_games.discard(slug)
-                            continue
-                        if is_pc_game_running(g) != "running":
+                        if g is None or is_pc_game_running(g) != "running":
                             deferred_games.discard(slug)
                             event_queue.enqueue(slug, now_ts=now_m)
 
@@ -7128,10 +7173,16 @@ def main(argv: list[str] | None = None) -> int:
                     for slug in ready_slugs:
                         if stop_event.is_set():
                             break
-                        g = games_by_slug.get(slug)
-                        if g is None or slug not in watch_map:
-                            event_queue.complete(slug)
-                            continue
+                        if slug.startswith("wrap:"):
+                            g = _pc_pending_game(slug, config, cfg_path)
+                            if g is None:
+                                event_queue.retry(slug)
+                                continue
+                        else:
+                            g = games_by_slug.get(slug)
+                            if g is None or slug not in watch_map:
+                                event_queue.complete(slug)
+                                continue
                         if pause_during_gameplay:
                             proc_state = is_pc_game_running(g)
                             if proc_state == "running":
@@ -7142,23 +7193,24 @@ def main(argv: list[str] | None = None) -> int:
                         else:
                             stability_s = 3.0
 
-                        dirs = [Path(d) for d in g.save_dirs]
-                        stable_fp = wait_for_stable_save_dir(
-                            dirs,
-                            stability_seconds=stability_s,
-                            stop_event=stop_event,
-                        )
-                        if stable_fp is None:
-                            event_queue.enqueue(slug)
-                            continue
-
-                        # Fingerprints cannot distinguish same-size edits with restored mtimes.
                         try:
-                            with worker_lock:
+                            with acquire_game_lock(config.state_dir, ".session-" + g.slug, timeout_s=0):
+                                if wait_for_stable_save_dir(
+                                    [Path(d) for d in g.save_dirs], stability_seconds=stability_s,
+                                    stop_event=stop_event,
+                                ) is None:
+                                    event_queue.enqueue(slug)
+                                    continue
+                                if slug.startswith("wrap:") and _pc_pending_game(slug, config, cfg_path) is None:
+                                    event_queue.retry(slug)
+                                    continue
                                 r = sync_pc_game(
                                     g, config=config, backend=backend, ludusavi=ludusavi, state=state,
                                     mode="sync", dry_run=args.dry_run,
                                 )
+                        except TimeoutError:
+                            event_queue.retry(slug)
+                            continue
                         except Exception as exc:
                             r = PcSyncResult(g.name, "error", str(exc))
                         results.append(r)
