@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.db import OperationalError, ProgrammingError, connections, models
+from django.db import OperationalError, ProgrammingError, connections, models, transaction
 from django.utils import timezone
 
 from saves.models import AuditEvent, BackgroundJob, Game
@@ -526,7 +526,8 @@ def enqueue_job(
             name=f"memcard-job-{job.pk}",
             daemon=True,
         )
-        thread.start()
+        # The worker opens another connection and must see the committed row.
+        transaction.on_commit(thread.start)
 
     return (
         True,

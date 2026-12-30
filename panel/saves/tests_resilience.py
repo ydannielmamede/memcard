@@ -220,3 +220,27 @@ class ResilienceIntegrityTests(TestCase):
         self.assertIn("webdav_health", body)
         self.assertIn("client_sync_summary", body)
         self.assertNotIn("/home/", json.dumps(body))
+
+
+class FallbackJobCommitTests(TestCase):
+    @mock.patch("saves.services.jobs.is_scanner_worker_alive", return_value=False)
+    @mock.patch("saves.services.jobs.threading.Thread")
+    def test_start_only_after_commit_and_never_after_rollback(self, thread, _alive):
+        from django.db import transaction
+
+        from saves.models import BackgroundJob
+        from saves.services.jobs import enqueue_job
+
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                enqueue_job(BackgroundJob.JobType.SCAN, async_mode=True)
+                transaction.set_rollback(True)
+        thread.return_value.start.assert_not_called()
+        self.assertFalse(BackgroundJob.objects.exists())
+
+        with self.captureOnCommitCallbacks(execute=True):
+            started, _, job = enqueue_job(BackgroundJob.JobType.SCAN, async_mode=True)
+            self.assertTrue(started)
+            thread.return_value.start.assert_not_called()
+        thread.return_value.start.assert_called_once_with()
+        self.assertEqual(thread.call_args.kwargs["args"], (job.pk,))
