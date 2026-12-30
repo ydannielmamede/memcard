@@ -64,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.28"
+AGENT_VERSION = "1.3.29"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -6602,6 +6602,14 @@ def _is_running_from_git_checkout(target_path: Path) -> bool:
     return False
 
 
+def _newer_agent_release(meta) -> bool:
+    """The desktop can ship Heroic support before a paired server is upgraded."""
+    version = str(meta.get("version", "")).strip() if isinstance(meta, dict) else ""
+    if not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", version):
+        return False
+    return tuple(map(int, version.split("."))) > tuple(map(int, AGENT_VERSION.split(".")))
+
+
 def check_and_apply_self_update(
     *,
     backend=None,
@@ -6624,7 +6632,7 @@ def check_and_apply_self_update(
                     remote_meta = json.loads(ver_file.read_text(encoding="utf-8"))
                 except ValueError:
                     remote_meta = None
-            if isinstance(remote_meta, dict) and str(remote_meta.get("version") or "") != AGENT_VERSION:
+            if _newer_agent_release(remote_meta):
                 scr_file = Path(tmpdir) / "pc-save-sync.py"
                 if backend.download_root_file(f"{REMOTE_AGENT_DIR}/pc-save-sync.py", scr_file):
                     script_bytes = scr_file.read_bytes()
@@ -6635,7 +6643,7 @@ def check_and_apply_self_update(
         try:
             with urllib.request.urlopen(f"{agent_url}?meta=1", timeout=6) as resp:
                 remote_meta = json.loads(resp.read().decode("utf-8"))
-            if isinstance(remote_meta, dict) and str(remote_meta.get("version") or "") != AGENT_VERSION:
+            if _newer_agent_release(remote_meta):
                 with urllib.request.urlopen(agent_url, timeout=15) as resp:
                     script_bytes = resp.read()
         except Exception as exc:
@@ -6644,15 +6652,18 @@ def check_and_apply_self_update(
     if not isinstance(remote_meta, dict):
         return False, "Metadados de atualização indisponíveis."
     new_ver = str(remote_meta.get("version") or "").strip()
-    if not new_ver or new_ver == AGENT_VERSION:
-        return False, f"Já está na versão mais recente (v{AGENT_VERSION})."
+    if not _newer_agent_release(remote_meta):
+        return False, f"Nenhuma versão mais recente disponível (v{AGENT_VERSION})."
     if not script_bytes:
         return False, "Não foi possível baixar o novo script do agente."
 
     expected_sha = str(remote_meta.get("sha256") or "").strip().lower()
     actual_sha = hashlib.sha256(script_bytes).hexdigest().lower()
-    if expected_sha and actual_sha != expected_sha:
+    if not expected_sha or actual_sha != expected_sha:
         return False, "SHA-256 do script baixado não confere com version.json."
+    declared = re.search(rb"""^AGENT_VERSION\s*=\s*["']([0-9.]+)["']""", script_bytes[:8192], re.MULTILINE)
+    if not declared or declared[1].decode("ascii") != new_ver:
+        return False, "A versão do script não corresponde ao manifesto."
 
     fd, tmp_name = tempfile.mkstemp(prefix=".pc-sync-upd-", dir=dst.parent)
     tmp_path = Path(tmp_name)

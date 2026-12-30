@@ -16,6 +16,22 @@ Ensaios de 30/12/2026. O protocolo de conjuntos v1 é opcional por jogo. Antes d
 
 A sincronização automática só é segura quando o jogo está fechado durante a troca e o atalho acompanha o processo real. O monitor precisa estar ativo para retomar a fila em segundo plano. Uma aplicação bloqueada exige revisar o backup antes de liberar o jogo. O histórico no servidor cresce com as revisões e os conflitos. A retenção precisa ser dimensionada antes de ampliar o piloto.
 
+## Heroic no Linux
+
+A integração do agente PC também funciona com o fluxo de arquivos ZIP do MemCard. O teste de abertura abaixo usou esse fluxo. A loja precisa estar conectada no Heroic, que escolhe o prefixo, o Wine ou Proton e os argumentos de autenticação.
+
+| Loja | Origem no Heroic | Validação |
+|---|---|---|
+| Epic Games | Legendary | LEGO Star Wars The Skywalker Saga chegou ao menu com **Continuar jogo** pelo atalho não Steam. A captura separada com Ludusavi e rclone locais incluiu os 22 arquivos do prefixo correto e conferiu o progresso byte a byte |
+| GOG | GOG instalado e cache de títulos | Testes com dados sintéticos, incluindo ID numérico igual ao de outro jogo Steam |
+| Amazon Games | Nile instalado e cache de títulos | Testes com dados sintéticos, incluindo localização Flatpak e seleção do executor |
+
+O agente reconhece o executável instalado e desconsidera DLCs. Para GOG e Nile sem executável no catálogo, exige caminho de instalação correspondente e o mesmo título normalizado. Uma associação ambígua impede o redirecionamento automático. O atalho Steam preserva seu identificador. O Heroic nativo envolve o processo autenticado para sincronizar antes e depois da partida. O modo manual impede as transferências automáticas.
+
+No Flatpak, a descoberta e a abertura não garantem que o aplicativo tenha acesso ao agente do host. A ativação automática do comando interno fica restrita ao Heroic nativo. Não use dois serviços de sincronização gravando simultaneamente na mesma pasta. A presença de um arquivo de configuração no prefixo criado pela Steam não comprova que o progresso foi capturado.
+
+O agente PC 1.3.29 exige uma versão superior, o SHA-256 correto e a versão correspondente no script para aceitar uma atualização automática. Um servidor antigo pode continuar usando o protocolo de saves sem substituir o comando de abertura do Heroic.
+
 ## Desempenho observado
 
 WebDAV local com rclone, inotify, manutenção habilitada, um jogo com pasta vazia, três amostragens de 10 segundos por agente. Os picos abaixo são os maiores valores observados entre rodadas. O custo na partida inclui os filhos diretos visíveis antes do primeiro estado do monitor. A coluna de CPU mostra a maior média de uma janela após esse estado, incluindo filhos que já terminaram.

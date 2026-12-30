@@ -209,3 +209,42 @@ class HeroicTests(SimpleTestCase):
             self.assertIn("--heroic-session", self.cfg.read_text())
             pc.remove_wrappers_from_games([self.game], steam_roots=[])
             self.assertNotIn("memcard-pc-sync", self.cfg.read_text())
+
+    def test_older_server_cannot_remove_heroic_support(self):
+        self.bin.parent.mkdir()
+        self.bin.write_bytes(b"current")
+        for version in ("1.3.9", "1.3.27", "1.3.28", pc.AGENT_VERSION, "invalid", None):
+
+            def old_manifest(rel, dest):
+                self.assertTrue(rel.endswith("version.json"))
+                dest.write_text(json.dumps({"version": version}))
+                return True
+
+            backend = Mock()
+            backend.download_root_file.side_effect = old_manifest
+            updated, _ = pc.check_and_apply_self_update(backend=backend, target_path=self.bin)
+            self.assertFalse(updated)
+            self.assertEqual(self.bin.read_bytes(), b"current")
+        self.assertTrue(pc._newer_agent_release({"version": "1.10.0"}))
+
+    def test_new_manifest_cannot_install_a_stale_agent_script(self):
+        import hashlib
+
+        script = b'AGENT_VERSION = "1.3.27"\n'
+        self.bin.parent.mkdir()
+        self.bin.write_bytes(b"current")
+
+        def download(rel, dest):
+            if rel.endswith("version.json"):
+                dest.write_text(
+                    json.dumps({"version": "9.9.9", "sha256": hashlib.sha256(script).hexdigest()})
+                )
+            else:
+                dest.write_bytes(script)
+            return True
+
+        backend = Mock()
+        backend.download_root_file.side_effect = download
+        updated, _ = pc.check_and_apply_self_update(backend=backend, target_path=self.bin)
+        self.assertFalse(updated)
+        self.assertEqual(self.bin.read_bytes(), b"current")
