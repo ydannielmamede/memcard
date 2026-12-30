@@ -1,0 +1,137 @@
+package com.memcard.android.sync
+
+import com.memcard.android.data.db.MonitoredGameEntity
+import com.memcard.android.sync.adapters.DirectTree
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+
+/** One dedicated public directory per game. State is private and contains no bearer token. */
+internal class SaveSetBinding private constructor(
+    private val file: File,
+    private val state: JSONObject,
+    val transport: SaveSetTransport,
+) {
+    val label: String get() = "${state.getString("player")} · ${state.getString("profile")} · ${state.getString("format")}"
+    val base: String? get() = state.optString("base").ifEmpty { null }
+
+    fun head(): SetHead = transport.head().also {
+        if (state.getString("format") == "retroarch-sram-v1") {
+            check(it.tree?.paths?.all { path -> !DirectTree.isState(path) &&
+                File(path).extension.lowercase() in setOf("srm", "sav", "rtc") } != false)
+        }
+        check(it.set == state.getString("set") && it.device == state.getLong("device")) {
+            "A conta ou o aparelho mudou. Confira o pareamento."
+        }
+    }
+
+    fun operation(content: String, head: SetHead): String {
+        val pending = digest("${head.revision}/$content")
+        if (state.optString("pending") == pending) return state.getString("operation")
+        val operation = UUID.randomUUID().toString()
+        state.put("pending", pending).put("operation", operation)
+        persist()
+        return operation
+    }
+
+    fun acknowledge(head: SetHead) {
+        val content = requireNotNull(head.tree?.content)
+        if (base == content && state.optString("revision") == head.revision && !state.has("pending")) return
+        state.put("base", content).put("revision", head.revision)
+        state.remove("pending")
+        state.remove("operation")
+        persist()
+    }
+
+    private fun persist() {
+        val tmp = File.createTempFile("save-set-", ".tmp", file.parentFile)
+        try {
+            tmp.outputStream().use { out ->
+                out.write(state.toString().toByteArray())
+                out.fd.sync()
+            }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun inspect(game: MonitoredGameEntity): Map<String, Long> {
+        val root = File(game.rootPath)
+        check(game.accessLayer == "PUBLIC" && root.isAbsolute && root.parentFile != null &&
+            root.isDirectory && root.canRead() && root.canWrite()) { "Confira a pasta e a permissão do jogo." }
+        check(root.canonicalPath == state.getString("root") && !Files.isSymbolicLink(root.toPath()))
+        val files = mutableMapOf<String, Long>()
+        var bytes = 0L
+        var directories = 0
+        fun visit(dir: File, depth: Int) {
+            check(depth <= 6 && ++directories <= 256)
+            val children = checkNotNull(dir.listFiles()) { "Não foi possível ler toda a pasta." }
+            for (child in children) {
+                check(!Files.isSymbolicLink(child.toPath()) && child.canRead())
+                if (child.isDirectory) {
+                    visit(child, depth + 1)
+                } else {
+                    val rel = child.relativeTo(root).invariantSeparatorsPath
+                    val size = child.length()
+                    check(child.isFile && files.size < 512 && size in 0..(SET_LIMIT - bytes))
+                    check(!rel.contains(".memcard-tmp."))
+                    if (state.getString("format") == "retroarch-sram-v1") {
+                        check(!DirectTree.isState(rel) && child.extension.lowercase() in setOf("srm", "sav", "rtc")) {
+                            "Use uma pasta exclusiva de SRAM, sem estados de emulação."
+                        }
+                    }
+                    files[rel] = size
+                    bytes += size
+                }
+            }
+        }
+        visit(root, 0)
+        return files
+    }
+
+    companion object {
+        private val identifier = Regex("[a-z0-9][a-z0-9_-]{0,63}")
+
+        private fun spec(game: MonitoredGameEntity): String = digest(listOf(
+            game.id, game.packageName, game.accessLayer, game.rootPath, game.includeGlobs, game.excludeGlobs,
+            game.serverBucket, game.remoteTargetPath, game.remoteGameId, game.crossSaveMappingJson,
+            game.converterConfigJson, game.syncStatesOptIn,
+        ).joinToString("") { "${it.toString().length}:$it" })
+
+        private fun connect(file: File, state: JSONObject, game: MonitoredGameEntity, server: String, token: String): SaveSetBinding {
+            val host = server.trimEnd('/')
+            check(host.isNotBlank() && digest(host) == state.getString("server") && spec(game) == state.getString("game")) {
+                "Servidor, pasta ou perfil alterado. Revise o vínculo."
+            }
+            val id = state.getLong("id")
+            val player = state.getString("player")
+            val profile = state.getString("profile")
+            val format = state.getString("format")
+            require(id > 0 && identifier.matches(player) && identifier.matches(profile))
+            require(format in setOf("raw-v1", "retroarch-sram-v1", "jksv-v1"))
+            val endpoint = "$host/api/v1/games/$id/save-sets/$player/$profile/$format/"
+            return SaveSetBinding(file, state, SaveSetTransport(endpoint, token))
+        }
+
+        fun open(file: File, game: MonitoredGameEntity, server: String, token: String) =
+            connect(file, JSONObject(file.readText()), game, server, token)
+
+        fun bind(file: File, game: MonitoredGameEntity, server: String, token: String,
+                 id: Long, player: String, profile: String, format: String): SaveSetBinding {
+            check(!file.exists() && game.enabled && game.accessLayer == "PUBLIC")
+            check(game.remoteGameId == null || game.remoteGameId == id)
+            val state = JSONObject().put("id", id).put("player", player).put("profile", profile)
+                .put("format", format).put("server", digest(server.trimEnd('/'))).put("game", spec(game))
+                .put("root", File(game.rootPath).canonicalPath)
+            val link = connect(file, state, game, server, token)
+            link.inspect(game)
+            val head = link.transport.head()
+            state.put("set", head.set).put("device", head.device)
+            link.persist()
+            return link
+        }
+    }
+}

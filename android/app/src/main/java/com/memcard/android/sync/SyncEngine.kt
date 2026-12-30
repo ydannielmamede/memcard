@@ -86,6 +86,161 @@ class SyncEngine(
         return game
     }
 
+    private fun setFile(id: Long) = File(context.filesDir, "save-set-$id.json")
+
+    private fun openSet(game: MonitoredGameEntity) = SaveSetBinding.open(
+        setFile(game.id), game, secretStore.getServerUrl().orEmpty(), secretStore.getApiToken().orEmpty(),
+    )
+
+    suspend fun setLabel(game: MonitoredGameEntity): String? = withContext(Dispatchers.IO) {
+        if (!setFile(game.id).exists()) return@withContext null
+        runCatching { openSet(effectiveGame(game)).label }.getOrDefault("Vínculo precisa de revisão")
+    }
+
+    private suspend fun checkDedicated(game: MonitoredGameEntity) {
+        val path = File(game.rootPath).canonicalFile.toPath()
+        check(game.accessLayer == "PUBLIC" && path.nameCount >= 2 && !path.startsWith(context.filesDir.toPath()))
+        check(db.monitoredGameDao().getAll().none { other ->
+            if (other.id == game.id || !other.enabled || other.accessLayer == "SAF") false
+            else File(other.rootPath).canonicalFile.toPath().let { it.startsWith(path) || path.startsWith(it) }
+        }) { "A pasta também pertence a outro jogo." }
+    }
+
+    suspend fun bindSet(game: MonitoredGameEntity, id: Long, player: String, profile: String, format: String) =
+        withContext(Dispatchers.IO) {
+            operationLock.withLock {
+                val current = db.monitoredGameDao().getById(game.id)
+                check(current == game && !busy(game) && !ApplyGuard(context.filesDir, game.id).pending)
+                check(db.cachedConflictDao().getOpenForGame(game.id) == null) { "Resolva a pendência anterior primeiro." }
+                val effective = effectiveGame(game)
+                checkDedicated(effective)
+                val link = SaveSetBinding.bind(setFile(game.id), effective, secretStore.getServerUrl().orEmpty(),
+                    secretStore.getApiToken().orEmpty(), id, player, profile, format)
+                db.monitoredGameDao().update(game.copy(lastSyncedAt = null, lastSyncedHash = null,
+                    lastSyncedRemoteTag = null, lastKnownStatus = SyncStateBadge.CLOUD_ONLY.name))
+                link.label
+            }
+        }
+
+    private fun checkedPaths(game: MonitoredGameEntity, paths: Set<String>) {
+        val includes = game.includeGlobs.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val excludes = game.excludeGlobs.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        check(GlobMatcher.filterPaths(paths.toList(), includes, excludes).toSet() == paths &&
+            paths.none { it.contains(".memcard-tmp.") || (game.serverBucket.equals("retroarch", true) &&
+                !game.syncStatesOptIn && DirectTree.isState(it)) }) {
+            "A pasta inclui arquivos fora do perfil. Separe os saves antes de sincronizar."
+        }
+    }
+
+    private suspend fun syncSet(
+        game: MonitoredGameEntity, workDir: File, start: Long, manual: Boolean,
+        force: String?, expected: CachedConflictEntity?,
+    ): SyncOutcome {
+        checkDedicated(game)
+        val link = openSet(game)
+        val head = link.head()
+        val remote = head.tree
+        val sizes = link.inspect(game)
+        checkedPaths(game, sizes.keys)
+        if (remote != null) checkedPaths(game, remote.paths)
+        val bytes = maxOf(remote?.bytes ?: 0L, sizes.values.sum())
+        val (online, wifi, saving) = readNetworkState()
+        val wifiOnly = settingsPrefs?.isWifiOnlyAlways() == true
+        if (!NetworkPolicy.canSyncNow(bytes, online, wifi, wifiOnly, saving, manual)) {
+            enqueueDeferred(game, "Aguardando rede para o conjunto", bytes, false, NetworkPolicy.requiresWifi(bytes, wifiOnly))
+            return recordAndReturn(game, false, "deferred", "Aguardando rede para o conjunto.", 0, start)
+        }
+        check(workDir.usableSpace > bytes * 6 + 65536) { "Espaço insuficiente para preparar a revisão." }
+        val provider = router.providerForName(game.accessLayer)
+        suspend fun checkSession() {
+            val current = db.monitoredGameDao().getById(game.id)
+            check(current != null && effectiveGame(current) == game && !busy(game)) { "A sessão ou o perfil mudou." }
+        }
+        checkSession()
+        val staged = stageLocalFiles(game, provider, workDir)
+        val local = SetTree.local(staged)
+        check(sizes == local.files.associate { it.path to it.size } && link.inspect(game) == sizes)
+        val decision = SaveSetPolicy.decide(link.base, local.content, remote?.content, true, true, busy(game))
+        val tag = "set:${head.revision}"
+        val dao = db.cachedConflictDao()
+        val choice = if (force == null) decision else {
+            check(expected != null && expected.localSha256 == local.content && expected.remoteSha256 == tag &&
+                expected.remotePath == "set/${head.set}" && decision == SaveSetPolicy.Decision.CONFLICT) {
+                "A escolha mudou. Compare os dois progressos novamente."
+            }
+            if (force == "push") SaveSetPolicy.Decision.PUBLISH else SaveSetPolicy.Decision.APPLY
+        }
+        var transferred = 0L
+        var revision = head.revision
+        var finalFiles = staged
+        when (choice) {
+            SaveSetPolicy.Decision.WAIT -> return recordAndReturn(game, true, "noop", "Aguardando o primeiro save.", 0, start)
+            SaveSetPolicy.Decision.DEFER -> error("Cópia ausente ou jogo aberto. Confira o progresso antes de continuar.")
+            SaveSetPolicy.Decision.CONFLICT -> {
+                val existing = dao.getOpenForGame(game.id)
+                val row = CachedConflictEntity(
+                    id = existing?.id ?: 0, gameId = game.id, gameTitle = game.title,
+                    localDeviceName = secretStore.getDeviceName(), localModifiedAtMs = staged.maxOf { it.second.lastModified() },
+                    localSizeBytes = local.bytes, localFileCount = local.files.size, localSha256 = requireNotNull(local.content),
+                    remoteDeviceName = head.origin, remotePath = "set/${head.set}",
+                    remoteModifiedAtMs = runCatching { java.time.Instant.parse(head.created).toEpochMilli() }.getOrDefault(0L),
+                    remoteSizeBytes = requireNotNull(remote).bytes, remoteFileCount = remote.files.size, remoteSha256 = tag,
+                )
+                if (existing == null) dao.insert(row) else dao.update(row)
+                val current = requireNotNull(db.monitoredGameDao().getById(game.id))
+                db.monitoredGameDao().update(current.copy(lastKnownStatus = SyncStateBadge.CONFLICT.name))
+                return recordAndReturn(game, false, "conflict", "Escolha o progresso em Pendências.", 0, start, true)
+            }
+            SaveSetPolicy.Decision.PUBLISH -> {
+                when (val sanity = SaveSanityCheck.validate(staged)) {
+                    is SanityResult.Blocked -> error(sanity.reason)
+                    is SanityResult.Safe -> Unit
+                }
+                checkSession()
+                val repeated = stageLocalFiles(game, provider, File(workDir, "stable"))
+                check(SetTree.local(repeated).content == local.content) { "Save em gravação. Tente novamente." }
+                val operation = link.operation(requireNotNull(local.content), head)
+                checkSession()
+                revision = link.transport.publish(head, local, staged.toMap(), operation)
+                transferred = local.bytes
+            }
+            SaveSetPolicy.Decision.APPLY -> {
+                requireNotNull(remote)
+                check(remote.paths.containsAll(local.paths)) { "A troca removeria arquivos. Confira o histórico." }
+                check(File(game.rootPath).usableSpace > remote.bytes + 65536)
+                val incoming = link.transport.download(head, File(workDir, "incoming"))
+                checkSession()
+                check(link.head().revision == revision && link.inspect(game) == sizes) { "O progresso mudou." }
+                backupCurrent(game, staged, "Antes de aplicar conjunto")
+                applyAndVerify(game, staged, incoming, workDir)
+                finalFiles = incoming
+                transferred = remote.bytes
+            }
+            SaveSetPolicy.Decision.CONFIRM -> Unit
+        }
+        checkSession()
+        val final = if (choice == SaveSetPolicy.Decision.CONFIRM) head else link.head()
+        val result = requireNotNull(final.tree)
+        check(final.revision == revision && result.content == (if (choice == SaveSetPolicy.Decision.PUBLISH) local.content else remote?.content))
+        if (choice != SaveSetPolicy.Decision.CONFIRM || !final.confirmed) {
+            val readBack = stageLocalFiles(game, provider, File(workDir, "confirm"))
+            check(SetTree.local(readBack).content == result.content) { "O aparelho ainda precisa confirmar a versão." }
+            checkSession()
+            if (!final.confirmed) link.transport.confirm(final)
+            check(link.head().revision == revision) { "Uma nova revisão está disponível." }
+        }
+        link.acknowledge(final)
+        val current = requireNotNull(db.monitoredGameDao().getById(game.id))
+        check(effectiveGame(current) == game)
+        db.monitoredGameDao().update(current.copy(lastSyncedHash = treeIdentity(finalFiles),
+            lastSyncedRemoteTag = "set:$revision", lastSyncedAt = System.currentTimeMillis(),
+            lastKnownStatus = SyncStateBadge.SYNCED.name))
+        updateTrackedFiles(game.id, finalFiles)
+        dao.markAllResolvedForGame(game.id)
+        db.syncQueueDao().clearForGame(game.id)
+        return recordAndReturn(game, true, "synced", "Conjunto confirmado neste Android.", transferred, start)
+    }
+
     private fun buildWebDav(): WebDavClient? {
         val url = secretStore.getWebDavBaseUrl() ?: secretStore.getServerUrl() ?: return null
         val user = secretStore.getWebDavUsername() ?: return null
@@ -215,6 +370,18 @@ class SyncEngine(
 
         val wifiOnlyAlways = settingsPrefs?.isWifiOnlyAlways() == true
         val (isConnected, isUnmetered, isPowerSave) = readNetworkState()
+        if (setFile(game.id).exists()) {
+            try {
+                val current = effectiveGame(game)
+                val binding = openSet(current)
+                // The provider and server identity must still match before an
+                // offline launch can rely on this installation's last receipt.
+                check(binding.base != null || game.lastSyncedHash == null)
+                if (!isConnected) binding.inspect(current)
+            } catch (_: Exception) {
+                return@withContext SyncOutcome(game.id, false, "blocked", "Confira a pasta, o perfil e o pareamento.")
+            }
+        }
         if (!NetworkPolicy.canSyncNow(
                 estimatedBytes = 0L,
                 isConnected = isConnected,
@@ -239,12 +406,14 @@ class SyncEngine(
             return@withContext recordAndReturn(game, false, "deferred", "$reason — adicionado à fila.", 0L, start)
         }
 
-        val webDav = buildWebDav()
-            ?: return@withContext recordAndReturn(game, false, "unpaired", "WebDAV não configurado.", 0L, start)
-
         val effGame = effectiveGame(game)
         val workDir = File(context.cacheDir, "sync_${game.id}_${System.currentTimeMillis()}").apply { mkdirs() }
         try {
+            if (setFile(game.id).exists()) {
+                return@withContext syncSet(effGame, workDir, start, isManualTrigger, forceDirection, expectedConflict)
+            }
+            val webDav = buildWebDav()
+                ?: return@withContext recordAndReturn(game, false, "unpaired", "WebDAV não configurado.", 0L, start)
             val adapter = adapterFor(effGame.serverBucket)
             val staged = stageLocalFiles(effGame, provider, workDir)
             val localHash = if (staged.isEmpty()) "" else computeTreeHash(staged)
@@ -390,6 +559,8 @@ class SyncEngine(
                 syncGame(game, forceDirection = "pull", expectedConflict = conflict)
             }
             is ConflictResolutionAction.DownloadCopy -> {
+                if (setFile(game.id).exists()) return@withContext SyncOutcome(
+                    game.id, false, "blocked", "Use o histórico de conjuntos para obter uma cópia.")
                 val webDav = buildWebDav()
                     ?: return@withContext SyncOutcome(game.id, false, "error", "WebDAV não configurado.")
                 val downloadsDir = File(
@@ -462,6 +633,20 @@ class SyncEngine(
         }
 
     suspend fun checkRemoteHasNewer(game: MonitoredGameEntity): RemoteSaveMeta? = withContext(Dispatchers.IO) {
+        if (setFile(game.id).exists()) {
+            val head = try {
+                openSet(effectiveGame(game)).head()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A foreground notification is advisory. Never fall back to the
+                // legacy remote or launch a transfer while the game is running.
+                return@withContext null
+            }
+            if (head.tree == null || game.lastSyncedRemoteTag == "set:${head.revision}") return@withContext null
+            return@withContext RemoteSaveMeta("set/${head.set}", "main", head.tree.bytes, 0,
+                "set:${head.revision}", sourceDevice = head.origin)
+        }
         val webDav = buildWebDav() ?: return@withContext null
         val effGame = effectiveGame(game)
         val remote = runCatching { adapterFor(effGame.serverBucket).findLatestRemote(effGame, webDav) }.getOrNull()

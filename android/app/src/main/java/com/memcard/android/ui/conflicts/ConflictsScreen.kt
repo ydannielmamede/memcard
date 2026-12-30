@@ -181,7 +181,7 @@ fun ConflictsScreen() {
                     device = active.remoteDeviceName,
                     whenText = if (active.remoteModifiedAtMs > 0) fmt.format(Date(active.remoteModifiedAtMs)) else "Remoto",
                     sizeText = "${active.remoteSizeBytes / 1024} KB · ${active.remoteFileCount} arq.",
-                    hash = active.remoteSha256,
+                    hash = active.remoteSha256.removePrefix("set:"),
                     isNewer = cloudNewer,
                     context = context,
                 )
@@ -245,7 +245,7 @@ fun ConflictsScreen() {
                     feedback = app.syncEngine.resolveConflict(active, ConflictResolutionAction.KeepLocal).message
                 }
             })
-            TextButton(onClick = {
+            if (!active.remoteSha256.startsWith("set:")) TextButton(onClick = {
                 scope.launch {
                     feedback = app.syncEngine.resolveConflict(active, ConflictResolutionAction.DownloadCopy).message
                 }
@@ -309,7 +309,7 @@ private fun ComparisonCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "SHA-256  ${hash.take(16)}…",
+                        "Identificador  ${hash.take(16)}…",
                         fontFamily = MemCardTokens.MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
                         color = c.TextSecondary,
@@ -318,11 +318,11 @@ private fun ComparisonCard(
                     IconButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("SHA-256", hash))
+                            cm.setPrimaryClip(ClipData.newPlainText("Identificador", hash))
                         },
                         modifier = Modifier.size(28.dp),
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copiar hash", tint = c.TextSecondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copiar identificador", tint = c.TextSecondary, modifier = Modifier.size(14.dp))
                     }
                 }
             }

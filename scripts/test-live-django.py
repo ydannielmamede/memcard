@@ -329,6 +329,47 @@ def check_bound_agents(url, game_id):
         print("PC → agente Switch → PC, fila offline, modo manual e vínculo por aparelho OK")
 
 
+def check_android_agent(url, game_id, environment):
+    """Run the Kotlin HTTP client against this loopback-only, disposable database."""
+    from contextlib import closing
+    from django.contrib.auth import get_user_model
+    from saves.client_scripts.memcard_sets.linux import LinuxSaveSet
+    from saves.models import Device, SaveSetRevision
+    from saves.services.audit import create_api_token
+
+    owner = get_user_model().objects.create_user("android-pilot")
+    def key(label):
+        return create_api_token(
+            name=label, created_by=owner, device=Device.objects.create(name=label), scopes=["write"]
+        )[1]
+
+    endpoint = f"{url}/api/v1/games/{game_id}/save-sets/demo/android/raw-v1/"
+    count = SaveSetRevision.objects.count()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "local"
+        root.mkdir()
+        slot = root / "slot.sav"
+        slot.write_text("from-linux")
+        with closing(LinuxSaveSet(endpoint, key("Linux partner"), {"main": root}, Path(tmp) / "db")) as client:
+            assert client.sync() == "publish"
+            test_input = json.dumps({"url": url, "key": key("Android partner"), "game": game_id})
+            subprocess.run([
+                "docker", "run", "-i", "--rm", "--network", "host",
+                "-v", f"{ROOT / 'android'}:/src:ro",
+                "-v", "memcard-gradle-cache:/root/.gradle",
+                "memcard-android-builder:local", "bash", "-ec",
+                "read -r MEMCARD_ANDROID_TEST; export MEMCARD_ANDROID_TEST; "
+                "cp -R /src/{app,build.gradle.kts,gradle,gradle.properties,settings.gradle.kts} .; "
+                "gradle --offline --no-daemon testReleaseUnitTest lintRelease || "
+                "{ grep -h -A6 '<failure' app/build/test-results/testReleaseUnitTest/TEST*.xml; exit 1; }",
+            ], input=test_input + "\n", text=True, env=environment, check=True, timeout=600)
+            assert client.sync() == "apply"
+            assert slot.read_text() == "from-android"
+            assert client._head()["head"]["device_name"] == "Android partner"
+            assert SaveSetRevision.objects.count() == count + 2
+    print("Linux → Kotlin → Linux verified against live Django, two revisions.")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="memcard-e2e-") as tmp:
         base = Path(tmp)
@@ -391,6 +432,8 @@ def main():
                         check_save_sets(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                         check_linux_round_trip(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                         check_bound_agents(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
+                        if "--android" in sys.argv:
+                            check_android_agent(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk, cargo_env)
                     return code
                 finally:
                     server.shutdown()

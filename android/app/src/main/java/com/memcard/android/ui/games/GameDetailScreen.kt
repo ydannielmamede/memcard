@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -91,7 +94,12 @@ fun GameDetailScreen(
     var resolvedRemoteId by remember(gameId) { mutableStateOf<Long?>(null) }
     var remoteVersionCount by remember(gameId) { mutableStateOf<Int?>(null) }
 
+    var setLabel by remember(gameId) { mutableStateOf<String?>(null) }
+    var linkOpen by remember(gameId) { mutableStateOf(false) }
     val g = game ?: return
+    LaunchedEffect(g.id, g.remoteGameId, g.rootPath) {
+        setLabel = app.syncEngine.setLabel(g)
+    }
     val state = runCatching { SyncStateBadge.valueOf(g.lastKnownStatus) }.getOrDefault(SyncStateBadge.CLOUD_ONLY)
     val layer = runCatching { AccessLayer.valueOf(g.accessLayer) }.getOrDefault(AccessLayer.PUBLIC)
     val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale("pt", "BR")) }
@@ -218,8 +226,8 @@ fun GameDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Servidor · /${g.serverBucket}/", style = MaterialTheme.typography.labelMedium, color = c.TextSecondary, fontWeight = FontWeight.SemiBold)
-                            Text(g.remoteTargetPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
+                            Text(if (setLabel == null) "Servidor · /${g.serverBucket}/" else "Progresso entre aparelhos", style = MaterialTheme.typography.labelMedium, color = c.TextSecondary, fontWeight = FontWeight.SemiBold)
+                            Text(setLabel ?: g.remoteTargetPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                     }
                     PrimaryLimeButton(
@@ -234,7 +242,12 @@ fun GameDetailScreen(
                             }
                         },
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (setLabel == null && g.remoteGameId != null && g.accessLayer == "PUBLIC" && g.enabled) {
+                        TextButton(onClick = { linkOpen = true }, enabled = !busy) {
+                            Text("Vincular progresso entre aparelhos · Piloto")
+                        }
+                    }
+                    if (setLabel == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
                                 busy = true
@@ -404,6 +417,50 @@ fun GameDetailScreen(
                 Text("Remover monitoramento")
             }
         }
+    }
+
+    if (linkOpen && g.remoteGameId != null) {
+        var player by remember { mutableStateOf("default") }
+        var profile by remember { mutableStateOf("default") }
+        val format = when (g.serverBucket.lowercase()) {
+            "retroarch" -> "retroarch-sram-v1"
+            "jksv" -> "jksv-v1"
+            else -> "raw-v1"
+        }
+        val valid = listOf(player, profile).all { Regex("[a-z0-9][a-z0-9_-]{0,63}").matches(it) }
+        AlertDialog(
+            title = { Text("Vincular esta pasta?") },
+            onDismissRequest = { if (!busy) linkOpen = false },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${g.title} · ${g.rootPath}")
+                    Text("Use uma pasta exclusiva. Faça uma cópia antes de vincular. A próxima sincronização poderá transferir todos os arquivos desta pasta e substituir o fluxo WebDAV deste jogo.")
+                    Text("Use o mesmo jogador, perfil e formato nos dois aparelhos · $format")
+                    OutlinedTextField(player, { player = it }, label = { Text("Jogador") }, singleLine = true, enabled = !busy)
+                    OutlinedTextField(profile, { profile = it }, label = { Text("Perfil") }, singleLine = true, enabled = !busy)
+                    if (!valid) Text("Use até 64 letras de a a z, números, hífen ou sublinhado. Comece com letra ou número.")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = valid && !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            setLabel = app.syncEngine.bindSet(g, g.remoteGameId, player, profile, format)
+                            feedback = "Pasta vinculada. Sincronize para conferir o progresso."
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            feedback = e.message ?: "Confira as pastas e o pareamento."
+                        } finally {
+                            busy = false
+                            linkOpen = false
+                        }
+                    }
+                }) { Text("Vincular pasta") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { linkOpen = false }) { Text("Cancelar") } },
+        )
     }
 
     if (showPullConfirm) {

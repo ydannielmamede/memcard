@@ -75,8 +75,7 @@ class PublicFileProvider : SaveStorageProvider {
                 }
             }
             if (!tmp.renameTo(dst)) {
-                tmp.copyTo(dst, overwrite = true)
-                tmp.delete()
+                throw java.io.IOException("Não foi possível trocar o arquivo com segurança.")
             }
         } catch (e: Throwable) {
             tmp.delete()

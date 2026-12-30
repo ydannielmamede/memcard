@@ -53,6 +53,7 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 - [x] 1C.4. Retomar uma aplicação interrompida nas pastas dedicadas do Linux.
 - [x] 1C.5. Proteger o caminho WebDAV do Android contra escolha vencida e gravação interrompida.
 - [x] 1C.6. Interpretar e transferir uma raiz de conjuntos v1 pelo cliente Kotlin.
+- [x] 1C.7. Vincular Android em pasta pública dedicada ao protocolo v1 e exercitar Linux → Kotlin → Linux.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -162,3 +163,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **3A.2** · Em Jogos → Opções, o usuário escolhe a pasta já configurada. O agente recusa um caminho que mudou desde a confirmação. Teste HTTP com Django, 206 testes Rust, 247 React e novo teste da confirmação passaram. A adesão continua explícita.
 
 - **1C.6** · O cliente Kotlin verificou o identificador de conteúdo da amostra Python, baixou os bytes em blocos e rejeitou redirecionamento, caminhos inválidos e conteúdo divergente. A suíte JVM com 38 casos e lint de release passou antes da integração da tela.
+
+- **1C.7** · O Django temporário recebeu duas revisões, com confirmação e verificação de bytes no retorno ao Linux. O aplicativo inclui fila, leitura após aplicação, perfil fixo e recusa de estados de emulação no formato SRAM. A integração exercitou transporte e vínculo na JVM. O ciclo pela interface, permissões, callbacks e consumo do aparelho ainda exigem Android real.
