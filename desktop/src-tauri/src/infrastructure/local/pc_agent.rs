@@ -1634,6 +1634,10 @@ fn normalize_exe_path_for_dedup(raw: &str) -> Option<String> {
 }
 
 fn collect_numeric_app_ids(obj: &serde_json::Map<String, Value>) -> Vec<String> {
+    // Heroic uses numeric GOG product IDs that can collide with Steam AppIDs.
+    if obj.get("launcher").and_then(Value::as_str) == Some("heroic") {
+        return Vec::new();
+    }
     let mut ids = Vec::new();
     if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
         if !id.is_empty() && id != "0" && id.bytes().all(|b| b.is_ascii_digit()) {
@@ -4384,6 +4388,16 @@ mod tests {
         )
         .expect("no error");
         assert_eq!(res, None);
+    }
+
+    #[test]
+    fn numeric_gog_id_does_not_merge_with_a_steam_app_id() {
+        let mut games = vec![
+            serde_json::json!({"launcher":"heroic", "name":"Example GOG", "app_id":"123"}),
+            serde_json::json!({"launcher":"steam", "name":"Other Steam Game", "app_id":"123"}),
+        ];
+        assert_eq!(deduplicate_pc_games_values(&mut games), 0);
+        assert_eq!(games.len(), 2);
     }
 
     #[test]

@@ -1,0 +1,211 @@
+import json
+import os
+import shlex
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from django.test import SimpleTestCase
+
+from .client_scripts import pc_save_sync as pc
+from .tests_pc_sync_restore import _FakeBackend, _FakeLudusavi
+
+
+class HeroicTests(SimpleTestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.base = self.home / ".config/heroic"
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "HOME": str(self.home),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"),
+                    "XDG_DATA_HOME": str(self.home / ".local/share"),
+                    "STEAM_COMPAT_DATA_PATH": str(self.home / "unrelated"),
+                },
+            )
+        )
+        self.exe = self.home / "Games/Star Wars/game.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.touch()
+        self.prefix = self.home / "Heroic/Prefix"
+        self.cfg = self.base / "GamesConfig/epic-id.json"
+        self.save_json(
+            self.cfg,
+            {
+                "version": "v0",
+                "explicit": True,
+                "epic-id": {
+                    "winePrefix": str(self.prefix),
+                    "wrapperOptions": [{"exe": "mangohud"}],
+                },
+            },
+        )
+        self.epic_path = self.base / "legendaryConfig/legendary/installed.json"
+        self.item = {
+            "title": "LEGO® Star Wars™: The Skywalker Saga",
+            "install_path": str(self.exe.parent),
+            "executable": self.exe.name,
+        }
+        self.save_json(
+            self.epic_path, {"obiwan": dict(self.item, is_dlc=True), "epic-id": self.item}
+        )
+        self.game = pc.PcGameEntry(
+            "Lego Star Wars: The Skywalker Saga",
+            launcher="steam",
+            app_id="123",
+            is_non_steam=True,
+            exe_path=str(self.exe),
+        )
+        self.config = pc.PcSyncConfig(state_dir=self.home / "state", games=[self.game])
+        self.bin = self.home / "bin/memcard-pc-sync"
+
+    def save_json(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+
+    def test_installed_only_gog_nile_legendary_and_flatpak(self):
+        self.save_json(self.base / "gog_store/installed.json", {"installed": [{"appName": "123"}]})
+        self.save_json(
+            self.base / "store_cache/gog_library.json",
+            {
+                "library": [
+                    {"app_name": "123", "title": "GOG Game"},
+                    {"app_name": "no", "title": "Other"},
+                ],
+            },
+        )
+        flat = self.home / ".var/app/com.heroicgameslauncher.hgl/config/heroic"
+        self.save_json(
+            flat / "nile_config/nile/installed.json",
+            [{"id": "amzn1.game.1", "path": str(self.exe.parent)}],
+        )
+        self.save_json(
+            flat / "store_cache/nile_library.json",
+            {
+                "library": [{"app_name": "amzn1.game.1", "title": "Amazon Game"}],
+            },
+        )
+        entries = {o["runner"]: o for o in pc.discover_heroic_installed()}
+        self.assertEqual(len(pc.discover_heroic_installed()), 3)
+        self.assertEqual(entries["gog"]["name"], "GOG Game")
+        self.assertEqual(entries["nile"]["name"], "Amazon Game")
+        self.assertEqual(entries["legendary"]["app_id"], "epic-id")
+        for runner, entry in entries.items():
+            launch = pc._heroic_launch_command(entry)
+            self.assertIn(f"appName={entry['app_id']}&runner={runner}", launch[-1])
+        self.assertEqual(pc._heroic_launch_command(entries["nile"])[0], "flatpak")
+        gog = pc.PcGameEntry("GOG Game", launcher="heroic", app_id="123")
+        self.assertEqual(len(pc.deduplicate_pc_game_entries([self.game, gog])[0]), 2)
+
+    def test_steam_forward_drops_proton_and_game_arguments(self):
+        runner = Mock(return_value=Mock(returncode=0))
+        cmd = ["proton", "waitforexitandrun", str(self.exe), "--private-argument"]
+        with patch.dict(os.environ, {"WINEPREFIX": "bad", "LD_PRELOAD": "bad"}):
+            result = pc._forward_steam_to_heroic(self.game, cmd, self.config, runner=runner)
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            runner.call_args.args[0][-1], "heroic://launch?appName=epic-id&runner=legendary"
+        )
+        self.assertNotIn("--private-argument", runner.call_args.args[0])
+        for key in ("WINEPREFIX", "STEAM_COMPAT_DATA_PATH", "LD_PRELOAD"):
+            self.assertNotIn(key, runner.call_args.kwargs["env"])
+        self.assertFalse((self.config.state_dir / "state.json").exists())
+
+    def test_never_redirects_native_steam_wrong_exe_or_ambiguous_install(self):
+        runner = Mock()
+        cmd = [str(self.exe)]
+        self.game.is_non_steam = False
+        self.assertIsNone(pc._forward_steam_to_heroic(self.game, cmd, self.config, runner=runner))
+        self.game.is_non_steam = True
+        self.assertIsNone(
+            pc._forward_steam_to_heroic(self.game, ["other.exe"], self.config, runner=runner)
+        )
+        self.save_json(self.epic_path, {"a": self.item, "b": self.item})
+        self.assertIsNone(pc._forward_steam_to_heroic(self.game, cmd, self.config, runner=runner))
+        runner.assert_not_called()
+
+    def test_game_config_key_order_and_existing_wrappers(self):
+        original = self.cfg.read_bytes()
+        kwargs = dict(game_name=self.game.name, sync_bin=self.bin, app_id="epic-id")
+        self.assertTrue(pc.wrap_heroic_game_config(self.cfg, **kwargs))
+        self.assertFalse(pc.wrap_heroic_game_config(self.cfg, **kwargs))
+        settings = json.loads(self.cfg.read_text())["epic-id"]
+        self.assertEqual(settings["wrapperOptions"][1], {"exe": "mangohud"})
+        args = shlex.split(settings["wrapperOptions"][0]["args"]) + ["umu-run", str(self.exe)]
+        parsed = pc.build_arg_parser().parse_args(args)
+        self.assertTrue(parsed.wrap)
+        self.assertEqual(parsed.heroic_session, "epic-id")
+        self.assertIs(pc._find_config_game([self.game], parsed.game), self.game)
+        self.assertTrue(pc.unwrap_heroic_game_config(self.cfg))
+        self.assertEqual(json.loads(self.cfg.read_text()), json.loads(original))
+
+    def test_real_progress_beats_shortcut_configuration(self):
+        relative = "drive_c/users/steamuser/AppData/Roaming/Example"
+        slot = self.prefix / relative / "SAVEDGAMES/SLOT1/GAMEPROGRESS.BLOB"
+        config_only = self.home / "unrelated/pfx" / relative / "PCCONFIG.TXT"
+        for path in (slot, config_only):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"progress")
+        self.assertIsNone(pc._resolve_compat_dir_for_wrap(self.game))
+        self.assertEqual(pc._resolve_active_prefix_for_game(self.game), self.prefix)
+        backend = _FakeBackend()
+        result = pc.sync_pc_game(
+            self.game,
+            config=self.config,
+            backend=backend,
+            ludusavi=_FakeLudusavi([config_only, slot]),
+            state={},
+        )
+        self.assertEqual(result.action, "pushed")
+        self.assertTrue(any("GAMEPROGRESS.BLOB" in p for p in backend.pushed_dirs[0]))
+        self.assertFalse(any("PCCONFIG.TXT" in p for p in backend.pushed_dirs[0]))
+
+    def test_nested_heroic_launch_uses_original_command_exactly_once(self):
+        self.prefix.mkdir(parents=True)
+        self.config.save(pc.default_config_path())
+        pc.wrap_heroic_game_config(self.cfg, game_name=self.game.name, sync_bin=self.bin)
+        args = shlex.split(json.loads(self.cfg.read_text())["epic-id"]["wrapperOptions"][0]["args"])
+        original = ["umu-run", str(self.exe), "argument with spaces"]
+        with (
+            patch.object(pc, "run_wrapped_game", return_value=0) as inner,
+            patch.object(pc, "_forward_steam_to_heroic") as forward,
+            patch.dict(
+                os.environ, {"HEROIC_APP_NAME": "epic-id", "HEROIC_APP_RUNNER": "legendary"}
+            ),
+        ):
+            self.assertEqual(pc.main(args + original), 0)
+            self.assertEqual(inner.call_args.args[1], original)
+            os.environ["HEROIC_APP_NAME"] = "different"
+            self.assertEqual(pc.main(args + original), 1)
+            inner.assert_called_once()
+            forward.assert_not_called()
+        self.assertIn(str(self.base), pc.default_ludusavi_config_path().read_text())
+
+    def test_unavailable_prefix_does_not_replace_or_publish_files(self):
+        backend = _FakeBackend()
+        result = pc.sync_pc_game(
+            self.game, config=self.config, backend=backend, ludusavi=_FakeLudusavi(), state={}
+        )
+        self.assertEqual(result.action, "error")
+        self.assertFalse(backend.pushed_dirs)
+
+    def test_changed_heroic_prefix_invalidates_pending_work(self):
+        self.config.save(pc.default_config_path())
+        pending = pc._pc_pending_key(self.config, self.game)
+        self.save_json(self.cfg, {"epic-id": {"winePrefix": str(self.home / "different")}})
+        self.assertIsNone(pc._pc_pending_game(pending, self.config, pc.default_config_path()))
+
+    def test_same_title_alias_gets_both_wrappers_but_not_in_manual_mode(self):
+        self.bin.parent.mkdir()
+        self.bin.touch(mode=0o755)
+        self.game.auto_sync_disabled = True
+        with patch.object(pc, "resolve_persistent_sync_bin", return_value=self.bin):
+            pc.apply_wrappers_to_games([self.game], sync_bin=self.bin, steam_roots=[])
+            self.assertNotIn("memcard-pc-sync", self.cfg.read_text())
+            self.game.auto_sync_disabled = False
+            pc.apply_wrappers_to_games([self.game], sync_bin=self.bin, steam_roots=[])
+            self.assertIn("--heroic-session", self.cfg.read_text())
+            pc.remove_wrappers_from_games([self.game], steam_roots=[])
+            self.assertNotIn("memcard-pc-sync", self.cfg.read_text())

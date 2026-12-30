@@ -383,8 +383,11 @@ fn inspect_prefix_health(prefix_root: &Path) -> (String, Option<String>) {
 
 fn parse_external_heroic_prefixes(home: &Path) -> Vec<(String, PathBuf, Option<String>)> {
     let mut out = Vec::new();
-    let cfg_dir = home.join(".config/heroic/GamesConfig");
-    if let Ok(entries) = fs::read_dir(&cfg_dir) {
+    for cfg_dir in [
+        home.join(".config/heroic/GamesConfig"),
+        home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic/GamesConfig"),
+    ] {
+        let Ok(entries) = fs::read_dir(cfg_dir) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
@@ -2856,6 +2859,22 @@ mod tests {
         let bad = tools.iter().find(|t| t.id == "Custom-Broken").unwrap();
         assert!(!bad.healthy);
         assert!(bad.health_reason.is_some());
+    }
+
+    #[test]
+    fn detects_heroic_flatpak_custom_prefix() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".var/app/com.heroicgameslauncher.hgl/config/heroic/GamesConfig");
+        let prefix = home.path().join("Custom Prefix");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&prefix).unwrap();
+        fs::write(
+            config.join("nile-test.json"),
+            serde_json::json!({"nile-test":{"winePrefix":prefix}, "version":"v0"}).to_string(),
+        ).unwrap();
+        let found = parse_external_heroic_prefixes(home.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, prefix);
     }
 
     #[test]
