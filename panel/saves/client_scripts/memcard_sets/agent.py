@@ -177,6 +177,10 @@ def set_cli(args, config, guard, running):
             if running(game):
                 raise InvalidSet("Feche o jogo antes de revisar ou vincular.")
             if args.bind_set is not None:
+                if args.bind_root is not None:
+                    expected = Path(args.bind_root).resolve(strict=True)
+                    if _validated_roots(config, game) != {"main": expected}:
+                        raise InvalidSet("Confira a pasta. O vínculo visual exige uma única raiz.")
                 bind(
                     config,
                     game,

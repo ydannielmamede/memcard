@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.14"
+AGENT_VERSION = "2.6.15"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -6108,6 +6108,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
     sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")

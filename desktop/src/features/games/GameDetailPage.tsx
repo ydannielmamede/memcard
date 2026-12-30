@@ -30,6 +30,7 @@ import { GameCover, invalidateGameMedia } from "./components/GameCover";
 import { HeroMoreMenu } from "./components/HeroMoreMenu";
 import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
+import { LinkSaveSet } from "./components/LinkSaveSet";
 import { TimelineIcon } from "./components/TimelineIcons";
 import { resolveGamePlatformLabel } from "../../services/platformLabels";
 import type { PendingSteamShortcutDto } from "../../services/types";
@@ -1993,6 +1994,16 @@ export function GameDetailPage({
 
       {detail && detailTab === "options" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {canRestore && backend.isTauri && <>
+            {matchedPcGame?.accessible && matchedPcGame.path && matchedPcGame.enabled && (
+              <LinkSaveSet key={`pc-${detail.id}`} agent="pc" game={matchedPcGame.name}
+                gameId={detail.id} root={matchedPcGame.path} />
+            )}
+            {matchedSwitchGame?.exists && (
+              <LinkSaveSet key={`switch-${detail.id}`} agent="switch" game={matchedSwitchGame.name}
+                gameId={detail.id} root={matchedSwitchGame.localDir} />
+            )}
+          </>}
           <Panel className={styles.policyCard}>
             <h2 className={styles.versionsTitle}>Política deste jogo</h2>
             <p className={styles.meta}>

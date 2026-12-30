@@ -289,8 +289,9 @@ def check_bound_agents(url, game_id):
             cfg_path = root / "config.json"
             cfg_path.write_text(json.dumps(ca.to_dict()))
             cli = ["--config", str(cfg_path), "--game=Pilot"]
-            assert pc.main([*cli, "--bind-set", str(game_id), "--set-player", "demo",
-                            "--set-profile", "bound"]) == 0
+            link = [*cli, "--bind-set", str(game_id), "--set-player", "demo", "--set-profile", "bound"]
+            assert pc.main([*link, "--bind-root", str(root / "b")]) == 2
+            assert pc.main([*link, "--bind-root", str(root / "a")]) == 0
             with patch.object(agent.LinuxSaveSet, "_publish", side_effect=agent.OfflineError()):
                 assert pc.run_wrapped_game(a, ["game"], **args, runner=play) == 0
             journal = ca.state_dir / "pc-pending.sqlite3"

@@ -67,7 +67,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.24"
+AGENT_VERSION = "1.3.25"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -6950,6 +6950,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
     sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")

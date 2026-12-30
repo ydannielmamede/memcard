@@ -173,6 +173,8 @@ export type SaveSetReview = {
 };
 
 export const tauriClient = {
+  linkSaveSet: (input: LinkedSaveSet & { gameId: number; format: string; root: string }) =>
+    call<void>("link_save_set", input),
   listSaveSets: () => call<LinkedSaveSet[]>("list_save_sets"),
   reviewSaveSet: ({ agent, game }: LinkedSaveSet) =>
     call<SaveSetReview>("review_save_set", { agent, game }),

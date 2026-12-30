@@ -83,6 +83,7 @@ Medir também o tempo entre fechar em A e ficar disponível em B por tamanho de 
 ## 3. Interface e primeiro uso
 
 - [x] 3A.1. Oferecer seleção em lote de atalhos locais na tela Jogos e revisar o modo manual a cada item.
+- [x] 3A.2. Vincular uma pasta dedicada ao protocolo de conjuntos pelo desktop, com revisão do perfil e do formato.
 - [ ] **3A. Parear e ativar.** Oferecer QR ou URL, detectar instalações, explicar permissões quando necessárias e agrupar jogos prontos, jogos que precisam de acesso e jogos com outra nuvem ativa. Permitir ativação em lote dos compatíveis e respeitar o modo manual.
 - [x] 3B.1. Reunir fila e conflitos em Pendências, destacar Jogos e Ajustes e manter as ferramentas disponíveis.
 - [ ] **3B. Simplificar o uso diário.** Organizar desktop e Android em Jogos, Pendências e Ajustes. Manter ferramentas avançadas acessíveis. Indicar por jogo o modo disponível, a origem do progresso e a última confirmação. Explicar quando o monitor precisa estar ativo ou o jogo precisa ser aberto pelo atalho.
@@ -156,3 +157,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **2C.1** · A identificação inclui boot, filesystem local conhecido, dispositivo, inode, caminho, tamanho, mtime e ctime em ns. A transferência e a confirmação nova continuam verificando conteúdo. Em 25 comparações de dois slots com Django local, p95 de 14,02 ms e zero bytes de conteúdo de save transferidos. A medição exclui abertura do jogo e cofre.
 
 - **3C.1** · A integração real com Django recusou escolha vencida, escolheu ambos os lados e desfez cada decisão com confirmação nas duas instalações. O perfil de teste foi lido de SQLite temporário com cofre simulado. React passou em 247 testes e Rust em 205. A reversão exige conjuntos com os mesmos caminhos e nenhuma mudança desde a decisão.
+
+- **3A.2** · Em Jogos → Opções, o usuário escolhe a pasta já configurada. O agente recusa um caminho que mudou desde a confirmação. Teste HTTP com Django, 206 testes Rust, 247 React e novo teste da confirmação passaram. A adesão continua explícita.

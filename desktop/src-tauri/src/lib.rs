@@ -145,6 +145,7 @@ pub fn run() {
             // local
             commands::local::pc_agent_status,
             commands::save_sets::list_save_sets,
+            commands::save_sets::link_save_set,
             commands::save_sets::review_save_set,
             commands::local::pc_agent_run_scan,
             commands::local::pc_agent_run_sync,
