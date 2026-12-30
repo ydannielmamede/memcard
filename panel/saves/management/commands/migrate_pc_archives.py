@@ -10,7 +10,6 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 IGNORED_NAMES = {
-    "mapping.yaml",
     ".ds_store",
     "thumbs.db",
 }
@@ -75,7 +74,7 @@ class Command(BaseCommand):
 
         migrated = 0
         for game_root in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
-            if game_root.name.startswith("."):
+            if game_root.is_symlink() or game_root.name.startswith("."):
                 continue
             candidates = [p for p in sorted(game_root.rglob("*")) if _eligible(p, game_root)]
             if not candidates:
@@ -120,19 +119,15 @@ class Command(BaseCommand):
                     )
 
             removed = 0
-            for path in sorted(game_root.rglob("*"), reverse=True):
-                if path == zip_path:
-                    continue
-                if path.is_symlink():
-                    continue
-                if path.is_file() and not path.name.lower().endswith(".zip"):
-                    path.unlink(missing_ok=True)
-                    removed += 1
-                elif path.is_dir():
-                    try:
-                        path.rmdir()
-                    except OSError:
-                        pass
+            # Never delete unarchived files, including caches or newly arrived saves.
+            with zipfile.ZipFile(zip_path) as archive:
+                for path in candidates:
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    rel = path.relative_to(game_root).as_posix()
+                    if path.read_bytes() == archive.read(rel):
+                        path.unlink()
+                        removed += 1
 
             migrated += 1
             self.stdout.write(

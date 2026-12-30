@@ -744,7 +744,7 @@ def parse_save_path(
             platform="PC",
             core="Ludusavi",
             kind=SaveVersion.Kind.PC,
-            device_hint="pc",
+            device_hint="android" if filename.lower().startswith("android - ") else "pc",
         )
 
     # 3b. Android Nativo: apenas ZIPs versionados fora de .memcard-conflicts.

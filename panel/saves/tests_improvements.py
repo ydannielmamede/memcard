@@ -628,7 +628,7 @@ class PcSaveSyncFixesTests(TestCase):
             backend = self.mod.RclonePcBackend("memcard-pc:")
             with mock.patch.object(self.mod.subprocess, "run", side_effect=fake_rclone):
                 # Must ignore 400 Bad Request on legacy alias containing ':'
-                backend.migrate_legacy_game_alias(game_name, safe_name)
+                self.assertEqual(backend._list_game_archives(game_name), [])
 
                 # Full sync_pc_game must succeed using canonical safe folder
                 res = self.mod.sync_pc_game(

@@ -8,7 +8,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 ## 1 · Proteger o progresso
 
-- [ ] 1A. Remover limpeza destrutiva e migração implícita no envio. Validar pacotes de outros dispositivos e impedir promoção de layout ambíguo. Exercitar rclone em diretório temporário.
+- [x] 1A. Remover limpeza destrutiva e migração implícita no envio. Validar pacotes de outros dispositivos e impedir promoção de layout ambíguo. Exercitar rclone em diretório temporário.
 - [ ] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
 - [ ] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
 - [ ] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
@@ -37,3 +37,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
 - [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
 - [ ] Tornar a suíte reproduzível em ambiente isolado. Validar Django, Rust, React e Android, empacotar AppImage e testar recuperação com backup independente. Registrar resultados e limitações por fase. Uma avaliação excelente requer evidência em aparelho real.
+
+## Registro de validação
+
+- **1A** · 40 testes passaram, incluindo rclone local com ZIP Android, arquivo de terceiro e legado. A migração explícita preserva itens fora do pacote. O layout Android precisa coincidir com uma instalação conhecida.

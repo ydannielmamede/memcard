@@ -6946,7 +6946,7 @@ class Section6PcSteamCloudTests(TestCase):
                 archives[0].name,
                 r"^Test Game_\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}\.zip$",
             )
-            self.assertFalse((remote_game_dir / "legacy" / "nested" / "old.dat").exists())
+            self.assertEqual((remote_game_dir / "legacy" / "nested" / "old.dat").read_bytes(), b"OLD-SAVE")
             with zipfile.ZipFile(archives[0]) as archive:
                 self.assertFalse(
                     any("cachedshaders" in name.lower() for name in archive.namelist())
@@ -6966,9 +6966,9 @@ class Section6PcSteamCloudTests(TestCase):
             legacy_file = legacy_alias / "drive-0" / "old-save.dat"
             legacy_file.parent.mkdir(parents=True)
             legacy_file.write_bytes(b"LEGACY-ALIAS-SAVE")
-            backend.migrate_legacy_game_alias("Test: Game", game_name)
-            self.assertFalse(legacy_file.exists())
-            self.assertEqual(len(list(remote_game_dir.glob("*.zip"))), 2)
+            backend.pull_game_dir(game_name, self.tmp_data / "second-read")
+            self.assertEqual(legacy_file.read_bytes(), b"LEGACY-ALIAS-SAVE")
+            self.assertEqual(len(list(remote_game_dir.glob("*.zip"))), 1)
 
     def test_pc_zip_extraction_rejects_path_traversal(self):
         import zipfile
@@ -7924,10 +7924,13 @@ class PcArchiveMigrationTests(TestCase):
         call_command("migrate_pc_archives", "--dry-run", stdout=__import__("io").StringIO())
         self.assertTrue((save_dir / "progress.json").is_file())
 
+        (game_root / "spare.bak").write_bytes(b"unmanaged")
         call_command("migrate_pc_archives", "--confirm", stdout=__import__("io").StringIO())
         zips = list(game_root.glob("*.zip"))
         self.assertEqual(len(zips), 1)
         with __import__("zipfile").ZipFile(zips[0], "r") as archive:
+            self.assertEqual(archive.read("mapping.yaml"), b"name: Megabonk\n")
+            self.assertEqual((game_root / "spare.bak").read_bytes(), b"unmanaged")
             self.assertIn("drive-0/save/progress.json", archive.namelist())
             self.assertIsNone(archive.testzip())
         self.assertFalse((save_dir / "progress.json").exists())
