@@ -51,6 +51,22 @@ LUDUSAVI_BIN="$RES_DIR/tools/ludusavi"
 PC_AGENT="$RES_DIR/pc-save-sync.py"
 SW_AGENT="$RES_DIR/switch-pc-sync.py"
 
+echo "[clean-env] Conferindo módulos de conjuntos embutidos no instalador..."
+python3 - "$ROOT/panel/saves/client_scripts/memcard_sets" "$APPDIR/usr/bin/memcard-desktop" <<'CHECK_AGENTS'
+from pathlib import Path
+import sys
+
+source, executable = map(Path, sys.argv[1:])
+binary = executable.read_bytes()
+modules = list(source.glob("*.py"))
+if not modules:
+    raise SystemExit("Suporte Python aos conjuntos ausente no repositório.")
+for module in modules:
+    if module.read_bytes() not in binary:
+        raise SystemExit(f"Módulo ausente ou desatualizado no instalador: {module.name}")
+print(f"  OK {len(modules)} módulos do piloto no instalador.")
+CHECK_AGENTS
+
 for required in "$RCLONE_BIN" "$LUDUSAVI_BIN" "$PC_AGENT" "$SW_AGENT"; do
   if [[ ! -f "$required" ]]; then
     echo "Recurso ausente no AppImage: $required" >&2

@@ -15,6 +15,8 @@
   </p>
 </div>
 
+**Piloto de sincronização entre aparelhos.** Para testar a continuidade entre Linux e Android, consulte a [matriz de compatibilidade e medições](docs/validacao-universal.md) e o [guia para vincular e recuperar saves](docs/save-sets-v1.md).
+
 ## Veja o MemCard
 
 | Catálogo e histórico de saves | Assistente para conectar dispositivos |

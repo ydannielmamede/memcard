@@ -1,6 +1,8 @@
 # MemCard universal · segundo ciclo
 
-**Estado em 30/12/2026 — 1A e 1B concluídas, 1C em piloto.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+**Estado em 30/12/2026 — 1A e 1B concluídas. Piloto Linux e Android com medições de consumo, interface e recuperação.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+
+A [matriz de validação](../docs/validacao-universal.md) reúne os percursos testados, os resultados e os limites. As etapas numeradas registram entregas verificadas. Os requisitos mais amplos permanecem abertos quando dependem de outras plataformas ou ensaios físicos.
 
 ## Resultado esperado
 
@@ -123,8 +125,9 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 
 - [x] 4C.1. Pausar e retomar a publicação por conjunto sem interromper o histórico ou as rotas legadas.
 - [x] 4C.2. Recuperar uma revisão confirmada em diretório privado sem substituir a revisão ativa.
-- [ ] Rodar as suítes Django, Rust, React e Android, a integração com Django real e os testes de concorrência e recuperação. Para mudanças do desktop, gerar o AppImage com `make appimage` e validar o pacote em ambiente limpo.
-- [ ] Publicar a matriz de compatibilidade e os limites observados. Habilitar gradualmente por combinação aprovada. Manter as demais no modo mais seguro já verificado.
+- [x] Rodar as suítes Django, Rust, React e Android, a integração com Django real e os testes de concorrência e recuperação. Para mudanças do desktop, gerar o AppImage com `make appimage` e validar o pacote em ambiente limpo.
+- [x] 4C.3. Registrar a matriz de compatibilidade, os limites observados e a verificação do pacote.
+- [ ] Habilitar gradualmente por combinação aprovada. Manter as demais no modo mais seguro já verificado.
 - [ ] Ensaiar a reversão. Suspender novas promoções, conservar a fila e as versões imutáveis, restaurar uma revisão confirmada e conferir o progresso dentro do jogo antes de retomar.
 
 **Critério de encerramento.** Qualquer perda silenciosa, mistura de perfis, alteração sem base válida ou falso sucesso bloqueia a liberação da combinação afetada. O ciclo só recebe avaliação excelente quando houver evidência de integridade, consumo, facilidade de uso e continuidade real para o escopo anunciado.
@@ -143,7 +146,9 @@ Em 30/12/2026, a suíte completa do painel passou com 327 testes em SQLite. O pe
 
 O desktop passou em 202 testes Rust e na integração com Django real, executada separadamente. O Android passou em 33 testes JVM e lintRelease. O comando `make appimage` gerou `appimage/MemCard Desktop_0.1.0_amd64.AppImage` de 140,91 MiB. SHA-256 `dcdf6ebac5fb20ae05597340804876fc417d16a507c3fd05ec81838da1eb8018`. O teste em ambiente limpo conferiu os dois agentes distribuídos e as ferramentas incluídas.
 
-**Limite desta entrega.** O AppImage ainda usa os agentes PC 1.3.21 e Switch 2.6.10. A política em Rust e Kotlin foi verificada isoladamente. O adaptador Linux está no repositório e foi exercitado com duas instalações simuladas na mesma máquina. A migração 0026 foi aplicada somente em bancos de teste. A próxima etapa de 1C é ligar a fila e o atalho a um vínculo de teste explícito, com verificação de espaço e de interrupções antes de ampliar o piloto.
+**Histórico da entrega 1C.1.** O primeiro AppImage usava os agentes PC 1.3.21 e Switch 2.6.10. A política em Rust e Kotlin foi verificada isoladamente. O adaptador Linux está no repositório e foi exercitado com duas instalações simuladas na mesma máquina. A migração 0026 foi aplicada somente em bancos de teste. O objetivo seguinte era ligar a fila e o atalho a um vínculo de teste explícito, com verificação de espaço e de interrupções antes de ampliar o piloto.
+
+### Resultados das etapas seguintes
 
 - **1C.2** · 19 testes do contrato, API e Linux passaram. O teste HTTP com Django manteve as duas raízes e a repetição segura. Falta de espaço simulada interrompeu a operação antes do backup e da alteração local.
 
@@ -157,7 +162,7 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 
 - **3A.1** · A seleção de atalhos .desktop, Lutris e não Steam exige confirmação sobre outra nuvem. A verificação local rejeita pastas inacessíveis, mudança de perfil configurado e nomes ambíguos. O resultado diferencia atalho ativo, Steam aberta e falta de confirmação. Foram 244 testes React e 204 Rust. Detecção automática de outras nuvens e pareamento físico seguem em aberto.
 
-- **1C.5** · Os 36 testes JVM e lint de release passaram. O Android verifica a escolha com os dois identificadores de conteúdo disponíveis, relê o destino depois de gravar e só libera uma troca interrompida com conjunto completo ou restauração assistida. As verificações WebDAV dependem dos metadados do servidor e ainda não há transporte Android de conjuntos v1.
+- **1C.5** · Os 36 testes JVM e lint de release passaram. O Android verifica a escolha com os dois identificadores de conteúdo disponíveis, relê o destino depois de gravar e só libera uma troca interrompida com conjunto completo ou restauração assistida. As verificações WebDAV dependem dos metadados do servidor e precedem a integração dos conjuntos v1 em 1C.6 e 1C.7.
 
 - **3B.1** · O desktop soma a fila local e os conflitos no indicador. Android mostra o motivo por jogo e diferencia os aparelhos ao escolher. Os testes React passaram nos 244 casos, e o Android passou em 36 testes JVM e lint de release. A observação de usuários reais continua pendente.
 
@@ -180,3 +185,11 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **4C.1** · A lista SAVE_SET_PUBLISH_KEYS limita novas publicações. A pausa e o retorno passaram na API e na fila do agente PC com Django local. A mudança depende da recarga da configuração de todos os processos.
 
 - **4C.2** · O comando export_save_set conferiu duas raízes com nomes de arquivo iguais e reteve a revisão seguinte. Os testes recusaram vínculo diferente, ausência de confirmação e conteúdo alterado, truncado ou excedente. A validação dentro do jogo permanece em aberto.
+
+### Verificação do piloto em 30/12/2026
+
+**4C.3** · [Matriz e instruções de reprodução](../docs/validacao-universal.md). As suítes passaram com 341 testes Django em SQLite, 206 Rust e mais um teste Rust com Django real, 248 React e 41 Android na JVM. A checagem de tipos do desktop e o lint de release Android passaram. A integração local percorreu Linux → Kotlin → Linux em duas revisões. Foram 25 comparações sem mudanças com p95 de 15,35 ms e zero bytes de conteúdo de save transferidos.
+
+O comando `make appimage` gerou `appimage/MemCard Desktop_0.1.0_amd64.AppImage` de 140,94 MiB. SHA-256 `9be4886817a7eef745b8afc7da6fe7eac4a6fe8610e435dec8b5884ee24f3469`. O ensaio com ambiente limpo conferiu os agentes PC 1.3.27 e Switch 2.6.17, o manifesto, os seis módulos de conjuntos, rclone e Ludusavi.
+
+O piloto continua opcional. A ativação em outras plataformas, a importação de gravações legadas, as interrupções em todas as etapas, as medições durante partidas, a avaliação por usuários e a validação em aparelhos físicos permanecem abertas. Os testes usaram bancos temporários.

@@ -1,4 +1,5 @@
 """Short-lived WebDAV metadata probes for Linux monitors."""
+
 import re
 import subprocess
 import urllib.parse
@@ -14,8 +15,14 @@ def marker(base, filename, auth):
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         return None
-    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
-            or parts.query or parts.fragment or re.search(r'[\x00-\x20"\\\x7f]', url)):
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.query
+        or parts.fragment
+        or re.search(r'[\x00-\x20"\\\x7f]', url)
+    ):
         return None
     # Pass even the URL via stdin, never in the process listing. Disable .curlrc,
     # URL globbing and redirects. This path is only for maintenance HEAD requests.
@@ -26,9 +33,27 @@ def marker(base, filename, auth):
         config += f'header = "Authorization: {auth}"\n'
     try:
         result = subprocess.run(
-            ["/usr/bin/curl", "-q", "--silent", "--head", "--globoff", "--max-time", "4",
-             "--proto", "=http,https", "--dump-header", "-", "--output", "/dev/null", "--config", "-"],
-            input=config.encode(), capture_output=True, timeout=5, check=False,
+            [
+                "/usr/bin/curl",
+                "-q",
+                "--silent",
+                "--head",
+                "--globoff",
+                "--max-time",
+                "4",
+                "--proto",
+                "=http,https",
+                "--dump-header",
+                "-",
+                "--output",
+                "/dev/null",
+                "--config",
+                "-",
+            ],
+            input=config.encode(),
+            capture_output=True,
+            timeout=5,
+            check=False,
         )
     except FileNotFoundError:
         raise
@@ -37,7 +62,13 @@ def marker(base, filename, auth):
     if result.returncode:
         return None
     # A proxy CONNECT or 1xx response may precede the final response.
-    rows = result.stdout.decode("latin1").replace("\r\n", "\n").rstrip("\n").split("\n\n")[-1].split("\n")
+    rows = (
+        result.stdout.decode("latin1")
+        .replace("\r\n", "\n")
+        .rstrip("\n")
+        .split("\n\n")[-1]
+        .split("\n")
+    )
     status = rows[0].split()
     if len(status) < 2 or not status[0].startswith("HTTP/"):
         return None

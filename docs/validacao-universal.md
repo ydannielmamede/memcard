@@ -1,0 +1,55 @@
+# Matriz de validação do MemCard
+
+Ensaios de 30/12/2026. O protocolo de conjuntos v1 é opcional por jogo. Antes de habilitar, confira o [vínculo, o formato e o procedimento de recuperação](save-sets-v1.md). Os ensaios usaram progresso sintético, contas descartáveis e processos locais. Não há combinação de jogo e aparelho homologada para ativação automática em massa nesta rodada.
+
+## O que foi verificado
+
+| Percurso | Evidência reproduzível | Uso indicado |
+|---|---|---|
+| Linux A → Linux B → A | Django via HTTP, duas raízes, nomes de slot iguais, recibo perdido, conflito offline e desfazer. Aplicação interrompida em teste local | Piloto com pastas exclusivas e bloqueio cooperativo. A interface vincula uma raiz |
+| PC → agente de recompilados → PC | Duas instalações Linux, dois tokens, perfil SQLite, execução simulada de jogo e cofre. Fila após falha e pausa, retomada, troca de aparelho e modo manual | Assistido por atalho. Confirmar os bytes aceitos pelas duas versões do jogo |
+| Linux → Kotlin → Linux | Duas revisões de uma pasta, transporte Android na JVM, confirmação e leitura do novo arquivo no Linux | Piloto em pasta pública acessível. Permissões, interface e agendamento em aparelho pendentes |
+| RetroArch entre aparelhos | Contrato de formato SRAM e restrição de estados no cliente Android | Validar núcleo, versão, região, subpastas, slots e gravação ao sair antes de ativar |
+| JKSV ↔ recompilado | O agente Linux foi exercitado com arquivos de teste. O nome do formato não converte um save | Manter backup independente e conferir manualmente perfil e metadados no console |
+| Linux ↔ portátil Linux | O contrato foi testado na mesma máquina | Validar suspensão, retomada, modo de jogo e fechamento pelo launcher no portátil |
+| WebDAV antigo, SAF, Shizuku e root | Fluxos legados continuam separados. O servidor v1 só promove conjuntos completos validados | Não manter dois meios de gravação ativos na mesma pasta. A importação assistida de alterações externas continua pendente |
+
+A sincronização automática só é segura quando o jogo está fechado durante a troca e o atalho acompanha o processo real. O monitor precisa estar ativo para retomar a fila em segundo plano. Uma aplicação bloqueada exige revisar o backup antes de liberar o jogo. O histórico no servidor cresce com as revisões e os conflitos. A retenção precisa ser dimensionada antes de ampliar o piloto.
+
+## Desempenho observado
+
+WebDAV local com rclone, inotify, manutenção habilitada, um jogo com pasta vazia, três amostragens de 10 segundos por agente. Os picos abaixo são os maiores valores observados entre rodadas. O custo na partida inclui os filhos diretos visíveis antes do primeiro estado do monitor. A coluna de CPU mostra a maior média de uma janela após esse estado, incluindo filhos que já terminaram.
+
+| Agente | RSS em repouso | RSS com filhos na janela | RSS com filhos na partida | CPU de um núcleo |
+|---|---:|---:|---:|---:|
+| PC 1.3.27 | 29,45 MB | 29,45 MB | 105,14 MB | 0,10% |
+| Recompilados 2.6.17 | 29,72 MB | 42,39 MB | 112,73 MB | 0,399% |
+
+A consulta de metadados usa o curl do sistema no Linux quando disponível. O caminho Python anterior mediu 34,75 e 34,72 MB com a manutenção ativa. O custo do processo auxiliar entra na medição com filhos. A amostragem de RSS pode perder processos breves e somar páginas compartilhadas mais de uma vez. O servidor WebDAV e a janela desktop ficam fora dessa conta. Uma sincronização com dados ou uma sessão longa pode carregar mais módulos.
+
+Em disco local com 100 diretórios vazios, a mediana até o primeiro estado do monitor de recompilados caiu de 20,028 para 0,501 s no ensaio da fase 2B.1. Na comparação de duas raízes Linux com índice válido, o teste HTTP mediu 25 consultas seguidas com p95 de 15,35 ms e zero bytes de conteúdo de save transferidos. O tempo de consulta exclui o cofre, o launcher e a abertura do jogo.
+
+## Como reproduzir
+
+Execute na raiz do repositório com as dependências locais de desenvolvimento. A opção Android exige Docker, a imagem local `memcard-android-builder:local` e o cache Gradle disponível para o build offline. O teste inicia Django em loopback com banco de teste e usa a rede do host no contêiner.
+
+```sh
+panel/.venv/bin/python scripts/test-live-django.py --android
+python3 scripts/benchmark-agent-idle.py --runs 3 --seconds 10 --webdav --maintenance
+python3 scripts/benchmark-agent-idle.py --runs 3 --seconds 10 --games 100
+python3 scripts/benchmark-agent-idle.py --runs 3 --seconds 10 --games 100 --polling
+python3 scripts/agents-release.py --check
+make appimage
+(cd appimage && sha256sum -c SHA256SUMS)
+bash scripts/test-appimage-clean-env.sh
+```
+
+## Ensaio para aprovar um jogo
+
+Registre aparelho, sistema, versão do jogo e do núcleo, formato, método de abertura e um marco visível na partida. Use somente cópias com restauração ensaiada. Mantenha os dados pessoais fora dos registros.
+
+1. Salve em A, feche pelo launcher e abra em B. Jogue até outro marco, feche B e confira o novo progresso em A. Repita após suspensão.
+2. Desconecte B e salve. Interrompa o monitor, retome e reconecte. Confira que só aparece uma publicação. Depois, avance nas duas pontas offline e teste a escolha e a reversão.
+3. Revogue acesso à pasta, desconecte a mídia, simule falta de espaço e interrompa a restauração. Confira a integridade do slot, do segundo perfil e dos backups em cada caso.
+4. Compare com uma execução sem MemCard. Registre CPU e memória do desktop minimizado e dos filhos, bateria, latência de abertura p95, leitura de saves durante a sessão e tempo de quadro p95 e p99 na mesma cena.
+5. Aplique o [roteiro do segundo ciclo](../plan/roadmap-universal-02.md) com pessoas usando o aplicativo pela primeira vez, incluindo teclado, leitor de tela, texto ampliado e telas pequenas. Guarde os resultados por combinação antes de ampliar a liberação.
