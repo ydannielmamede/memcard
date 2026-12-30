@@ -1,6 +1,6 @@
 # MemCard universal · segundo ciclo
 
-**Estado em 30/12/2026 — planejado, sem execução iniciada.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+**Estado em 30/12/2026 — em execução.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
 
 ## Resultado esperado
 
@@ -17,7 +17,7 @@ Se os dois aparelhos avançarem separadamente, o sistema preserva os dois progre
 | 3. Experiência | Pareamento, ativação e recuperação simples | Pessoas sem conhecimento técnico conseguem concluir os fluxos |
 | 4. Validação | Matriz de jogos e aparelhos reais | Cada combinação anunciada tem evidência de continuidade e recuperação |
 
-Na execução futura, registrar cada subfase concluída em commit separado, com testes, evidências e limitações. Iniciar com dados sintéticos. Usar cópias independentes dos saves antes dos ensaios reais. Manter a ativação automática restrita às combinações aprovadas.
+Registrar cada subfase concluída em commit separado, com testes, evidências e limitações. Iniciar com dados sintéticos. Usar cópias independentes dos saves antes dos ensaios reais. Manter a ativação automática restrita às combinações aprovadas.
 
 ## 1. Publicação atômica de conjuntos
 
@@ -25,9 +25,9 @@ Hoje o Django e o desktop conseguem comparar a base de um arquivo. Um jogo pode 
 
 ### 1A. Identidade e decisões compartilhadas
 
-- [ ] Definir o vínculo por conta, jogador, jogo, perfil e formato compatível. Mapear as raízes de cada instalação para caminhos relativos estáveis. Tratar o dispositivo como origem da revisão.
-- [ ] Definir um manifesto versionado com revisão de origem, identificador da operação, raízes, caminhos, tamanhos, hashes e exclusões explícitas. Recusar colisões, caminhos inválidos e formatos desconhecidos antes de alterar arquivos.
-- [ ] Criar exemplos de entrada e resultado comuns a Django, Python, Rust e Kotlin. Cobrir primeira ligação, ausência de permissão, pasta vazia, relógios divergentes, edição offline e troca de perfil.
+- [x] Definir o vínculo por conta, jogador, jogo, perfil e formato compatível. Mapear as raízes de cada instalação para caminhos relativos estáveis. Tratar o dispositivo como origem da revisão.
+- [x] Definir um manifesto versionado com revisão de origem, identificador da operação, raízes, caminhos, tamanhos, hashes e exclusões explícitas. Recusar colisões, caminhos inválidos e formatos desconhecidos antes de alterar arquivos.
+- [x] Criar exemplos de entrada e resultado comuns a Django, Python, Rust e Kotlin. Cobrir primeira ligação, ausência de permissão, pasta vazia, relógios divergentes, edição offline e troca de perfil.
 
 | Situação verificada | Decisão esperada |
 |---|---|
@@ -109,3 +109,7 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 - [ ] Ensaiar a reversão. Suspender novas promoções, conservar a fila e as versões imutáveis, restaurar uma revisão confirmada e conferir o progresso dentro do jogo antes de retomar.
 
 **Critério de encerramento.** Qualquer perda silenciosa, mistura de perfis, alteração sem base válida ou falso sucesso bloqueia a liberação da combinação afetada. O ciclo só recebe avaliação excelente quando houver evidência de integridade, consumo, facilidade de uso e continuidade real para o escopo anunciado.
+
+## Evidências
+
+- **1A** · 23 decisões compartilhadas passaram em Python, Rust e Kotlin. Cinco testes do contrato em Django, 202 testes Rust e 33 testes JVM passaram, assim como lintRelease. A integração com Django real é separada. A política é isolada dos fluxos legados até a integração de cada cliente. Os identificadores de formato representam famílias de dados e exigem compatibilidade validada por jogo.
