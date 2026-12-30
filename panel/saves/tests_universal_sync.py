@@ -115,3 +115,57 @@ class UniversalSyncTests(SimpleTestCase):
             self.assertEqual(self.pc.PcSyncResult("Demo", action).status(), "ok")
         self.assertEqual(self.pc.PcSyncResult("Demo", "conflict").status(), "conflict")
         self.assertEqual(self.pc.PcSyncResult("Demo", "skipped_empty").status(), "empty")
+
+    def queues(self):
+        switch = _load_switch_pc_sync()
+        return [(self.pc, self.pc.BoundedWatcherQueue), (switch, switch.BoundedSwitchQueue)]
+
+    def test_watcher_recovery_overflow_and_edit_during_sync(self):
+        for mod, queue_cls in self.queues():
+            with self.subTest(queue=queue_cls):
+                journal = self.root / queue_cls.__name__
+                queue = queue_cls(journal=journal, max_size=64)
+                for i in range(65):
+                    queue.enqueue(str(i), 100)
+                queue.enqueue("0", 101)
+                self.assertEqual(queue.snapshot_len(), 65)
+                batch = queue.pop_ready(1, 101)
+                self.assertEqual(len(batch), 64)
+                self.assertIn("64", batch)
+                self.assertNotIn("0", batch)
+                # A fresh event arriving while the old copy is in flight survives its ack.
+                queue.enqueue("1", 102)
+                for slug in batch:
+                    if slug != "2":
+                        queue.complete(slug)
+                self.assertEqual(queue.snapshot_len(), 3)
+                queue.close()
+                # Simulated crash with game 2 in flight.
+                queue = queue_cls(journal=journal)
+                self.assertEqual(set(queue.pop_ready(3, 104)), {"0", "1", "2"})
+                for slug in ("0", "1", "2"):
+                    queue.complete(slug)
+                queue.close()
+                queue = queue_cls(journal=journal)
+                self.assertEqual(queue.snapshot_len(), 0)
+                queue.close()
+
+    def test_retry_survives_restarts_and_events_without_resetting_delay(self):
+        for mod, queue_cls in self.queues():
+            with self.subTest(queue=queue_cls), patch.object(mod, "datetime") as clock:
+                journal = self.root / queue_cls.__name__
+                queue = queue_cls(journal=journal)
+                queue.enqueue("demo", 0)
+                now = 100
+                for delay in (15, 30, 60, 120, 240, 300, 300):
+                    clock.now.return_value.timestamp.return_value = now
+                    self.assertEqual(queue.pop_ready(0, now), ["demo"])
+                    self.assertEqual(queue.retry("demo"), delay)
+                    queue.close()
+                    queue = queue_cls(journal=journal)
+                    queue.enqueue("demo", now)
+                    now += delay
+                    clock.now.return_value.timestamp.return_value = now - 1
+                    self.assertEqual(queue.pop_ready(0, now), [])
+                self.assertEqual(queue.backoff_games(), ["demo"])
+                queue.close()

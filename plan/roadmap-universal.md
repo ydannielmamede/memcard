@@ -18,7 +18,8 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 ## 2 · Contrato de sincronização
 
-- [ ] Fila durável, um executor por conjunto, retomada idempotente e espera crescente. Testar 65 jogos, falhas consecutivas e reinício.
+- [x] 2A. Fila durável nos monitores PC e recompilados. Testar 65 jogos, falhas consecutivas e reinício.
+- [ ] 2B. Unificar a fila com o atalho, proteger a base por conjunto entre processos e deduplicar publicações após perda de resposta.
 - [ ] Identidade por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
 - [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
 - [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
@@ -53,3 +54,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1E** · 238 testes React, typecheck, 199 testes Rust e 35 testes dos agentes passaram. Uma integração Rust com Django externo ficou ignorada. Verificação parcial não libera o selo, a bandeja descreve somente a última operação e ações rápidas reavaliam os saves.
 
 - **1F** · 35 testes aprovados. Duas leituras seguidas de uma exclusão datada em 2099 preservaram o save e o backup ou metadados e impediram o reenvio automático. A exclusão local explícita continua disponível.
+
+- **2A** · 44 testes direcionados aprovados. Os dois monitores entregaram 101 de 101 jogos em lotes de 64 ou menos. Retentativas de 15 a 300 s sobreviveram a reinícios e eventos durante o envio. A fila garante nova tentativa, ainda pode repetir uma publicação não confirmada. O benchmark trata leituras ausentes como desconhecidas. A suíte ampliada encontrou uma divergência anterior de interface na página de conexão.

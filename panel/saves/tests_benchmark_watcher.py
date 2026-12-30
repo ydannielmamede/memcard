@@ -115,3 +115,20 @@ class BenchmarkWatcherTests(TestCase):
             )
             samples = self.bench.parse_mangohud_csv(csv_file)
             self.assertEqual(samples, [16.6, 17.2])
+
+    def test_load_delivers_every_game_without_inventing_gameplay_metrics(self):
+        for kind in ("pc", "switch"):
+            report = self.bench._run_load_benchmark(kind, file_count=40)
+            self.assertTrue(report["checks"]["bounded_queue_ok"])
+            self.assertEqual(report["checks"]["delivered"], 101)
+            self.assertEqual(report["checks"]["max_batch"], 64)
+            self.assertIsNone(report["checks"]["active_game_save_reads"])
+            self.assertFalse(report["gate"]["passed"])
+            self.assertIn("101 de 101", self.bench._render_markdown(report))
+
+    def test_real_frames_cannot_pass_without_measured_reads(self):
+        stats = self.bench.FrametimeStats(100, 16.0, 18.0, 20.0, 22.0, 0)
+        gate = self.bench.evaluate_gate(
+            stats, stats, idle_cpu_pct=0.01, active_game_save_reads=None, has_real_gpu_frametime=True,
+        )
+        self.assertFalse(gate["passed"])

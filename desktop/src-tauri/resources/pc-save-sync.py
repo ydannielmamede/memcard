@@ -54,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.14"
+AGENT_VERSION = "1.3.15"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -6376,45 +6376,72 @@ def wait_for_stable_save_dir(
 
 
 class BoundedWatcherQueue:
-    """Bounded coalescing queue mapping game slug -> latest event monotonic timestamp."""
+    """One durable row per game. Limit the working batch, never discard another game."""
 
-    def __init__(self, max_size: int = WATCHER_MAX_QUEUE):
+    def __init__(self, max_size: int = WATCHER_MAX_QUEUE, journal: Path | None = None):
         self.max_size = max(1, int(max_size))
-        self._items: dict[str, float] = {}
         self._lock = threading.Lock()
-        self._overflow_coalesced = 0
+        if journal is not None:
+            journal.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(journal or ":memory:", check_same_thread=False, timeout=1)
+        try:
+            # A second watcher must not reclaim the first watcher's outstanding work.
+            self._db.execute("PRAGMA locking_mode=EXCLUSIVE")
+            self._db.execute("PRAGMA cache_size=-256")
+            with self._db as db:
+                db.execute("BEGIN EXCLUSIVE")
+                db.execute("""CREATE TABLE IF NOT EXISTS pending (
+                    slug TEXT PRIMARY KEY, changed REAL NOT NULL,
+                    running INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, retry_at REAL DEFAULT 0
+                )""")
+                # Monotonic clocks cannot be compared across boots.
+                db.execute("UPDATE pending SET running=0, changed=0")
+        except Exception:
+            self._db.close()
+            raise
 
     def enqueue(self, slug: str, now_ts: float | None = None) -> None:
         ts = time.monotonic() if now_ts is None else float(now_ts)
-        with self._lock:
-            if slug in self._items:
-                self._items[slug] = ts
-                return
-            if len(self._items) >= self.max_size:
-                # Queue full: coalesce onto the oldest slot timestamp instead of unbounded growth.
-                oldest_slug = min(self._items, key=self._items.__getitem__)
-                self._items[oldest_slug] = ts
-                self._overflow_coalesced += 1
-                return
-            self._items[slug] = ts
+        with self._lock, self._db as db:
+            db.execute("""INSERT INTO pending(slug, changed) VALUES (?, ?)
+                ON CONFLICT(slug) DO UPDATE SET changed=excluded.changed, running=0""", (slug, ts))
 
     def pop_ready(self, debounce_seconds: float, now_ts: float | None = None) -> list[str]:
         now = time.monotonic() if now_ts is None else float(now_ts)
-        ready: list[str] = []
+        with self._lock, self._db as db:
+            rows = db.execute("""SELECT slug FROM pending WHERE running=0
+                AND changed<=? AND retry_at<=? ORDER BY changed, rowid LIMIT ?""",
+                (now - max(0.0, debounce_seconds), datetime.now(timezone.utc).timestamp(), self.max_size)
+            ).fetchall()
+            if rows:
+                db.executemany("UPDATE pending SET running=1 WHERE slug=?", rows)
+            return [slug for slug, in rows]
+
+    def complete(self, slug: str) -> None:
+        with self._lock, self._db as db:
+            # If the game changed mid-transfer, enqueue already cleared running.
+            db.execute("DELETE FROM pending WHERE slug=? AND running=1", (slug,))
+            db.execute("UPDATE pending SET failures=0, retry_at=0 WHERE slug=?", (slug,))
+
+    def retry(self, slug: str) -> float:
+        with self._lock, self._db as db:
+            failures, = db.execute("SELECT failures FROM pending WHERE slug=?", (slug,)).fetchone()
+            delay = min(WATCHER_BACKOFF_MAX_S, WATCHER_BACKOFF_BASE_S * 2 ** min(failures, WATCHER_MAX_RETRIES))
+            db.execute("""UPDATE pending SET failures=failures+1, retry_at=?, running=0
+                WHERE slug=?""", (datetime.now(timezone.utc).timestamp() + delay, slug))
+            return delay
+
+    def backoff_games(self) -> list[str]:
         with self._lock:
-            for slug, ts in list(self._items.items()):
-                if (now - ts) >= max(0.0, debounce_seconds):
-                    ready.append(slug)
-                    del self._items[slug]
-        return ready
+            return [s for s, in self._db.execute("SELECT slug FROM pending WHERE failures>0 ORDER BY slug")]
 
     def snapshot_len(self) -> int:
         with self._lock:
-            return len(self._items)
+            return self._db.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
 
-    def clear(self) -> None:
+    def close(self) -> None:
         with self._lock:
-            self._items.clear()
+            self._db.close()
 
 
 def load_watcher_control(state_dir: Path) -> dict:
@@ -6943,10 +6970,9 @@ def main(argv: list[str] | None = None) -> int:
         watch_map = _build_watch_map(config.games)
         games_by_slug = {g.slug: g for g in config.games}
         watcher = LocalDirWatcher(watch_map)
-        event_queue = BoundedWatcherQueue(max_size=WATCHER_MAX_QUEUE)
+        event_queue = BoundedWatcherQueue(journal=None if args.dry_run else config.state_dir / "pc-pending.sqlite3")
         stop_event = threading.Event()
         deferred_games: set[str] = set()
-        retry_state: dict[str, tuple[int, float]] = {}  # slug -> (failures, next_attempt_mono)
         counters = {"success": 0, "error": 0, "last_event_at": None}
         worker_lock = threading.Lock()
 
@@ -6958,7 +6984,7 @@ def main(argv: list[str] | None = None) -> int:
                     "state": state_label,
                     "queue_len": event_queue.snapshot_len(),
                     "deferred_games": sorted(deferred_games),
-                    "backoff_games": sorted(retry_state.keys()),
+                    "backoff_games": event_queue.backoff_games(),
                     "paused_until": paused_until,
                     "pause_during_gameplay": bool(ctrl.get("pause_during_gameplay", True)),
                     "sync_on_game_close": bool(ctrl.get("sync_on_game_close", True)),
@@ -7003,12 +7029,6 @@ def main(argv: list[str] | None = None) -> int:
                             deferred_games.discard(slug)
                             event_queue.enqueue(slug, now_ts=now_m)
 
-                # Retry games currently in exponential backoff when due
-                for slug, (fails, next_ts) in list(retry_state.items()):
-                    if now_m >= next_ts and fails < WATCHER_MAX_RETRIES:
-                        event_queue.enqueue(slug, now_ts=now_m - config.save_debounce_seconds)
-                        retry_state.pop(slug, None)
-
                 ready_slugs = event_queue.pop_ready(config.save_debounce_seconds, now_ts=now_m)
                 if ready_slugs:
                     results: list[PcSyncResult] = []
@@ -7016,7 +7036,8 @@ def main(argv: list[str] | None = None) -> int:
                         if stop_event.is_set():
                             break
                         g = games_by_slug.get(slug)
-                        if g is None:
+                        if g is None or slug not in watch_map:
+                            event_queue.complete(slug)
                             continue
                         if pause_during_gameplay:
                             proc_state = is_pc_game_running(g)
@@ -7038,30 +7059,27 @@ def main(argv: list[str] | None = None) -> int:
                             event_queue.enqueue(slug)
                             continue
 
-                        gstate = state.setdefault("games", {}).setdefault(g.slug, {})
-                        if gstate.get("last_fingerprint") == list(stable_fp):
-                            continue
-
-                        with worker_lock:
-                            r = sync_pc_game(
-                                g, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync"
-                            )
+                        # Fingerprints cannot distinguish same-size edits with restored mtimes.
+                        try:
+                            with worker_lock:
+                                state.clear()
+                                state.update(_load_state(config.state_dir))
+                                r = sync_pc_game(
+                                    g, config=config, backend=backend, ludusavi=ludusavi, state=state,
+                                    mode="sync", dry_run=args.dry_run,
+                                )
+                                if not args.dry_run:
+                                    _save_state(config.state_dir, state)
+                        except Exception as exc:
+                            r = PcSyncResult(g.name, "error", str(exc))
                         results.append(r)
                         print(f"[{g.name}] {r.action}: {r.detail}")
                         if r.action in {"offline_local", "error"}:
                             counters["error"] += 1
-                            prev_fails = retry_state.get(slug, (0, 0.0))[0]
-                            next_fails = prev_fails + 1
-                            delay = min(
-                                WATCHER_BACKOFF_MAX_S,
-                                WATCHER_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
-                            )
-                            retry_state[slug] = (next_fails, time.monotonic() + delay)
+                            event_queue.retry(slug)
                         else:
-                            counters["success"] += 1
-                            retry_state.pop(slug, None)
-                            gstate["last_fingerprint"] = list(stable_fp)
-                        _save_state(config.state_dir, state)
+                            counters["success" if r.status() in {"ok", "empty"} else "error"] += 1
+                            event_queue.complete(slug)
 
                     if results:
                         try:
@@ -7126,6 +7144,8 @@ def main(argv: list[str] | None = None) -> int:
             watcher.close()
             worker.join(timeout=5.0)
             _publish_status("stopped")
+            if not getattr(worker, "is_alive", lambda: False)():
+                event_queue.close()
 
     # Sync padrão (um jogo ou todos configurados)
     if not args.game and (config.auto_discover or config.auto_wrap):

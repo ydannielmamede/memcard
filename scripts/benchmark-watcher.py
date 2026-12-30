@@ -100,14 +100,16 @@ def evaluate_gate(
     on_stats: FrametimeStats,
     *,
     idle_cpu_pct: float | None,
-    active_game_save_reads: int,
+    active_game_save_reads: int | None,
     has_real_gpu_frametime: bool,
 ) -> dict:
     p95_delta = regression_pct(off_stats.p95_ms, on_stats.p95_ms)
     p99_delta = regression_pct(off_stats.p99_ms, on_stats.p99_ms)
     reasons: list[str] = []
 
-    if active_game_save_reads > 0:
+    if active_game_save_reads is None or active_game_save_reads < 0:
+        reasons.append("active_game_save_reads not measured")
+    elif active_game_save_reads > 0:
         reasons.append(
             f"active_game_save_reads={active_game_save_reads} (must be 0 during gameplay)"
         )
@@ -430,6 +432,15 @@ def _measure_idle_cpu(save_dir: Path, seconds: float) -> float:
 
 
 def _render_markdown(report: dict) -> str:
+    if report["mode"].startswith("load-"):
+        checks = report["checks"]
+        return (
+            f"# MemCard · {report['mode']}\n\n"
+            f"- Jogos processados · {checks['delivered']} de {checks['expected']}\n"
+            f"- Maior lote · {checks['max_batch']}\n"
+            f"- CPU do laço local em repouso · {checks['idle_cpu_pct']}% de um núcleo\n"
+            "- Leituras durante a partida e frametime não medidos.\n"
+        )
     off = report["baseline_off"]["stats"]
     on = report["watcher_on"]["stats"]
     gate = report["gate"]
@@ -498,14 +509,14 @@ def _load_agent_module(name: str, rel_path: str):
 
 
 def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: int = 50) -> dict:
-    """Exercise redesigned bounded queue + active-game deferral without touching personal saves."""
+    """Exercise the durable queue and idle event listener with synthetic saves."""
     tmp_root = Path(tempfile.mkdtemp(prefix=f"memcard-load-{agent_kind}-"))
     try:
         save_dir = tmp_root / "saves"
         _seed_synthetic_saves(save_dir, file_count=file_count, total_kb=4096)
         if agent_kind == "pc":
             mod = _load_agent_module("pc_load_mod", "panel/saves/client_scripts/pc_save_sync.py")
-            queue = mod.BoundedWatcherQueue(max_size=64)
+            queue = mod.BoundedWatcherQueue(max_size=64, journal=tmp_root / "pending.sqlite3")
             watcher = mod.LocalDirWatcher({"demo-game": [save_dir]})
             # Check no IN_MODIFY flag
             has_in_modify = bool(watcher.WATCH_MASK & IN_MODIFY)
@@ -521,10 +532,10 @@ def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: in
                 process_names=["demo-game-bin"],
             )
             proc_state = mod.is_pc_game_running(entry, proc_root=fake_proc)
-            active_reads = 0
+            active_reads = None
         else:
             mod = _load_agent_module("sw_load_mod", "panel/saves/client_scripts/switch_pc_sync.py")
-            queue = mod.BoundedSwitchQueue(max_size=64)
+            queue = mod.BoundedSwitchQueue(max_size=64, journal=tmp_root / "pending.sqlite3")
             g = mod.GameMapping(
                 name="Demo Recomp",
                 jksv_folder="Demo Recomp",
@@ -532,20 +543,32 @@ def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: in
                 process_names=("demorecomp",),
             )
             watcher = mod.LocalSaveWatcher([g], enable_inotify=True)
-            has_in_modify = False
-            proc_state = "running"
-            active_reads = 0
+            has_in_modify = None
+            proc_state = None
+            active_reads = None
 
         # Simulate duplicate burst + overflow beyond max_size (64)
         for i in range(burst_events):
             queue.enqueue("demo-game", now_ts=100.0 + (i * 0.001))
         for i in range(100):
             queue.enqueue(f"extra-{i}", now_ts=101.0)
-        bounded_ok = queue.snapshot_len() <= 64
-        burst_coalesced = queue._overflow_coalesced
-
-        # Simulate active game writes + concurrent CPU spin (short)
-        idle_cpu = _measure_idle_cpu(save_dir, 0.5)
+        expected = {"demo-game", *(f"extra-{i}" for i in range(100))}
+        delivered = []
+        max_batch = 0
+        queue_size = queue.snapshot_len()
+        while batch := queue.pop_ready(1, now_ts=103):
+            max_batch = max(max_batch, len(batch))
+            delivered.extend(batch)
+            for slug in batch:
+                queue.complete(slug)
+        bounded_ok = max_batch <= 64 and sorted(delivered) == sorted(expected)
+        start, cpu_start = time.monotonic(), time.process_time()
+        wait = watcher.wait_dirty_slugs if agent_kind == "pc" else watcher.wait_for_changes
+        while time.monotonic() - start < 0.5:
+            wait(0.25)
+            queue.pop_ready(1)
+        idle_cpu = round((time.process_time() - cpu_start) * 100 / (time.monotonic() - start), 3)
+        queue.close()
         watcher.close()
         return {
             "schema": 1,
@@ -565,8 +588,10 @@ def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: in
             "checks": {
                 "has_in_modify": has_in_modify,
                 "bounded_queue_ok": bounded_ok,
-                "queue_len_after_overflow": queue.snapshot_len(),
-                "overflow_coalesced": burst_coalesced,
+                "queue_len_after_overflow": queue_size,
+                "max_batch": max_batch,
+                "expected": len(expected),
+                "delivered": len(delivered),
                 "active_game_state": proc_state,
                 "active_game_save_reads": active_reads,
                 "idle_cpu_pct": idle_cpu,
@@ -574,8 +599,8 @@ def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: in
             "gate": {
                 "verdict": "INCONCLUSIVE_NO_GPU_FRAMETIME",
                 "passed": False,
-                "p95_delta_pct": 0.0,
-                "p99_delta_pct": 0.0,
+                "p95_delta_pct": None,
+                "p99_delta_pct": None,
                 "idle_cpu_pct": idle_cpu,
                 "active_game_save_reads": active_reads,
                 "limits": {
@@ -585,11 +610,11 @@ def _run_load_benchmark(agent_kind: str, file_count: int = 200, burst_events: in
                     "active_game_save_reads_max": 0,
                 },
                 "reasons": [
-                    "no real GPU frametime capture provided (load harness validates queue/deferral/idle CPU only)"
+                    "no real GPU frametime capture provided (queue and idle event loop only, active save reads not measured)"
                 ],
             },
-            "baseline_off": {"stats": {"p50_ms": 0, "p95_ms": 0, "p99_ms": 0, "stutter_count": 0}},
-            "watcher_on": {"stats": {"p50_ms": 0, "p95_ms": 0, "p99_ms": 0, "stutter_count": 0}},
+            "baseline_off": {"stats": None},
+            "watcher_on": {"stats": None},
             "reproduced_stutter_causes": [],
         }
     finally:
@@ -611,7 +636,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mangohud-off", type=Path, default=None)
     parser.add_argument("--mangohud-on", type=Path, default=None)
     parser.add_argument("--idle-cpu-pct", type=float, default=None)
-    parser.add_argument("--active-game-save-reads", type=int, default=0)
+    parser.add_argument("--active-game-save-reads", type=int, default=None)
     parser.add_argument("--output-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -634,7 +659,7 @@ def main(argv: list[str] | None = None) -> int:
         off_stats = compute_frametime_stats(parse_mangohud_csv(args.mangohud_off))
         on_stats = compute_frametime_stats(parse_mangohud_csv(args.mangohud_on))
         idle_cpu = args.idle_cpu_pct
-        active_reads = max(0, int(args.active_game_save_reads))
+        active_reads = args.active_game_save_reads
         gate = evaluate_gate(
             off_stats,
             on_stats,

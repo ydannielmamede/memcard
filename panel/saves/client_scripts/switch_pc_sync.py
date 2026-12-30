@@ -34,6 +34,7 @@ import re
 import select
 import shlex
 import shutil
+import sqlite3
 import socket
 import stat
 import struct
@@ -62,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.3"
+AGENT_VERSION = "2.6.4"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -5001,40 +5002,72 @@ SWITCH_MAX_RETRIES = 5
 
 
 class BoundedSwitchQueue:
-    """Bounded coalescing queue mapping game slug -> latest event monotonic timestamp."""
+    """One durable row per game. Limit the working batch, never discard another game."""
 
-    def __init__(self, max_size: int = SWITCH_WATCHER_MAX_QUEUE):
+    def __init__(self, max_size: int = SWITCH_WATCHER_MAX_QUEUE, journal: Path | None = None):
         self.max_size = max(1, int(max_size))
-        self._items: dict[str, float] = {}
         self._lock = threading.Lock()
-        self._overflow_coalesced = 0
+        if journal is not None:
+            journal.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(journal or ":memory:", check_same_thread=False, timeout=1)
+        try:
+            # A second watcher must not reclaim the first watcher's outstanding work.
+            self._db.execute("PRAGMA locking_mode=EXCLUSIVE")
+            self._db.execute("PRAGMA cache_size=-256")
+            with self._db as db:
+                db.execute("BEGIN EXCLUSIVE")
+                db.execute("""CREATE TABLE IF NOT EXISTS pending (
+                    slug TEXT PRIMARY KEY, changed REAL NOT NULL,
+                    running INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, retry_at REAL DEFAULT 0
+                )""")
+                # Monotonic clocks cannot be compared across boots.
+                db.execute("UPDATE pending SET running=0, changed=0")
+        except Exception:
+            self._db.close()
+            raise
 
     def enqueue(self, slug: str, now_ts: float | None = None) -> None:
         ts = time.monotonic() if now_ts is None else float(now_ts)
-        with self._lock:
-            if slug in self._items:
-                self._items[slug] = ts
-                return
-            if len(self._items) >= self.max_size:
-                oldest = min(self._items, key=self._items.__getitem__)
-                self._items[oldest] = ts
-                self._overflow_coalesced += 1
-                return
-            self._items[slug] = ts
+        with self._lock, self._db as db:
+            db.execute("""INSERT INTO pending(slug, changed) VALUES (?, ?)
+                ON CONFLICT(slug) DO UPDATE SET changed=excluded.changed, running=0""", (slug, ts))
 
     def pop_ready(self, debounce_seconds: float, now_ts: float | None = None) -> list[str]:
         now = time.monotonic() if now_ts is None else float(now_ts)
-        ready: list[str] = []
+        with self._lock, self._db as db:
+            rows = db.execute("""SELECT slug FROM pending WHERE running=0
+                AND changed<=? AND retry_at<=? ORDER BY changed, rowid LIMIT ?""",
+                (now - max(0.0, debounce_seconds), datetime.now(timezone.utc).timestamp(), self.max_size)
+            ).fetchall()
+            if rows:
+                db.executemany("UPDATE pending SET running=1 WHERE slug=?", rows)
+            return [slug for slug, in rows]
+
+    def complete(self, slug: str) -> None:
+        with self._lock, self._db as db:
+            # If the game changed mid-transfer, enqueue already cleared running.
+            db.execute("DELETE FROM pending WHERE slug=? AND running=1", (slug,))
+            db.execute("UPDATE pending SET failures=0, retry_at=0 WHERE slug=?", (slug,))
+
+    def retry(self, slug: str) -> float:
+        with self._lock, self._db as db:
+            failures, = db.execute("SELECT failures FROM pending WHERE slug=?", (slug,)).fetchone()
+            delay = min(SWITCH_BACKOFF_MAX_S, SWITCH_BACKOFF_BASE_S * 2 ** min(failures, SWITCH_MAX_RETRIES))
+            db.execute("""UPDATE pending SET failures=failures+1, retry_at=?, running=0
+                WHERE slug=?""", (datetime.now(timezone.utc).timestamp() + delay, slug))
+            return delay
+
+    def backoff_games(self) -> list[str]:
         with self._lock:
-            for slug, ts in list(self._items.items()):
-                if (now - ts) >= max(0.0, debounce_seconds):
-                    ready.append(slug)
-                    del self._items[slug]
-        return ready
+            return [s for s, in self._db.execute("SELECT slug FROM pending WHERE failures>0 ORDER BY slug")]
 
     def snapshot_len(self) -> int:
         with self._lock:
-            return len(self._items)
+            return self._db.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -5322,9 +5355,8 @@ def run_watch_loop(
                 )
 
     watcher = LocalSaveWatcher(games, enable_inotify=enable_inotify)
-    event_queue = BoundedSwitchQueue(max_size=SWITCH_WATCHER_MAX_QUEUE)
+    event_queue = BoundedSwitchQueue(journal=None if dry_run else config.state_dir / "switch-pending.sqlite3")
     deferred_running: set[str] = set()
-    retry_state: dict[str, tuple[int, float]] = {}
     counters = {"success": 0, "error": 0, "last_event_at": None}
     local_debounce = max(2.0, float(config.save_debounce_seconds or 0.0))
     last_deferred_check = 0.0
@@ -5345,7 +5377,7 @@ def run_watch_loop(
                 "state": label,
                 "queue_len": event_queue.snapshot_len(),
                 "deferred_games": sorted(deferred_running),
-                "backoff_games": sorted(retry_state.keys()),
+                "backoff_games": event_queue.backoff_games(),
                 "paused_until": paused_until,
                 "pause_during_gameplay": bool(ctrl.get("pause_during_gameplay", True)),
                 "sync_on_game_close": bool(ctrl.get("sync_on_game_close", True)),
@@ -5399,12 +5431,6 @@ def run_watch_loop(
                     if not (g.process_names and find_running_processes(g.process_names)):
                         deferred_running.discard(slug)
                         event_queue.enqueue(slug, now_ts=now_mono)
-
-            # Retry games whose backoff window expired
-            for slug, (fails, next_ts) in list(retry_state.items()):
-                if now_mono >= next_ts and fails < SWITCH_MAX_RETRIES:
-                    event_queue.enqueue(slug, now_ts=now_mono - local_debounce)
-                    retry_state.pop(slug, None)
 
             # 1. Verifica mudanças remotas (polling adaptativo com ETag/HTTP HEAD)
             if now_mono >= next_remote_check and not (pause_during_gameplay and _any_game_running()):
@@ -5518,6 +5544,7 @@ def run_watch_loop(
                         for slug in ready_slugs:
                             game = games_by_slug.get(slug)
                             if game is None:
+                                event_queue.complete(slug)
                                 continue
                             if pause_during_gameplay and game.process_names and find_running_processes(game.process_names):
                                 deferred_running.add(slug)
@@ -5550,16 +5577,9 @@ def run_watch_loop(
                                     recorded_local.append((game, res, eff_prof))
                                     if res.action == "error":
                                         counters["error"] += 1
-                                        prev_fails = retry_state.get(slug, (0, 0.0))[0]
-                                        next_fails = prev_fails + 1
-                                        delay = min(
-                                            SWITCH_BACKOFF_MAX_S,
-                                            SWITCH_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
-                                        )
-                                        retry_state[slug] = (next_fails, time.monotonic() + delay)
+                                        event_queue.retry(slug)
                                     else:
-                                        counters["success"] += 1
-                                        retry_state.pop(slug, None)
+                                        counters["error" if res.action == "conflict" else "success"] += 1
                                     if (
                                         not dry_run
                                         and res.action == "pushed"
@@ -5573,15 +5593,13 @@ def run_watch_loop(
                             except Exception as exc:
                                 logger.warning("[watch:local:%s] Falha ao sincronizar: %s", game.name, exc)
                                 counters["error"] += 1
-                                prev_fails = retry_state.get(slug, (0, 0.0))[0]
-                                next_fails = prev_fails + 1
-                                delay = min(
-                                    SWITCH_BACKOFF_MAX_S,
-                                    SWITCH_BACKOFF_BASE_S * (2 ** (next_fails - 1)),
-                                )
-                                retry_state[slug] = (next_fails, time.monotonic() + delay)
+                                event_queue.retry(slug)
                         if not dry_run and recorded_local:
                             _save_state(state_file, state)
+                        for completed_game, result, _ in recorded_local:
+                            if result.action != "error":
+                                event_queue.complete(completed_game.slug)
+                        if not dry_run and recorded_local:
                             watcher.refresh_snapshots({g.slug for g, _, _ in recorded_local})
                             publish_pc_sync_status(
                                 backend, recorded_local, config=config, dry_run=dry_run
@@ -5609,6 +5627,7 @@ def run_watch_loop(
     finally:
         watcher.close()
         _publish_status("stopped")
+        event_queue.close()
     return 0
 
 
