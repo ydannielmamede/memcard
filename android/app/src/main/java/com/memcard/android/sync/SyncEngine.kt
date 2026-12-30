@@ -131,6 +131,7 @@ class SyncEngine(
         game: MonitoredGameEntity,
         forceDirection: String? = null,
         isManualTrigger: Boolean = true,
+        expectedConflict: CachedConflictEntity? = null,
     ): SyncOutcome = operationLock.withLock {
         val current = db.monitoredGameDao().getById(game.id)
             ?: return@withLock SyncOutcome(game.id, false, "missing", "Jogo removido.")
@@ -139,13 +140,22 @@ class SyncEngine(
             return@withLock SyncOutcome(game.id, false, "disabled", "Sincronização desativada.")
         }
         if (busy(current)) return@withLock SyncOutcome(game.id, false, "playing", "Feche o jogo para sincronizar.")
-        syncLocked(current, SyncPolicy.direction(forceDirection, isManualTrigger), isManualTrigger)
+        if (expectedConflict != null &&
+            (forceDirection !in listOf("pull", "push") || !isManualTrigger ||
+                db.cachedConflictDao().getOpenForGame(current.id) != expectedConflict)
+        ) {
+            return@withLock SyncOutcome(game.id, false, "stale", "A escolha mudou. Confira as versões novamente.")
+        }
+        val outcome = syncLocked(current, SyncPolicy.direction(forceDirection, isManualTrigger), isManualTrigger, expectedConflict)
+        if (expectedConflict != null && outcome.success) db.cachedConflictDao().markResolved(expectedConflict.id)
+        outcome
     }
 
     private suspend fun syncLocked(
         game: MonitoredGameEntity,
         forceDirection: String?,
         isManualTrigger: Boolean,
+        expectedConflict: CachedConflictEntity?,
     ): SyncOutcome = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
         val provider = router.providerForName(game.accessLayer)
@@ -169,6 +179,23 @@ class SyncEngine(
                 0L,
                 start,
             )
+        }
+
+        val guard = ApplyGuard(context.filesDir, game.id)
+        if (guard.pending) {
+            val checkDir = File(context.cacheDir, "verify_restore_${game.id}")
+            try {
+                val current = stageLocalFiles(effectiveGame(game), provider, checkDir)
+                if (!guard.recover(treeIdentity(current))) {
+                    return@withContext SyncOutcome(game.id, false, "partial", "Restauração interrompida. Confira os backups do jogo.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@withContext SyncOutcome(game.id, false, "partial", "Não foi possível validar o save restaurado.")
+            } finally {
+                checkDir.deleteRecursively()
+            }
         }
 
         // Trava anti-colisão obrigatória para RetroArch com Cloud Sync nativo ativo
@@ -225,6 +252,10 @@ class SyncEngine(
             val localModifiedMs = staged.maxOfOrNull { it.second.lastModified() } ?: 0L
             val remote = adapter.findLatestRemote(effGame, webDav)
 
+            if (expectedConflict != null && !expectedConflict.matchesCopies(localHash, remote, remote?.let(::remoteTagOf))) {
+                return@withContext recordAndReturn(game, false, "stale",
+                    "O progresso mudou. Sincronize novamente para comparar as versões.", 0L, start)
+            }
             val estimatedBytes = maxOf(localBytes, remote?.sizeBytes ?: 0L)
             if (!NetworkPolicy.canSyncNow(
                     estimatedBytes = estimatedBytes,
@@ -249,7 +280,7 @@ class SyncEngine(
 
             if (busy(game)) return@withContext recordAndReturn(game, false, "playing", "Jogo aberto. Sincronização adiada.", 0L, start)
             if (forceDirection == "push") {
-                return@withContext executePush(effGame, adapter, staged, localHash, webDav, workDir, start)
+                return@withContext executePush(effGame, adapter, staged, localHash, webDav, workDir, start, remote)
             }
             if (forceDirection == "pull") {
                 if (remote == null) {
@@ -266,7 +297,7 @@ class SyncEngine(
                 if (staged.isEmpty()) {
                     return@withContext recordAndReturn(game, true, "noop", "Sem saves locais ou remotos.", 0L, start)
                 }
-                return@withContext executePush(effGame, adapter, staged, localHash, webDav, workDir, start)
+                return@withContext executePush(effGame, adapter, staged, localHash, webDav, workDir, start, remote)
             }
 
             val remoteTag = remoteTagOf(remote)
@@ -291,9 +322,9 @@ class SyncEngine(
                     recordAndReturn(game, true, "synced", "Já está em dia.", 0L, start)
                 }
                 is ThreeWayDecision.Pull -> executePull(effGame, adapter, staged, remote, webDav, workDir, start)
-                is ThreeWayDecision.Push -> executePush(effGame, adapter, staged, localHash, webDav, workDir, start)
+                is ThreeWayDecision.Push -> executePush(effGame, adapter, staged, localHash, webDav, workDir, start, remote)
                 is ThreeWayDecision.Conflict -> when (decision.autoResolution) {
-                    AutoResolution.KEEP_LOCAL -> executePush(effGame, adapter, staged, localHash, webDav, workDir, start)
+                    AutoResolution.KEEP_LOCAL -> executePush(effGame, adapter, staged, localHash, webDav, workDir, start, remote)
                     AutoResolution.USE_CLOUD -> executePull(effGame, adapter, staged, remote, webDav, workDir, start)
                     null -> {
                         val existingConflict = db.cachedConflictDao().getOpenForGame(game.id)
@@ -353,14 +384,10 @@ class SyncEngine(
             ?: return@withContext SyncOutcome(conflict.gameId, false, "error", "Jogo não encontrado.")
         when (action) {
             is ConflictResolutionAction.KeepLocal -> {
-                val res = syncGame(game, forceDirection = "push", isManualTrigger = true)
-                if (res.success) db.cachedConflictDao().markResolved(conflict.id)
-                res
+                syncGame(game, forceDirection = "push", expectedConflict = conflict)
             }
             is ConflictResolutionAction.UseCloud -> {
-                val res = syncGame(game, forceDirection = "pull", isManualTrigger = true)
-                if (res.success) db.cachedConflictDao().markResolved(conflict.id)
-                res
+                syncGame(game, forceDirection = "pull", expectedConflict = conflict)
             }
             is ConflictResolutionAction.DownloadCopy -> {
                 val webDav = buildWebDav()
@@ -412,14 +439,11 @@ class SyncEngine(
                 val archive = File(backup.archivePath)
                 val files = ringBuffer.restoreSnapshot(archive, File(tmp, "extract"), backup.sha256)
                 check(files.isNotEmpty() && !busy(game)) { "Restauração interrompida." }
-                backupCurrent(game, stageLocalFiles(effectiveGame(game), provider, File(tmp, "previous").apply { mkdirs() }), "Antes de restaurar")
-                check(!busy(game)) { "Jogo aberto." }
-                val restoredPairs = mutableListOf<Pair<String, File>>()
-                for (rel in files) {
-                    val srcFile = File(File(tmp, "extract"), rel)
-                    provider.writeRelativeFileAtomic(game.rootPath, rel, srcFile)
-                    restoredPairs.add(rel to srcFile)
-                }
+                val current = effectiveGame(game)
+                val previous = stageLocalFiles(current, provider, File(tmp, "previous"))
+                val restoredPairs = files.map { rel -> rel to File(File(tmp, "extract"), rel) }
+                backupCurrent(game, previous, "Antes de restaurar")
+                applyAndVerify(current, previous, restoredPairs, tmp)
                 db.monitoredGameDao().update(
                     game.copy(
                         // Preserve the last common base until a successful transfer.
@@ -454,10 +478,14 @@ class SyncEngine(
         webDav: WebDavClient,
         workDir: File,
         start: Long,
+        expectedRemote: RemoteSaveMeta?,
     ): SyncOutcome {
         when (val sanity = SaveSanityCheck.validate(staged)) {
             is SanityResult.Blocked -> return recordAndReturn(game, false, "sanity_blocked", sanity.reason, 0L, start)
             is SanityResult.Safe -> Unit
+        }
+        check(adapter.findLatestRemote(game, webDav) == expectedRemote) {
+            "A nuvem mudou. Sincronize novamente para comparar as versões."
         }
         check(!busy(game)) { "Jogo reaberto. Envio adiado." }
         val pushed = adapter.packAndPush(game, staged, secretStore.getDeviceSlug(), webDav, workDir)
@@ -491,6 +519,40 @@ class SyncEngine(
         return recordAndReturn(game, true, "push", "Enviado (${pushed.filename}).", pushed.sizeBytes, start)
     }
 
+    private fun treeIdentity(files: List<Pair<String, File>>): String =
+        if (files.isEmpty()) "" else computeTreeHash(files)
+
+    private suspend fun applyAndVerify(
+        game: MonitoredGameEntity,
+        previous: List<Pair<String, File>>,
+        incoming: List<Pair<String, File>>,
+        workDir: File,
+    ): String {
+        val targets = incoming.map { it.first }.toSet()
+        check(incoming.isNotEmpty() && targets.size == incoming.size && previous.all { it.first in targets }) {
+            "Os conjuntos têm arquivos diferentes. Confira as cópias antes de substituir."
+        }
+        val current = db.monitoredGameDao().getById(game.id)
+        check(current != null && effectiveGame(current) == game && !busy(game)) {
+            "O jogo foi aberto ou o perfil mudou. Aplicação adiada."
+        }
+        val provider = router.providerForName(game.accessLayer)
+        val before = treeIdentity(previous)
+        val after = treeIdentity(incoming)
+        check(treeIdentity(stageLocalFiles(game, provider, File(workDir, "before"))) == before) {
+            "O progresso local mudou durante a transferência."
+        }
+        val guard = ApplyGuard(context.filesDir, game.id)
+        guard.begin(before, after)
+        for ((rel, file) in incoming) {
+            check(!busy(game)) { "Jogo aberto durante a troca. Confira os backups." }
+            provider.writeRelativeFileAtomic(game.rootPath, rel, file)
+        }
+        val observed = stageLocalFiles(game, provider, File(workDir, "verified"))
+        guard.verify(after, treeIdentity(observed))
+        return after
+    }
+
     private suspend fun executePull(
         game: MonitoredGameEntity,
         adapter: BucketAdapter,
@@ -506,12 +568,10 @@ class SyncEngine(
         check(pulled.isNotEmpty() && pulled.map { it.first }.distinct().size == pulled.size) {
             "Pacote vazio ou com destinos duplicados."
         }
-        check(!busy(game)) { "Jogo reaberto. Aplicação adiada." }
-        val provider = router.providerForName(game.accessLayer)
-        for ((rel, file) in pulled) {
-            provider.writeRelativeFileAtomic(game.rootPath, rel, file)
+        check(adapter.findLatestRemote(game, webDav) == remote) {
+            "A versão da nuvem mudou durante o download. Nenhum arquivo foi aplicado."
         }
-        val pulledLocalHash = if (pulled.isEmpty()) "" else computeTreeHash(pulled)
+        val pulledLocalHash = applyAndVerify(game, localStaged, pulled, workDir)
         val newRemoteTag = remoteTagOf(remote)
         val persisted = db.monitoredGameDao().getById(game.id) ?: game
         db.monitoredGameDao().update(

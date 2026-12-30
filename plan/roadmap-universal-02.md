@@ -51,6 +51,7 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 - [x] 1C.2. Remover dependências externas do adaptador Linux e verificar espaço disponível antes de trocar arquivos.
 - [x] 1C.3. Vincular por jogo os agentes Linux gerenciados e verificar sessão e fila com o Django real.
 - [x] 1C.4. Retomar uma aplicação interrompida nas pastas dedicadas do Linux.
+- [x] 1C.5. Proteger o caminho WebDAV do Android contra escolha vencida e gravação interrompida.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -144,3 +145,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **2B.1** · Em 100 jogos com diretórios locais vazios, a mediana até o primeiro estado do monitor Switch caiu de 20,028 para 0,501 s. Em três janelas de 10 s, RSS máximo de 29,74 MB no PC e 29,72 no Switch entre inotify e varredura. Os 45 testes passaram. A medida é de inicialização do monitor em disco local, sem equivalência com latência de abertura de jogo ou WebDAV.
 
 - **3A.1** · A seleção de atalhos .desktop, Lutris e não Steam exige confirmação sobre outra nuvem. A verificação local rejeita pastas inacessíveis, mudança de perfil configurado e nomes ambíguos. O resultado diferencia atalho ativo, Steam aberta e falta de confirmação. Foram 244 testes React e 204 Rust. Detecção automática de outras nuvens e pareamento físico seguem em aberto.
+
+- **1C.5** · Os 36 testes JVM e lint de release passaram. O Android verifica a escolha com os dois identificadores de conteúdo disponíveis, relê o destino depois de gravar e só libera uma troca interrompida com conjunto completo ou restauração assistida. As verificações WebDAV dependem dos metadados do servidor e ainda não há transporte Android de conjuntos v1.
