@@ -82,12 +82,14 @@ def _metadata(revision, device):
 @require_http_methods(["GET", "POST"])
 @_bound
 def save_set(request, binding, device):
+    keys = settings.SAVE_SET_PUBLISH_KEYS
+    enabled = settings.ALLOW_RESTORE and ("*" in keys or binding.key in keys)
     if request.method == "GET":
         collection = SaveSet.objects.select_related("head").filter(pk=binding.key).first()
         return JsonResponse(
             {
                 "schema": 1,
-                "uploads_enabled": settings.ALLOW_RESTORE,
+                "uploads_enabled": enabled,
                 "set": binding.key,
                 "device": device,
                 "head": _metadata(collection.head, device)
@@ -95,7 +97,7 @@ def save_set(request, binding, device):
                 else None,
             }
         )
-    if not settings.ALLOW_RESTORE:
+    if not enabled:
         return _json_error("restore_disabled", "Envio de saves desativado no servidor.", 403)
     length = request.META.get("CONTENT_LENGTH")
     if not length or not length.isdecimal() or int(length) > MAX_BYTES + MAX_MANIFEST + 65536:

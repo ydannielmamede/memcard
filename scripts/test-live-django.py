@@ -304,7 +304,19 @@ def check_bound_agents(url, game_id):
             cfg_path.write_text(json.dumps(ca.to_dict()))
             assert pc._pc_pending_game(pending, ca, cfg_path) is None
             a.auto_sync_disabled = False
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            from django.test import override_settings
+
+            with override_settings(SAVE_SET_PUBLISH_KEYS=frozenset()):
+                assert pc.sync_pc_game(a, **args).action == "error"
+                assert SaveSetRevision.objects.count() == first
+                assert (root / "a/slot").read_bytes() == b"A1"
+                queue.close()
+                queue = pc.BoundedWatcherQueue(journal=journal)
+                assert queue.pop_ready(0) == [pending]
             assert pc.sync_pc_game(a, **args).action == "pushed"
+            queue.complete(pending)
+            assert queue.snapshot_len() == 0
             queue.close()
         with patch.object(agent, "_key", return_value=kb):
             agent.bind(cb, b, game_id, "demo", "bound", "raw-v1")
@@ -326,7 +338,7 @@ def check_bound_agents(url, game_id):
         assert SaveSetRevision.objects.count() == first + 2
         assert all(ka.encode() not in f.read_bytes() and kb.encode() not in f.read_bytes()
                    for f in root.rglob("*") if f.is_file())
-        print("PC → agente Switch → PC, fila offline, modo manual e vínculo por aparelho OK")
+        print("PC → agente Switch → PC, fila offline, pausa de publicação, retomada, modo manual e vínculo por aparelho OK")
 
 
 def check_android_agent(url, game_id, environment):
@@ -361,7 +373,8 @@ def check_android_agent(url, game_id, environment):
                 "read -r MEMCARD_ANDROID_TEST; export MEMCARD_ANDROID_TEST; "
                 "cp -R /src/{app,build.gradle.kts,gradle,gradle.properties,settings.gradle.kts} .; "
                 "gradle --offline --no-daemon testReleaseUnitTest lintRelease || "
-                "{ grep -h -A6 '<failure' app/build/test-results/testReleaseUnitTest/TEST*.xml; exit 1; }",
+                "{ grep -h -A6 '<failure' app/build/test-results/testReleaseUnitTest/TEST*.xml; exit 1; }; "
+                "grep -h '<testsuite ' app/build/test-results/testReleaseUnitTest/TEST*.xml",
             ], input=test_input + "\n", text=True, env=environment, check=True, timeout=600)
             assert client.sync() == "apply"
             assert slot.read_text() == "from-android"

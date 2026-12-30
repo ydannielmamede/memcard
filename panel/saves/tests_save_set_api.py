@@ -45,6 +45,28 @@ class SaveSetApiTests(TestCase):
         self.assertEqual(self.send(manifest(entry())).status_code, 403)
         self.assertFalse(SaveSet.objects.exists())
 
+    def test_pause_and_resume_one_binding_without_discarding_history(self):
+        key = self.a.get(self.url).json()["set"]
+        first = self.send(manifest(entry())).json()["receipt"]
+        url = self.revision(first)
+        pending = manifest(entry(payload=b"new"), base=first["revision"])
+        with self.settings(SAVE_SET_PUBLISH_KEYS=frozenset()):
+            self.assertFalse(self.a.get(self.url).json()["uploads_enabled"])
+            self.assertEqual(self.send(pending, b"new", self.b).status_code, 403)
+            self.assertEqual(self.b.get(self.url).json()["head"]["receipt"], first)
+            self.assertEqual(b"".join(self.b.get(url + "payload/").streaming_content), b"level")
+            self.assertEqual(SaveSetRevision.objects.count(), 1)
+        with self.settings(SAVE_SET_PUBLISH_KEYS={key}):
+            other = self.url.replace("/main/", "/secondary/")
+            self.assertFalse(self.b.get(other).json()["uploads_enabled"])
+            self.assertEqual(self.send(manifest(entry()), url=other).status_code, 403)
+            self.assertTrue(self.b.get(self.url).json()["uploads_enabled"])
+            accepted = self.send(pending, b"new", self.b).json()["receipt"]
+            self.assertTrue(accepted["accepted"])
+            self.assertEqual(self.send(pending, b"new", self.b).json()["receipt"], accepted)
+            self.assertEqual(SaveSetRevision.objects.count(), 2)
+            self.assertEqual(b"".join(self.a.get(url + "payload/").streaming_content), b"level")
+
     def test_confirm_is_separate_and_only_for_the_bound_device(self):
         self.assertIsNone(self.a.get(self.url).json()["head"])
         receipt = self.send(manifest(entry(), entry("index", b"i", "meta")), b"ilevel").json()[

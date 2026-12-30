@@ -244,6 +244,7 @@ SNAPSHOT_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFLICT_WINDOW_MINUTES = int(os.environ.get("CONFLICT_WINDOW_MINUTES", "30"))
 ALLOW_RESTORE = _env_bool("ALLOW_RESTORE", default=False)
+SAVE_SET_PUBLISH_KEYS = frozenset(_env_list("SAVE_SET_PUBLISH_KEYS", default="*"))
 SCAN_ASYNC_ENABLED = _env_bool("SCAN_ASYNC_ENABLED", default=True)
 SCAN_DEBOUNCE_SECONDS = float(os.environ.get("SCAN_DEBOUNCE_SECONDS", "5"))
 SCAN_WEBHOOK_TOKEN = os.environ.get("SCAN_WEBHOOK_TOKEN", "").strip()
