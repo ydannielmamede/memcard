@@ -28,6 +28,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 2E. Reler a base do PC sob bloqueio e mesclar somente o jogo sincronizado entre processos.
 - [x] 2F. Permitir que processos externos incluam trabalho na fila sem tomar o lugar do monitor.
 - [x] 2G. Reagendar falhas do atalho PC com verificação de pasta, destino e ativação. Evitar a gravação de configuração antiga depois de jogar.
+- [x] 2H. Retomar sessões dos recompilados somente no perfil e pasta de origem. Resguardar progresso local pendente durante troca de perfil.
 
 ## 3 · Automação e interface
 
@@ -95,3 +96,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2F** · 84 testes passaram. Uma segunda conexão registra edições durante a transferência, um segundo consumidor é recusado e a confirmação antiga preserva a edição nova.
 
 - **2G** · 85 testes passaram. Com rede simulada, o jogo termina com código 7, o monitor reinicia com uma tarefa em andamento e entrega o progresso. A fila fica vazia. Com modo manual ou pasta alterada, o evento fica retido.
+
+- **2H** · 103 testes passaram. Um envio offline de Alice sobrevive ao reinício com Bob, bloqueia a varredura automática desse jogo e volta a funcionar com Alice. O teste de sessão ativa não lê o conteúdo do jogo.

@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.6"
+AGENT_VERSION = "2.6.7"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1654,6 +1654,48 @@ class GameSyncResult:
     remote_zip: str = ""
 
 
+def _session_dir(config: SyncConfig, game: GameMapping) -> Path:
+    root = str(game.local_dir.resolve())
+    return config.state_dir / "sessions" / hashlib.sha256(root.encode()).hexdigest()
+
+
+def _session_active(config: SyncConfig, game: GameMapping) -> bool:
+    # Watcher and timer already hold the state lock through their transfers.
+    directory = _session_dir(config, game)
+    if not directory.exists():
+        return False
+    try:
+        with acquire_local_lock(directory, blocking=False):
+            return False
+    except SyncLockBusyError:
+        return True
+
+
+def _switch_pending_key(config: SyncConfig, game: GameMapping, profile: str | None = None) -> str:
+    if profile is None:
+        profile = game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
+    binding = [config.remote, config.pc_prefix, game.name, game.jksv_folder, profile.strip(),
+               str(game.local_dir.resolve()), game.slot_map, game.required_files, game.ignore_patterns,
+               config.initial_conflict_policy, game.conflict_policy, config.pc_zip_mode]
+    digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    return f"wrap:{game.slug}:{digest}"
+
+
+def _queue_switch_session(config: SyncConfig, game: GameMapping, profile: str | None) -> None:
+    try:
+        BoundedSwitchQueue.submit(config.state_dir / "switch-pending.sqlite3",
+                                  _switch_pending_key(config, game, profile))
+    except (OSError, sqlite3.Error) as exc:
+        logger.error("[%s] Falha ao agendar nova tentativa: %s", game.name, exc)
+
+
+def _switch_pending_game(key: str, config: SyncConfig, games: list[GameMapping]) -> GameMapping | None:
+    matches = [g for g in games if g.slug == key.split(":")[1]]
+    if len(matches) == 1 and matches[0].enabled and _switch_pending_key(config, matches[0]) == key:
+        return matches[0]
+    return None
+
+
 def sync_game(
     game: GameMapping,
     *,
@@ -1671,6 +1713,8 @@ def sync_game(
     if not game.enabled:
         return GameSyncResult(game=game.name, action="skipped_disabled", detail="Jogo desativado.")
 
+    if mode == "sync" and _session_active(config, game):
+        return GameSyncResult(game.name, "skipped_running", "Sessão aberta pelo atalho.")
     if not ignore_running:
         running = process_checker(game.process_names)
         if running:
@@ -1704,7 +1748,7 @@ def sync_game(
     last_remote_zip = str(gstate.get("last_remote_zip") or "")
     last_remote_mtime = str(gstate.get("last_remote_mtime") or "")
     last_profile = str(gstate.get("last_profile") or "")
-    profile_switched = bool(effective_profile) and (
+    profile_switched = bool(effective_profile or last_profile) and (
         last_profile.lower() != effective_profile.lower()
     )
 
@@ -1880,6 +1924,12 @@ def sync_game(
             detail=f"Enviado '{zip_name}' para {remote_folder}/{meta_note}.",
             remote_zip=zip_name,
         )
+
+    if (profile_switched and last_synced_hash and local_hash and local_hash != remote_hash
+            and (local_changed or not remote_hash or mode == "push")
+            and not force_pull and not force_push):
+        return GameSyncResult(game.name, "conflict",
+                              "Perfil alterado. Confira o progresso local antes de trocar de jogador.")
 
     # Verifica tombstone de exclusão publicado pelo servidor/desktop antes de decidir
     tombstone = _check_panel_switch_deletion(backend, game, gstate)
@@ -5089,6 +5139,12 @@ class BoundedSwitchQueue:
         with self._lock:
             return [s for s, in self._db.execute("SELECT slug FROM pending WHERE failures>0 ORDER BY slug")]
 
+    def has_session(self, slug: str) -> bool:
+        with self._lock:
+            return self._db.execute(
+                "SELECT 1 FROM pending WHERE slug GLOB ? LIMIT 1", (f"wrap:{slug}:*",)
+            ).fetchone() is not None
+
     def snapshot_len(self) -> int:
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
@@ -5454,10 +5510,7 @@ def run_watch_loop(
                 games_map = {g.slug: g for g in games}
                 for slug in list(deferred_running):
                     g = games_map.get(slug)
-                    if g is None:
-                        deferred_running.discard(slug)
-                        continue
-                    if not (g.process_names and find_running_processes(g.process_names)):
+                    if g is None or not (g.process_names and find_running_processes(g.process_names)):
                         deferred_running.discard(slug)
                         event_queue.enqueue(slug, now_ts=now_mono)
 
@@ -5514,6 +5567,9 @@ def run_watch_loop(
                                 watcher.update_games(games)
                                 recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
                                 for game in games:
+                                    if event_queue.has_session(game.slug):
+                                        # Only the original binding may consume pending progress.
+                                        continue
                                     eff_prof = (
                                         game.jksv_profile
                                         or config.profile_for_folder(game.jksv_folder)
@@ -5570,10 +5626,34 @@ def run_watch_loop(
                     with acquire_local_lock(config.state_dir, blocking=False):
                         state = _load_state(state_file)
                         recorded_local: list[tuple[GameMapping, GameSyncResult, str]] = []
+                        completed_keys: list[str] = []
                         for slug in ready_slugs:
-                            game = games_by_slug.get(slug)
-                            if game is None:
-                                event_queue.complete(slug)
+                            if slug.startswith("wrap:"):
+                                game = _switch_pending_game(slug, config, games)
+                                try:
+                                    latest = SyncConfig.from_file(config_path)
+                                    candidates = list(latest.games)
+                                    if game and game not in config.games and not any(
+                                            g.slug == game.slug for g in candidates):
+                                        candidates.append(game)  # Discovered recomp.
+                                    if (latest.state_dir != config.state_dir
+                                            or _switch_pending_game(slug, latest, candidates) is None):
+                                        game = None
+                                except (OSError, ValueError, TypeError):
+                                    game = None
+                                if game is None:
+                                    event_queue.retry(slug)
+                                    continue
+                            else:
+                                if event_queue.has_session(slug):
+                                    event_queue.retry(slug)
+                                    continue
+                                game = games_by_slug.get(slug)
+                                if game is None:
+                                    event_queue.complete(slug)
+                                    continue
+                            if _session_active(config, game):
+                                deferred_running.add(slug)
                                 continue
                             if pause_during_gameplay and game.process_names and find_running_processes(game.process_names):
                                 deferred_running.add(slug)
@@ -5608,6 +5688,7 @@ def run_watch_loop(
                                         counters["error"] += 1
                                         event_queue.retry(slug)
                                     else:
+                                        completed_keys.append(slug)
                                         counters["error" if res.action == "conflict" else "success"] += 1
                                     if (
                                         not dry_run
@@ -5625,9 +5706,8 @@ def run_watch_loop(
                                 event_queue.retry(slug)
                         if not dry_run and recorded_local:
                             _save_state(state_file, state)
-                        for completed_game, result, _ in recorded_local:
-                            if result.action != "error":
-                                event_queue.complete(completed_game.slug)
+                        for key in completed_keys:
+                            event_queue.complete(key)
                         if not dry_run and recorded_local:
                             watcher.refresh_snapshots({g.slug for g, _, _ in recorded_local})
                             publish_pc_sync_status(
@@ -5915,6 +5995,27 @@ def _run_wrap_mode(
     label: str,
 ) -> int:
     """Executa modo --wrap estilo Steam Cloud com notificações e resiliência offline."""
+    with contextlib.ExitStack() as sessions:
+        try:
+            for directory in sorted({_session_dir(config, game) for game in target_games}):
+                sessions.enter_context(acquire_local_lock(directory, blocking=False))
+        except SyncLockBusyError:
+            logger.warning("[%s] Já existe uma sessão nessa pasta.", label)
+            return 1
+        return _run_switch_session(target_games=target_games, wrap_cmd=wrap_cmd, config=config,
+                                   backend=backend, state_file=state_file, args=args, label=label)
+
+
+def _run_switch_session(
+    *,
+    target_games: list[GameMapping],
+    wrap_cmd: list[str],
+    config: SyncConfig,
+    backend: RcloneBackend,
+    state_file: Path,
+    args: argparse.Namespace,
+    label: str,
+) -> int:
     notify_ok = (not args.no_notify) and config.notify_on_sync
     offline_pull = False
     pulled_games: list[GameSyncResult] = []
@@ -6020,14 +6121,18 @@ def _run_wrap_mode(
                         exc,
                     )
                     offline_push = True
+                    if not args.dry_run:
+                        _queue_switch_session(config, target_game, args.profile)
                     continue
 
                 logger.info("[%s] push -> %s: %s", push_res.game, push_res.action, push_res.detail)
                 recorded_results.append((target_game, push_res, eff_prof))
                 if push_res.action == "pushed":
                     pushed_games.append(push_res)
-                elif push_res.action == "error":
+                elif push_res.action in {"error", "skipped_running"}:
                     offline_push = True
+                    if not args.dry_run:
+                        _queue_switch_session(config, target_game, args.profile)
             if not args.dry_run:
                 _save_state(state_file, state)
                 if recorded_results:
@@ -6035,14 +6140,17 @@ def _run_wrap_mode(
                         backend, recorded_results, config=config, dry_run=False
                     )
     except SyncLockBusyError as exc:
-        logger.warning("[%s] Lock ocupado no push (%s) — próximo timer enviará o save.", label, exc)
+        logger.warning("[%s] Lock ocupado no push (%s).", label, exc)
+        if not args.dry_run:
+            for target_game in target_games:
+                _queue_switch_session(config, target_game, args.profile)
         offline_push = True
 
     if not args.dry_run:
         if offline_push:
             notify_desktop(
                 f"MemCard — {label}",
-                "Modo offline — save salvo localmente (será enviado quando o servidor voltar).",
+                "Modo offline — save salvo localmente. O monitor pode tentar novamente.",
                 urgency="low",
                 enabled=not args.no_notify,
             )

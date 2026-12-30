@@ -172,6 +172,87 @@ class UniversalSyncTests(SimpleTestCase):
         self.assertEqual(self.slot.read_bytes(), b"LOCAL-NEW" * 256)
         self.assertEqual(backend.remote_files[self.rel], b"REMOTE-NEW" * 256)
 
+    def test_recomp_wrapper_offline_retry_is_bound_to_profile_and_session(self):
+        sw = _load_switch_pc_sync()
+        local = self.root / "recomp"
+        local.mkdir()
+        game = sw.GameMapping("Demo", "Demo", local)
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (game,),
+                            jksv_profile="Alice", auto_update=False)
+        args = SimpleNamespace(profile=None, no_notify=True, force_push=False, force_pull=False,
+                               dry_run=False, ignore_running=True)
+        backend = Mock()
+        backend.list_zips.side_effect = ConnectionError("offline")
+        backend.stat_root_file.side_effect = ConnectionError("no remote config")
+        path = cfg.state_dir / "state.json"
+        slot = local / "slot.sav"
+
+        def play(*a, **kw):
+            slot.write_bytes(b"NEW-PROGRESS" * 256)
+            with patch.object(sw, "collect_local_payload", side_effect=AssertionError("active game")):
+                result = sw.sync_game(game, config=cfg, backend=backend, state={}, ignore_running=True)
+            self.assertEqual(result.action, "skipped_running")
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(sw.subprocess, "run", side_effect=play), patch.object(sw, "notify_desktop"):
+            self.assertEqual(sw._run_wrap_mode(target_games=[game], wrap_cmd=["demo"], config=cfg,
+                             backend=backend, state_file=path, args=args, label="Demo"), 0)
+        journal = cfg.state_dir / "switch-pending.sqlite3"
+        queue = sw.BoundedSwitchQueue(journal=journal)
+        key, = queue.pop_ready(0)
+        queue.close()
+        other = sw.SyncConfig("fake:", cfg.state_dir, "PC - ", (game,), jksv_profile="Bob")
+        self.assertIsNone(sw._switch_pending_game(key, other, [game]))
+        with (
+            patch.object(sw.SyncConfig, "from_file", return_value=other),
+            patch.object(sw, "RcloneBackend", return_value=backend),
+            patch.object(sw, "sync_game") as attempted,
+            patch.object(sw, "discover_recomp_games", return_value=[]),
+            patch.object(sw, "install_desktop_wrappers"),
+            patch.object(sw, "publish_pc_sync_status"),
+            patch.object(backend, "stat_root_file", return_value="changed"),
+        ):
+            sw.run_watch_loop(self.root / "config", max_iterations=1, enable_inotify=False, no_remote_config=True)
+            attempted.assert_not_called()
+        queue = sw.BoundedSwitchQueue(journal=journal)
+        self.assertTrue(queue.has_session(game.slug))
+        self.assertEqual(queue.backoff_games(), [key])
+        with queue._db as db:
+            db.execute("UPDATE pending SET retry_at=0")
+        queue.close()
+        self.assertEqual(sw._switch_pending_game(key, cfg, [game]), game)
+        backend.list_zips.side_effect = None
+        backend.list_zips.return_value = []
+        backend.list_subfolders.return_value = []
+        backend.download_root_file.return_value = False
+        with (
+            patch.object(sw.SyncConfig, "from_file", return_value=cfg),
+            patch.object(sw, "RcloneBackend", return_value=backend),
+            patch.object(sw, "publish_pc_sync_status"),
+            patch.object(sw, "notify_desktop"),
+        ):
+            sw.run_watch_loop(self.root / "config", max_iterations=1, enable_inotify=False)
+        backend.upload_file.assert_called_once()
+        self.assertIn("Alice", backend.upload_file.call_args.args[2])
+        queue = sw.BoundedSwitchQueue(journal=journal)
+        self.addCleanup(queue.close)
+        self.assertEqual(queue.snapshot_len(), 0)
+        self.assertEqual(sw._load_state(path)["games"][game.slug]["last_profile"], "Alice")
+
+    def test_profile_switch_cannot_publish_unsynced_progress_to_another_player(self):
+        sw = _load_switch_pc_sync()
+        game = sw.GameMapping("Demo", "Demo", self.root)
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (game,), jksv_profile="Bob")
+        backend = Mock()
+        backend.list_zips.return_value = []
+        backend.list_subfolders.return_value = []
+        state = {"games": {game.slug: {"last_profile": "Alice", "last_synced_hash": "old"}}}
+        for mode in ("pull", "sync", "push"):
+            result = sw.sync_game(game, config=cfg, backend=backend, state=state, mode=mode, ignore_running=True)
+            self.assertEqual(result.action, "conflict")
+        self.assertEqual(state["games"][game.slug]["last_profile"], "Alice")
+        backend.upload_file.assert_not_called()
+
     def test_recomp_direction_cannot_overwrite_only_changed_side(self):
         sw = _load_switch_pc_sync()
         game = sw.GameMapping("Demo", "Demo", self.root)
