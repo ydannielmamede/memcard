@@ -298,7 +298,7 @@ class PcSyncRestoreFixTests(SimpleTestCase):
             self.assertEqual((wine_dir / "progression.json").read_bytes(), b"restored-good-save")
             self.assertEqual(len(backend.pushed_dirs), 1)
 
-    def test_game_tombstone_purges_local_and_prevents_reupload(self):
+    def test_future_tombstone_preserves_local_and_prevents_reupload(self):
         import json
 
         mod = _load_pc_save_sync()
@@ -344,12 +344,15 @@ class PcSyncRestoreFixTests(SimpleTestCase):
                 state=state,
                 mode="sync",
             )
-            self.assertEqual(res.action, "deleted")
-            self.assertFalse(save_file.exists())
-            self.assertFalse(safety_zip.exists())
+            self.assertEqual(res.action, "conflict")
+            self.assertEqual(save_file.read_bytes(), b"local-old-save")
+            self.assertEqual(safety_zip.read_bytes(), b"zip")
             self.assertEqual(backend.pushed_dirs, [])
-            self.assertNotIn("last_synced_hash", state["games"]["hades"])
-            self.assertEqual(state["games"]["hades"]["last_deleted_at"], tombstone["deleted_at"])
+            self.assertEqual(state["games"]["hades"]["last_synced_hash"], "oldhash")
+            self.assertNotIn("last_deleted_at", state["games"]["hades"])
+            retry = mod.sync_pc_game(game, config=cfg, backend=backend, ludusavi=ludusavi, state=state)
+            self.assertEqual(retry.action, "conflict")
+            self.assertEqual(backend.pushed_dirs, [])
 
     def test_preregistered_game_without_saves_skips_cleanly(self):
         mod = _load_pc_save_sync()

@@ -54,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.13"
+AGENT_VERSION = "1.3.14"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -3698,30 +3698,6 @@ def _check_panel_pc_deletion(backend, game: PcGameEntry, gstate: dict) -> dict |
     return data
 
 
-def _newest_local_pc_mtime(local_game_dir: Path | None, game: PcGameEntry) -> float:
-    newest = 0.0
-    if local_game_dir is not None and local_game_dir.is_dir():
-        for logical, _staged in _iter_ludusavi_stage_files(local_game_dir):
-            if logical.startswith("/"):
-                p = Path(logical)
-                try:
-                    if p.is_file() and not p.is_symlink():
-                        newest = max(newest, p.stat().st_mtime)
-                except OSError:
-                    continue
-    for raw_dir in game.save_dirs:
-        d = Path(raw_dir)
-        if not d.is_dir():
-            continue
-        try:
-            for p in d.rglob("*"):
-                if p.is_file() and not p.is_symlink() and not p.name.lower().startswith(".memcard-"):
-                    newest = max(newest, p.stat().st_mtime)
-        except OSError:
-            continue
-    return newest
-
-
 def _is_safe_pc_purge_target(target: Path, allowed_roots: list[Path]) -> bool:
     if target.is_symlink() or not target.is_file():
         return False
@@ -5463,7 +5439,8 @@ def sync_pc_game(
 
             # 1. Verifica resolução pendente do painel web
             panel_res = _check_panel_pc_resolution(backend, game, gstate)
-            if panel_res is not None:
+            explicit_push = force_push
+            if panel_res is not None and not force_push and not force_pull:
                 chosen_side, resolved_at = panel_res
                 gstate["last_conflict_resolved_at"] = resolved_at
                 if chosen_side == "remote":
@@ -5564,32 +5541,17 @@ def sync_pc_game(
             if tombstone is not None:
                 tb_scope = str(tombstone.get("scope") or "version").strip().lower()
                 tb_deleted_at = str(tombstone.get("deleted_at") or "").strip()
-                tb_ts = _parse_iso_timestamp(tb_deleted_at)
-                if tb_scope == "game" and not remote_hash:
-                    local_mtime = _newest_local_pc_mtime(local_game_dir, game)
-                    is_stale_local = (
-                        not local_hash
-                        or local_hash == last_hash
-                        or (tb_ts is not None and local_mtime > 0 and local_mtime <= tb_ts + 2.0)
-                    )
-                    if is_stale_local and mode == "sync" and not force_push:
-                        removed_cnt, safety_cnt = _purge_pc_files_from_stage(
-                            game, config, local_game_dir, dry_run=dry_run
-                        )
-                        gstate.pop("last_synced_hash", None)
-                        gstate["last_deleted_at"] = tb_deleted_at
+                if tb_scope == "game" and not remote_hash and local_hash:
+                    # A remote delete cannot authorize deleting the player's files or safety copies.
+                    if not explicit_push:
                         return PcSyncResult(
-                            game=game.name,
-                            action="deleted",
-                            detail=(
-                                f"Save apagado remotamente pelo MemCard; cópia local limpa "
-                                f"({removed_cnt} arquivo(s), {safety_cnt} backup(s) de segurança) "
-                                "para evitar ressincronização."
-                            ),
+                            game=game.name, action="conflict", local_hash=local_hash,
+                            detail="Jogo excluído na nuvem. Cópia local preservada. Confirme se deseja reenviar.",
                         )
-                gstate.pop("last_synced_hash", None)
-                gstate["last_deleted_at"] = tb_deleted_at
-                last_hash = ""
+                elif not dry_run:
+                    gstate.pop("last_synced_hash", None)
+                    gstate["last_deleted_at"] = tb_deleted_at
+                    last_hash = ""
 
             # 4. Modo pull explícito ou force_pull
             if (mode == "pull" or force_pull) and remote_hash:
@@ -5677,6 +5639,8 @@ def sync_pc_game(
                 if not dry_run:
                     try:
                         backend.push_game_dir(local_game_dir, safe_dir_name)
+                        if tombstone is not None and explicit_push:
+                            gstate["last_deleted_at"] = tb_deleted_at
                         _publish_converged_pc_resolution(
                             backend,
                             game,

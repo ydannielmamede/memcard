@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.2"
+AGENT_VERSION = "2.6.3"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1741,7 +1741,9 @@ def sync_game(
     remote_changed = bool(remote_hash) and remote_hash != last_synced_hash
 
     def _record_state(synced_hash: str, remote_name: str, remote_mtime: str) -> None:
+        previous = games_state.get(game.slug, {})
         games_state[game.slug] = {
+            **{k: previous[k] for k in ("last_deleted_at", "last_conflict_resolved_at") if k in previous},
             "last_synced_hash": synced_hash,
             "last_remote_zip": remote_name,
             "last_remote_mtime": remote_mtime,
@@ -1884,31 +1886,17 @@ def sync_game(
         tb_scope = str(tombstone.get("scope") or "version").strip().lower()
         tb_deleted_at = str(tombstone.get("deleted_at") or "").strip()
         tb_files = [str(f) for f in (tombstone.get("deleted_files") or []) if f]
-        tb_ts = _parse_iso_timestamp(tb_deleted_at)
-        if tb_scope == "game" and not remote_hash:
-            newest_local = _newest_local_mtime(game)
-            is_stale_local = (
-                not local_hash
-                or local_hash == last_synced_hash
-                or (tb_ts is not None and newest_local > 0 and newest_local <= tb_ts + 2.0)
-            )
-            if is_stale_local and mode == "sync" and not force_push:
-                removed = purge_local_switch_game_saves(
-                    game,
-                    config=config,
-                    state=state,
-                    deleted_at=tb_deleted_at,
-                    purge_files=True,
-                    dry_run=dry_run,
-                )
+        if tb_scope == "game" and not remote_hash and local_hash:
+            if not force_push:
                 return GameSyncResult(
-                    game=game.name,
-                    action="deleted",
-                    detail=(
-                        f"Save apagado remotamente pelo MemCard; cópia local limpa "
-                        f"({removed} arquivo(s)) para evitar ressincronização."
-                    ),
+                    game=game.name, action="conflict",
+                    detail="Jogo excluído na nuvem. Cópia local preservada. Confirme se deseja reenviar.",
                 )
+            # Only consume this deletion when the explicit upload is acknowledged.
+            result = _do_push()
+            if not dry_run and result.action == "pushed":
+                games_state[game.slug]["last_deleted_at"] = tb_deleted_at
+            return result
         if tb_scope == "game" or not tb_files or last_remote_zip in tb_files:
             last_synced_hash = ""
             last_remote_zip = ""

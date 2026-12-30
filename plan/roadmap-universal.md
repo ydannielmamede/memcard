@@ -14,6 +14,8 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
 - [x] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
 
+- [x] 1F. Preservar progresso e cópias de segurança diante de uma exclusão remota em PC e recompilados.
+
 ## 2 · Contrato de sincronização
 
 - [ ] Fila durável, um executor por conjunto, retomada idempotente e espera crescente. Testar 65 jogos, falhas consecutivas e reinício.
@@ -49,3 +51,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1D** · 29 testes JVM e lintRelease passaram em Docker offline. A política de retentativa foi exercitada com timeout simulado e o backup alterado foi rejeitado antes da extração. Ainda falta instrumentação em aparelho para validar Shizuku, suspensão e escrita do provedor.
 
 - **1E** · 238 testes React, typecheck, 199 testes Rust e 35 testes dos agentes passaram. Uma integração Rust com Django externo ficou ignorada. Verificação parcial não libera o selo, a bandeja descreve somente a última operação e ações rápidas reavaliam os saves.
+
+- **1F** · 35 testes aprovados. Duas leituras seguidas de uma exclusão datada em 2099 preservaram o save e o backup ou metadados e impediram o reenvio automático. A exclusão local explícita continua disponível.

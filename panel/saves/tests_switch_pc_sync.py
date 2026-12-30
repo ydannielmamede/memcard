@@ -909,7 +909,7 @@ class SwitchPcSyncUniversalRecompTests(SimpleTestCase):
             self.assertEqual(found_2[0].local_dir, ody_save)
             self.assertEqual(backend.download_calls, [])
 
-    def test_game_tombstone_purges_local_and_prevents_reupload(self):
+    def test_future_tombstone_preserves_local_and_prevents_reupload(self):
         import json
 
         mod = _load_switch_pc_sync()
@@ -970,8 +970,12 @@ class SwitchPcSyncUniversalRecompTests(SimpleTestCase):
                 mode="sync",
                 ignore_running=True,
             )
-            self.assertEqual(res.action, "deleted")
-            self.assertFalse(save_file.exists())
-            self.assertFalse(meta_dir.exists())
+            self.assertEqual(res.action, "conflict")
+            self.assertEqual(save_file.read_bytes(), b"switch-local-save")
+            self.assertEqual((meta_dir / ".nx_save_meta.bin").read_bytes(), b"meta")
             self.assertEqual(backend.uploaded, [])
-            self.assertEqual(state["games"]["celeste"], {"last_deleted_at": tombstone["deleted_at"]})
+            self.assertEqual(state["games"]["celeste"]["last_synced_hash"], "old")
+            self.assertNotIn("last_deleted_at", state["games"]["celeste"])
+            retry = mod.sync_game(game, config=config, backend=backend, state=state, mode="sync", ignore_running=True)
+            self.assertEqual(retry.action, "conflict")
+            self.assertEqual(backend.uploaded, [])
