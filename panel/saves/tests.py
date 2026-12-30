@@ -231,6 +231,25 @@ class ScannerConflictAndRetentionTests(TestCase):
             os.utime(full, (mtime, mtime))
         return full
 
+    def test_changed_during_capture_is_retried_without_advancing_index(self):
+        from saves.services.archive import read_version_bytes, store_snapshot
+
+        self._write_save("retroarch/saves/Snes9x/Race.srm", b"progress v1")
+
+        def concurrent_write(source, digest):
+            source.write_bytes(b"progress v2")
+            return store_snapshot(source, digest)
+
+        with patch("saves.services.scanner.store_snapshot", side_effect=concurrent_write):
+            run = scan_saves()
+        self.assertEqual(run.files_skipped, 1)
+        self.assertFalse(SaveVersion.objects.exists())
+        self.assertFalse(TrackedFile.objects.exists())
+        self.assertEqual(scan_saves().new_versions, 1)
+        version = SaveVersion.objects.get()
+        self.assertEqual(read_version_bytes(version), b"progress v2")
+        self.assertEqual(version.sha256, hashlib.sha256(b"progress v2").hexdigest())
+
     def test_incremental_scan_and_historical_download(self):
         rel = "retroarch/saves/Snes9x/Chrono Trigger (USA).srm"
         self._write_save(rel, b"SAVE-V1-BYTES", mtime=1700000000)
@@ -5239,9 +5258,9 @@ class Section3IntegrityConvertersGfsTests(TestCase):
 
         created_vers = []
         for idx, delta in enumerate(offsets):
-            sha = f"{idx + 1:064x}"
             tmp_src = self.tmp_data / f"gfs-{idx}.srm"
             tmp_src.write_bytes(f"GFS-VERSION-{idx:02d}".encode() * 8)
+            sha = hashlib.sha256(tmp_src.read_bytes()).hexdigest()
             arch_rel = store_snapshot(tmp_src, sha)
             v = SaveVersion.objects.create(
                 game=game,
@@ -6030,6 +6049,21 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 self.assertIn("https://saves.example.com/activity/", dc_calls[0])
                 self.assertEqual(len(tg_calls), 1)
                 self.assertEqual(ntfy_calls, [])
+
+    def test_snapshot_verification_detects_wrong_database_reference(self):
+        from saves.services.maintenance import verify_snapshots
+
+        path = self.tmp_root / "retroarch/saves/Snes9x/Reference.srm"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"valid content")
+        scan_saves(self.tmp_root)
+        version = SaveVersion.objects.get()
+        version.sha256 = "0" * 64
+        version.save(update_fields=["sha256"])
+        report = verify_snapshots()
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["corrupt_count"], 1)
+        self.assertEqual(report["corrupt_blobs"][0]["expected"], "0" * 16)
 
     def test_verify_snapshots_detects_ok_corrupt_and_missing_blobs(self):
         from django.core.management import call_command

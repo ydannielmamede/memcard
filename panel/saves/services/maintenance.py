@@ -242,10 +242,19 @@ def _verify_snapshots_locked(*, progress_cb=None, notify: bool = False) -> dict:
         referenced = (
             SaveVersion.objects.filter(pruned_at__isnull=True)
             .exclude(archived_path="")
-            .values_list("archived_path", flat=True)
+            .order_by()
+            .values_list("archived_path", "sha256")
             .distinct()
         )
-        for rel in referenced:
+        for rel, digest in referenced:
+            stored = _expected_sha256_from_blob_name(Path(rel).name)
+            if stored and digest and stored != digest.lower():
+                corrupt_blobs.append({
+                    "path": rel,
+                    "expected": digest[:16],
+                    "actual": stored[:16],
+                    "error": "O hash da versão não corresponde ao snapshot referenciado.",
+                })
             norm = str(rel).replace("\\", "/").lstrip("/")
             unresolved = archive_root / norm
             if unresolved.is_symlink():

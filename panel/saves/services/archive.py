@@ -70,6 +70,10 @@ def is_compressed_blob(path: Path | str) -> bool:
     return low.endswith((".gz", ".zst"))
 
 
+class SnapshotChangedError(OSError):
+    """The source changed after the caller calculated its digest."""
+
+
 def store_snapshot(source_path: Path, sha256: str) -> str:
     """Guarda uma cópia imutável content-addressed em SNAPSHOT_ARCHIVE_DIR (com compressão transparente opcional).
 
@@ -86,12 +90,7 @@ def store_snapshot(source_path: Path, sha256: str) -> str:
     raw_bytes = source_path.read_bytes()
     actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     if actual_sha256 != sha256:
-        # Evita envenenar um blob content-addressed quando o arquivo muda durante a varredura
-        sha256 = actual_sha256
-        for existing_suffix in (".zst", ".gz", ""):
-            existing_rel = snapshot_relpath_for_hash(sha256, suffix=existing_suffix)
-            if (archive_root / existing_rel).is_file():
-                return existing_rel
+        raise SnapshotChangedError("Save alterado durante a captura. Tente novamente.")
     mode = _active_compression_mode()
     payload = raw_bytes
     suffix = ""
@@ -116,6 +115,8 @@ def store_snapshot(source_path: Path, sha256: str) -> str:
     try:
         with os.fdopen(fd, "wb") as out_fh:
             out_fh.write(payload)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
         os.replace(tmp_path, dest)
     except Exception:
         tmp_path.unlink(missing_ok=True)

@@ -22,7 +22,7 @@ from saves.models import (
     ScanRun,
     TrackedFile,
 )
-from saves.services.archive import compute_sha256, store_snapshot
+from saves.services.archive import SnapshotChangedError, compute_sha256, store_snapshot
 from saves.services.integrity import check_save_file_integrity
 from saves.services.parser import (
     LUDUSAVI_HIDDEN_DIRS,
@@ -879,6 +879,20 @@ def _scan_saves_locked(
                         stat.st_mtime, tz=dt_timezone.utc
                     )
 
+                    # Archive before advancing the incremental index. If another writer
+                    # won the race, leave the old index intact for the next pass.
+                    try:
+                        archived_rel = store_snapshot(full_path, sha256)
+                        after = full_path.stat()
+                    except (SnapshotChangedError, FileNotFoundError):
+                        files_skipped += 1
+                        continue
+                    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != (
+                        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+                    ):
+                        files_skipped += 1
+                        continue
+
                     with transaction.atomic():
                         if tracked is None:
                             tracked = TrackedFile.objects.create(
@@ -914,7 +928,7 @@ def _scan_saves_locked(
                         if latest is not None and latest.sha256 == sha256:
                             changed_fields: list[str] = []
                             if not latest.archived_path:
-                                latest.archived_path = store_snapshot(full_path, sha256)
+                                latest.archived_path = archived_rel
                                 changed_fields.append("archived_path")
                             if parsed.is_state_like and not latest.screenshot_path:
                                 shot_rel = _archive_state_screenshot(
@@ -927,7 +941,6 @@ def _scan_saves_locked(
                                 latest.save(update_fields=changed_fields)
                             continue
 
-                        archived_rel = store_snapshot(full_path, sha256)
                         screenshot_rel = _archive_state_screenshot(
                             full_path, parsed.is_state_like
                         )
