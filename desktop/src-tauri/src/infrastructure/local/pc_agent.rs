@@ -78,6 +78,9 @@ pub fn reconcile_managed_agents_and_tools(resource_dir: Option<&Path>) -> Vec<St
                 continue;
             }
         }
+        if install_save_set_support(&dst).is_err() {
+            continue;
+        }
         let src_sha =
             crate::infrastructure::local::tools_manager::file_sha256_hex(&src).ok();
         let dst_sha = if dst.is_file() {
@@ -474,6 +477,42 @@ pub fn read_script_agent_version(path: &Path) -> Option<String> {
     None
 }
 
+/// Instala o adaptador junto ao executável. Python resolve o pacote a partir do script.
+pub(crate) fn install_save_set_support(binary: &Path) -> AppResult<()> {
+    let parent = binary.parent().ok_or_else(|| {
+        DomainError::Unexpected("Destino do agente inválido.".into())
+    })?;
+    let dir = parent.join("memcard_sets");
+    if dir.is_symlink() {
+        return Err(DomainError::PermissionDenied("Pasta do adaptador é um link.".into()));
+    }
+    fs::create_dir_all(&dir).map_err(|e| DomainError::Unexpected(e.to_string()))?;
+    macro_rules! module {
+        ($name:literal) => {
+            ($name, include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../panel/saves/client_scripts/memcard_sets/",
+                $name
+            )).as_slice())
+        };
+    }
+    for (name, bytes) in [
+        module!("__init__.py"),
+        module!("contract.py"),
+        module!("linux.py"),
+        module!("agent.py"),
+    ] {
+        let file = dir.join(name);
+        if file.is_symlink() || (file.exists() && !file.is_file()) {
+            return Err(DomainError::PermissionDenied("Destino do adaptador inválido.".into()));
+        }
+        if fs::read(&file).ok().as_deref() != Some(bytes) {
+            atomic_write_bytes(&file, bytes, false)?;
+        }
+    }
+    Ok(())
+}
+
 /// Instala ou atualiza o script embutido `pc-save-sync.py` em um caminho fixo (`~/.local/bin/memcard-pc-sync`).
 pub fn install_persistent_pc_agent(
     binary_path: &Path,
@@ -511,6 +550,7 @@ pub fn install_persistent_pc_agent(
     }
     let bytes = fs::read(&bundled)
         .map_err(|err| DomainError::Unexpected(format!("Falha ao ler script embutido: {err}")))?;
+    install_save_set_support(binary_path)?;
     atomic_write_bytes(binary_path, &bytes, false)?;
     #[cfg(unix)]
     {
@@ -3548,6 +3588,26 @@ pub fn clear_pc_sync_state_fallback(state_dir: &Path, game_name: &str, purge_saf
 mod tests {
     use super::*;
     use crate::domain::errors::ErrorCode;
+
+    #[test]
+    fn installs_and_repairs_save_set_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("memcard-pc-sync");
+        install_save_set_support(&bin).unwrap();
+        let module = dir.path().join("memcard_sets/agent.py");
+        fs::write(&module, b"broken").unwrap();
+        install_save_set_support(&bin).unwrap();
+        assert!(std::process::Command::new("python3")
+            .current_dir(dir.path())
+            .args(["-ESB", "-c", "from memcard_sets.agent import synchronize"])
+            .status().unwrap().success());
+        #[cfg(unix)]
+        {
+            fs::remove_file(&module).unwrap();
+            std::os::unix::fs::symlink(&bin, module).unwrap();
+            assert!(install_save_set_support(&bin).is_err());
+        }
+    }
 
     #[test]
     fn inspects_config_with_accessible_and_inaccessible_paths() {

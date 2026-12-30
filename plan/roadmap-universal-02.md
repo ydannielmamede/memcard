@@ -49,6 +49,7 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 
 - [x] 1C.1. Validar um adaptador Linux isolado com dois diretórios por instalação e duas instâncias locais em A → B → A.
 - [x] 1C.2. Remover dependências externas do adaptador Linux e verificar espaço disponível antes de trocar arquivos.
+- [x] 1C.3. Vincular por jogo os agentes Linux gerenciados e verificar sessão e fila com o Django real.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -129,3 +130,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 **Limite desta entrega.** O AppImage ainda usa os agentes PC 1.3.21 e Switch 2.6.10. A política em Rust e Kotlin foi verificada isoladamente. O adaptador Linux está no repositório e foi exercitado com duas instalações simuladas na mesma máquina. A migração 0026 foi aplicada somente em bancos de teste. A próxima etapa de 1C é ligar a fila e o atalho a um vínculo de teste explícito, com verificação de espaço e de interrupções antes de ampliar o piloto.
 
 - **1C.2** · 19 testes do contrato, API e Linux passaram. O teste HTTP com Django manteve as duas raízes e a repetição segura. Falta de espaço simulada interrompeu a operação antes do backup e da alteração local.
+
+- **1C.3** · PC → agente Switch → PC passou com dois tokens temporários e duas revisões. O reenvio foi impedido após desativar a automação e a troca de aparelho foi recusada. O instalador distribui os módulos e o uso continua optativo. O cofre e processos de jogos foram simulados.

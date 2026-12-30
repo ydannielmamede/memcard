@@ -178,6 +178,7 @@ pub fn install_persistent_switch_agent(
     }
     let bytes = fs::read(&bundled)
         .map_err(|err| DomainError::Unexpected(format!("Falha ao ler script embutido: {err}")))?;
+    crate::infrastructure::local::pc_agent::install_save_set_support(binary_path)?;
     atomic_write_bytes(binary_path, &bytes, false)?;
     #[cfg(unix)]
     {

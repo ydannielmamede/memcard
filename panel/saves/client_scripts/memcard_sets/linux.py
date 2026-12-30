@@ -252,6 +252,7 @@ class LinuxSaveSet:
         self.state_file = self.state_dir / "state.json"
         self.token = token
         self.url = url
+        self.expected = None
         self.http = None
 
     def close(self):
@@ -291,6 +292,8 @@ class LinuxSaveSet:
 
     def _head(self):
         info = self._request("GET").json()
+        if self.expected and self.expected != (info["set"], info["device"]):
+            raise InvalidSet("Conta ou aparelho divergente. Confira o pareamento.")
         if info["schema"] != 1:
             raise InvalidSet("Versão incompatível.")
         head = info["head"]

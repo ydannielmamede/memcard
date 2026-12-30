@@ -1,0 +1,192 @@
+"""Opt-in bridge between a paired desktop, the existing session locks and save sets."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+from .contract import Binding, InvalidSet, resolve_roots
+from .linux import LinuxSaveSet, OfflineError, _atomic_write_json
+
+
+def _profile():
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    db = base / "br.memcard.desktop/memcard.db"
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        row = connection.execute(
+            "SELECT base_url FROM server_profile WHERE id=1 AND status='connected' "
+            "AND credential_ref='memcard-server-token'"
+        ).fetchone()
+    if not row:
+        raise InvalidSet("Reconecte o painel no MemCard Desktop.")
+    return row[0].rstrip("/")
+
+
+def _key():
+    # Use the same Secret Service attributes as keyring_store.rs. No credentials
+    # in the agent config, persisted queue, process arguments or child environment.
+    tool = next(
+        (p for p in ("/usr/bin/secret-tool", "/usr/sbin/secret-tool") if Path(p).is_file()), None
+    )
+    if not tool:
+        raise InvalidSet("Instale secret-tool para acessar o cofre da sessão.")
+    result = subprocess.run(
+        [tool, "lookup", "service", "br.memcard.desktop", "username", "memcard-server-token"],
+        capture_output=True,
+        timeout=8,
+        text=True,
+        check=False,
+    )
+    if result.returncode or not result.stdout.strip():
+        raise InvalidSet("Desbloqueie o cofre e confira o pareamento.")
+    return result.stdout.strip()
+
+
+def _roots(game):
+    paths = [game.local_dir] if hasattr(game, "local_dir") else game.save_dirs
+    if not paths or any(not Path(p).is_absolute() for p in paths):
+        raise InvalidSet("Selecione pastas de save locais e dedicadas.")
+    roots = resolve_roots(
+        {("main" if i == 0 else f"extra{i}"): Path(path) for i, path in enumerate(paths)}
+    )
+    if any(p in (Path.home(), Path("/")) for p in roots.values()):
+        raise InvalidSet("A pasta selecionada não é exclusiva deste jogo.")
+    return roots
+
+
+def _spec(game, roots, remote, local_profile):
+    return {
+        "game": game.name,
+        "remote": remote,
+        "local_profile": local_profile,
+        "app": getattr(game, "app_id", ""),
+        "folder": getattr(game, "jksv_folder", ""),
+        "roots": {key: str(path) for key, path in roots.items()},
+    }
+
+
+def _endpoint(server, record):
+    b = Binding(1, record["game_id"], record["player"], record["profile"], record["format"])
+    return f"{server}/api/v1/games/{b.game}/save-sets/{b.player}/{b.profile}/{b.format}/"
+
+
+def _validated_roots(config, game):
+    if not game.enabled or len([g for g in config.games if g.slug == game.slug]) != 1:
+        raise InvalidSet("O jogo precisa estar ativo e ter um único vínculo.")
+    if getattr(game, "slot_map", None):
+        raise InvalidSet("Este jogo requer conversão de slots. Mantenha o modo anterior.")
+    roots = _roots(game)
+    for other in config.games:
+        if other.slug == game.slug or not other.enabled:
+            continue
+        dirs = [other.local_dir] if hasattr(other, "local_dir") else other.save_dirs
+        for directory in dirs:
+            path = Path(directory).resolve()
+            if any(
+                path.is_relative_to(root) or root.is_relative_to(path) for root in roots.values()
+            ):
+                raise InvalidSet("Esta pasta já pertence a outro jogo.")
+    state = config.state_dir.resolve()
+    if any(state.is_relative_to(r) or r.is_relative_to(state) for r in roots.values()):
+        raise InvalidSet("Use uma pasta de estado separada dos saves.")
+    return roots
+
+
+def bind(config, game, game_id, player, profile, format_id, local_profile=""):
+    roots = _validated_roots(config, game)
+    server = _profile()
+    spec = _spec(game, roots, config.remote, local_profile)
+    record = dict(
+        spec, server=server, game_id=game_id, player=player, profile=profile, format=format_id
+    )
+    parent = config.state_dir / "save-sets"
+    folder = parent / game.slug
+    if folder.exists():
+        raise InvalidSet("Já existe um vínculo. Não é seguro substituir a base existente.")
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Probe the capability and device identity without modifying a live save.
+    tmp = Path(tempfile.mkdtemp(dir=parent))
+    try:
+        with closing(LinuxSaveSet(_endpoint(server, record), _key(), roots, tmp)) as client:
+            info = client._head()
+            if not info["uploads_enabled"]:
+                raise InvalidSet("O servidor não permite publicar saves.")
+            record.update(device=info["device"], set=info["set"])
+            _atomic_write_json(tmp / "binding.json", record)
+        tmp.rename(folder)
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp)
+
+
+def client_for(config, game, local_profile=""):
+    folder = config.state_dir / "save-sets" / game.slug
+    record = json.loads((folder / "binding.json").read_text())
+    server = _profile()
+    roots = _validated_roots(config, game)
+    current = _spec(game, roots, config.remote, local_profile)
+    if server != record["server"] or any(record[key] != value for key, value in current.items()):
+        raise InvalidSet("Servidor, jogo, perfil ou pasta alterados. Revise o vínculo.")
+    client = LinuxSaveSet(_endpoint(server, record), _key(), roots, folder)
+    client.expected = (record["set"], record["device"])
+    return client
+
+
+def synchronize(config, game, local_profile="", *, dry_run=False, forced=False):
+    if dry_run:
+        return "skipped_empty", "Simulação. Nenhuma transferência realizada."
+    if forced:
+        return "conflict", "Restaure a revisão pelo histórico de conjuntos."
+    try:
+        with closing(client_for(config, game, local_profile)) as client:
+            decision = client.sync()
+    except OfflineError as exc:
+        return "offline_local", str(exc)
+    except InvalidSet as exc:
+        return "conflict", str(exc)
+    except Exception:
+        return "error", "Falha ao verificar o conjunto. Confira a conexão, o cofre e as pastas."
+    return {
+        "publish": ("pushed", "Conjunto publicado e conferido."),
+        "apply": ("pulled", "Conjunto restaurado e conferido."),
+        "confirm": ("up_to_date", "Revisão confirmada neste aparelho."),
+        "wait": ("skipped_empty", "Aguardando o primeiro save."),
+        "defer": ("error", "Revisão pendente de verificação."),
+        "conflict": ("conflict", "Os dois progressos foram preservados. Escolha uma versão."),
+    }[decision]
+
+
+def bind_cli(args, config):
+    try:
+        matches = [g for g in config.games if g.name == args.game]
+        if len(matches) != 1 or args.dry_run:
+            raise InvalidSet("Informe um único jogo configurado com --game e sem --dry-run.")
+        game = matches[0]
+        local_profile = ""
+        if hasattr(game, "jksv_folder"):
+            local_profile = (
+                game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
+            ).strip()
+        bind(
+            config,
+            game,
+            args.bind_set,
+            args.set_player,
+            args.set_profile,
+            args.set_format,
+            local_profile,
+        )
+    except InvalidSet as exc:
+        print(str(exc))
+        return 2
+    except Exception:
+        print("Não foi possível vincular o jogo. Confira o pareamento e as pastas.")
+        return 2
+    print("Conjunto vinculado. A próxima sincronização vai conferir os dois progressos.")
+    return 0

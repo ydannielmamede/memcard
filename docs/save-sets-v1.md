@@ -56,3 +56,16 @@ O piloto exige pastas dedicadas. Todos os arquivos regulares dessas pastas entra
 O método `run_session` recebe uma função que deve esperar o fim do jogo. Mantém o bloqueio entre clientes participantes enquanto a função roda. Uma alteração após a captura impede a confirmação, e uma divergência impede o início automático da partida. Um erro na troca de arquivos tenta restaurar o backup. Se sobrar `restore.json`, preservar a pasta de estado, interromper os escritores e conferir a cópia apontada em `backup` antes de voltar a jogar.
 
 Este adaptador ainda não está ligado aos atalhos distribuídos ou ao agendamento Android. Ele não coordena jogos iniciados por fora, não propaga exclusões automaticamente e mantém os backups locais. Uma nova chamada retoma a comparação após falha de rede. O reprocessamento agendado pelas filas dos agentes permanece pendente.
+
+### Agentes Linux vinculados ao desktop
+
+O desktop instala o pacote Python `memcard_sets` junto dos dois agentes. No piloto, use um jogo de teste já configurado com pastas dedicadas, uma cópia independente e o monitor parado durante a vinculação. O painel precisa de HTTPS, gravação habilitada, conta pareada e token de escrita por aparelho no cofre do desktop. O acesso ao cofre depende de `secret-tool` na sessão gráfica. O fluxo de teste HTTP em loopback usa credenciais descartáveis.
+
+```sh
+memcard-pc-sync --config pc.json --game "Pilot" --bind-set 12 --set-player demo --set-profile teste --set-format raw-v1
+memcard-switch-sync --config switch.json --game "Pilot" --bind-set 12 --set-player demo --set-profile teste --set-format raw-v1
+```
+
+Execute um comando em cada instalação, com o ID correto do jogo no painel. Cada agente usa seu próprio diretório de estado. Vincular consulta a identidade remota. A próxima sincronização compara o progresso e pode transferir o conjunto inteiro. O protocolo substitui o caminho WebDAV apenas para o jogo vinculado. Não misture produtores antigos nas mesmas pastas. Os nomes de formato identificam bytes já compatíveis, sem conversão. O agente Switch aqui é o processo Linux para uma pasta local de emulador ou recompilado. O console físico não participa deste teste.
+
+O atalho deve esperar pelo processo real até o fim da partida. Mudanças de jogo, conta, dispositivo, servidor, perfil ou pasta exigem revisão. Preserve o diretório de estado, a fila, o histórico e os backups ao diagnosticar erros. Não apague o vínculo para resolver uma divergência. O modo manual do PC impede o reenvio automático. A integração em `scripts/test-live-django.py` substitui apenas o acesso ao perfil e ao cofre por credenciais descartáveis para este percurso.

@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.10"
+AGENT_VERSION = "2.6.11"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1722,12 +1722,36 @@ def _session_active(config: SyncConfig, game: GameMapping) -> bool:
         return True
 
 
+def _set_dir(config, game):
+    return config.state_dir / "save-sets" / game.slug
+
+
+def _set_binding(config, game):
+    folder = _set_dir(config, game)
+    if not folder.exists():
+        return None
+    try:
+        return hashlib.sha256((folder / "binding.json").read_bytes()).hexdigest()
+    except OSError:
+        return "unavailable"
+
+
+def _set_agent():
+    if __package__:
+        from .memcard_sets import agent
+    else:
+        from memcard_sets import agent
+    return agent
+
+
 def _switch_pending_key(config: SyncConfig, game: GameMapping, profile: str | None = None) -> str:
     if profile is None:
         profile = game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
     binding = [config.remote, config.pc_prefix, game.name, game.jksv_folder, profile.strip(),
                str(game.local_dir.resolve()), game.slot_map, game.required_files, game.ignore_patterns,
                config.initial_conflict_policy, game.conflict_policy, config.pc_zip_mode]
+    if (stamp := _set_binding(config, game)) is not None:
+        binding.append(stamp)
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     return f"wrap:{game.slug}:{digest}"
 
@@ -1760,11 +1784,12 @@ def sync_game(
     ignore_running: bool = False,
     profile_override: str | None = None,
     process_checker=find_running_processes,
+    session_held: bool = False,
 ) -> GameSyncResult:
     if not game.enabled:
         return GameSyncResult(game=game.name, action="skipped_disabled", detail="Jogo desativado.")
 
-    if mode == "sync" and _session_active(config, game):
+    if not session_held and (mode == "sync" or _set_dir(config, game).exists()) and _session_active(config, game):
         return GameSyncResult(game.name, "skipped_running", "Sessão aberta pelo atalho.")
     if not ignore_running:
         running = process_checker(game.process_names)
@@ -1792,6 +1817,14 @@ def sync_game(
         if profile_override is not None
         else (game.jksv_profile or config.profile_for_folder(game.jksv_folder) or "").strip()
     )
+
+    if _set_dir(config, game).exists():
+        try:
+            action, detail = _set_agent().synchronize(
+                config, game, effective_profile, dry_run=dry_run, forced=force_pull or force_push)
+        except ImportError:
+            action, detail = "error", "Reinstale o agente com suporte a conjuntos."
+        return GameSyncResult(game.name, "error" if action == "offline_local" else action, detail)
 
     games_state = state.setdefault("games", {})
     gstate = dict(games_state.get(game.slug) or {})
@@ -6016,6 +6049,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="Comando do jogo a executar com --wrap (separe com '--').",
     )
+    parser.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular as pastas dedicadas ao jogo do painel")
+    parser.add_argument("--set-player",default="default")
+    parser.add_argument("--set-profile",default="default")
+    parser.add_argument("--set-format",default="raw-v1",choices=("raw-v1","jksv-v1","retroarch-sram-v1"))
     return parser
 
 
@@ -6108,6 +6145,10 @@ def _run_switch_session(
     args: argparse.Namespace,
     label: str,
 ) -> int:
+    bindings = {g.slug: _set_binding(config, g) for g in target_games}
+    if any((_set_dir(config, g)/"restore.json").exists() for g in target_games):
+        logger.error("Restauração interrompida. Confira o backup antes de jogar.")
+        return 1
     notify_ok = (not args.no_notify) and config.notify_on_sync
     offline_pull = False
     pulled_games: list[GameSyncResult] = []
@@ -6127,8 +6168,12 @@ def _run_switch_session(
                         dry_run=args.dry_run,
                         ignore_running=args.ignore_running,
                         profile_override=args.profile,
+                        session_held=True,
                     )
                 except Exception as exc:
+                    if bindings[target_game.slug]:
+                        logger.error("Falha ao verificar o conjunto. Abertura interrompida.")
+                        return 1
                     logger.warning(
                         "[%s] Servidor indisponível no pull (%s) — abrindo em modo offline com save local.",
                         target_game.name,
@@ -6141,6 +6186,10 @@ def _run_switch_session(
                 if pull_res.action == "conflict":
                     if not args.dry_run:
                         _save_state(state_file, state)
+                    return 1
+                if bindings[target_game.slug] and pull_res.action in {"error","skipped_running"}:
+                    if not args.dry_run:
+                        _queue_switch_session(config, target_game,args.profile)
                     return 1
                 if pull_res.action == "error":
                     logger.warning(
@@ -6155,6 +6204,9 @@ def _run_switch_session(
             if not args.dry_run:
                 _save_state(state_file, state)
     except SyncLockBusyError as exc:
+        if any(bindings.values()):
+            logger.warning("Sessão ocupada. Tente abrir o jogo novamente.")
+            return 1
         logger.warning("[%s] Lock local ocupado no pull (%s) — abrindo com save local.", label, exc)
         offline_pull = True
 
@@ -6185,6 +6237,9 @@ def _run_switch_session(
         with acquire_local_lock(config.state_dir, blocking=True, timeout=30.0):
             state = _load_state(state_file)
             for target_game in target_games:
+                if bindings[target_game.slug] != _set_binding(config, target_game):
+                    logger.error("Vínculo alterado durante a sessão. Progresso local preservado.")
+                    continue
                 eff_prof = (
                     args.profile.strip()
                     if args.profile is not None
@@ -6205,6 +6260,7 @@ def _run_switch_session(
                         dry_run=args.dry_run,
                         ignore_running=args.ignore_running,
                         profile_override=args.profile,
+                        session_held=True,
                     )
                 except Exception as exc:
                     logger.warning(
@@ -6330,6 +6386,8 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Configuração inválida em %s: %s", args.config, exc)
         return 2
 
+    if args.bind_set is not None:
+        return _set_agent().bind_cli(args, config)
     if args.watch:
         return run_watch_loop(
             args.config,

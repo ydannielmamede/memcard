@@ -55,7 +55,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.21"
+AGENT_VERSION = "1.3.22"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -5484,9 +5484,27 @@ def sync_pc_game(
     force_push: bool = False,
     dry_run: bool = False,
     archive_name: str | None = None,
+    session_held: bool = False,
 ) -> PcSyncResult:
     if not game.enabled:
         return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
+
+    if _set_dir(config, game).exists():
+        try:
+            from contextlib import nullcontext
+
+            guard = nullcontext() if session_held else acquire_game_lock(
+                config.state_dir, ".session-" + game.slug, timeout_s=0
+            )
+            with guard:
+                action, detail = _set_agent().synchronize(
+                    config, game, dry_run=dry_run, forced=bool(force_push or force_pull or archive_name)
+                )
+            return PcSyncResult(game.name, action, detail)
+        except TimeoutError:
+            return PcSyncResult(game.name, "error", "Já existe uma sessão deste jogo.")
+        except ImportError:
+            return PcSyncResult(game.name, "error", "Reinstale o agente com suporte a conjuntos.")
 
     with _locked_game_state(config.state_dir, state, game.slug, dry_run) as gstate:
         last_hash = str(gstate.get("last_synced_hash") or "")
@@ -5995,10 +6013,34 @@ def _format_archive_short_stamp(text: str | None) -> str:
     return f"{m.group(1)}/{m.group(2)} {m.group(4)}:{m.group(5)}"
 
 
+def _set_dir(config, game):
+    return config.state_dir / "save-sets" / game.slug
+
+
+def _set_binding(config, game):
+    folder = _set_dir(config, game)
+    if not folder.exists():
+        return None
+    try:
+        return hashlib.sha256((folder / "binding.json").read_bytes()).hexdigest()
+    except OSError:
+        return "unavailable"
+
+
+def _set_agent():
+    if __package__:
+        from .memcard_sets import agent
+    else:
+        from memcard_sets import agent
+    return agent
+
+
 def _pc_pending_key(config: PcSyncConfig, game: PcGameEntry) -> str:
     binding = [config.remote, game.name, game.launcher, game.app_id, sorted(game.app_ids),
                sorted(game.save_dirs), sorted(game.custom_save_paths), game.preferred_prefix_path,
                game.exe_path, game.conflict_policy, config.conflict_policy]
+    if (stamp := _set_binding(config, game)) is not None:
+        binding.append(stamp)
     digest = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
     return f"wrap:{game.slug}:{digest}"
 
@@ -6031,6 +6073,9 @@ def run_wrapped_game(
     runner=subprocess.run,
 ) -> int:
     """Modo Steam Cloud (`--wrap -- %command%`): pull pré-jogo -> executa jogo -> push pós-jogo."""
+    if (_set_dir(config, game) / "restore.json").exists():
+        logger.error("Restauração interrompida. Confira o backup de %s.", game.name)
+        return 1
     if game.auto_sync_disabled:
         logger.info("Auto sync desativado explicitamente para %s; executando sem sync.", game.name)
         proc = runner(command)
@@ -6051,6 +6096,8 @@ def _run_pc_session(
     dry_run: bool = False,
     runner=subprocess.run,
 ) -> int:
+    start_key = _pc_pending_key(config, game)
+    is_set = _set_dir(config, game).exists()
     pre_t0 = time.monotonic()
     _write_status_and_event(
         config.state_dir,
@@ -6063,7 +6110,7 @@ def _run_pc_session(
     )
     try:
         pre = sync_pc_game(
-            game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync", dry_run=dry_run
+            game, config=config, backend=backend, ludusavi=ludusavi, state=state, session_held=True, mode="sync", dry_run=dry_run
         )
     except Exception as exc:
         pre = PcSyncResult(game.name, "error", str(exc))
@@ -6125,6 +6172,14 @@ def _run_pc_session(
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
+    if is_set and (pre.action in {"error", "conflict"} or (
+            pre.action == "offline_local" and not (_set_dir(config, game)/"state.json").is_file())):
+        _write_status_and_event(config.state_dir, game=game.name, phase="pre_launch",
+                                status=pre.status(),message=pre.detail,origin="wrapper",
+                                last_error=pre.detail,active_game=None)
+        if pre.action != "conflict" and not dry_run:
+            BoundedWatcherQueue.submit(config.state_dir / "pc-pending.sqlite3", start_key)
+        return 1
     _write_status_and_event(
         config.state_dir,
         game=game.name,
@@ -6207,13 +6262,15 @@ def _run_pc_session(
         active_game=None,
     )
     # Never promote the losing side of an unresolved pre-launch conflict.
-    if pre.action in {"conflict", "error", "skipped_corrupt"}:
+    if start_key != _pc_pending_key(config, game):
+        post = PcSyncResult(game.name, "conflict", "O vínculo mudou durante a partida. Progresso preservado.")
+    elif pre.action in {"conflict", "error", "skipped_corrupt"}:
         post = pre
     else:
         try:
             post = sync_pc_game(
                 game, config=config, backend=backend, ludusavi=ludusavi, state=state,
-                mode="sync", dry_run=dry_run,
+                session_held=True, mode="sync", dry_run=dry_run,
             )
         except Exception as exc:
             post = PcSyncResult(game=game.name, action="error", detail=str(exc))
@@ -6850,6 +6907,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
     parser.add_argument("--verbose", "-v", action="store_true", help="Logs detalhados.")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Comando do jogo após '--'.")
+    parser.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular as pastas dedicadas ao jogo do painel")
+    parser.add_argument("--set-player",default="default")
+    parser.add_argument("--set-profile",default="default")
+    parser.add_argument("--set-format",default="raw-v1",choices=("raw-v1","jksv-v1","retroarch-sram-v1"))
     return parser
 
 
@@ -6872,6 +6933,8 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg_path = _expand_path(args.config)
     config = PcSyncConfig.from_file(cfg_path)
+    if args.bind_set is not None:
+        return _set_agent().bind_cli(args, config)
     state = _load_state(config.state_dir)
     backend = RclonePcBackend(
         config.remote,
@@ -7197,7 +7260,11 @@ def main(argv: list[str] | None = None) -> int:
                             if g is None or slug not in watch_map:
                                 event_queue.complete(slug)
                                 continue
-                        if pause_during_gameplay:
+                        if _set_dir(config, g).exists() and not slug.startswith("wrap:"):
+                            if _pc_pending_game(_pc_pending_key(config, g),config,cfg_path) is None:
+                                event_queue.retry(slug)
+                                continue
+                        if pause_during_gameplay or _set_dir(config, g).exists():
                             proc_state = is_pc_game_running(g)
                             if proc_state == "running":
                                 deferred_games.add(slug)
@@ -7220,7 +7287,7 @@ def main(argv: list[str] | None = None) -> int:
                                     continue
                                 r = sync_pc_game(
                                     g, config=config, backend=backend, ludusavi=ludusavi, state=state,
-                                    mode="sync", dry_run=args.dry_run,
+                                    session_held=True, mode="sync", dry_run=args.dry_run,
                                 )
                         except TimeoutError:
                             event_queue.retry(slug)

@@ -196,6 +196,75 @@ def check_linux_round_trip(url, game_id):
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
 
 
+def check_bound_agents(url, game_id):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from django.contrib.auth import get_user_model
+    from saves.client_scripts import pc_save_sync as pc, switch_pc_sync as sw
+    from saves.client_scripts.memcard_sets import agent
+    from saves.models import Device, SaveSetRevision
+    from saves.services.audit import create_api_token
+
+    owner = get_user_model().objects.create_user("bound-agents")
+
+    def key(label):
+        return create_api_token(
+            name=label, created_by=owner, device=Device.objects.create(name=label), scopes=["write"]
+        )[1]
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "_profile", return_value=url):
+        root = Path(tmp)
+        for name in ("a", "b"):
+            (root / name).mkdir()
+        a = pc.PcGameEntry("Pilot", save_dirs=[str(root / "a")], wrapped=True)
+        b = sw.GameMapping("Pilot", "Pilot", root / "b")
+        ca = pc.PcSyncConfig(state_dir=root / "pc", games=[a], notify_on_problem=False)
+        cb = sw.SyncConfig("dummy:", root / "switch", "PC - ", (b,))
+        ka, kb = key("Agent A"), key("Agent B")
+        args = dict(config=ca, backend=object(), ludusavi=object(), state={})
+        other = dict(config=cb, backend=object(), state={}, ignore_running=True)
+        first = SaveSetRevision.objects.count()
+
+        def play(*_args, **_kwargs):
+            assert pc.sync_pc_game(a, **args).action == "error"
+            (root / "a/slot").write_bytes(b"A1")
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(agent, "_key", return_value=ka):
+            agent.bind(ca, a, game_id, "demo", "bound", "raw-v1")
+            with patch.object(agent.LinuxSaveSet, "_publish", side_effect=agent.OfflineError()):
+                assert pc.run_wrapped_game(a, ["game"], **args, runner=play) == 0
+            journal = ca.state_dir / "pc-pending.sqlite3"
+            queue = pc.BoundedWatcherQueue(journal=journal)
+            pending, = queue.pop_ready(0)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            assert pc._pc_pending_game(pending, ca, cfg_path)
+            a.auto_sync_disabled = True
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            assert pc._pc_pending_game(pending, ca, cfg_path) is None
+            a.auto_sync_disabled = False
+            assert pc.sync_pc_game(a, **args).action == "pushed"
+            queue.close()
+        with patch.object(agent, "_key", return_value=kb):
+            agent.bind(cb, b, game_id, "demo", "bound", "raw-v1")
+            assert sw.sync_game(b, **other).action == "pulled"
+            assert (root / "b/slot").read_bytes() == b"A1"
+            (root / "b/slot").write_bytes(b"B2")
+            assert sw.sync_game(b, **other).action == "pushed"
+            assert pc.sync_pc_game(a, **args).action == "conflict"
+        with patch.object(agent, "_key", return_value=ka):
+            assert pc.sync_pc_game(a, **args).action == "pulled"
+            assert (root / "a/slot").read_bytes() == b"B2"
+            assert pc.sync_pc_game(a, **args, force_push=True).action == "conflict"
+        assert SaveSetRevision.objects.count() == first + 2
+        assert all(ka.encode() not in f.read_bytes() and kb.encode() not in f.read_bytes()
+                   for f in root.rglob("*") if f.is_file())
+        print("PC → agente Switch → PC, fila offline, modo manual e vínculo por aparelho OK")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="memcard-e2e-") as tmp:
         base = Path(tmp)
@@ -257,6 +326,7 @@ def main():
                         check_two_writers(cargo_env["MEMCARD_E2E_URL"], fixture)
                         check_save_sets(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                         check_linux_round_trip(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
+                        check_bound_agents(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                     return code
                 finally:
                     server.shutdown()
