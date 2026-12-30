@@ -1,0 +1,111 @@
+# MemCard universal · segundo ciclo
+
+**Estado em 30/12/2026 — planejado, sem execução iniciada.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+
+## Resultado esperado
+
+Depois de parear dois aparelhos e ativar um jogo compatível, o jogador fecha o jogo em A, abre em B e continua do mesmo ponto. Ao voltar para A, encontra o progresso de B. No percurso normal, não abre o MemCard, não escolhe a direção da transferência e não recebe notificações de sucesso.
+
+Se os dois aparelhos avançarem separadamente, o sistema preserva os dois progressos. Se a rede cair, informa qual cópia está disponível. Se a restauração for interrompida, impede a publicação de arquivos misturados.
+
+## Ordem e dependências
+
+| Fase | Entrega | Condição para avançar |
+|---|---|---|
+| 1. Integridade | Uma revisão por conjunto de saves | Concorrência, repetição e interrupção passam nos testes de cada cliente participante |
+| 2. Consumo | Menos memória, leituras e transferências | Orçamentos medidos com os mecanismos de proteção ativos |
+| 3. Experiência | Pareamento, ativação e recuperação simples | Pessoas sem conhecimento técnico conseguem concluir os fluxos |
+| 4. Validação | Matriz de jogos e aparelhos reais | Cada combinação anunciada tem evidência de continuidade e recuperação |
+
+Na execução futura, registrar cada subfase concluída em commit separado, com testes, evidências e limitações. Iniciar com dados sintéticos. Usar cópias independentes dos saves antes dos ensaios reais. Manter a ativação automática restrita às combinações aprovadas.
+
+## 1. Publicação atômica de conjuntos
+
+Hoje o Django e o desktop conseguem comparar a base de um arquivo. Um jogo pode depender de vários slots, índices, metadados e pastas. A unidade de sincronização deve incluir tudo o que precisa ser restaurado junto.
+
+### 1A. Identidade e decisões compartilhadas
+
+- [ ] Definir o vínculo por conta, jogador, jogo, perfil e formato compatível. Mapear as raízes de cada instalação para caminhos relativos estáveis. Tratar o dispositivo como origem da revisão.
+- [ ] Definir um manifesto versionado com revisão de origem, identificador da operação, raízes, caminhos, tamanhos, hashes e exclusões explícitas. Recusar colisões, caminhos inválidos e formatos desconhecidos antes de alterar arquivos.
+- [ ] Criar exemplos de entrada e resultado comuns a Django, Python, Rust e Kotlin. Cobrir primeira ligação, ausência de permissão, pasta vazia, relógios divergentes, edição offline e troca de perfil.
+
+| Situação verificada | Decisão esperada |
+|---|---|
+| Conteúdo idêntico | Confirmar a revisão sem reenviar conteúdo |
+| Só um lado avançou desde a base comum | Propagar a alteração após verificar destino e sessão |
+| Os dois lados avançaram para conteúdos diferentes | Preservar ambos e abrir uma pendência |
+| Primeira ligação com dois progressos diferentes | Pedir escolha e preservar a alternativa |
+| Pasta inacessível, mídia removida ou leitura incompleta | Suspender a operação e conservar a última base |
+| Exclusão explícita com progresso local posterior | Conservar o progresso e pedir decisão |
+
+### 1B. Servidor e repetição segura
+
+- [ ] Receber os arquivos em área temporária. Conferir o manifesto completo antes de tornar uma revisão visível. Manter os objetos imutáveis e trocar a referência ativa em uma transação condicional à base.
+- [ ] Registrar o resultado da operação junto com a publicação. Uma repetição da mesma operação e conteúdo devolve o recibo original, mesmo se outra revisão já estiver ativa. Recusar reutilização do identificador com conteúdo diferente.
+- [ ] Preservar a proposta concorrente quando a base estiver desatualizada. Separar o recibo de publicação da confirmação de aplicação em cada aparelho. Proteger revisões em uso, pendentes ou em conflito contra a limpeza.
+- [ ] Testar dois envios simultâneos da mesma base, reenvio após perda da resposta e uma terceira publicação antes da repetição. Exigir uma só promoção por base, nenhuma duplicação e nenhuma regressão da revisão ativa.
+
+### 1C. Aplicação nos clientes e convivência com versões antigas
+
+- [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
+- [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
+- [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
+- [ ] Negociar suporte ao protocolo. Tratar entradas WebDAV externas e clientes antigos como candidatos à importação. Manter leitura do histórico e impedir que uma gravação externa promova uma revisão parcial.
+- [ ] Interromper cada etapa de envio, publicação, aplicação e confirmação. Após reiniciar, aceitar somente o conjunto anterior completo, o novo completo ou uma pendência que bloqueie o uso do conjunto parcial.
+
+## 2. Memória e desempenho
+
+Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino local. O PC registrou 46,36 MB de RSS e 0,050% de um núcleo. O agente de recompilados registrou 44,90 MB e 0,017%. A medição de memória excluiu os filhos. Uso em rede, bateria e impacto durante partidas continuam em aberto.
+
+- [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
+- [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
+- [ ] **2C. Reduzir o trabalho por sincronização.** Consultar revisões antes de preparar ZIPs. Processar arquivos em blocos, limitar operações simultâneas e indexar caminhos alterados. Invalidar o índice quando a evidência de conteúdo ficar inconclusiva. Preservar a conferência de integridade.
+
+| Indicador | Critério de aceitação |
+|---|---|
+| Repouso | Pico de RSS observado de até 30 MB por agente e CPU média de até 0,5% de um núcleo com filhos incluídos |
+| Sem mudanças, com revisão verificável | Zero bytes de conteúdo de saves transferidos. Contabilizar metadados separadamente |
+| Abertura em rede local, save atualizado | Latência adicional p95 abaixo de 500 ms |
+| Durante sessão controlada | Zero leitura de conteúdo dos saves pelo MemCard, incluindo filhos |
+| Tempo de quadro com a mesma cena | Aumento de até 2% no p95 e 3% no p99 frente ao jogo sem MemCard |
+| Android | Medir bateria, despertares e dados com e sem observador. Definir o limite antes do ensaio de aprovação e registrar a variação entre rodadas |
+
+Medir também o tempo entre fechar em A e ficar disponível em B por tamanho de save. Tratar medições ausentes como inconclusivas. Uma redução de memória do agente que apenas transfira o custo para outro processo exige nova avaliação.
+
+## 3. Interface e primeiro uso
+
+- [ ] **3A. Parear e ativar.** Oferecer QR ou URL, detectar instalações, explicar permissões quando necessárias e agrupar jogos prontos, jogos que precisam de acesso e jogos com outra nuvem ativa. Permitir ativação em lote dos compatíveis e respeitar o modo manual.
+- [ ] **3B. Simplificar o uso diário.** Organizar desktop e Android em Jogos, Pendências e Ajustes. Manter ferramentas avançadas acessíveis. Indicar por jogo o modo disponível, a origem do progresso e a última confirmação. Explicar quando o monitor precisa estar ativo ou o jogo precisa ser aberto pelo atalho.
+- [ ] **3C. Resolver exceções.** Apresentar as versões por aparelho, perfil e horário. Oferecer ações como “Continuar do PC”, “Continuar do celular” e “Desfazer”. Revalidar a revisão no momento da escolha. Diferenciar cópia local disponível, envio pendente, escolha registrada e aplicação confirmada.
+- [ ] **3D. Testar a compreensão.** Observar pessoas usando o produto pela primeira vez. Medir tempo, erros, pedidos de ajuda e entendimento sobre qual save será usado. Testar teclado, leitor de tela, texto ampliado e telas pequenas.
+
+**Meta proposta para o piloto.** Pelo menos quatro de cinco participantes conseguem parear e ativar um jogo compatível em até três minutos, sem orientação. Todos devem conseguir identificar uma divergência e recuperar a versão anterior sem perder progresso. Após a configuração, exigir zero interação com o MemCard no percurso normal.
+
+## 4. Validação em aparelhos reais
+
+### 4A. Matriz mínima do piloto
+
+| Percurso | O que demonstrar dentro do jogo |
+|---|---|
+| Linux ↔ portátil Linux | Fechar pelo launcher, suspender, retomar e continuar o mesmo slot |
+| Linux ↔ Android com formato compartilhado | Abrir progresso salvo na outra ponta e lidar com perda de acesso à pasta |
+| RetroArch entre dois aparelhos | Preservar núcleo, formato, subpastas e slots homônimos |
+| Recompilado ↔ origem JKSV compatível | Trocar de perfil sem misturar jogadores e preservar metadados necessários |
+
+Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de abertura e modo de sincronização. Usar um marco verificável dentro do jogo, como uma fase ou item obtido. Classificar cada combinação como automática, assistida por atalho, somente backup, manual ou ainda sem validação.
+
+### 4B. Roteiro por combinação
+
+- [ ] Criar uma cópia independente e provar a restauração antes do ensaio. Completar A → B → A com progresso diferente em cada etapa e sem intervenção no fluxo normal.
+- [ ] Repetir com B offline, retorno da rede, resposta perdida, reinício do servidor, suspensão e encerramento do monitor. Conferir a retomada sem publicação duplicada.
+- [ ] Avançar em A e B separadamente. Escolher uma versão, conferir a confirmação nas duas pontas, desfazer e recuperar a alternativa.
+- [ ] Exercitar dois perfis, disco cheio, permissão revogada, mídia removida e interrupção no meio de uma restauração. Conferir a ausência de mistura de arquivos ou exclusão por engano.
+- [ ] Medir os indicadores da fase 2 durante uso real. Guardar resultados reproduzíveis sem distribuir saves pessoais, credenciais ou caminhos privados.
+
+### 4C. Liberação e reversão
+
+- [ ] Rodar as suítes Django, Rust, React e Android, a integração com Django real e os testes de concorrência e recuperação. Para mudanças do desktop, gerar o AppImage com `make appimage` e validar o pacote em ambiente limpo.
+- [ ] Publicar a matriz de compatibilidade e os limites observados. Habilitar gradualmente por combinação aprovada. Manter as demais no modo mais seguro já verificado.
+- [ ] Ensaiar a reversão. Suspender novas promoções, conservar a fila e as versões imutáveis, restaurar uma revisão confirmada e conferir o progresso dentro do jogo antes de retomar.
+
+**Critério de encerramento.** Qualquer perda silenciosa, mistura de perfis, alteração sem base válida ou falso sucesso bloqueia a liberação da combinação afetada. O ciclo só recebe avaliação excelente quando houver evidência de integridade, consumo, facilidade de uso e continuidade real para o escopo anunciado.
