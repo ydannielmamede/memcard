@@ -551,20 +551,32 @@ def cleanup_sync_conflict_files(conflict: Conflict) -> int:
     return removed
 
 
-def upload_save_to_active(
-    game: Game,
-    target_rel: str,
-    uploaded_file,
-    *,
-    max_bytes: int = 64 * 1024 * 1024,
-) -> Path:
-    """Grava um save enviado manualmente no caminho ativo de um jogo, arquivando o anterior antes."""
+class UploadBaseChanged(Exception):
+    """The caller's previously confirmed revision is no longer active."""
+
+    def __init__(self, current_sha256: str | None):
+        self.current_sha256 = current_sha256
+        super().__init__("O save mudou. Compare as duas cópias antes de enviar novamente.")
+
+
+def _upload_identity(path: Path) -> tuple[int, ...] | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def write_uploaded_bytes(
+    game: Game, target_rel: str, data: bytes, *, base_sha256: str | None = None,
+) -> tuple[Path, str, bool]:
+    """Called under the scanner lock. Return target, content hash and whether this was a replay."""
     if not settings.ALLOW_RESTORE:
         raise PermissionError(
             "Upload direto de save está desativado (ALLOW_RESTORE=False)."
         )
-    if uploaded_file is None:
-        raise ValueError("Selecione um arquivo de save para enviar.")
+    if base_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", base_sha256):
+        raise ValueError("base_sha256 deve conter 64 dígitos hexadecimais minúsculos.")
 
     norm_rel = (target_rel or "").replace("\\", "/").lstrip("/")
     allowed_targets = {
@@ -574,24 +586,28 @@ def upload_save_to_active(
     if not norm_rel or norm_rel not in allowed_targets:
         raise ValueError("Caminho de destino inválido para este jogo.")
 
-    if getattr(uploaded_file, "size", 0) > max_bytes:
-        raise ValueError("O arquivo enviado excede o limite de 64 MB.")
-
-    data = uploaded_file.read(max_bytes + 1)
-    if not data:
-        raise ValueError("Arquivo de save vazio.")
-    if len(data) > max_bytes:
-        raise ValueError("O arquivo enviado excede o limite de 64 MB.")
+    if not data or len(data) > 64 * 1024 * 1024:
+        raise ValueError("Arquivo vazio ou maior que 64 MB.")
 
     target = safe_resolve_under(Path(settings.SAVES_ROOT), norm_rel)
     if target is None:
         raise ValueError("Caminho de destino fora de SAVES_ROOT.")
 
-    # Garante snapshot imutável do arquivo ativo atual antes de sobrescrever
+    digest = hashlib.sha256(data).hexdigest()
+    identity = _upload_identity(target)
     prev_mtime = None
-    if target.is_file():
+    if identity is None and base_sha256 is not None:
+        raise UploadBaseChanged(None)
+    if identity is not None:
         prev_mtime = target.stat().st_mtime
         prev_sha = compute_sha256(target)
+        if _upload_identity(target) != identity:
+            raise UploadBaseChanged(None)
+        if base_sha256 is not None:
+            if prev_sha == digest:
+                return target, digest, True
+            if prev_sha != base_sha256:
+                raise UploadBaseChanged(prev_sha)
         prev_snap = store_snapshot(target, prev_sha)
         latest_existing = (
             SaveVersion.objects.filter(relative_path=norm_rel, sha256=prev_sha)
@@ -608,6 +624,11 @@ def upload_save_to_active(
     try:
         with os.fdopen(fd, "wb") as out_fh:
             out_fh.write(data)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        # Also notice out-of-band changes made while we were staging the file.
+        if _upload_identity(target) != identity:
+            raise UploadBaseChanged(None)
         os.replace(tmp_path, target)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -620,7 +641,7 @@ def upload_save_to_active(
             os.utime(target, (bumped, bumped))
 
     update_retroarch_manifest(norm_rel, data)
-    return target
+    return target, digest, False
 
 
 PROTECTED_SAVE_DIRS: frozenset[str] = frozenset(

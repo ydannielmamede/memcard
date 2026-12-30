@@ -186,9 +186,9 @@
       <form method="post" action="{% url 'saves:game_upload_save' game.pk %}" enctype="multipart/form-data" class="manage-box" data-confirm="Substituir o save ativo selecionado? A versão atual será arquivada antes." data-confirm-title="Substituir save ativo?" data-confirm-cta="Substituir" data-confirm-danger="true">
         {% csrf_token %}
         <strong style="display:block;margin-bottom:0.25rem;font-size:0.86rem;">Enviar save manual</strong>
-        <select name="target_path" class="select" style="width:100%;margin-bottom:0.45rem;" required>
-          {% for path in active_save_paths %}
-            <option value="{{ path }}">{{ path }}</option>
+        <select name="versioned_target" class="select" style="width:100%;margin-bottom:0.45rem;" required>
+          {% for path, digest in active_save_paths %}
+            <option value="{{ digest }}:{{ path }}">{{ path }}</option>
           {% endfor %}
         </select>
         <div class="input-row">

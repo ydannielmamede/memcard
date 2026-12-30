@@ -3584,14 +3584,25 @@ class ConflictsRestoreAndBatchZipTests(TestCase):
         scan_saves()
 
         star_fox = Game.objects.get(name="Star Fox")
+        page = self.client.get(reverse("saves:game_detail", args=[star_fox.pk]))
+        selected = f"{star_fox.versions.get().sha256}:{snes_rel}"
+        self.assertContains(page, f'value="{selected}"')
         upload = SimpleUploadedFile("Star Fox.srm", b"STARFOX-UPLOADED-NEW")
         up_resp = self.client.post(
             reverse("saves:game_upload_save", args=[star_fox.pk]),
-            {"target_path": snes_rel, "save_file": upload},
+            {"versioned_target": selected, "save_file": upload},
         )
         self.assertEqual(up_resp.status_code, 302)
         self.assertEqual((self.tmp_root / snes_rel).read_bytes(), b"STARFOX-UPLOADED-NEW")
         self.assertEqual(star_fox.versions.count(), 2)
+
+        stale = self.client.post(
+            reverse("saves:game_upload_save", args=[star_fox.pk]),
+            {"versioned_target": selected, "save_file": SimpleUploadedFile("slot.srm", b"STALE-EDIT" * 32)},
+            follow=True,
+        )
+        self.assertContains(stale, "O save mudou")
+        self.assertEqual((self.tmp_root / snes_rel).read_bytes(), b"STARFOX-UPLOADED-NEW")
 
         # Per-game ZIP export (latest save)
         g_zip = self.client.get(reverse("saves:game_download_zip", args=[star_fox.pk]))
@@ -5237,7 +5248,8 @@ class Section3IntegrityConvertersGfsTests(TestCase):
             canonical_key="super-metroid",
             platform="SNES",
         )
-        now = timezone.now()
+        # Offsets of 1 h and 4 h must stay on the same UTC date, even on a night run.
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
         # Cria versões em 3 faixas:
         # - 2 recentes (hoje)
         # - 2 no mesmo dia passado (há 3 dias) -> GFS mantém apenas 1 desse dia

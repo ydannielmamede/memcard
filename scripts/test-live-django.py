@@ -1,15 +1,57 @@
 #!/usr/bin/env python3
 """Run the desktop HTTP integration against an isolated, temporary MemCard instance."""
+import hashlib
 import os
 import secrets
 import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from wsgiref.simple_server import make_server
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIServer, make_server
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class LocalServer(ThreadingMixIn, WSGIServer):
+    pass
+
+
+def check_two_writers(url, fixture):
+    import requests
+
+    path = fixture.ver_a.relative_path
+    original = hashlib.sha256(fixture.save_path.read_bytes()).hexdigest()
+    endpoint = f"{url}/api/v1/games/{fixture.game.pk}/upload-save/"
+    start = threading.Barrier(2, timeout=10)
+
+    def send(payload, concurrent=False):
+        with requests.Session() as client:
+            client.trust_env = False
+            if concurrent:
+                start.wait()
+            return client.post(
+                endpoint, timeout=20,
+                headers={"Authorization": f"Bearer {fixture.wr_token}"},
+                data={"target_path": path, "base_sha256": original},
+                files={"save_file": (fixture.save_path.name, payload)},
+            )
+
+    candidates = [b"COOP_DEVICE_A_PROGRESS" * 32, b"COOP_DEVICE_B_PROGRESS" * 32]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda data: send(data, True), candidates))
+    assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
+    winner = next(i for i, r in enumerate(results) if r.status_code == 200)
+    digest = hashlib.sha256(candidates[winner]).hexdigest()
+    assert results[1 - winner].json()["current_sha256"] == digest
+    assert fixture.save_path.read_bytes() == candidates[winner]
+    previous_inode = fixture.save_path.stat().st_ino
+    replay = send(candidates[winner])
+    assert replay.status_code == 200 and replay.json()["already_current"]
+    assert fixture.save_path.stat().st_ino == previous_inode
+    print("Concurrent uploads passed. One commit, one conflict, one idempotent retry.")
 
 
 def main():
@@ -45,7 +87,7 @@ def main():
         fixture = ApiV1WritesTests()
         fixture.setUp()
         try:
-            with make_server("127.0.0.1", 0, get_wsgi_application()) as server:
+            with make_server("127.0.0.1", 0, get_wsgi_application(), server_class=LocalServer) as server:
                 cargo_env.update(
                     MEMCARD_E2E_URL=f"http://127.0.0.1:{server.server_port}",
                     MEMCARD_E2E_RO_TOKEN=fixture.ro_token,
@@ -60,10 +102,13 @@ def main():
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    return subprocess.run(
+                    code = subprocess.run(
                         ["cargo", "test", "--locked", "--offline", "--test", "live_django_e2e", "--", "--ignored"],
                         cwd=ROOT / "desktop/src-tauri", env=cargo_env, check=False,
                     ).returncode
+                    if code == 0:
+                        check_two_writers(cargo_env["MEMCARD_E2E_URL"], fixture)
+                    return code
                 finally:
                     server.shutdown()
                     thread.join()

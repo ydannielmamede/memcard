@@ -40,6 +40,7 @@ from .models import (
     SaveVersion,
     ScanRun,
     TitleSerial,
+    TrackedFile,
     UserAccessProfile,
 )
 from .services.archive import (
@@ -56,7 +57,7 @@ from .services.archive import (
     resolve_state_screenshot_path,
     restore_version_to_active,
     safe_resolve_under,
-    upload_save_to_active,
+    UploadBaseChanged,
 )
 from .services.audit import (
     authenticate_api_token,
@@ -182,6 +183,7 @@ from .services.runtime_settings import (
     save_runtime_settings,
 )
 from .services.scanner import (
+    publish_uploaded_save,
     cleanup_ignored_records,
     merge_games,
     rename_game,
@@ -798,13 +800,12 @@ def game_detail(request, game_id: int):
         .order_by("platform", "name")
     )
 
-    active_save_paths = sorted(
-        {
-            v.canonical_target_path
-            for v in game.versions.only("relative_path", "origin_path")
-            if v.canonical_target_path
-        }
-    )
+    target_paths = {
+        v.canonical_target_path for v in game.versions.only("relative_path", "origin_path")
+    }
+    active_save_paths = TrackedFile.objects.filter(
+        relative_path__in=target_paths, missing=False,
+    ).order_by("relative_path").values_list("relative_path", "last_sha256")
 
     return render(
         request,
@@ -844,7 +845,12 @@ def game_upload_save(request, game_id: int):
         )
         return redirect("saves:game_detail", game_id=game.pk)
 
-    target_rel = request.POST.get("target_path", "").strip()
+    # Keep each revision paired to its own path, even with scripting disabled.
+    base = None
+    if "versioned_target" in request.POST:
+        base, _, target_rel = request.POST["versioned_target"].partition(":")
+    else:
+        target_rel = request.POST.get("target_path", "").strip()
     uploaded = request.FILES.get("save_file")
     force_corrupt = request.POST.get("force_corrupt") == "1"
     if uploaded is not None:
@@ -873,8 +879,9 @@ def game_upload_save(request, game_id: int):
             messages.warning(request, f"Aviso de integridade: {sanity.detail}")
 
     try:
-        upload_save_to_active(game, target_rel, uploaded)
-        scan_saves(wait_for_lock=True)
+        if uploaded is None:
+            raise ValueError("Selecione um arquivo de save para enviar.")
+        publish_uploaded_save(game, target_rel, raw_preview, base_sha256=base)
         record_audit(
             request,
             AuditEvent.Action.SAVE_UPLOAD,
@@ -891,6 +898,8 @@ def game_upload_save(request, game_id: int):
                 "RetroArch Cloud Sync: o arquivo manifest.server foi atualizado automaticamente "
                 "(quando presente) para refletir o novo hash do save.",
             )
+    except UploadBaseChanged as exc:
+        messages.error(request, str(exc))
     except (ValueError, PermissionError) as exc:
         messages.error(request, redact_sensitive_text(exc))
     except Exception as exc:

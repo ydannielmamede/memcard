@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from .middleware import is_session_totp_satisfied
-from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun
+from .models import BackgroundJob, Conflict, Game, SaveVersion, ScanRun, TrackedFile
 from .services.audit import authenticate_api_token, authenticate_api_token_any
 from .services.jobs import is_scanner_worker_alive, scanner_heartbeat_age_seconds
 from .services.maintenance import read_backup_status, read_snapshot_verify_status
@@ -256,6 +256,11 @@ def api_v1_games(request):
 @_api_v1_required
 def api_v1_game_detail(request, game_id: int):
     game = get_object_or_404(Game, pk=game_id)
+    recent = list(game.versions.select_related("device").order_by("-modified_at", "-id")[:50])
+    # Archive order is presentation only. The active file can differ from the newest version.
+    bases = dict(TrackedFile.objects.filter(
+        relative_path__in={v.canonical_target_path for v in recent}, missing=False,
+    ).values_list("relative_path", "last_sha256"))
     versions = [
         {
             "id": v.pk,
@@ -273,7 +278,7 @@ def api_v1_game_detail(request, game_id: int):
             "detected_at": v.detected_at.isoformat() if v.detected_at else None,
             "pruned": v.pruned_at is not None,
         }
-        for v in game.versions.select_related("device").order_by("-modified_at", "-id")[:50]
+        for v in recent
     ]
     return JsonResponse(
         {
@@ -291,6 +296,7 @@ def api_v1_game_detail(request, game_id: int):
                 "banner_checked": game.banner_checked_at is not None,
                 "steamgriddb_configured": bool(get_setting("STEAMGRIDDB_API_KEY", "")),
             },
+            "upload_bases": bases,
             "versions": versions,
         }
     )

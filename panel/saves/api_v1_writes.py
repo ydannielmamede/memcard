@@ -24,7 +24,7 @@ from .services.archive import (
     read_version_bytes,
     restore_pre_restore_snapshot,
     restore_version_to_active_safe,
-    upload_save_to_active,
+    UploadBaseChanged,
 )
 from .services.audit import (
     authenticate_api_token_any,
@@ -45,7 +45,7 @@ from .services.providers import (
 from .services.redaction import redact_sensitive_text
 from .services.retention import gc_orphan_snapshots, prune_old_versions
 from .services.runtime_settings import get_setting, save_runtime_settings
-from .services.scanner import scan_saves
+from .services.scanner import publish_uploaded_save, scan_saves
 
 READ_SCOPES: tuple[str, ...] = ("readonly", "scan", "agent", "write", "admin")
 WRITE_SCOPES: tuple[str, ...] = ("write", "admin")
@@ -462,11 +462,14 @@ def api_v1_game_upload_save(request, game_id: int):
         )
 
     try:
-        upload_save_to_active(game, target_rel, uploaded, max_bytes=MAX_UPLOAD_BYTES)
-        scan_saves(wait_for_lock=True)
+        digest, replay = publish_uploaded_save(
+            game, target_rel, raw_preview, base_sha256=request.POST.get("base_sha256"),
+        )
         from .services.storage import invalidate_storage_summary_cache
 
         invalidate_storage_summary_cache()
+    except UploadBaseChanged as exc:
+        return _json_error("base_changed", str(exc), 409, current_sha256=exc.current_sha256)
     except PermissionError as exc:
         return _json_error("restore_disabled", redact_sensitive_text(exc), 403)
     except ValueError as exc:
@@ -489,6 +492,8 @@ def api_v1_game_upload_save(request, game_id: int):
             {
                 "ok": True,
                 "game_id": game.pk,
+                "sha256": digest,
+                "already_current": replay,
                 "target_path": target_rel.lstrip("/"),
                 "integrity_status": sanity.status,
                 "integrity_detail": sanity.detail,

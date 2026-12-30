@@ -521,6 +521,31 @@ def _detect_conflicts_for_version(
     return opened
 
 
+def publish_uploaded_save(
+    game: Game, target_rel: str, data: bytes, *, base_sha256: str | None = None,
+) -> tuple[str, bool]:
+    """Serialize the comparison, replacement and indexing for cooperating HTTP writers."""
+    from .archive import UploadBaseChanged, write_uploaded_bytes
+
+    with acquire_scan_lock(blocking=True):
+        try:
+            path, digest, replay = write_uploaded_bytes(game, target_rel, data, base_sha256=base_sha256)
+        except SnapshotChangedError as exc:
+            raise UploadBaseChanged(None) from exc
+        rel = path.relative_to(Path(settings.SAVES_ROOT).resolve()).as_posix()
+        if not replay or not TrackedFile.objects.filter(
+            relative_path=rel, last_sha256=digest, missing=False,
+        ).exists():
+            _scan_saves_locked()
+        if base_sha256 is not None:
+            active = compute_sha256(path) if path.is_file() else None
+            if active != digest:
+                raise UploadBaseChanged(active)
+            if not TrackedFile.objects.filter(relative_path=rel, last_sha256=digest, missing=False).exists():
+                raise OSError("Não foi possível confirmar a revisão no índice.")
+        return digest, replay
+
+
 def scan_saves(
     root: Path | None = None,
     *,

@@ -23,6 +23,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [ ] Identidade por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
 - [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
 - [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
+- [x] 2C. Publicar um arquivo pela API e pelo painel com comparação da base e confirmação pelo conteúdo.
 
 ## 3 · Automação e interface
 
@@ -77,3 +78,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **5B** · 291 testes Django, 238 React, 200 Rust e 32 JVM passaram. O teste Rust de integração antes ignorado foi executado separadamente e passou com Django real e dados sintéticos via panel/.venv/bin/python scripts/test-live-django.py. A tela simples deixou de carregar scripts, perfis e agentes avançados. A suíte distingue revogação de credencial inválida e simula a chamada HTTP efetivamente usada nos diagnósticos.
 
 - **5C** · make appimage gerou appimage/MemCard Desktop_0.1.0_amd64.AppImage de 140,90 MiB. SHA-256 verificado em SHA256SUMS. O teste scripts/test-appimage-clean-env.sh executou os agentes PC 1.3.17 e Switch 2.6.5, rclone 1.70.3 e Ludusavi 0.31.0 sem depender de ferramentas no PATH do usuário. A janela gráfica não foi exercitada.
+
+- **2C** · 41 testes de servidor e a integração HTTP passaram. Dois envios simultâneos produziram 200 e 409. Repetir o vencedor manteve o arquivo intacto. O servidor verifica a versão ativa por caminho e aceita o protocolo antigo sem base. Escritas WebDAV externas continuam fora da trava. O teste de retenção agora cria as duas cópias do mesmo dia longe da meia-noite UTC.

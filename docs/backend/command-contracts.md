@@ -98,3 +98,11 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 
 ## Eventos emitidos (Rust → React)
 - `memcard://operation-progress` — payload `OperationProgressEventDto` (`operationId`, `kind`, `status`, `progressPct`, `stage`, `message`, `errorCode`).
+
+## Envio condicional por arquivo
+
+O campo `upload_bases` de `GET /api/v1/games/<id>/` associa o destino canônico de cada arquivo ativo indexado nas 50 versões visíveis ao SHA-256 dos bytes locais do servidor. Um arquivo arquivado pode aparecer primeiro na linha do tempo. Use a base correspondente ao caminho selecionado, nunca a posição da versão no histórico.
+
+O cliente envia `base_sha256` em hexadecimal minúsculo junto de `target_path` e `save_file` no formulário multipart. O servidor compara a base com os bytes ativos dentro da trava do scanner. Uma resposta 200 inclui `sha256` e `already_current`. Repetir o mesmo conteúdo após perda da resposta retorna `already_current=true` enquanto os bytes continuarem ativos. Após uma nova alteração, a base anterior gera 409 com `error=base_changed` e `current_sha256`, que pode ser nulo durante uma mudança externa ou exclusão. Preserve o arquivo local e apresente a divergência. Não repita automaticamente com o novo hash.
+
+O protocolo legado sem base continua disponível. Arquivos diferentes de um mesmo save ainda são operações separadas. Escritas WebDAV diretas não participam da trava. Esse contrato oferece comparação de conteúdo por arquivo e não identifica duas revisões de conteúdo idêntico como eventos diferentes.

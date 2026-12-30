@@ -218,6 +218,82 @@ class ApiV1WritesTests(TestCase):
         self.conflict.refresh_from_db()
         self.assertFalse(self.conflict.is_open)
 
+    def test_game_detail_reports_only_active_bases_for_this_game(self):
+        from saves.models import TrackedFile
+
+        tracked = TrackedFile.objects.create(
+            relative_path=self.ver_a.relative_path, size=self.ver_a.size,
+            mtime_ns=self.save_path.stat().st_mtime_ns, last_sha256=self.ver_a.sha256,
+        )
+        TrackedFile.objects.create(
+            relative_path="other/slot.srm", size=1, mtime_ns=1, last_sha256="a" * 64,
+        )
+        url = f"/api/v1/games/{self.game.pk}/"
+        result = self.client.get(url, **self._auth(self.ro_token)).json()
+        self.assertEqual(result["versions"][0]["id"], self.ver_b.pk)
+        self.assertEqual(result["upload_bases"], {self.ver_a.relative_path: self.ver_a.sha256})
+        tracked.missing = True
+        tracked.save()
+        self.assertEqual(self.client.get(url, **self._auth(self.ro_token)).json()["upload_bases"], {})
+
+    def _conditional_upload(self, base, data):
+        return self.client.post(
+            f"/api/v1/games/{self.game.pk}/upload-save/",
+            data={"target_path": self.ver_a.relative_path, "base_sha256": base,
+                  "save_file": SimpleUploadedFile(self.save_path.name, data)},
+            **self._auth(self.wr_token),
+        )
+
+    def test_upload_same_base_replay_and_two_writers(self):
+        from saves.models import ScanRun
+
+        first = b"SAVE_FROM_DEVICE_A_0024" * 32
+        second = b"SAVE_FROM_DEVICE_B_0072" * 32
+        base = self.ver_a.sha256
+        digest = hashlib.sha256(first).hexdigest()
+        result = self._conditional_upload(base, first)
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertFalse(result.json()["already_current"])
+        self.assertEqual(result.json()["sha256"], digest)
+        before = self.save_path.stat()
+        scans = ScanRun.objects.count()
+        # Same submission after losing the HTTP response.
+        replay = self._conditional_upload(base, first)
+        self.assertEqual(replay.status_code, 200)
+        self.assertTrue(replay.json()["already_current"])
+        self.assertEqual(ScanRun.objects.count(), scans)
+        stale = self._conditional_upload(base, second)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["current_sha256"], digest)
+        self.assertEqual(self.save_path.stat().st_ino, before.st_ino)
+        self.assertEqual(self.save_path.read_bytes(), first)
+        self.assertEqual(self._conditional_upload(digest, second).status_code, 200)
+        self.assertEqual(self.save_path.read_bytes(), second)
+
+    def test_conditional_upload_rejects_missing_changed_and_invalid_base(self):
+        new = b"DO_NOT_OVERWRITE_OFFLINE_CHANGES" * 24
+        self.assertEqual(self._conditional_upload("", new).status_code, 400)
+        self.save_path.write_bytes(self.save_bytes_b)
+        self.assertEqual(self._conditional_upload(self.ver_a.sha256, new).status_code, 409)
+        self.assertEqual(self.save_path.read_bytes(), self.save_bytes_b)
+        self.save_path.unlink()
+        self.assertEqual(self._conditional_upload(self.ver_a.sha256, new).status_code, 409)
+        self.assertFalse(self.save_path.exists())
+
+    def test_external_write_during_snapshot_aborts_upload(self):
+        from saves.services.archive import store_snapshot
+
+        def external_update(path, digest):
+            snapshot = store_snapshot(path, digest)
+            path.write_bytes(self.save_bytes_b)
+            return snapshot
+
+        with patch("saves.services.archive.store_snapshot", side_effect=external_update):
+            result = self._conditional_upload(self.ver_a.sha256, b"SAVE_FROM_A" * 64)
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.save_path.read_bytes(), self.save_bytes_b)
+        self.assertFalse(list(self.save_path.parent.glob(".upload-*")))
+
     def test_upload_corrupt_blocked_and_allow_restore_false(self):
         corrupt = SimpleUploadedFile("Chrono Trigger.srm", b"\x00" * 512)
         resp = self.client.post(
