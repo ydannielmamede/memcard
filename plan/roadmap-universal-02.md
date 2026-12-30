@@ -47,6 +47,7 @@ Hoje o Django e o desktop conseguem comparar a base de um arquivo. Um jogo pode 
 
 ### 1C. Aplicação nos clientes e convivência com versões antigas
 
+- [x] 1C.1. Validar um adaptador Linux isolado com dois diretórios por instalação e duas instâncias locais em A → B → A.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -115,3 +116,5 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 - **1A** · 23 decisões compartilhadas passaram em Python, Rust e Kotlin. Cinco testes do contrato em Django, 202 testes Rust e 33 testes JVM passaram, assim como lintRelease. A integração com Django real é separada. A política é isolada dos fluxos legados até a integração de cada cliente. Os identificadores de formato representam famílias de dados e exigem compatibilidade validada por jogo.
 
 - **1B** · Servidor e contrato publicados no código do piloto. A [documentação da API](../docs/save-sets-v1.md) descreve os limites e a separação de WebDAV. Os testes HTTP em SQLite e PostgreSQL 17 preservaram os dois conjuntos na disputa e mantiveram os recibos após outra publicação. Uma falha no segundo bloco reverteu a transação. Os dados ficam no banco em blocos de 256 KiB, sem limpeza automática. Avaliar uso de disco antes de ampliar a adesão.
+
+- **1C.1** · Seis testes locais e o percurso HTTP com Django passaram. O piloto preservou dois arquivos homônimos em raízes diferentes, retomou a comparação após resposta perdida e reteve a divergência offline. O teste de interrupção bloqueou o uso de arquivos misturados. O [adaptador interno](../docs/save-sets-v1.md#piloto-linux) usa dados sintéticos sob bloqueio cooperativo. Ainda falta integrar os agentes distribuídos, as filas e o Android.

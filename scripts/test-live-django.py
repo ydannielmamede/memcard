@@ -123,6 +123,79 @@ def check_save_sets(url, game_id):
     print("Save sets passed: two roots, one winner, both copies retained, stable receipts after advance.")
 
 
+def check_linux_round_trip(url, game_id):
+    from unittest.mock import patch
+
+    import requests
+    from django.contrib.auth import get_user_model
+    from saves.client_scripts.save_set_linux import LinuxSaveSet
+    from saves.models import Device, SaveSetRevision
+    from saves.services.audit import create_api_token
+
+    owner = get_user_model().objects.create_user("linux-pilot")
+    endpoint = f"{url}/api/v1/games/{game_id}/save-sets/demo/roundtrip/raw-v1/"
+
+    def install(root, label):
+        _, token = create_api_token(
+            name=label, created_by=owner, device=Device.objects.create(name=label), scopes=["write"]
+        )
+        roots = {name: root / label / name for name in ("meta", "slots")}
+        for directory in roots.values():
+            directory.mkdir(parents=True)
+        return LinuxSaveSet(endpoint, token, roots, root / label / "state")
+
+    def save(client, stage):
+        for name, directory in client.roots.items():
+            (directory / "slot.dat").write_bytes(name.encode() + stage)
+
+    def verify(client, stage):
+        for name, directory in client.roots.items():
+            assert (directory / "slot.dat").read_bytes() == name.encode() + stage
+
+    with tempfile.TemporaryDirectory() as tmp:
+        a = install(Path(tmp), "Pilot A")
+        b = install(Path(tmp), "Pilot B")
+        initial_count = SaveSetRevision.objects.count()
+        assert a.run_session(lambda: save(a, b"first")) == "publish"
+
+        def play_b():
+            verify(b, b"first")
+            save(b, b"second")
+
+        assert b.run_session(play_b) == "publish"
+        assert a.sync() == "apply"
+        verify(a, b"second")
+        with patch.object(a, "_download", side_effect=AssertionError("unnecessary download")):
+            assert a.sync() == "confirm"
+        save(a, b"third")
+        original = a._publish
+
+        def lose_receipt(*args):
+            original(*args)
+            raise requests.Timeout("receipt lost")
+
+        with patch.object(a, "_publish", side_effect=lose_receipt):
+            try:
+                a.sync()
+            except requests.Timeout:
+                pass
+            else:
+                raise AssertionError("expected lost receipt")
+        assert a.sync() == "confirm"
+        assert b.sync() == "apply"
+        verify(b, b"third")
+        assert SaveSetRevision.objects.count() == initial_count + 3
+        save(a, b"offline")
+        save(b, b"online")
+        assert b.sync() == "publish"
+        assert a.sync() == "conflict"
+        verify(a, b"offline")
+        verify(b, b"online")
+        a.http.close()
+        b.http.close()
+    print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="memcard-e2e-") as tmp:
         base = Path(tmp)
@@ -183,6 +256,7 @@ def main():
                     if code == 0:
                         check_two_writers(cargo_env["MEMCARD_E2E_URL"], fixture)
                         check_save_sets(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
+                        check_linux_round_trip(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                     return code
                 finally:
                     server.shutdown()

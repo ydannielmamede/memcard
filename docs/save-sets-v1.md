@@ -46,3 +46,13 @@ POST em `revisions/{uuid}/confirm/` com JSON contendo somente `content_id` regis
 ## Armazenamento e reversão
 
 O servidor valida os bytes em arquivo temporário e mantém cada revisão completa em blocos de 256 KiB no banco, junto ao manifesto e recibo. A transação também atualiza a referência ativa. O custo de armazenamento cresce com todas as versões, inclusive conflitos. A limpeza dos snapshots legados não remove estes blocos. Para reverter o piloto, suspender publicações, preservar o banco em backup e restaurar a revisão desejada em pasta separada. Reverter a migração apagaria o histórico do piloto.
+
+## Piloto Linux
+
+O adaptador interno `saves.client_scripts.save_set_linux.LinuxSaveSet` usa o formato `raw-v1`. O ensaio em `scripts/test-live-django.py` cria duas instalações temporárias com dois diretórios de saves cada. A partir da raiz, executar `panel/.venv/bin/python scripts/test-live-django.py` em ambiente de desenvolvimento com o desktop Rust disponível. O script não precisa dos tokens de uma instância pessoal.
+
+O piloto exige pastas dedicadas. Todos os arquivos regulares dessas pastas entram no conjunto. O cliente permite HTTPS ou HTTP de loopback, recusa redirecionamentos e registra o destino, o vínculo, o aparelho e as raízes na primeira verificação. Uma instalação deve manter sua própria pasta de estado, fora das raízes. Trocas de perfil ou dispositivo interrompem a operação.
+
+O método `run_session` recebe uma função que deve esperar o fim do jogo. Mantém o bloqueio entre clientes participantes enquanto a função roda. Uma alteração após a captura impede a confirmação, e uma divergência impede o início automático da partida. Um erro na troca de arquivos tenta restaurar o backup. Se sobrar `restore.json`, preservar a pasta de estado, interromper os escritores e conferir a cópia apontada em `backup` antes de voltar a jogar.
+
+Este adaptador ainda não está ligado aos atalhos distribuídos ou ao agendamento Android. Ele não coordena jogos iniciados por fora, não propaga exclusões automaticamente e mantém os backups locais. Uma nova chamada retoma a comparação após falha de rede. O reprocessamento agendado pelas filas dos agentes permanece pendente.

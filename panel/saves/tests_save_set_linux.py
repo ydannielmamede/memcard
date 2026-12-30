@@ -1,0 +1,124 @@
+import io
+import json
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from django.test import SimpleTestCase
+
+from .client_scripts import save_set_linux as pilot
+from .services.save_set import InvalidSet, content_id
+from .tests_save_set import entry, manifest
+
+
+class LinuxPilotTests(SimpleTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.roots = {name: self.base / name for name in ("meta", "slots")}
+        for name, directory in self.roots.items():
+            directory.mkdir()
+            (directory / "slot").write_bytes(name.encode())
+        self.state = self.base / "state"
+        self.url = "https://example.invalid/api/v1/games/1/save-sets/player/main/raw-v1/"
+        self.agent = pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.state)
+        self.addCleanup(self.agent.http.close)
+        self.info = {"set": "demo", "device": 1, "schema": 1, "head": None, "uploads_enabled": True}
+
+    def test_controlled_session_refuses_concurrent_work_and_blocks_conflicts(self):
+        def play():
+            with self.assertRaises(TimeoutError):
+                self.agent.sync()
+            other = pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.base / "other")
+            with self.assertRaises(BlockingIOError):
+                other.sync()
+            other.http.close()
+
+        with patch.object(self.agent, "_compare", side_effect=["confirm", "publish", "conflict"]):
+            self.assertEqual(self.agent.run_session(play), "publish")
+            self.assertEqual(
+                self.agent.run_session(lambda: self.fail("conflict launched")), "conflict"
+            )
+
+    def test_retries_same_snapshot_with_same_operation_and_checks_device(self):
+        with (
+            patch.object(self.agent, "_head", return_value=self.info),
+            patch.object(self.agent, "_publish", side_effect=TimeoutError) as publish,
+        ):
+            for _ in range(2):
+                with self.assertRaises(TimeoutError):
+                    self.agent.sync()
+            self.assertEqual(publish.call_args_list[0].args[0], publish.call_args_list[1].args[0])
+            (self.roots["slots"] / "slot").write_bytes(b"change")
+            with self.assertRaises(TimeoutError):
+                self.agent.sync()
+            self.assertNotEqual(
+                publish.call_args_list[0].args[0]["operation"],
+                publish.call_args.args[0]["operation"],
+            )
+            self.info["device"] = 2
+            with self.assertRaises(InvalidSet):
+                self.agent.sync()
+            self.assertEqual(publish.call_count, 3)
+
+    def test_rollback_or_block_after_second_root_failure(self):
+        before = pilot._capture(self.roots)
+        incoming = self.base / "incoming"
+        for root in self.roots:
+            (incoming / root).mkdir(parents=True)
+            (incoming / root / "slot").write_bytes(b"next")
+        after = pilot._capture({r: incoming / r for r in self.roots})
+        replace = pilot._replace
+        for fault in (OSError("full"), SystemExit("interrupted")):
+
+            def interrupt(source, target):
+                if source == incoming / "slots/slot":
+                    raise fault
+                replace(source, target)
+
+            with patch.object(pilot, "_replace", side_effect=interrupt):
+                with self.assertRaises(type(fault)):
+                    pilot._apply(self.roots, self.state, before, after, incoming)
+            marker = self.state / "restore.json"
+            if isinstance(fault, OSError):
+                self.assertFalse(marker.exists())
+                self.assertEqual(content_id(pilot._capture(self.roots)), content_id(before))
+            else:
+                backup = Path(json.loads(marker.read_text())["backup"])
+                self.assertEqual((backup / "meta/slot").read_bytes(), b"meta")
+                with patch.object(self.agent, "_head", side_effect=AssertionError("network")):
+                    with self.assertRaises(InvalidSet):
+                        self.agent.sync()
+
+    def test_invalid_download_is_rejected_without_touching_disk_saves(self):
+        head = {"manifest": manifest(entry("slot", b"new")), "receipt": {"revision": "example"}}
+        for data in (b"ne", b"bad", b"new-extra"):
+            response = Mock(raw=io.BytesIO(data))
+            with (
+                tempfile.TemporaryDirectory() as stage,
+                patch.object(self.agent, "_request", return_value=response),
+            ):
+                response.__enter__ = Mock(return_value=response)
+                response.__exit__ = Mock(return_value=False)
+                with self.assertRaises(InvalidSet):
+                    self.agent._download(head, Path(stage))
+            self.assertEqual((self.roots["slots"] / "slot").read_bytes(), b"slots")
+
+    def test_cannot_mix_state_and_saves_or_follow_links(self):
+        with self.assertRaises(InvalidSet):
+            pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.roots["slots"] / "state")
+        with self.assertRaises(InvalidSet):
+            pilot.LinuxSaveSet(
+                self.url.replace("https:", "http:"), "temporary", self.roots, self.state
+            )
+        (self.roots["slots"] / "link").symlink_to(self.base / "meta/slot")
+        with self.assertRaises(InvalidSet):
+            pilot._capture(self.roots)
+
+    def test_refuses_to_remove_unlisted_slot(self):
+        before = pilot._capture(self.roots)
+        after = manifest(entry("slot", b"new"))
+        with self.assertRaises(InvalidSet):
+            pilot._apply(self.roots, self.state, before, after, self.base / "missing")
+        self.assertEqual(content_id(before), content_id(pilot._capture(self.roots)))
