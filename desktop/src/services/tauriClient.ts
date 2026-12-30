@@ -45,6 +45,7 @@ import type {
   OperationRecordDto,
   OverviewSnapshotDto,
   PcAgentStatusDto,
+  PcConfiguredGameDto,
   PendingSteamShortcutDto,
   PinUpdateResultDto,
   PrefixAssignInputDto,
@@ -320,6 +321,8 @@ export const tauriClient = {
     call<OperationRecordDto>("pc_agent_run_sync", { gameName }),
   installPcAgentPersistent: () =>
     call<PcAgentStatusDto>("pc_agent_install_persistent"),
+  enableReviewedShortcut: (expected: PcConfiguredGameDto) =>
+    call<OperationRecordDto>("pc_agent_set_game_wrapper", { gameName: expected.name, enabled: true, expected }),
   setPcGameWrapper: (gameName: string, enabled: boolean) =>
     call<OperationRecordDto>("pc_agent_set_game_wrapper", { gameName, enabled }),
   installPcAgentWrappers: () =>

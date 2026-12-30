@@ -1,0 +1,41 @@
+.panel {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  overflow-wrap: anywhere;
+}
+.panel summary {
+  cursor: pointer;
+  padding: 14px 16px;
+  font-weight: 600;
+}
+.body, .body fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  justify-items: start;
+}
+.body {
+  padding: 0 16px 16px;
+}
+.body fieldset {
+  max-height: 35vh;
+  overflow-y: auto;
+  width: 100%;
+  padding: 0;
+  border: 0;
+}
+.body legend {
+  margin-bottom: 8px;
+}
+.body label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+  cursor: pointer;
+}
+.body p {
+  color: var(--text-secondary);
+  margin: 0;
+}

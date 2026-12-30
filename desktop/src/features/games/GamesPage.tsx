@@ -33,6 +33,7 @@ import { GameCover, pickFallbackPalette, shortCoverLabel } from "./components/Ga
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
+import { ShortcutSetup } from "./components/ShortcutSetup";
 import { isPendingSyncState, SyncOriginBadge } from "./components/SyncOriginBadge";
 import {
   filterCatalogGames,
@@ -537,6 +538,8 @@ export function GamesPage({ variant }: { variant?: string }) {
             onRefresh={() => void loadGames()}
           />
         ) : null}
+
+        <ShortcutSetup agent={backend.pcAgent} refresh={backend.refreshPcAgent} />
 
         <div className={styles.toolbarRow}>
           <div className={styles.pills}>

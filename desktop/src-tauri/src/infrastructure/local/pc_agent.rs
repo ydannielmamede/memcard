@@ -2346,6 +2346,48 @@ pub fn ensure_configured_non_steam_shortcut(
     )
 }
 
+/// Recheck the on-disk configuration immediately before each batch item.
+/// The normal single-game action can explicitly undo manual mode. A batch cannot.
+pub fn checked_batch_launcher(
+    config_path: &Path,
+    name: &str,
+    expected: &PcConfiguredGameDto,
+) -> AppResult<Option<String>> {
+    let stale = || DomainError::Validation(format!(
+        "A configuração de {name} mudou ou precisa de revisão. Atualize a biblioteca."
+    ));
+    let raw = fs::read_to_string(config_path).map_err(|_| stale())?;
+    let config: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
+    let games = config.get("games").and_then(Value::as_array).ok_or_else(stale)?;
+    let key = crate::domain::game_name::canonical_game_key(name);
+    let mut matches = games.iter().filter(|entry| {
+        entry.get("name").and_then(Value::as_str).is_some_and(|n| {
+            crate::domain::game_name::canonical_game_key(n) == key
+        })
+    });
+    let entry = matches.next().ok_or_else(stale)?;
+    if key.is_empty() || matches.next().is_some() || entry["name"].as_str() != Some(name) {
+        return Err(stale());
+    }
+    let mut configured = parse_configured_games(&raw)?;
+    let current = configured.iter_mut().find(|g| g.name == name).ok_or_else(stale)?;
+    if !current.enabled || current.auto_sync_disabled || current.wrapped
+        || current.pre_registered || !current.accessible || current.path != expected.path
+        || current.name != expected.name || current.launcher != expected.launcher
+        || current.app_id != expected.app_id || current.is_non_steam != expected.is_non_steam
+        || current.custom_save_paths != expected.custom_save_paths
+        || !(matches!(current.launcher.as_str(), "desktop" | "lutris")
+            || (current.launcher == "steam" && current.is_non_steam))
+    {
+        return Err(stale());
+    }
+    let path = expand_tilde(current.path.as_deref().ok_or_else(stale)?);
+    if !path.is_dir() || path.is_symlink() || fs::read_dir(&path).is_err() {
+        return Err(stale());
+    }
+    Ok(Some(current.launcher.clone()))
+}
+
 /// Persiste a preferência explícita de auto sync por jogo em `config.json`.
 /// Retorna `Ok(Some(launcher))` se o jogo existir na config, ou `Ok(None)` caso contrário.
 pub fn set_pc_game_auto_sync_disabled(
@@ -4078,6 +4120,27 @@ mod tests {
         assert!(sk.contains("Shovel Knight"));
         assert!(sk.contains("MANGOHUD=1"));
         assert!(sk.contains("-novid"));
+    }
+
+    #[test]
+    fn batch_rejects_stale_manual_or_ambiguous_games_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let mut game = serde_json::json!({
+            "name": "Demo", "launcher": "desktop", "save_dirs": [dir.path()]
+        });
+        let doc = |games: Value| serde_json::json!({"games": games}).to_string();
+        let raw = doc(serde_json::json!([game]));
+        fs::write(&config, &raw).unwrap();
+        let expected = parse_configured_games(&raw).unwrap().remove(0);
+        assert_eq!(checked_batch_launcher(&config, "Demo", &expected).unwrap().unwrap(), "desktop");
+        let double = doc(serde_json::json!([game, game]));
+        game["auto_sync_disabled"] = Value::Bool(true);
+        for input in [double, doc(serde_json::json!([game]))] {
+            fs::write(&config, &input).unwrap();
+            assert!(checked_batch_launcher(&config, "Demo", &expected).is_err());
+            assert_eq!(fs::read_to_string(&config).unwrap(), input);
+        }
     }
 
     #[test]

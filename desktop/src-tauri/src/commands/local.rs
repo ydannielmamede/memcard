@@ -52,8 +52,9 @@ pub async fn pc_agent_set_game_wrapper(
     state: State<'_, Arc<AppState>>,
     game_name: String,
     enabled: bool,
+    expected: Option<crate::domain::models::PcConfiguredGameDto>,
 ) -> Result<OperationRecordDto, CommandErrorDto> {
-    use_cases::pc_agent_set_game_wrapper(&state, &game_name, enabled)
+    use_cases::pc_agent_set_game_wrapper(&state, &game_name, enabled, expected)
         .await
         .map_err(Into::into)
 }

@@ -736,9 +736,15 @@ pub async fn pc_agent_set_game_wrapper(
     state: &AppState,
     game_name: &str,
     enabled: bool,
+    expected: Option<crate::domain::models::PcConfiguredGameDto>,
 ) -> AppResult<OperationRecordDto> {
     let clean_name = game_name.trim().to_string();
     crate::infrastructure::local::pc_agent::validate_game_name_arg(&clean_name)?;
+    if expected.is_some() && (!enabled || state.repo.list_pending_wrapper_ops()?.iter()
+        .any(|op| op.game_name.eq_ignore_ascii_case(&clean_name)))
+    {
+        return Err(DomainError::Validation("Atalho com alteração pendente.".into()));
+    }
     let ops = state.operations.clone();
     let operation_name = clean_name.clone();
     let verb = if enabled { "Ativando" } else { "Desativando" };
@@ -755,6 +761,11 @@ pub async fn pc_agent_set_game_wrapper(
     let cfg_clone = config_path.clone();
     let name_for_cfg = clean_name.clone();
     let launcher_opt = blocking(move || {
+        if let Some(snapshot) = expected {
+            return crate::infrastructure::local::pc_agent::checked_batch_launcher(
+                &cfg_clone, &name_for_cfg, &snapshot,
+            );
+        }
         crate::infrastructure::local::pc_agent::set_pc_game_auto_sync_disabled(
             &cfg_clone,
             &name_for_cfg,

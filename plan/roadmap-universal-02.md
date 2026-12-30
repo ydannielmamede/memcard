@@ -80,6 +80,7 @@ Medir também o tempo entre fechar em A e ficar disponível em B por tamanho de 
 
 ## 3. Interface e primeiro uso
 
+- [x] 3A.1. Oferecer seleção em lote de atalhos locais na tela Jogos e revisar o modo manual a cada item.
 - [ ] **3A. Parear e ativar.** Oferecer QR ou URL, detectar instalações, explicar permissões quando necessárias e agrupar jogos prontos, jogos que precisam de acesso e jogos com outra nuvem ativa. Permitir ativação em lote dos compatíveis e respeitar o modo manual.
 - [ ] **3B. Simplificar o uso diário.** Organizar desktop e Android em Jogos, Pendências e Ajustes. Manter ferramentas avançadas acessíveis. Indicar por jogo o modo disponível, a origem do progresso e a última confirmação. Explicar quando o monitor precisa estar ativo ou o jogo precisa ser aberto pelo atalho.
 - [ ] **3C. Resolver exceções.** Apresentar as versões por aparelho, perfil e horário. Oferecer ações como “Continuar do PC”, “Continuar do celular” e “Desfazer”. Revalidar a revisão no momento da escolha. Diferenciar cópia local disponível, envio pendente, escolha registrada e aplicação confirmada.
@@ -141,3 +142,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **2A.1** · Em três janelas de 10 s por agente e um jogo, os picos com inotify caíram de 46,52 para 29,74 MB no PC e de 44,86 para 29,67 MB nos recompilados. CPU máxima entre janelas de 0,199% e 0,100% de um núcleo. Com varredura, 29,60 e 29,57 MB. Amostragem a cada 250 ms com RSS dos filhos diretos separado. Ainda faltam rede, desktop minimizado, carga real e teste prolongado. Passaram 97 testes.
 
 - **2B.1** · Em 100 jogos com diretórios locais vazios, a mediana até o primeiro estado do monitor Switch caiu de 20,028 para 0,501 s. Em três janelas de 10 s, RSS máximo de 29,74 MB no PC e 29,72 no Switch entre inotify e varredura. Os 45 testes passaram. A medida é de inicialização do monitor em disco local, sem equivalência com latência de abertura de jogo ou WebDAV.
+
+- **3A.1** · A seleção de atalhos .desktop, Lutris e não Steam exige confirmação sobre outra nuvem. A verificação local rejeita pastas inacessíveis, mudança de perfil configurado e nomes ambíguos. O resultado diferencia atalho ativo, Steam aberta e falta de confirmação. Foram 244 testes React e 204 Rust. Detecção automática de outras nuvens e pareamento físico seguem em aberto.
