@@ -17,6 +17,23 @@ Exemplos:
 
 from __future__ import annotations
 
+import os
+import sys
+
+# CPython can retain the parser's arenas throughout direct script execution.
+# Run long-lived watchers in the same PID with a separate compilation frame.
+# Only the standard library and modules beside the installed script are needed.
+if (__name__ == "__main__" and sys.platform.startswith("linux") and sys.executable
+        and "--watch" in sys.argv[1:] and "--" not in sys.argv[1:]
+        and not globals().get("_WATCH_BOOTSTRAPPED")):
+    os.execv(sys.executable, [
+        sys.executable, "-I", "-S", "-c",
+        "import os,runpy,sys; sys.argv.pop(0); "
+        "sys.path.insert(0,os.path.dirname(os.path.realpath(sys.argv[0]))); "
+        "runpy.run_path(sys.argv[0],run_name='__main__',init_globals={'_WATCH_BOOTSTRAPPED':True})",
+        *sys.argv,
+    ])
+
 import argparse
 import base64
 import contextlib
@@ -28,7 +45,6 @@ import hashlib
 import io
 import json
 import logging
-import os
 import platform
 import re
 import select
@@ -39,13 +55,10 @@ import socket
 import stat
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
-import zipfile
+import urllib
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -63,7 +76,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.11"
+AGENT_VERSION = "2.6.12"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1115,6 +1128,8 @@ class RcloneBackend:
         self._init_http_probe()
         if not self._http_base_url:
             return None
+        import urllib.request
+
         url = f"{self._http_base_url}/{filename.lstrip('/')}"
         req = urllib.request.Request(url, method="HEAD")
         if self._http_auth_header:
@@ -1364,6 +1379,8 @@ def read_jksv_zip(
     """Lê um `.zip` do JKSV e separa (arquivos_de_save, arquivos_de_metadados)."""
     saves: dict[str, bytes] = {}
     meta: dict[str, bytes] = {}
+    import zipfile
+
     with zipfile.ZipFile(zip_path, "r") as zf:
         entries = zf.infolist()
         if len(entries) > MAX_ZIP_ENTRIES:
@@ -1402,6 +1419,8 @@ def write_jksv_zip(
 ) -> None:
     """Empacota `payload` + metadados preservados (ex.: `.nx_save_meta.bin`) em um `.zip`."""
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    import zipfile
+
     with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for meta_name in sorted(meta_files):
             zf.writestr(meta_name, meta_files[meta_name])
@@ -1720,6 +1739,21 @@ def _session_active(config: SyncConfig, game: GameMapping) -> bool:
             return False
     except SyncLockBusyError:
         return True
+
+
+def _release_startup_memory():
+    """Release temporary allocations from parsing this standalone script once."""
+    if not sys.platform.startswith("linux"):
+        return
+    import gc
+
+    gc.collect()
+    try:
+        trim = ctypes.CDLL(None).malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        trim(0)
+    except (AttributeError, OSError):
+        pass  # Optional glibc extension.
 
 
 def _set_dir(config, game):
@@ -4963,6 +4997,8 @@ def self_update_agent(
     target = (target_path or Path(__file__)).resolve()
     current_sha = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
 
+    import urllib.request
+
     req = urllib.request.Request(
         url,
         headers={"User-Agent": f"memcard-switch-sync/{AGENT_VERSION}"},
@@ -5563,6 +5599,7 @@ def run_watch_loop(
                 )
 
     watcher = LocalSaveWatcher(games, enable_inotify=enable_inotify)
+    _release_startup_memory()
     event_queue = BoundedSwitchQueue(journal=None if dry_run else config.state_dir / "switch-pending.sqlite3")
     deferred_running: set[str] = set()
     counters = {"success": 0, "error": 0, "last_event_at": None}

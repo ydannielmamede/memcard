@@ -13,6 +13,23 @@ GOG, Epic e Non-Steam) sincronizando backups Ludusavi como ZIPs versionados no W
 
 from __future__ import annotations
 
+import os
+import sys
+
+# CPython can retain the parser's arenas throughout direct script execution.
+# Run long-lived watchers in the same PID with a separate compilation frame.
+# Only the standard library and modules beside the installed script are needed.
+if (__name__ == "__main__" and sys.platform.startswith("linux") and sys.executable
+        and "--watch" in sys.argv[1:] and "--" not in sys.argv[1:]
+        and not globals().get("_WATCH_BOOTSTRAPPED")):
+    os.execv(sys.executable, [
+        sys.executable, "-I", "-S", "-c",
+        "import os,runpy,sys; sys.argv.pop(0); "
+        "sys.path.insert(0,os.path.dirname(os.path.realpath(sys.argv[0]))); "
+        "runpy.run_path(sys.argv[0],run_name='__main__',init_globals={'_WATCH_BOOTSTRAPPED':True})",
+        *sys.argv,
+    ])
+
 import argparse
 import base64
 import ctypes
@@ -20,7 +37,6 @@ import fnmatch
 import hashlib
 import json
 import logging
-import os
 import platform
 import re
 import select
@@ -31,15 +47,11 @@ import sqlite3
 import stat
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 import unicodedata
-import urllib.error
 import urllib.parse
-import urllib.request
-import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -55,7 +67,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.22"
+AGENT_VERSION = "1.3.23"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -1167,6 +1179,8 @@ def check_backup_sanity(game_dir: Path) -> str | None:
 
 def pack_dir_to_zip(src_dir: Path, zip_path: Path) -> None:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
+    import zipfile
+
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(src_dir.rglob("*")):
             if p.is_file():
@@ -1179,6 +1193,8 @@ def extract_game_zip(zip_path: Path, dest_dir: Path) -> None:
     """Extrai um snapshot de jogo sem permitir caminhos ou links fora da pasta destino."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     root = dest_dir.resolve()
+    import zipfile
+
     with zipfile.ZipFile(zip_path) as zf:
         bad_member = zf.testzip()
         if bad_member is not None:
@@ -3443,6 +3459,8 @@ class RclonePcBackend:
         self._init_http_probe()
         if not self._http_base_url:
             return None
+        import urllib.request
+
         url = f"{self._http_base_url}/{urllib.parse.quote(rel_name.lstrip('/'))}"
         req = urllib.request.Request(url, method="HEAD")
         if self._http_auth_header:
@@ -6013,6 +6031,21 @@ def _format_archive_short_stamp(text: str | None) -> str:
     return f"{m.group(1)}/{m.group(2)} {m.group(4)}:{m.group(5)}"
 
 
+def _release_startup_memory():
+    """Release temporary allocations from parsing this standalone script once."""
+    if not sys.platform.startswith("linux"):
+        return
+    import gc
+
+    gc.collect()
+    try:
+        trim = ctypes.CDLL(None).malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        trim(0)
+    except (AttributeError, OSError):
+        pass  # Optional glibc extension.
+
+
 def _set_dir(config, game):
     return config.state_dir / "save-sets" / game.slug
 
@@ -6401,6 +6434,8 @@ def check_and_apply_self_update(
                     script_bytes = scr_file.read_bytes()
 
     if script_bytes is None and agent_url:
+        import urllib.request
+
         try:
             with urllib.request.urlopen(f"{agent_url}?meta=1", timeout=6) as resp:
                 remote_meta = json.loads(resp.read().decode("utf-8"))
@@ -6703,14 +6738,17 @@ class LocalDirWatcher:
     IN_DELETE = 0x00000200
     WATCH_MASK = IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
 
-    def __init__(self, watch_map: dict[str, list[Path]]):
+    def __init__(self, watch_map: dict[str, list[Path]], *, enable_inotify: bool = True):
         self.watch_map = watch_map
         self._fd: int | None = None
         self._libc = None
         self._wd_to_slug: dict[int, str] = {}
         self._mtime_snap: dict[str, tuple[int, int, int]] = {}
         self._fallback_interval = WATCHER_FALLBACK_BASE_INTERVAL_S
-        self._init_inotify()
+        if enable_inotify:
+            self._init_inotify()
+        else:
+            self._snapshot_fingerprints()
 
     @property
     def using_inotify(self) -> bool:
@@ -6907,6 +6945,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Simula sem modificar arquivos/nuvem.")
     parser.add_argument("--verbose", "-v", action="store_true", help="Logs detalhados.")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Comando do jogo após '--'.")
+    parser.add_argument("--no-inotify", action="store_true", help="Usar varredura adaptativa no monitor.")
     parser.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular as pastas dedicadas ao jogo do painel")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")
@@ -7186,7 +7225,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.watch:
         watch_map = _build_watch_map(config.games)
         games_by_slug = {g.slug: g for g in config.games}
-        watcher = LocalDirWatcher(watch_map)
+        watcher = LocalDirWatcher(watch_map, enable_inotify=not args.no_inotify)
+        _release_startup_memory()
         event_queue = BoundedWatcherQueue(journal=None if args.dry_run else config.state_dir / "pc-pending.sqlite3")
         stop_event = threading.Event()
         deferred_games: set[str] = set()

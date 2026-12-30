@@ -7806,7 +7806,8 @@ class Section6PcSteamCloudTests(TestCase):
         class FakeWatcher:
             using_inotify = True
 
-            def __init__(self, watch_map):
+            def __init__(self, watch_map, *, enable_inotify=True):
+                self.using_inotify = enable_inotify
                 self.watch_map = watch_map
 
             def wait_dirty_slugs(self, timeout_s=2.0):
