@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   earliestIsoTimestamp,
+  formatCardSaveFooter,
   formatCleanBytes,
   formatDateTime,
   formatRelativeSaveDate,
@@ -98,5 +99,24 @@ describe("formatters", () => {
         now,
       }),
     ).toBe("Save de ontem, 15:20 · 2,4 MB · do Switch");
+  });
+
+  it("formats compact card save footer for Games grid", () => {
+    const now = new Date(2026, 11, 29, 19, 0, 0);
+    const todayIso = new Date(2026, 11, 29, 18, 10, 0).toISOString();
+    const yesterdayIso = new Date(2026, 11, 28, 15, 20, 0).toISOString();
+    const olderIso = new Date(2026, 11, 24, 10, 0, 0).toISOString();
+
+    expect(
+      formatCardSaveFooter({ lastModified: todayIso, latestSize: 142 * 1024, now }),
+    ).toBe("Hoje, 18:10 · 142 KB");
+    expect(
+      formatCardSaveFooter({ lastModified: yesterdayIso, latestSize: 2.4 * 1024 * 1024, now }),
+    ).toBe("Ontem, 15:20 · 2,4 MB");
+    expect(
+      formatCardSaveFooter({ lastModified: olderIso, latestSize: 256 * 1024, now }),
+    ).toBe("24 dez · 256 KB");
+    expect(formatCardSaveFooter({ versionCount: 3, now })).toBe("3 versões");
+    expect(formatCardSaveFooter({ now })).toBe("Sem saves ainda");
   });
 });

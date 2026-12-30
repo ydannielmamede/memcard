@@ -89,36 +89,6 @@ export function DataStateBanner({
         <div className={styles.body}>
           <span className={styles.title}>{emptyText}</span>
         </div>
-        {onRefresh ? (
-          <div className={styles.actions}>
-            <Button onClick={onRefresh} disabled={loading}>
-              {loading ? "Atualizando…" : refreshLabel}
-            </Button>
-          </div>
-        ) : null}
-      </section>
-    );
-  }
-
-  if (onRefresh || formattedTime) {
-    return (
-      <section className={`${styles.banner} ${styles.info}`}>
-        <div className={styles.body}>
-          <span className={styles.detail}>
-            {loading
-              ? "Atualizando dados…"
-              : formattedTime
-                ? `Atualizado em ${formattedTime}.`
-                : "Conectado ao servidor MemCard."}
-          </span>
-        </div>
-        {onRefresh ? (
-          <div className={styles.actions}>
-            <Button onClick={onRefresh} disabled={loading}>
-              {loading ? "Atualizando…" : refreshLabel}
-            </Button>
-          </div>
-        ) : null}
       </section>
     );
   }

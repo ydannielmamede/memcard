@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useFocusTrap } from "../../../hooks/useFocusTrap";
+import { ActionIcon } from "../../../components/ui/ActionIcon";
 import { Button } from "../../../components/ui/Button";
 import { Callout } from "../../../components/ui/Callout";
 import { normalizeCommandError, tauriClient } from "../../../services/tauriClient";
@@ -103,7 +104,7 @@ export function ManualSaveUploadDialog({
             disabled={busy}
             onClick={onClose}
           >
-            ✕
+            <ActionIcon name="x" size={16} />
           </button>
         </div>
 

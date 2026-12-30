@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { shouldAnimateExit } from "../../styles/motion";
+import { ActionIcon, type ActionIconName } from "./ActionIcon";
 import styles from "./Callout.module.css";
 
 export type CalloutTone = "success" | "warning" | "error" | "info";
 
-const ICONS: Record<CalloutTone, string> = {
-  success: "✓",
-  warning: "△",
-  error: "✕",
-  info: "ℹ",
+const ICONS: Record<CalloutTone, ActionIconName> = {
+  success: "check-circle",
+  warning: "alert",
+  error: "x",
+  info: "info",
 };
 
 export type CalloutProps = {
@@ -64,7 +65,7 @@ export function Callout({
     >
       <div className={styles.leading}>
         <span className={styles.icon} aria-hidden="true">
-          {ICONS[tone]}
+          <ActionIcon name={ICONS[tone]} size={16} />
         </span>
         <div className={styles.content}>
           {title ? <strong className={styles.title}>{title}</strong> : null}
@@ -81,7 +82,7 @@ export function Callout({
               onClick={handleDismiss}
               aria-label="Fechar aviso"
             >
-              ×
+              <ActionIcon name="x" size={14} />
             </button>
           ) : null}
         </div>

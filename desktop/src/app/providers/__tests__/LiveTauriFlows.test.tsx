@@ -832,11 +832,10 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
   });
 
   it("ConflictsPage loads real candidates from server", async () => {
-    const user = userEvent.setup();
     renderLive("/conflicts");
-    const compareBtn = await screen.findByRole("button", { name: "Comparar e resolver" });
-    await user.click(compareBtn);
-    await waitFor(() => expect(screen.getByText("chrono_alpha.srm")).toBeInTheDocument());
+    const matches = await screen.findAllByText(/chrono_alpha\.srm/);
+    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole("button", { name: "Comparar e resolver" })).not.toBeInTheDocument();
   });
 
   it("PcSyncPage displays bundled agent origin and dependency status", async () => {
@@ -911,7 +910,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(await screen.findByRole("heading", { name: "Este PC" })).toBeInTheDocument();
     expect(screen.queryByText("PreReg Title")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Adicionar jogo" }));
+    await user.click(screen.getByRole("button", { name: "Adicionar jogo…" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1365,6 +1364,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
+    await user.click(await screen.findByRole("tab", { name: "Este PC e compatibilidade" }));
     expect(await screen.findByTestId("switch-profile-picker")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     await waitFor(() => {
@@ -1426,6 +1426,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
+    await user.click(await screen.findByRole("tab", { name: "Este PC e compatibilidade" }));
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     expect(
       await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),

@@ -12,6 +12,16 @@
   animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  .overlay {
+    backdrop-filter: none;
+    background: rgba(11, 12, 14, 0.86);
+  }
+  :global([data-theme="light"]) .overlay {
+    background: rgba(17, 19, 24, 0.72);
+  }
+}
+
 .sheet {
   display: flex;
   flex-direction: column;

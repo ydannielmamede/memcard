@@ -11,7 +11,7 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { Tag } from "../../components/ui/Tag";
 import { ToolsDiagnosticsList } from "../../components/ui/ToolsDiagnosticsList";
-import { formatDateTime, pluralize } from "../../services/formatters";
+import { formatCleanBytes, formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   AutomationSettingsSnapshotDto,
@@ -24,6 +24,7 @@ import type {
   PrefixCreateInputDto,
   PrefixHubSnapshotDto,
   ProtonHealthReportDto,
+  RemovedLibraryGameDto,
   StorageLibraryDto,
   SwitchAgentConfigInputDto,
 } from "../../services/types";
@@ -31,6 +32,7 @@ import { AddGameSheet } from "../game-onboarding/AddGameSheet";
 import { AutoDesktopLaunchersPanel } from "../game-onboarding/AutoDesktopLaunchersPanel";
 import { DetectedGamesBanner } from "../game-onboarding/DetectedGamesBanner";
 import { PendingSteamQueueCard } from "../game-onboarding/PendingSteamQueueCard";
+import { UninstallGameSheet } from "../game-onboarding/UninstallGameSheet";
 import {
   PrefixAssignSheet,
   type PrefixAssignGameTarget,
@@ -89,6 +91,8 @@ export function PcSyncPage({
   const [busy, setBusy] = useState(false);
   const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
   const [detectedGames, setDetectedGames] = useState<DetectedLibraryGameDto[]>([]);
+  const [removedGames, setRemovedGames] = useState<RemovedLibraryGameDto[]>([]);
+  const [uninstallTarget, setUninstallTarget] = useState<RemovedLibraryGameDto | null>(null);
   const [pendingQueue, setPendingQueue] = useState<PendingSteamShortcutDto[]>([]);
   const [launchersPreview, setLaunchersPreview] = useState<DesktopLauncherPreviewDto | null>(null);
   const [lastOrphansRemoved, setLastOrphansRemoved] = useState(0);
@@ -129,15 +133,17 @@ export function PcSyncPage({
   const loadEnvironmentData = useCallback(async () => {
     if (!backend.isTauri) return;
     try {
-      const [det, queue, libs, autoCfg, health, preview] = await Promise.all([
+      const [det, queue, libs, autoCfg, health, preview, removed] = await Promise.all([
         tauriClient.gameListDetected().catch(() => []),
         tauriClient.steamListPendingQueue().catch(() => []),
         tauriClient.listStorageLibraries().catch(() => []),
         tauriClient.automationSettingsGet().catch(() => null),
         tauriClient.inspectProtonHealth().catch(() => null),
         tauriClient.previewSteamDesktopLaunchers().catch(() => null),
+        tauriClient.gameListRemovedFolders().catch(() => []),
       ]);
       setDetectedGames(Array.isArray(det) ? det : []);
+      setRemovedGames(Array.isArray(removed) ? removed : []);
       setPendingQueue(Array.isArray(queue) ? queue : []);
       setLibraries(Array.isArray(libs) ? libs : []);
       if (autoCfg) setAutomationSettings(autoCfg);
@@ -153,6 +159,16 @@ export function PcSyncPage({
       void loadPrefixSnapshot();
       void loadEnvironmentData();
     }
+  }, [backend.isTauri, loadPrefixSnapshot, loadEnvironmentData]);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    const onSilentRefresh = () => {
+      void loadPrefixSnapshot();
+      void loadEnvironmentData();
+    };
+    window.addEventListener("memcard:silent-refresh", onSilentRefresh);
+    return () => window.removeEventListener("memcard:silent-refresh", onSilentRefresh);
   }, [backend.isTauri, loadPrefixSnapshot, loadEnvironmentData]);
 
   useEffect(() => {
@@ -239,7 +255,6 @@ export function PcSyncPage({
     return (
       <>
         <PageHeader
-          eyebrow="SINCRONIZAÇÃO"
           title="Este PC"
           subtitle="Instalação de jogos, fila segura da Steam, atalhos .desktop e ambientes Proton neste computador."
         />
@@ -619,7 +634,7 @@ export function PcSyncPage({
   const subtitle =
     activeTab === "prefixes"
       ? "Gerencie ambientes Windows, versões de compatibilidade e vínculos neste PC."
-      : `Engine nativa ativa · ${pluralize(totalLocalGames, "jogo configurado", "jogos configurados")} neste computador${
+      : `${pluralize(totalLocalGames, "jogo configurado", "jogos configurados")} neste computador${
           pc?.lastSyncAt ? ` · Última sincronização em ${formatDateTime(pc.lastSyncAt)}` : ""
         }`;
 
@@ -640,10 +655,13 @@ export function PcSyncPage({
             ? "Painel offline · cache"
             : "Painel desconectado";
 
+  const hasRemovedWarning = removedGames.length > 0;
+  const readinessNeedsAttention =
+    hasRemovedWarning || pendingQueue.length > 0 || Boolean(protonHealth && !protonHealth.healthy);
+
   return (
     <>
       <PageHeader
-        eyebrow="SINCRONIZAÇÃO"
         title="Este PC"
         subtitle={subtitle}
         actions={
@@ -666,23 +684,12 @@ export function PcSyncPage({
               </Button>
             </>
           ) : (
-            <>
-              <Button
-                disabled={busy}
-                onClick={() => void handleCheckFolders()}
-              >
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button disabled={busy} onClick={() => void handleCheckFolders()}>
                 <ActionIcon name="search" />
                 Verificar pastas
               </Button>
               <Button
-                disabled={busy || !pc?.installed}
-                onClick={() => void runAction(() => tauriClient.runPcAgentSync())}
-              >
-                <ActionIcon name="sync" />
-                Sincronizar saves
-              </Button>
-              <Button
-                tone="accent"
                 disabled={busy}
                 onClick={() => {
                   setConfigureDetectedGame(null);
@@ -690,13 +697,108 @@ export function PcSyncPage({
                 }}
               >
                 <ActionIcon name="plus" />
-                Adicionar jogo
+                Adicionar jogo…
               </Button>
-            </>
+            </div>
           )
         }
       />
       <div className={styles.content}>
+        {activeTab === "general" ? (
+          <section
+            className={[
+              styles.readinessBanner,
+              readinessNeedsAttention ? styles.readinessBannerWarn : styles.readinessBannerOk,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            role="status"
+          >
+            <div className={styles.readinessLeft}>
+              <div
+                className={[
+                  styles.readinessIcon,
+                  readinessNeedsAttention ? styles.readinessIconWarn : styles.readinessIconOk,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-hidden="true"
+              >
+                <ActionIcon
+                  name={readinessNeedsAttention ? "alert" : "check"}
+                  size={20}
+                />
+              </div>
+              <div className={styles.readinessCopy}>
+                <h2 className={styles.readinessTitle}>
+                  {hasRemovedWarning
+                    ? `Atenção: ${pluralize(removedGames.length, "pasta removida", "pastas removidas")} em pc-games/`
+                    : pendingQueue.length > 0
+                      ? `${pluralize(pendingQueue.length, "atalho pendente", "atalhos pendentes")} na fila da Steam`
+                      : protonHealth && !protonHealth.healthy
+                        ? "Atenção: problema detectado no Proton"
+                        : "Tudo pronto neste computador"}
+                </h2>
+                <p className={styles.readinessSubtitle}>
+                  {hasRemovedWarning
+                    ? "Os atalhos da Steam e .desktop continuam apontando para pastas que não existem mais."
+                    : pendingQueue.length > 0
+                      ? "Feche a Steam para aplicar os novos atalhos com segurança."
+                      : `${pluralize(totalLocalGames, "jogo configurado", "jogos configurados")} · Fila da Steam vazia · Atalhos sincronizados.`}
+                </p>
+              </div>
+            </div>
+            <Button
+              tone="accent"
+              disabled={busy || !pc?.installed}
+              onClick={() => void runAction(() => tauriClient.runPcAgentSync())}
+            >
+              <ActionIcon name="sync" />
+              Sincronizar PC
+            </Button>
+          </section>
+        ) : null}
+
+        {activeTab === "general" && removedGames.length > 0 ? (
+          <Panel className={styles.removedPanel}>
+            <div className={styles.removedHeader}>
+              <h2 className={styles.removedTitle}>
+                Pastas removidas em pc-games/ ({removedGames.length})
+              </h2>
+              <Tag tone="warning">Pasta removida</Tag>
+            </div>
+            <div className={styles.removedList}>
+              {removedGames.map((rg) => {
+                const parts: string[] = [];
+                if (rg.hasSteamShortcut) parts.push("Atalho Steam");
+                if (rg.hasDesktopLauncher) parts.push(".desktop");
+                if (rg.prefixPath) {
+                  parts.push(
+                    rg.prefixSizeBytes
+                      ? `Prefixo Proton (${formatCleanBytes(rg.prefixSizeBytes)})`
+                      : "Prefixo Proton",
+                  );
+                }
+                if (rg.inPcConfig) parts.push("config.json");
+                return (
+                  <div key={`${rg.gameName}-${rg.folderPath}`} className={styles.removedRow}>
+                    <div className={styles.removedCopy}>
+                      <span className={styles.removedGameName}>{rg.gameName}</span>
+                      <span className={styles.removedMeta}>
+                        {parts.length > 0 ? parts.join(" + ") : rg.folderPath} · Saves preservados no servidor
+                      </span>
+                    </div>
+                    <Button onClick={() => setUninstallTarget(rg)}>
+                      <ActionIcon name="trash" size={14} />
+                      Limpar atalhos…
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </Panel>
+        ) : null}
+
         <div className={styles.toolbarRow}>
           {tabBar}
           {activeTab === "general" ? (
@@ -1174,6 +1276,24 @@ export function PcSyncPage({
           }}
         />
       ) : null}
+
+      <UninstallGameSheet
+        open={uninstallTarget !== null}
+        gameName={uninstallTarget?.gameName ?? ""}
+        appId={uninstallTarget?.appId ?? null}
+        onClose={() => setUninstallTarget(null)}
+        onUninstalled={(res) => {
+          setUninstallTarget(null);
+          const summary = res.warnings.length > 0
+            ? `"${res.gameName}" limpo com aviso: ${res.warnings.join(" · ")}`
+            : `Atalhos e rastros locais de "${res.gameName}" limpos (saves preservados no servidor).`;
+          setMessage(summary);
+          toast.success(summary);
+          void backend.refreshPcAgent();
+          void loadPrefixSnapshot();
+          void loadEnvironmentData();
+        }}
+      />
     </>
   );
 }

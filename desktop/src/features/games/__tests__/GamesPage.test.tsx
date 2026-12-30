@@ -46,7 +46,7 @@ describe("GamesPage", () => {
     expect(screen.getByText("Stardew Valley")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sobre a biblioteca" }));
     expect(screen.getByRole("dialog", { name: "A biblioteca não executa jogos" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "☷ Tabela" })).toHaveAttribute("href", "/games/table");
+    expect(screen.getByRole("link", { name: "☷ Lista" })).toHaveAttribute("href", "/games/table");
   });
 
   test("renders table variant with columns and 4 game links", () => {
@@ -117,7 +117,7 @@ describe("GamesPage", () => {
     const user = userEvent.setup();
     renderGames("/games", "cards");
 
-    await user.click(screen.getByRole("link", { name: "☷ Tabela" }));
+    await user.click(screen.getByRole("link", { name: "☷ Lista" }));
     expect(screen.getByText("PLATAFORMA")).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "▦ Grade" }));

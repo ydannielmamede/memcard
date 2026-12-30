@@ -7,16 +7,20 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-  gap: 22px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
   width: 100%;
 }
 
 .card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-panel);
   animation: mc-page-enter var(--dur-normal, 240ms) var(--ease-out-expo, ease-out) both;
 }
 
@@ -24,7 +28,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 2 / 3;
-  border-radius: var(--radius-lg);
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background-color: var(--surface-panel);
+  background-color: var(--surface-panel-elevated);
 }

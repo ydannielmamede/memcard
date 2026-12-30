@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
-import { useOptionalUiPrefs, type ThemeMode } from "../../app/providers/UiPrefs";
+import { useOptionalUiPrefs, type TextScale, type ThemeMode } from "../../app/providers/UiPrefs";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
@@ -113,7 +113,6 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="SISTEMA"
           title="Configurações"
           subtitle="Gerencie suas preferências, dispositivos e segurança da conta."
         />
@@ -245,7 +244,6 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="SISTEMA"
         title="Configurações"
         subtitle="Ajuste a aparência deste app e gerencie dispositivos e acessos no servidor."
       />
@@ -313,6 +311,28 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                 {uiPrefs ? (
                   <div className={styles.prefRow}>
                     <div className={styles.prefCopy}>
+                      <span className={styles.prefTitle}>Tamanho do texto</span>
+                      <span className={styles.prefDesc}>
+                        Escala tipográfica em rem sem cortar conteúdo (mínimo 11px).
+                      </span>
+                    </div>
+                    <SegmentedControl<TextScale>
+                      ariaLabel="Tamanho do texto"
+                      mode="group"
+                      value={uiPrefs.textScale}
+                      onChange={(scale) => uiPrefs.setTextScale(scale)}
+                      options={[
+                        { value: "100", label: "Padrão 100%" },
+                        { value: "112", label: "Médio 112%" },
+                        { value: "125", label: "Grande 125%" },
+                      ]}
+                    />
+                  </div>
+                ) : null}
+
+                {uiPrefs ? (
+                  <div className={styles.prefRow}>
+                    <div className={styles.prefCopy}>
                       <span className={styles.prefTitle}>Reduzir animações</span>
                       <span className={styles.prefDesc}>
                         Desativa transições e efeitos de movimento em toda a interface.
@@ -326,6 +346,9 @@ export function SettingsPage({ variant: rawVariant }: { variant?: string }) {
                   </div>
                 ) : null}
               </div>
+              <p className={styles.prefDesc} style={{ marginTop: 12, color: "var(--text-muted-soft)" }}>
+                Transparência reduzida (fallback sólido em modais) e alto contraste seguem automaticamente as preferências do sistema.
+              </p>
             </Panel>
 
             <Panel>

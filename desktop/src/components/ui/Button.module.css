@@ -7,7 +7,7 @@
   padding: 8px 16px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -23,7 +23,7 @@
 
 .default {
   background: var(--surface-button);
-  border-color: var(--border-default);
+  border-color: var(--border-control);
 }
 
 .default:hover:not(:disabled) {

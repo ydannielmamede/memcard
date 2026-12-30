@@ -1846,3 +1846,68 @@ pub struct AutomationSettingsUpdateDto {
     #[serde(default)]
     pub clean_orphan_desktop_launchers: Option<bool>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedLibraryGameDto {
+    pub game_name: String,
+    pub app_id: Option<String>,
+    pub exe_path: Option<String>,
+    pub folder_path: String,
+    pub library_label: String,
+    pub has_steam_shortcut: bool,
+    pub has_desktop_launcher: bool,
+    pub prefix_path: Option<String>,
+    pub prefix_size_bytes: Option<u64>,
+    pub in_pc_config: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameUninstallInspectDto {
+    pub game_name: String,
+    pub folder_path: Option<String>,
+    pub folder_exists: bool,
+    pub folder_size_bytes: u64,
+    pub app_id: Option<String>,
+    pub has_steam_shortcut: bool,
+    pub has_desktop_launcher: bool,
+    pub prefix_path: Option<String>,
+    pub prefix_size_bytes: Option<u64>,
+    pub in_pc_config: bool,
+    pub steam_running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameUninstallInputDto {
+    pub game_name: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub delete_game_folder: bool,
+    #[serde(default)]
+    pub remove_steam_shortcut: bool,
+    #[serde(default)]
+    pub remove_desktop_launchers: bool,
+    #[serde(default)]
+    pub quarantine_prefix: bool,
+    #[serde(default)]
+    pub remove_from_pc_config: bool,
+    #[serde(default)]
+    pub close_steam_first: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameUninstallResultDto {
+    pub game_name: String,
+    pub folder_deleted: bool,
+    pub bytes_freed: u64,
+    pub shortcuts_removed: usize,
+    pub desktop_launchers_removed: usize,
+    pub prefix_quarantined: bool,
+    pub pc_config_removed: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}

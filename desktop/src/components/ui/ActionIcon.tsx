@@ -20,7 +20,19 @@ export type ActionIconName =
   | "sparkles"
   | "power"
   | "image"
-  | "clock";
+  | "clock"
+  | "more-horizontal"
+  | "settings"
+  | "grid"
+  | "list"
+  | "star"
+  | "star-filled"
+  | "x"
+  | "chevron-right"
+  | "chevron-down"
+  | "info"
+  | "check-circle"
+  | "shield-check";
 
 type ActionIconProps = {
   name: ActionIconName;
@@ -170,6 +182,80 @@ export function ActionIcon({ name, size = 14 }: ActionIconProps) {
           <>
             <circle cx="12" cy="12" r="9" />
             <path d="M12 7v5l3 2" />
+          </>
+        );
+      case "more-horizontal":
+        return (
+          <>
+            <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+            <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+          </>
+        );
+      case "settings":
+        return (
+          <>
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+          </>
+        );
+      case "grid":
+        return (
+          <>
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </>
+        );
+      case "list":
+        return (
+          <>
+            <circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none" />
+            <path d="M9 6h11" />
+            <circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none" />
+            <path d="M9 12h11" />
+            <circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none" />
+            <path d="M9 18h11" />
+          </>
+        );
+      case "star":
+        return (
+          <path d="M12 3.2 14.7 8.7l6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1-4.4-4.3 6.1-.9L12 3.2Z" />
+        );
+      case "star-filled":
+        return (
+          <path
+            d="M12 3.2 14.7 8.7l6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1-4.4-4.3 6.1-.9L12 3.2Z"
+            fill="currentColor"
+          />
+        );
+      case "x":
+        return <path d="M18 6 6 18M6 6l12 12" />;
+      case "chevron-right":
+        return <path d="m9 18 6-6-6-6" />;
+      case "chevron-down":
+        return <path d="m6 9 6 6 6-6" />;
+      case "info":
+        return (
+          <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5" />
+            <circle cx="12" cy="7.7" r="0.8" fill="currentColor" stroke="none" />
+          </>
+        );
+      case "check-circle":
+        return (
+          <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="m8.5 12.3 2.4 2.4 4.8-5" />
+          </>
+        );
+      case "shield-check":
+        return (
+          <>
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
           </>
         );
     }

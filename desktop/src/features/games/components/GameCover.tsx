@@ -71,14 +71,36 @@ function setCacheLru(key: string, value: string | null) {
   }
 }
 
-function initialsFor(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0 && /[A-Za-z0-9]/.test(w));
-  if (words.length === 0) return "MC";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+const FALLBACK_PALETTES = [
+  { bg: "linear-gradient(135deg, #2a2146 0%, #141926 100%)", orb: "rgba(104, 114, 94, 0.42)" },
+  { bg: "linear-gradient(135deg, #1b314b 0%, #121826 100%)", orb: "rgba(69, 109, 141, 0.44)" },
+  { bg: "linear-gradient(135deg, #1d4a35 0%, #10201a 100%)", orb: "rgba(57, 117, 81, 0.45)" },
+  { bg: "linear-gradient(135deg, #4b1d2b 0%, #1e1319 100%)", orb: "rgba(133, 66, 78, 0.44)" },
+];
+
+export function pickFallbackPalette(name: string) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return FALLBACK_PALETTES[hash % FALLBACK_PALETTES.length];
+}
+
+export function shortCoverLabel(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "MC";
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && words[0].length <= 6 && words[1].length <= 3) {
+    return `${words[0]} ${words[1]}`.toUpperCase();
+  }
+  if (words.length >= 3) {
+    const colon = clean.split(":");
+    if (colon.length > 1 && colon[0].trim().length <= 10) {
+      return colon[0].trim().toUpperCase();
+    }
+    return words[0].slice(0, 10).toUpperCase();
+  }
+  return words[0].slice(0, 10).toUpperCase();
 }
 
 function fetchMediaCached(gameId: number, kind: "cover" | "banner"): Promise<string | null> {
@@ -133,7 +155,6 @@ export type GameCoverProps = {
 export const GameCover = memo(function GameCover({
   gameId,
   name,
-  platform,
   kind = "cover",
   fit,
   hasMedia = true,
@@ -145,6 +166,11 @@ export const GameCover = memo(function GameCover({
   const [src, setSrc] = useState<string | null>(() =>
     hasMedia ? (mediaCache.get(cacheKey) ?? null) : null,
   );
+  const [isLandscape, setIsLandscape] = useState(false);
+
+  useEffect(() => {
+    setIsLandscape(false);
+  }, [src]);
 
   useEffect(() => {
     if (!hasMedia) {
@@ -165,7 +191,39 @@ export const GameCover = memo(function GameCover({
   }, [cacheKey, gameId, hasMedia, kind, refreshKey]);
 
   if (src) {
-    const fitClass = effectiveFit === "cover" ? styles.coverImgCover : styles.coverImgContain;
+    const adaptWide = kind === "cover" && effectiveFit === "cover" && isLandscape;
+    const fitClass =
+      effectiveFit === "cover" && !adaptWide ? styles.coverImgCover : styles.coverImgContain;
+    const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+      if (kind !== "cover" || effectiveFit !== "cover") return;
+      const img = e.currentTarget;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setIsLandscape(img.naturalWidth / img.naturalHeight > 1.05);
+      }
+    };
+
+    if (adaptWide) {
+      return (
+        <div className={styles.coverAdaptiveWrap}>
+          <img
+            src={src}
+            alt=""
+            aria-hidden="true"
+            className={styles.coverBackdrop}
+            decoding="async"
+          />
+          <img
+            src={src}
+            alt={`Capa de ${name}`}
+            className={`${styles.coverImg} ${styles.coverImgContain} ${styles.coverForeground} ${className ?? ""}`}
+            loading="lazy"
+            decoding="async"
+            onLoad={handleLoad}
+          />
+        </div>
+      );
+    }
+
     return (
       <img
         src={src}
@@ -173,6 +231,7 @@ export const GameCover = memo(function GameCover({
         className={`${styles.coverImg} ${fitClass} ${className ?? ""}`}
         loading="lazy"
         decoding="async"
+        onLoad={handleLoad}
       />
     );
   }
@@ -181,10 +240,19 @@ export const GameCover = memo(function GameCover({
     return null;
   }
 
+  const palette = pickFallbackPalette(name);
   return (
-    <div className={`${styles.fallback} ${className ?? ""}`} aria-hidden="true">
-      <span className={styles.initials}>{initialsFor(name)}</span>
-      {platform ? <span className={styles.platform}>{platform}</span> : null}
+    <div
+      className={`${styles.fallback} ${className ?? ""}`}
+      style={{ background: palette.bg }}
+      aria-hidden="true"
+    >
+      <span
+        className={styles.fallbackOrb}
+        style={{ background: palette.orb }}
+        aria-hidden="true"
+      />
+      <span className={styles.fallbackLabel}>{shortCoverLabel(name)}</span>
     </div>
   );
 });

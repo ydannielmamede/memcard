@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useBackend, type LiveConnectionState } from "../app/providers/BackendContext";
+import { ActionIcon } from "../components/ui/ActionIcon";
 import { LinkButton, Button } from "../components/ui/Button";
 import { formatDateTime, formatTimeOnly } from "../services/formatters";
 import { Tag, type TagTone } from "../components/ui/Tag";
@@ -167,7 +168,7 @@ export const Topbar = memo(function Topbar({
             <Tag tone={status.tone} dot={status.dot}>
               {status.label}
               <span className={styles.statusChevron} aria-hidden="true">
-                ▾
+                <ActionIcon name="chevron-down" size={13} />
               </span>
             </Tag>
           </button>

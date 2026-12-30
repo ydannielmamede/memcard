@@ -84,7 +84,7 @@ export function GamesToolbar({ variant, query, onQueryChange, onOpenDialog }: Ga
             ▦ Grade
           </Link>
           <span className={`${styles.pill} ${styles.viewActive}`}>
-            ☷ Tabela
+            ☷ Lista
           </span>
         </>
       ) : (
@@ -93,7 +93,7 @@ export function GamesToolbar({ variant, query, onQueryChange, onOpenDialog }: Ga
             ▦ Grade
           </span>
           <Link to="/games/table" className={`${styles.pill} ${styles.viewInactive}`}>
-            ☷ Tabela
+            ☷ Lista
           </Link>
         </>
       )}

@@ -30,7 +30,11 @@ import type {
   GameMediaFetchResultDto,
   GameRunInstallerInputDto,
   GameSourceInspectionDto,
+  GameUninstallInputDto,
+  GameUninstallInspectDto,
+  GameUninstallResultDto,
   GamesPageDto,
+  RemovedLibraryGameDto,
   GameSyncComparisonDto,
   GameSyncProbeInputDto,
   InstallProgressEventDto,
@@ -501,6 +505,15 @@ export const tauriClient = {
     call<AutomationSettingsSnapshotDto>("sgdb_key_set", { apiKey }),
   sgdbKeyClear: () =>
     call<AutomationSettingsSnapshotDto>("sgdb_key_clear"),
+  gameListRemovedFolders: () =>
+    call<RemovedLibraryGameDto[]>("game_list_removed_folders"),
+  gameInspectUninstall: (gameName: string, appId?: string | null) =>
+    call<GameUninstallInspectDto>("game_inspect_uninstall", {
+      gameName,
+      appId: appId ?? null,
+    }),
+  gameUninstallFromPc: (input: GameUninstallInputDto) =>
+    call<GameUninstallResultDto>("game_uninstall_from_pc", { input }),
 
   // Auto Sync confiança, Deep Link e Atualizações automáticas
   steamCloseAndApplyWrappers: () =>

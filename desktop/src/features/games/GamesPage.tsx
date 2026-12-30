@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useNavigate, Link, useLocation } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionIcon } from "../../components/ui/ActionIcon";
 import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
@@ -14,13 +16,20 @@ import {
   isRecompPlatform,
   resolveGamePlatformLabel,
 } from "../../services/platformLabels";
-import { formatDateTime, pluralize } from "../../services/formatters";
+import { formatCardSaveFooter, formatDateTime, pluralize } from "../../services/formatters";
 import { normalizeCommandError, tauriClient } from "../../services/tauriClient";
-import type { GameSummaryDto, GameSyncComparisonDto, GamesPageDto } from "../../services/types";
+import type {
+  GameSummaryDto,
+  GameSyncComparisonDto,
+  GamesPageDto,
+  StorageLibraryDto,
+} from "../../services/types";
+import { AddGameSheet } from "../game-onboarding/AddGameSheet";
+import { UninstallGameSheet } from "../game-onboarding/UninstallGameSheet";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
 import { buildLocalOnlyGames, type LocalOnlyGame } from "./localGames";
 import { GameCard } from "./components/GameCard";
-import { GameCover } from "./components/GameCover";
+import { GameCover, pickFallbackPalette, shortCoverLabel } from "./components/GameCover";
 import { GamesTable } from "./components/GamesTable";
 import { GamesToolbar } from "./components/GamesToolbar";
 import { SafeLibraryNotice } from "./components/SafeLibraryNotice";
@@ -32,15 +41,9 @@ import {
 } from "./mocks/catalog";
 import styles from "./GamesPage.module.css";
 
-const GRID_CARD_MIN_WIDTH = 172;
-const GRID_COLUMN_GAP = 18;
-
 function computeGridCols(containerWidth: number): number {
   if (containerWidth <= 0) return 4;
-  return Math.max(
-    1,
-    Math.floor((containerWidth + GRID_COLUMN_GAP) / (GRID_CARD_MIN_WIDTH + GRID_COLUMN_GAP)),
-  );
+  return Math.max(1, Math.floor((containerWidth + 16) / (200 + 16)));
 }
 
 type UnifiedGameItem =
@@ -53,12 +56,30 @@ type UnifiedGameItem =
 export function GamesPage({ variant }: { variant?: string }) {
   const activeVariant = normalizeGamesVariant(variant);
   const location = useLocation();
+  const navigate = useNavigate();
   const backend = useBackend();
   const { openDialog } = useDialog();
+  const toast = useOptionalToast();
   const [deletedBanner, setDeletedBanner] = useState<string | null>(() => {
     const state = location.state as { deletedMessage?: string } | null;
     return state?.deletedMessage ?? null;
   });
+  const [addGameOpen, setAddGameOpen] = useState(false);
+  const [libraries, setLibraries] = useState<StorageLibraryDto[]>([]);
+  const [uninstallTarget, setUninstallTarget] = useState<{
+    name: string;
+    gameId?: number;
+    appId?: string | null;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    name: string;
+    gameId?: number;
+    localSlug?: string;
+    localPath?: string | null;
+    isPc?: boolean;
+  } | null>(null);
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState(activeVariant === "platform-pc" ? "PC" : "");
   const [favoritesOnly, setFavoritesOnly] = useState(activeVariant === "favorites");
@@ -199,6 +220,39 @@ export function GamesPage({ variant }: { variant?: string }) {
     if (!needsFullCatalogIndex || hasLoadedCatalogIndexRef.current) return;
     void loadFullServerCatalog();
   }, [needsFullCatalogIndex, loadFullServerCatalog]);
+
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    const onSilentRefresh = () => {
+      void loadGames();
+    };
+    window.addEventListener("memcard:silent-refresh", onSilentRefresh);
+    return () => window.removeEventListener("memcard:silent-refresh", onSilentRefresh);
+  }, [backend.isTauri, loadGames]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!backend.isTauri || !addGameOpen) return;
+    void tauriClient
+      .listStorageLibraries()
+      .then((libs) => setLibraries(Array.isArray(libs) ? libs : []))
+      .catch(() => {});
+  }, [addGameOpen, backend.isTauri]);
 
   const filteredGames = useMemo(
     () => (backend.isTauri ? [] : filterCatalogGames(activeVariant, query)),
@@ -443,17 +497,28 @@ export function GamesPage({ variant }: { variant?: string }) {
           </span>
         }
         actions={
-          <input
-            type="search"
-            aria-label="Buscar jogos"
-            placeholder="Buscar jogo ou plataforma"
-            value={query}
-            onChange={(e) => {
-              setPage(1);
-              setQuery(e.target.value);
-            }}
-            className={styles.searchInput}
-          />
+          <div className={styles.headerActions}>
+            <div className={styles.searchWrapper}>
+              <span className={styles.searchIcon} aria-hidden="true">
+                <ActionIcon name="search" size={14} />
+              </span>
+              <input
+                type="search"
+                aria-label="Buscar jogos"
+                placeholder="Buscar jogo ou plataforma"
+                value={query}
+                onChange={(e) => {
+                  setPage(1);
+                  setQuery(e.target.value);
+                }}
+                className={styles.searchInput}
+              />
+            </div>
+            <Button tone="accent" onClick={() => setAddGameOpen(true)}>
+              <ActionIcon name="plus" size={15} />
+              Adicionar jogo…
+            </Button>
+          </div>
         }
       />
       <div className={styles.content} ref={gridContainerRef}>
@@ -493,7 +558,8 @@ export function GamesPage({ variant }: { variant?: string }) {
               className={`${styles.pill} ${pendingOnly ? styles.pillActive : pendingCount > 0 ? styles.pillPending : ""}`}
               onClick={() => setPendingOnly((v) => !v)}
             >
-              {pendingCount > 0 ? `Pendentes · ${pendingCount}` : "Pendentes"}
+              <ActionIcon name="clock" size={13} />
+              <span>{pendingCount > 0 ? `Pendentes · ${pendingCount}` : "Pendentes"}</span>
             </button>
             <button
               type="button"
@@ -503,7 +569,8 @@ export function GamesPage({ variant }: { variant?: string }) {
                 setFavoritesOnly((v) => !v);
               }}
             >
-              Favoritos
+              <ActionIcon name={favoritesOnly ? "star-filled" : "star"} size={13} />
+              <span>Favoritos</span>
             </button>
             {livePlatforms.map((plat) => (
               <button
@@ -523,7 +590,8 @@ export function GamesPage({ variant }: { variant?: string }) {
               className={`${styles.pill} ${conflictsOnly ? styles.pillActive : ""}`}
               onClick={() => setConflictsOnly((v) => !v)}
             >
-              Com conflitos
+              <ActionIcon name="alert" size={13} />
+              <span>Com conflitos</span>
             </button>
           </div>
 
@@ -534,16 +602,17 @@ export function GamesPage({ variant }: { variant?: string }) {
               aria-pressed={viewMode === "cards"}
               onClick={() => setViewMode("cards")}
             >
-              Grade
+              <ActionIcon name="grid" size={14} />
+              <span>Grade</span>
             </button>
-            <span aria-hidden="true">·</span>
             <button
               type="button"
               className={`${styles.viewBtn} ${viewMode === "table" ? styles.viewBtnActive : ""}`}
               aria-pressed={viewMode === "table"}
               onClick={() => setViewMode("table")}
             >
-              Lista
+              <ActionIcon name="list" size={14} />
+              <span>Lista</span>
             </button>
           </div>
         </div>
@@ -606,7 +675,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                      {local.kind === "recomp" ? "Nativo / Recomp" : "PC"}
+                      {local.kind === "recomp" ? "Recompilados" : "PC"}
                     </span>
                     <span role="cell">0</span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
@@ -636,9 +705,13 @@ export function GamesPage({ variant }: { variant?: string }) {
                           hasMedia={game.hasCover ?? true}
                         />
                       </span>
-                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {game.isFavorite ? "★ " : ""}
-                        {game.name}
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {game.isFavorite ? (
+                          <span style={{ color: "var(--text-warning)", display: "inline-flex", flexShrink: 0 }} aria-hidden="true">
+                            <ActionIcon name="star-filled" size={12} />
+                          </span>
+                        ) : null}
+                        <span>{game.name}</span>
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
@@ -682,50 +755,113 @@ export function GamesPage({ variant }: { variant?: string }) {
             {pageItems.map((item, idx) => {
               if (item.kind === "local") {
                 const { local } = item;
-                const monogram =
-                  local.name
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((w) => w[0]?.toUpperCase() ?? "")
-                    .join("") || "PC";
+                const palette = pickFallbackPalette(local.name);
+                const isMenuOpen = contextMenu?.localSlug === local.slug && contextMenu?.name === local.name;
                 return (
-                  <Link
+                  <div
                     key={`local-${local.kind}-${local.slug}`}
-                    to={`/games/local/${local.slug}`}
-                    title={local.name}
-                    aria-label={local.name}
-                    className={styles.liveCard}
+                    className={[
+                      styles.liveCard,
+                      isMenuOpen ? styles.liveCardMenuOpen : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({
+                        x: Math.min(e.clientX, window.innerWidth - 248),
+                        y: Math.min(e.clientY, window.innerHeight - 220),
+                        name: local.name,
+                        localSlug: local.slug,
+                        localPath: local.path ?? null,
+                        isPc: true,
+                      });
+                    }}
                   >
-                    <div
+                    <Link
+                      to={`/games/local/${local.slug}`}
+                      title={local.name}
+                      aria-label={local.name}
                       className={styles.liveCoverFrame}
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "flex-end",
-                        padding: 14,
-                        gap: 4,
-                        background: "var(--surface-panel-elevated)",
-                        borderColor: "var(--border-default)",
-                      }}
+                      style={{ background: palette.bg }}
                     >
-                      <span style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.1 }}>
-                        {monogram}
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: "absolute",
+                          top: "-12%",
+                          right: "-12%",
+                          width: "78%",
+                          aspectRatio: "1 / 1",
+                          borderRadius: 9999,
+                          background: palette.orb,
+                          pointerEvents: "none",
+                        }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: "absolute",
+                          left: 14,
+                          bottom: 12,
+                          right: 14,
+                          fontSize: 13,
+                          fontWeight: 800,
+                          letterSpacing: "0.03em",
+                          color: "#f4f5f7",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {shortCoverLabel(local.name)}
                       </span>
-                      <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.25 }}>
+                    </Link>
+                    <div className={styles.cardTitleRow}>
+                      <span
+                        className={styles.cardTitle}
+                        onClick={() => navigate(`/games/local/${local.slug}`)}
+                      >
                         {local.name}
                       </span>
-                      <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}>
-                        {local.kind === "recomp" ? "PC · Nativo / Recomp" : "PC · Local"}
+                      <button
+                        type="button"
+                        className={styles.cardMoreBtn}
+                        aria-label={`Mais ações para ${local.name}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setContextMenu({
+                            x: Math.min(Math.max(12, rect.right - 232), window.innerWidth - 248),
+                            y: Math.min(rect.bottom + 6, window.innerHeight - 220),
+                            name: local.name,
+                            localSlug: local.slug,
+                            localPath: local.path ?? null,
+                            isPc: true,
+                          });
+                        }}
+                      >
+                        <ActionIcon name="more-horizontal" size={16} />
+                      </button>
+                    </div>
+                    <div className={styles.cardMetaRow}>
+                      <div className={styles.cardMetaLeft}>
+                        <span className={styles.platformPill}>
+                          {local.kind === "recomp" ? "Recompilados" : "PC"}
+                        </span>
+                      </div>
+                      <span
+                        className={local.accessible ? styles.statusPillInfo : styles.statusPillPending}
+                      >
+                        <ActionIcon name={local.accessible ? "clock" : "alert"} size={12} />
+                        <span>{local.accessible ? "Aguardando 1º save" : "Pasta ausente"}</span>
                       </span>
                     </div>
-                    <div className={styles.liveStatusLine}>
-                      <StatusBadge
-                        tone={local.accessible ? "info" : "warning"}
-                        label={local.accessible ? "Aguardando 1º save" : "Pasta ausente"}
-                      />
+                    <div className={styles.cardFooter}>
+                      {local.accessible ? "Apenas neste PC" : "Pasta não encontrada"}
                     </div>
-                  </Link>
+                  </div>
                 );
               }
 
@@ -736,25 +872,52 @@ export function GamesPage({ variant }: { variant?: string }) {
                 backend.pcAgent!.activeGame!.trim().toLowerCase() === game.name.trim().toLowerCase();
               const prof = getSwitchProfileBadge(game.name, game.platform);
               const cmp = syncStatusMap[game.id];
-              const showBadge = hasConflict || (cmp && cmp.state !== "synced");
-              const hasArt = game.hasCover !== false;
+              const platLabel = resolveGamePlatformLabel(game, backend.switchAgent?.games);
+              const isPcEntry =
+                platLabel === "PC" ||
+                platLabel === "Recompilados" ||
+                Boolean(
+                  backend.pcAgent?.games.some(
+                    (g) => g.name.trim().toLowerCase() === game.name.trim().toLowerCase(),
+                  ),
+                );
+              const isMenuOpen = contextMenu?.gameId === game.id;
+              const showConflict = hasConflict || cmp?.state === "diverged";
+              const showPending = !showConflict && Boolean(cmp && isPendingSyncState(cmp.state));
+              const footerText = formatCardSaveFooter({
+                lastModified: game.lastModified,
+                latestSize: game.latestSize,
+                versionCount: game.versionCount,
+              });
               return (
-                <Link
+                <div
                   key={game.id}
-                  to={`/games/${game.id}`}
-                  viewTransition
-                  title={game.name}
-                  aria-label={game.name}
                   style={{ animationDelay: `${Math.min(idx, 11) * 28}ms` }}
                   className={[
                     styles.liveCard,
-                    hasConflict ? styles.liveCardConflict : "",
+                    showConflict ? styles.liveCardConflict : "",
                     isPlaying ? styles.liveCardPlaying : "",
+                    isMenuOpen ? styles.liveCardMenuOpen : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextMenu({
+                      x: Math.min(e.clientX, window.innerWidth - 248),
+                      y: Math.min(e.clientY, window.innerHeight - 220),
+                      name: game.name,
+                      gameId: game.id,
+                      localPath: cmp?.local?.path ?? null,
+                      isPc: isPcEntry,
+                    });
+                  }}
                 >
-                  <div
+                  <Link
+                    to={`/games/${game.id}`}
+                    viewTransition
+                    title={game.name}
+                    aria-label={game.name}
                     className={styles.liveCoverFrame}
                     style={{ viewTransitionName: `game-cover-${game.id}` }}
                   >
@@ -772,47 +935,66 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     ) : null}
                     {game.isFavorite ? (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          position: "absolute",
-                          top: 8,
-                          right: 8,
-                          padding: "3px 6px",
-                          borderRadius: 999,
-                          background: "rgba(11, 12, 14, 0.72)",
-                          color: "var(--text-warning)",
-                          fontSize: 11.5,
-                          lineHeight: 1,
-                        }}
-                      >
-                        ★
+                      <span className={styles.favoriteBadge} aria-hidden="true">
+                        <ActionIcon name="star-filled" size={12} />
                       </span>
                     ) : null}
-                    {!hasArt ? (
-                      <div className={styles.liveCoverScrim}>
-                        <h2 className={styles.liveCoverTitle}>
-                          {game.name}
-                        </h2>
-                      </div>
+                  </Link>
+                  <div className={styles.cardTitleRow}>
+                    <span
+                      className={styles.cardTitle}
+                      onClick={() => navigate(`/games/${game.id}`)}
+                    >
+                      {game.name}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.cardMoreBtn}
+                      aria-label={`Mais ações para ${game.name}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setContextMenu({
+                          x: Math.min(Math.max(12, rect.right - 232), window.innerWidth - 248),
+                          y: Math.min(rect.bottom + 6, window.innerHeight - 220),
+                          name: game.name,
+                          gameId: game.id,
+                          localPath: cmp?.local?.path ?? null,
+                          isPc: isPcEntry,
+                        });
+                      }}
+                    >
+                      <ActionIcon name="more-horizontal" size={16} />
+                    </button>
+                  </div>
+                  <div className={styles.cardMetaRow}>
+                    <div className={styles.cardMetaLeft}>
+                      <span className={styles.platformPill}>{platLabel}</span>
+                      {prof ? <span className={styles.profilePill}>{prof}</span> : null}
+                    </div>
+                    {showConflict ? (
+                      <span className={styles.statusPillConflict}>
+                        <ActionIcon name="alert" size={12} />
+                        <span>Conflito</span>
+                      </span>
+                    ) : showPending ? (
+                      <span className={styles.statusPillPending}>
+                        <ActionIcon name="clock" size={12} />
+                        <span>Pendente</span>
+                      </span>
                     ) : (
-                      <span className="sr-only">{game.name}</span>
+                      <span
+                        className={styles.statusCheck}
+                        title="Sincronizado"
+                        aria-label="Sincronizado"
+                      >
+                        <ActionIcon name="check" size={15} />
+                      </span>
                     )}
                   </div>
-                  {showBadge || prof ? (
-                    <div className={styles.liveStatusLine}>
-                      {cmp && cmp.state !== "synced" ? (
-                        <SyncOriginBadge state={cmp.state} />
-                      ) : hasConflict ? (
-                        <span className={styles.statusDotRow}>
-                          <span className={styles.dotDanger} aria-hidden="true" />
-                          <span>Conflito</span>
-                        </span>
-                      ) : <span />}
-                      {prof ? <span style={{ fontSize: 11.5, color: "var(--text-muted-soft)" }}>{prof}</span> : null}
-                    </div>
-                  ) : null}
-                </Link>
+                  <div className={styles.cardFooter}>{footerText}</div>
+                </div>
               );
             })}
           </div>
@@ -846,6 +1028,133 @@ export function GamesPage({ variant }: { variant?: string }) {
           </div>
         ) : null}
       </div>
+
+      {contextMenu ? (
+        <div
+          className={styles.contextMenu}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+          aria-label={`Ações para ${contextMenu.name}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.contextMenuItem}
+            onClick={() => {
+              const name = contextMenu.name;
+              setContextMenu(null);
+              void tauriClient
+                .runPcAgentSync(name)
+                .then(() => {
+                  toast.success(`Sincronização de "${name}" concluída.`);
+                  void loadGames();
+                })
+                .catch((err) => toast.error(normalizeCommandError(err).message));
+            }}
+          >
+            <ActionIcon name="sync" size={15} />
+            <span>Sincronizar agora</span>
+          </button>
+          {contextMenu.localPath ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.contextMenuItem}
+              onClick={() => {
+                const p = contextMenu.localPath!;
+                setContextMenu(null);
+                void tauriClient.openLocalSaveDir(p).catch((err) => {
+                  toast.error(normalizeCommandError(err).message);
+                });
+              }}
+            >
+              <ActionIcon name="folder" size={15} />
+              <span>Abrir pasta do jogo</span>
+            </button>
+          ) : null}
+          {contextMenu.isPc && contextMenu.gameId ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.contextMenuItem}
+              onClick={() => {
+                const id = contextMenu.gameId!;
+                setContextMenu(null);
+                navigate(`/games/${id}?tab=pc`);
+              }}
+            >
+              <ActionIcon name="settings" size={15} />
+              <span>Gerenciar prefixo Proton…</span>
+            </button>
+          ) : null}
+          {contextMenu.isPc ? (
+            <>
+              <div className={styles.contextMenuDivider} role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className={`${styles.contextMenuItem} ${styles.contextMenuDanger}`}
+                onClick={() => {
+                  const name = contextMenu.name;
+                  const gameId = contextMenu.gameId;
+                  setContextMenu(null);
+                  setUninstallTarget({ name, gameId });
+                }}
+              >
+                <ActionIcon name="trash" size={15} />
+                <span>Desinstalar deste PC…</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {addGameOpen ? (
+        <AddGameSheet
+          steamRunning={Boolean(backend.pcAgent?.steamRunning)}
+          libraries={libraries}
+          protonTools={[]}
+          createDesktopIconsOnDesktop={true}
+          onClose={() => setAddGameOpen(false)}
+          onCompleted={(res) => {
+            setAddGameOpen(false);
+            toast.success(`"${res.gameName}" adicionado!`);
+            void loadGames();
+            void backend.refreshPcAgent();
+          }}
+        />
+      ) : null}
+
+      <UninstallGameSheet
+        open={uninstallTarget !== null}
+        gameName={uninstallTarget?.name ?? ""}
+        appId={uninstallTarget?.appId ?? null}
+        onClose={() => setUninstallTarget(null)}
+        onOpenPcSync={() => {
+          setUninstallTarget(null);
+          navigate("/pc-sync");
+        }}
+        onDeleteFromServer={
+          uninstallTarget?.gameId
+            ? () => {
+                const id = uninstallTarget.gameId!;
+                setUninstallTarget(null);
+                navigate(`/games/${id}?tab=options`);
+              }
+            : undefined
+        }
+        onUninstalled={(res) => {
+          setUninstallTarget(null);
+          toast.success(
+            res.warnings.length > 0
+              ? `"${res.gameName}" limpo com aviso: ${res.warnings.join(" · ")}`
+              : `"${res.gameName}" removido deste PC (saves preservados no servidor).`,
+          );
+          void backend.refreshPcAgent();
+          void loadGames();
+        }}
+      />
     </>
   );
 }

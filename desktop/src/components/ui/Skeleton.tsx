@@ -25,7 +25,7 @@ export function Skeleton({ width, height = 14, radius, className, style }: Skele
   );
 }
 
-/** Grade de placeholders com proporção 2:3 para carregamento do catálogo de jogos. */
+/** Grade de placeholders com proporção 4:3 (Figma v3) para carregamento do catálogo de jogos. */
 export function GameCardSkeletonGrid({ count = 12 }: { count?: number }) {
   return (
     <div className={styles.grid} role="status" aria-busy="true" aria-label="Carregando jogos…">
@@ -36,7 +36,9 @@ export function GameCardSkeletonGrid({ count = 12 }: { count?: number }) {
           style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}
         >
           <span className={[styles.cover, "mc-shimmer"].join(" ")} aria-hidden="true" />
-          <Skeleton width="72%" height={12} />
+          <Skeleton width="68%" height={13} />
+          <Skeleton width="38%" height={18} radius={6} />
+          <Skeleton width="55%" height={10} />
         </div>
       ))}
     </div>

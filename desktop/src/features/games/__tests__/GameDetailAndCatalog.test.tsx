@@ -264,7 +264,13 @@ describe("Unified Games catalog & per-game sync controls", () => {
   it("GamesPage merges local-only PC games with 'Aguardando 1º save' badge and links to /games/local/:slug", async () => {
     renderWithProviders("/games");
 
-    expect(await screen.findByText("Stardew Valley")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Stardew Valley" })).toHaveAttribute(
+        "href",
+        "/games/7",
+      );
+    });
+    expect(screen.getByText("Stardew Valley")).toBeInTheDocument();
     expect(await screen.findByText("Lego Batman")).toBeInTheDocument();
     expect(screen.getAllByText("Aguardando 1º save").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("link", { name: /Lego Batman/ })).toHaveAttribute(

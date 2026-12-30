@@ -9,8 +9,10 @@ use crate::domain::models::{
     AutomationSettingsSnapshotDto, AutomationSettingsUpdateDto, DesktopLauncherApplyResultDto,
     DetectedLibraryGameDto, GameCommitPipelineInputDto, GameCommitPipelineResultDto,
     GameExtractArchiveInputDto, GameExtractArchiveResultDto, GameInstallerRunResultDto,
-    GameRunInstallerInputDto, GameSourceInspectionDto, LudusaviMatchDto, PendingSteamShortcutDto,
-    SgdbArtworkBundleDto, SteamQueueApplyResultDto, CREDENTIAL_REF_SGDB_API_KEY,
+    GameRunInstallerInputDto, GameSourceInspectionDto, GameUninstallInputDto,
+    GameUninstallInspectDto, GameUninstallResultDto, LudusaviMatchDto, PendingSteamShortcutDto,
+    RemovedLibraryGameDto, SgdbArtworkBundleDto, SteamQueueApplyResultDto,
+    CREDENTIAL_REF_SGDB_API_KEY,
 };
 use crate::infrastructure::local::activity_monitor::scan_libraries_for_new_games;
 use crate::infrastructure::local::game_installer::{
@@ -316,6 +318,52 @@ pub async fn sgdb_key_clear(
             .delete(CREDENTIAL_REF_SGDB_API_KEY)
             .map_err(CommandErrorDto::from)?;
         build_automation_settings_snapshot(&st)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn game_list_removed_folders(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<RemovedLibraryGameDto>, CommandErrorDto> {
+    let st = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        crate::infrastructure::local::game_uninstall::list_removed_library_games(&st)
+            .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn game_inspect_uninstall(
+    state: State<'_, Arc<AppState>>,
+    game_name: String,
+    app_id: Option<String>,
+) -> Result<GameUninstallInspectDto, CommandErrorDto> {
+    let st = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        crate::infrastructure::local::game_uninstall::inspect_game_for_uninstall(
+            &st,
+            &game_name,
+            app_id.as_deref(),
+        )
+        .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| DomainError::Unexpected(format!("Falha interna: {e}")).to_dto())?
+}
+
+#[tauri::command]
+pub async fn game_uninstall_from_pc(
+    state: State<'_, Arc<AppState>>,
+    input: GameUninstallInputDto,
+) -> Result<GameUninstallResultDto, CommandErrorDto> {
+    let st = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        crate::infrastructure::local::game_uninstall::uninstall_game_from_pc(&st, input)
+            .map_err(Into::into)
     })
     .await
     .map_err(|e| DomainError::Unexpected(format!("Falha interna: {e}")).to_dto())?

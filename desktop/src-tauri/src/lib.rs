@@ -237,6 +237,9 @@ pub fn run() {
             commands::game_automation::automation_settings_set,
             commands::game_automation::sgdb_key_set,
             commands::game_automation::sgdb_key_clear,
+            commands::game_automation::game_list_removed_folders,
+            commands::game_automation::game_inspect_uninstall,
+            commands::game_automation::game_uninstall_from_pc,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar o MemCard Desktop");

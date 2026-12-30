@@ -22,7 +22,6 @@ describe("PcSyncPage (Este PC)", () => {
   it("renders Este PC header, only 2 tabs (Geral & Prefixos), agent card, and automation items", () => {
     renderPcSyncRoute();
 
-    expect(screen.getByText("SINCRONIZAÇÃO")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Este PC" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Geral/ })).toHaveAttribute(
       "aria-selected",

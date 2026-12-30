@@ -1326,3 +1326,52 @@ export type AutomationSettingsUpdateDto = {
   createDesktopIconsOnDesktop?: boolean;
   cleanOrphanDesktopLaunchers?: boolean;
 };
+
+export type RemovedLibraryGameDto = {
+  gameName: string;
+  appId: string | null;
+  exePath: string | null;
+  folderPath: string;
+  libraryLabel: string;
+  hasSteamShortcut: boolean;
+  hasDesktopLauncher: boolean;
+  prefixPath: string | null;
+  prefixSizeBytes: number | null;
+  inPcConfig: boolean;
+};
+
+export type GameUninstallInspectDto = {
+  gameName: string;
+  folderPath: string | null;
+  folderExists: boolean;
+  folderSizeBytes: number;
+  appId: string | null;
+  hasSteamShortcut: boolean;
+  hasDesktopLauncher: boolean;
+  prefixPath: string | null;
+  prefixSizeBytes: number | null;
+  inPcConfig: boolean;
+  steamRunning: boolean;
+};
+
+export type GameUninstallInputDto = {
+  gameName: string;
+  appId?: string | null;
+  deleteGameFolder: boolean;
+  removeSteamShortcut: boolean;
+  removeDesktopLaunchers: boolean;
+  quarantinePrefix: boolean;
+  removeFromPcConfig: boolean;
+  closeSteamFirst?: boolean;
+};
+
+export type GameUninstallResultDto = {
+  gameName: string;
+  folderDeleted: boolean;
+  bytesFreed: number;
+  shortcutsRemoved: number;
+  desktopLaunchersRemoved: number;
+  prefixQuarantined: boolean;
+  pcConfigRemoved: boolean;
+  warnings: string[];
+};

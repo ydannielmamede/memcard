@@ -305,7 +305,7 @@ export function PrefixAssignSheet({
             disabled={busy}
             onClick={onCancel}
           >
-            ✕
+            <ActionIcon name="x" size={16} />
           </button>
         </div>
 

@@ -11,6 +11,16 @@
   animation: mc-modal-backdrop-in var(--dur-fast, 150ms) ease-out both;
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  .backdrop {
+    backdrop-filter: none;
+    background: rgba(11, 12, 14, 0.86);
+  }
+  :global([data-theme="light"]) .backdrop {
+    background: rgba(17, 19, 24, 0.72);
+  }
+}
+
 .backdropExit {
   animation: mc-modal-backdrop-out 160ms var(--ease-exit, ease-in) forwards;
 }
@@ -48,7 +58,7 @@
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;

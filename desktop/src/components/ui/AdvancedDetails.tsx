@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { shouldAnimateExit } from "../../styles/motion";
+import { ActionIcon } from "./ActionIcon";
 import styles from "./AdvancedDetails.module.css";
 
 type AdvancedDetailsProps = {
@@ -62,7 +63,7 @@ export function AdvancedDetails({
       <summary className={styles.summary} onClick={handleSummaryClick}>
         <span>{title}</span>
         <span className={styles.chevron} aria-hidden="true">
-          ▸
+          <ActionIcon name="chevron-right" size={14} />
         </span>
       </summary>
       <div className={styles.collapseGrid}>

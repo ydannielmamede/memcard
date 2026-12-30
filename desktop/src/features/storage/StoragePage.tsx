@@ -12,7 +12,7 @@ import { Panel } from "../../components/ui/Panel";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
-import { formatDateTime, pluralize } from "../../services/formatters";
+import { formatCleanBytes, formatDateTime, pluralize } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { BackgroundJobDto, StoragePruneResultDto, StorageSnapshotDto } from "../../services/types";
 import { LocalLibrariesPanel } from "./components/LocalLibrariesPanel";
@@ -22,12 +22,7 @@ import { TaskQueuePanel } from "./components/TaskQueuePanel";
 import styles from "./StoragePage.module.css";
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
+  return formatCleanBytes(bytes);
 }
 
 function isNoOpScanJob(job: BackgroundJobDto): boolean {
@@ -106,11 +101,19 @@ export function StoragePage(_props: { variant?: string }) {
     if (backend.isTauri) void loadStorage();
   }, [backend.isTauri, loadStorage]);
 
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    const onSilentRefresh = () => {
+      void loadStorage();
+    };
+    window.addEventListener("memcard:silent-refresh", onSilentRefresh);
+    return () => window.removeEventListener("memcard:silent-refresh", onSilentRefresh);
+  }, [backend.isTauri, loadStorage]);
+
   if (!backend.isTauri) {
     return (
       <>
         <PageHeader
-          eyebrow="SISTEMA"
           title="Armazenamento"
           subtitle="Acompanhe tarefas e libere espaço removendo versões antigas com segurança."
         />
@@ -153,7 +156,6 @@ export function StoragePage(_props: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="SISTEMA"
         title="Armazenamento"
         subtitle="Veja quanto espaço seus saves ocupam, acompanhe tarefas e limpe versões antigas."
       />

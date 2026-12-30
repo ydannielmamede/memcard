@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionIcon } from "../../components/ui/ActionIcon";
 import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
@@ -10,9 +11,10 @@ import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
-import { pluralize } from "../../services/formatters";
+import { formatCleanBytes, pluralize } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   GameDetailDto,
@@ -20,6 +22,7 @@ import type {
   PrefixAssignInputDto,
   PrefixHubSnapshotDto,
 } from "../../services/types";
+import { UninstallGameSheet } from "../game-onboarding/UninstallGameSheet";
 import { GamePrefixCard } from "../prefixes/GamePrefixCard";
 import { PrefixAssignSheet } from "../prefixes/PrefixAssignSheet";
 import { resolveGamePrefixContext } from "../prefixes/prefixFormat";
@@ -41,11 +44,7 @@ import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(2)} MB`;
+  return formatCleanBytes(bytes);
 }
 
 function extractPcFolderFromVersions(versions: Array<{ relativePath: string }>): string | null {
@@ -91,10 +90,30 @@ export function GameDetailPage({
   localOnly?: boolean;
 }) {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const backend = useBackend();
   const { openDialog } = useDialog();
   const toast = useOptionalToast();
+
+  const tabParam = searchParams.get("tab");
+  const initialTab: "saves" | "pc" | "options" =
+    tabParam === "pc" || tabParam === "options" ? tabParam : "saves";
+  const [detailTab, setDetailTab] = useState<"saves" | "pc" | "options">(initialTab);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+
+  useEffect(() => {
+    if (tabParam === "saves" || tabParam === "pc" || tabParam === "options") {
+      setDetailTab(tabParam);
+    }
+  }, [tabParam]);
+
+  const handleSelectDetailTab = (next: "saves" | "pc" | "options") => {
+    setDetailTab(next);
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", next);
+    setSearchParams(params, { replace: true });
+  };
 
   const numericId =
     !localOnly && slug && /^\d+$/.test(slug) ? Number.parseInt(slug, 10) : null;
@@ -181,6 +200,15 @@ export function GameDetailPage({
     if (backend.isTauri && numericId) {
       void loadDetail();
     }
+  }, [backend.isTauri, numericId, loadDetail]);
+
+  useEffect(() => {
+    if (!backend.isTauri || !numericId) return;
+    const onSilentRefresh = () => {
+      void loadDetail();
+    };
+    window.addEventListener("memcard:silent-refresh", onSilentRefresh);
+    return () => window.removeEventListener("memcard:silent-refresh", onSilentRefresh);
   }, [backend.isTauri, numericId, loadDetail]);
 
   const loadSyncComparison = useCallback(async (target: GameDetailDto) => {
@@ -1298,7 +1326,9 @@ export function GameDetailPage({
               }}
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <span aria-hidden="true">{prefixExpanded ? "▾" : "▸"}</span>
+                <span style={{ display: "inline-flex" }} aria-hidden="true">
+                  <ActionIcon name={prefixExpanded ? "chevron-down" : "chevron-right"} size={14} />
+                </span>
                 <span>Ambiente Windows e compatibilidade</span>
                 <StatusBadge
                   tone={
@@ -1452,12 +1482,14 @@ export function GameDetailPage({
                   forcePullBusy={pullBusy || syncActionBusy}
                   showTestAutosync={Boolean(matchedPcGame)}
                   testingAutosync={testingAutosync}
+                  showUninstall={Boolean(isPcGame || matchedPcGame)}
                   onRefresh={() => void loadDetail()}
                   onForcePull={() => setConfirmLocalPull(true)}
                   onTestAutosync={() => void handleTestAutosync()}
                   onUpdateCover={() => void fetchMediaFromSgdb(detail.id, "cover", true)}
                   onUpdateBanner={() => void fetchMediaFromSgdb(detail.id, "banner", true)}
                   onOpenLocalDir={() => void handleOpenLocalSaveDir()}
+                  onUninstall={() => setUninstallOpen(true)}
                   onDeleteAllSaves={() => {
                     setShowGameDeleteConfirm((v) => !v);
                     setDeleteVersionId(null);
@@ -1533,18 +1565,6 @@ export function GameDetailPage({
                       {syncActionBusy ? "Sincronizando…" : "Sincronizar"}
                     </Button>
                   ) : null}
-                  <Button
-                    disabled={!canRestore || deleteBusy || restoreBusy}
-                    title={
-                      !canRestore
-                        ? "Upload direto protegido: requer permissão de escrita e restauração habilitada no servidor."
-                        : "Enviar arquivo de save manualmente para o servidor"
-                    }
-                    onClick={() => setUploadDialogOpen(true)}
-                  >
-                    <TimelineIcon name="upload" size={15} />
-                    Enviar save manual…
-                  </Button>
                   <button
                     type="button"
                     className={[
@@ -1657,6 +1677,19 @@ export function GameDetailPage({
       ) : null}
 
       {detail ? (
+        <SegmentedControl<"saves" | "pc" | "options">
+          ariaLabel="Seções do jogo"
+          value={detailTab}
+          onChange={handleSelectDetailTab}
+          options={[
+            { value: "saves", label: "Saves e histórico" },
+            { value: "pc", label: "Este PC e compatibilidade" },
+            { value: "options", label: "Opções" },
+          ]}
+        />
+      ) : null}
+
+      {detail && detailTab === "saves" ? (
         <SaveOriginComparisonCard
           comparison={syncComparison}
           loading={syncComparisonLoading}
@@ -1679,55 +1712,9 @@ export function GameDetailPage({
         />
       ) : null}
 
-      {detail && isPcGame && backend.isTauri && prefixSnapshot ? (
-        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button
-            type="button"
-            aria-expanded={prefixExpanded}
-            onClick={() => setPrefixExpanded((v) => !v)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              width: "100%",
-              padding: "13px 18px",
-              borderRadius: "var(--radius-lg)",
-              border: "1px solid var(--border-default)",
-              background: "var(--surface-panel)",
-              color: "var(--text-primary)",
-              fontSize: 13.5,
-              fontWeight: 600,
-            }}
-          >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span aria-hidden="true">{prefixExpanded ? "▾" : "▸"}</span>
-              <span>Ambiente Windows e compatibilidade</span>
-              <StatusBadge
-                tone={
-                  gamePrefixCtx?.activePrefix?.health === "corrupted"
-                    ? "danger"
-                    : gamePrefixCtx?.activePrefix
-                      ? "success"
-                      : "neutral"
-                }
-                label={
-                  gamePrefixCtx?.activePrefix?.health === "corrupted"
-                    ? "Corrompido"
-                    : gamePrefixCtx?.activePrefix
-                      ? "Ativo"
-                      : "Não detectado"
-                }
-              />
-              <span style={{ fontSize: 12.5, fontWeight: 400, color: "var(--text-muted-soft)" }}>
-                {gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
-                {gamePrefixCtx?.activePrefix
-                  ? ` · ${pluralize(gamePrefixCtx.activePrefix.saveFileCount, "arquivo de usuário", "arquivos de usuário")}`
-                  : ""}
-              </span>
-            </span>
-          </button>
-          {prefixExpanded ? (
+      {detail && detailTab === "pc" ? (
+        <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {isPcGame && backend.isTauri && prefixSnapshot ? (
             <GamePrefixCard
               prefix={gamePrefixCtx?.activePrefix ?? null}
               binding={gamePrefixCtx?.binding ?? null}
@@ -1742,20 +1729,49 @@ export function GameDetailPage({
               onChangePrefix={() => setPrefixSheetOpen(true)}
               onQuickChangeProton={handleQuickChangeProton}
             />
+          ) : !jksvFolder ? (
+            <Panel>
+              <h2 className={styles.versionsTitle}>Sem configuração local necessária</h2>
+              <p className={styles.meta}>
+                Este jogo sincroniza diretamente pelo servidor ou emulador (ex.: RetroArch), sem prefixo Proton vinculado.
+              </p>
+            </Panel>
+          ) : null}
+          {jksvFolder ? (
+            <Panel>
+              <SwitchProfilePicker
+                jksvFolder={jksvFolder}
+                initialProfiles={jksvVersionProfiles}
+              />
+            </Panel>
           ) : null}
         </section>
       ) : null}
 
-      {detail ? (
-        <div className={styles.detailGrid}>
+      {detail && detailTab === "saves" ? (
+        <div className={styles.detailGridSingle}>
           <section className={styles.timelineSection}>
-            <div className={styles.timelineHeader}>
-              <h2 className={styles.versionsTitle}>
-                Linha do tempo · {pluralize(detail.versions.length, "versão", "versões")}
-              </h2>
-              <p className={styles.meta}>
-                Restaure uma versão ou fixe um save para protegê-lo da retenção automática.
-              </p>
+            <div className={styles.timelineHeader} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+              <div>
+                <h2 className={styles.versionsTitle}>
+                  Linha do tempo · {pluralize(detail.versions.length, "versão", "versões")}
+                </h2>
+                <p className={styles.meta}>
+                  Restaure uma versão ou fixe um save para protegê-lo da retenção automática.
+                </p>
+              </div>
+              <Button
+                disabled={!canRestore || deleteBusy || restoreBusy}
+                title={
+                  !canRestore
+                    ? "Upload direto protegido: requer permissão de escrita e restauração habilitada no servidor."
+                    : "Enviar arquivo de save manualmente para o servidor"
+                }
+                onClick={() => setUploadDialogOpen(true)}
+              >
+                <TimelineIcon name="upload" size={14} />
+                Enviar save manual…
+              </Button>
             </div>
             <div className={styles.timelineList}>
               {detail.versions.map((v, idx) => {
@@ -1963,42 +1979,73 @@ export function GameDetailPage({
               })}
             </div>
           </section>
+        </div>
+      ) : null}
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <Panel className={styles.policyCard}>
-              <h2 className={styles.versionsTitle}>Política deste jogo</h2>
-              <p className={styles.meta}>
-                {detail.retentionKeepOverride !== null
-                  ? `Retenção personalizada: ${detail.retentionKeepOverride} versões.`
-                  : "Usando o padrão global do servidor."}
-              </p>
-              <label className={styles.policyField}>
-                <span className={styles.policyLabel}>Versões a manter (1–500)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  placeholder="global"
-                  value={retentionInput}
-                  disabled={!canWrite}
-                  onChange={(e) => setRetentionInput(e.target.value)}
-                  className={styles.retentionInput}
-                />
-              </label>
-              <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
-                Salvar retenção
-              </Button>
+      {detail && detailTab === "options" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <Panel className={styles.policyCard}>
+            <h2 className={styles.versionsTitle}>Política deste jogo</h2>
+            <p className={styles.meta}>
+              {detail.retentionKeepOverride !== null
+                ? `Retenção personalizada: ${detail.retentionKeepOverride} versões.`
+                : "Usando o padrão global do servidor."}
+            </p>
+            <label className={styles.policyField}>
+              <span className={styles.policyLabel}>Versões a manter (1–500)</span>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                placeholder="global"
+                value={retentionInput}
+                disabled={!canWrite}
+                onChange={(e) => setRetentionInput(e.target.value)}
+                className={styles.retentionInput}
+              />
+            </label>
+            <Button disabled={!canWrite} onClick={() => void handleSaveRetention()}>
+              Salvar retenção
+            </Button>
+          </Panel>
+
+          {isPcGame || matchedPcGame ? (
+            <Panel>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+                <div>
+                  <h2 className={styles.versionsTitle}>Desinstalar deste PC</h2>
+                  <p className={styles.meta}>
+                    Remove pasta local, atalho Steam, arquivos .desktop e prefixo Proton. Seus saves no servidor permanecem intactos.
+                  </p>
+                </div>
+                <Button tone="danger" onClick={() => setUninstallOpen(true)}>
+                  Desinstalar deste PC…
+                </Button>
+              </div>
             </Panel>
+          ) : null}
 
-            {jksvFolder ? (
-              <Panel>
-                <SwitchProfilePicker
-                  jksvFolder={jksvFolder}
-                  initialProfiles={jksvVersionProfiles}
-                />
-              </Panel>
-            ) : null}
-          </div>
+          <Panel>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+              <div>
+                <h2 className={styles.versionsTitle}>Zona de perigo</h2>
+                <p className={styles.meta}>
+                  Apaga definitivamente todas as versões e snapshots deste jogo no servidor.
+                </p>
+              </div>
+              <Button
+                tone="danger"
+                disabled={!canRestore || deleteBusy}
+                onClick={() => {
+                  setShowGameDeleteConfirm(true);
+                  setDeleteVersionId(null);
+                  setRestoreVersionId(null);
+                }}
+              >
+                Apagar todos os saves…
+              </Button>
+            </div>
+          </Panel>
         </div>
       ) : null}
 
@@ -2059,6 +2106,41 @@ export function GameDetailPage({
           busy={prefixBusy}
           onCancel={() => setPrefixSheetOpen(false)}
           onSubmit={handleAssignPrefix}
+        />
+      ) : null}
+
+      {detail ? (
+        <UninstallGameSheet
+          open={uninstallOpen}
+          gameName={localPcGameName || detail.name}
+          appId={
+            gamePrefixCtx?.binding?.appId ??
+            gamePrefixCtx?.activePrefix?.linkedGames[0]?.appId ??
+            null
+          }
+          onClose={() => setUninstallOpen(false)}
+          onOpenPcSync={() => {
+            setUninstallOpen(false);
+            navigate("/pc-sync");
+          }}
+          onDeleteFromServer={
+            canRestore
+              ? () => {
+                  setUninstallOpen(false);
+                  setShowGameDeleteConfirm(true);
+                }
+              : undefined
+          }
+          onUninstalled={(res) => {
+            setUninstallOpen(false);
+            toast.success(
+              res.warnings.length > 0
+                ? `"${res.gameName}" limpo com aviso: ${res.warnings.join(" · ")}`
+                : `"${res.gameName}" removido deste PC (saves preservados no servidor).`,
+            );
+            void backend.refreshPcAgent();
+            void loadDetail();
+          }}
         />
       ) : null}
     </div>

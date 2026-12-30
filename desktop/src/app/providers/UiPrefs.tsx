@@ -11,6 +11,7 @@ import { isTauriRuntime } from "../../services/tauriClient";
 
 export type Theme = "dark" | "light";
 export type ThemeMode = "system" | "dark" | "light";
+export type TextScale = "100" | "112" | "125";
 
 type UiPrefs = {
   theme: Theme;
@@ -18,6 +19,8 @@ type UiPrefs = {
   followsSystem: boolean;
   setThemeMode: (mode: ThemeMode) => void;
   toggleTheme: () => void;
+  textScale: TextScale;
+  setTextScale: (scale: TextScale) => void;
   compact: boolean;
   toggleCompact: () => void;
   reducedMotion: boolean;
@@ -52,6 +55,17 @@ function readStoredThemeMode(): ThemeMode {
     /* ignore storage errors */
   }
   return isTauriRuntime() ? "system" : "dark";
+}
+
+function readStoredTextScale(): TextScale {
+  if (typeof window === "undefined") return "100";
+  try {
+    const raw = window.localStorage.getItem("memcard.textScale");
+    if (raw === "100" || raw === "112" || raw === "125") return raw;
+  } catch {
+    /* ignore */
+  }
+  return "100";
 }
 
 function readStoredCompact(): boolean {
@@ -104,6 +118,7 @@ function pulseThemeTransition() {
 
 export function UiPrefsProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredThemeMode);
+  const [textScale, setTextScaleState] = useState<TextScale>(readStoredTextScale);
   const [systemTheme, setSystemTheme] = useState<Theme>(detectSystemTheme);
   const [compact, setCompact] = useState<boolean>(readStoredCompact);
   const [reducedMotion, setReducedMotionState] = useState<boolean>(readStoredReducedMotion);
@@ -188,6 +203,10 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.dataset.textScale = textScale;
+  }, [textScale]);
+
+  useEffect(() => {
     document.documentElement.dataset.compact = String(compact);
   }, [compact]);
 
@@ -200,6 +219,15 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
     setThemeModeState(mode);
     try {
       window.localStorage.setItem("memcard.theme", mode);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const setTextScale = useCallback((scale: TextScale) => {
+    setTextScaleState(scale);
+    try {
+      window.localStorage.setItem("memcard.textScale", scale);
     } catch {
       /* ignore */
     }
@@ -291,6 +319,8 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
       followsSystem,
       setThemeMode,
       toggleTheme,
+      textScale,
+      setTextScale,
       compact,
       toggleCompact,
       reducedMotion,
@@ -308,6 +338,8 @@ export function UiPrefsProvider({ children }: { children: ReactNode }) {
       followsSystem,
       setThemeMode,
       toggleTheme,
+      textScale,
+      setTextScale,
       compact,
       toggleCompact,
       reducedMotion,

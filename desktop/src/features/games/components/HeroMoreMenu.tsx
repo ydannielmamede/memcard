@@ -17,6 +17,7 @@ export type HeroMoreMenuProps = {
   forcePullBusy?: boolean;
   showTestAutosync?: boolean;
   testingAutosync?: boolean;
+  showUninstall?: boolean;
   showDeleteAll?: boolean;
   onRefresh: () => void;
   onForcePull?: () => void;
@@ -24,6 +25,7 @@ export type HeroMoreMenuProps = {
   onUpdateCover: () => void;
   onUpdateBanner: () => void;
   onOpenLocalDir: () => void;
+  onUninstall?: () => void;
   onDeleteAllSaves: () => void;
 };
 
@@ -36,11 +38,12 @@ export function HeroMoreMenu({
   localSaveDir,
   canRestore,
   deleteBusy,
-  showRefresh = true,
+  showRefresh = false,
   showForcePull = false,
   forcePullBusy = false,
   showTestAutosync = false,
   testingAutosync = false,
+  showUninstall = false,
   showDeleteAll = true,
   onRefresh,
   onForcePull,
@@ -48,6 +51,7 @@ export function HeroMoreMenu({
   onUpdateCover,
   onUpdateBanner,
   onOpenLocalDir,
+  onUninstall,
   onDeleteAllSaves,
 }: HeroMoreMenuProps) {
   const [open, setOpen] = useState(false);
@@ -191,6 +195,19 @@ export function HeroMoreMenu({
             >
               <TimelineIcon name="folder" size={14} />
               <span>Abrir pasta local do save</span>
+            </button>
+          ) : null}
+
+          {showUninstall && onUninstall ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={[styles.item, styles.itemDanger].join(" ")}
+              disabled={deleteBusy}
+              onClick={() => runItem(onUninstall)}
+            >
+              <TimelineIcon name="trash" size={14} />
+              <span>Desinstalar deste PC…</span>
             </button>
           ) : null}
 

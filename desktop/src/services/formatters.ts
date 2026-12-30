@@ -144,3 +144,36 @@ export function formatSaveMetaLine(opts: {
   if (opts.reason) parts.push(opts.reason);
   return parts.join(" · ");
 }
+
+export function formatCardSaveFooter(opts: {
+  lastModified?: string | null;
+  latestSize?: number | null;
+  versionCount?: number;
+  now?: Date;
+}): string {
+  const parts: string[] = [];
+  if (opts.lastModified) {
+    const date = new Date(opts.lastModified);
+    if (!Number.isNaN(date.getTime())) {
+      const now = opts.now ?? new Date();
+      const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+      const hhmm = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      if (diffDays === 0) {
+        parts.push(`Hoje, ${hhmm}`);
+      } else if (diffDays === 1) {
+        parts.push(`Ontem, ${hhmm}`);
+      } else {
+        const dayMonth = date
+          .toLocaleDateString("pt-BR", { day: "numeric", month: "short" })
+          .replace(/\./g, "")
+          .replace(/\s+de\s+/i, " ");
+        parts.push(dayMonth);
+      }
+    }
+  }
+  const sz = formatCleanBytes(opts.latestSize);
+  if (sz) parts.push(sz);
+  if (parts.length > 0) return parts.join(" · ");
+  return opts.versionCount ? pluralize(opts.versionCount, "versão", "versões") : "Sem saves ainda";
+}

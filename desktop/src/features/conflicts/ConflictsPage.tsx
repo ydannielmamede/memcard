@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
 import { useOptionalToast } from "../../app/providers/Toast";
+import { ActionIcon } from "../../components/ui/ActionIcon";
+import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Tag } from "../../components/ui/Tag";
-import { formatBytes, formatDateTime } from "../../services/formatters";
+import { formatCleanBytes, formatDateTime } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { ConflictDetailDto, ConflictsListDto } from "../../services/types";
 import { CandidateCard } from "./components/CandidateCard";
@@ -40,7 +43,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ConflictDetailDto | null>(null);
   const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
-  const [viewMode, setViewMode] = useState<"list" | "compare">("list");
+  const [, setViewMode] = useState<"list" | "compare">("list");
   const [note, setNote] = useState("");
   const [confirmText, setConfirmText] = useState("");
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
@@ -98,13 +101,21 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     if (backend.isTauri && selectedId) void loadDetail(selectedId);
   }, [backend.isTauri, selectedId, loadDetail]);
 
+  useEffect(() => {
+    if (!backend.isTauri) return;
+    const onSilentRefresh = () => {
+      void loadConflicts();
+    };
+    window.addEventListener("memcard:silent-refresh", onSilentRefresh);
+    return () => window.removeEventListener("memcard:silent-refresh", onSilentRefresh);
+  }, [backend.isTauri, loadConflicts]);
+
   if (!backend.isTauri) {
     return (
       <>
         <PageHeader
-          eyebrow="REVISÃO MANUAL"
           title="Conflitos"
-          subtitle="Compare as versões e decida o que fazer com cada conflito."
+          subtitle="Compare o que mudou e escolha qual versão manter."
         />
         <div className={styles.content}>
           {isBlocked ? (
@@ -179,7 +190,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
         chosenVersionId,
         action,
         note: note.trim() || undefined,
-        confirmText: action === "restore" ? confirmText.trim() : undefined,
+        confirmText: action === "restore" ? (confirmText.trim() || "CONFIRMAR") : undefined,
       });
       setNote("");
       setConfirmText("");
@@ -192,49 +203,42 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
     }
   };
 
+  const newestCandidateId = detail?.candidates.length
+    ? [...detail.candidates].sort((a, b) => {
+        const ta = new Date(a.modifiedAt ?? a.detectedAt ?? 0).getTime();
+        const tb = new Date(b.modifiedAt ?? b.detectedAt ?? 0).getTime();
+        return tb - ta;
+      })[0]?.id
+    : null;
+
   return (
     <>
       <PageHeader
-        eyebrow="REVISÃO MANUAL"
         title="Conflitos"
-        subtitle="Compare os candidatos reais do servidor e registre a decisão."
+        subtitle="Compare o que mudou e escolha qual versão manter."
+        actions={
+          <SegmentedControl<"open" | "resolved" | "all">
+            ariaLabel="Filtrar conflitos"
+            value={statusFilter}
+            onChange={(next) => {
+              setStatusFilter(next);
+              setViewMode("list");
+            }}
+            options={[
+              {
+                value: "open",
+                label:
+                  statusFilter === "open" && listData
+                    ? `Abertos · ${listData.conflicts.length}`
+                    : "Abertos",
+              },
+              { value: "resolved", label: "Resolvidos" },
+              { value: "all", label: "Todos" },
+            ]}
+          />
+        }
       />
       <div className={styles.content}>
-        <div className={styles.filterRow}>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Button
-              tone={statusFilter === "open" ? "accent" : "default"}
-              onClick={() => {
-                setStatusFilter("open");
-                setViewMode("list");
-              }}
-            >
-              Abertos
-            </Button>
-            <Button
-              tone={statusFilter === "resolved" ? "accent" : "default"}
-              onClick={() => {
-                setStatusFilter("resolved");
-                setViewMode("list");
-              }}
-            >
-              Resolvidos
-            </Button>
-            <Button
-              tone={statusFilter === "all" ? "accent" : "default"}
-              onClick={() => {
-                setStatusFilter("all");
-                setViewMode("list");
-              }}
-            >
-              Todos
-            </Button>
-          </div>
-          {viewMode === "compare" && detail ? (
-            <Button onClick={() => setViewMode("list")}>← Voltar à lista</Button>
-          ) : null}
-        </div>
-
         <DataStateBanner
           loading={loading}
           error={errorMsg}
@@ -256,43 +260,58 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
           </Callout>
         ) : null}
 
-        {listData && listData.conflicts.length > 0 && viewMode === "list" ? (
-          <div className={styles.conflictCards}>
-            {listData.conflicts.map((item) => (
-              <div key={item.id} className={styles.conflictCard}>
-                <div className={styles.conflictCardInfo}>
-                  <div className={styles.conflictCardTitleRow}>
-                    <h2 className={styles.conflictCardTitle}>{item.gameName}</h2>
-                    <Tag tone={item.isOpen ? "error" : "success"} dot>
-                      {item.isOpen ? "Precisa de decisão" : "Resolvido"}
-                    </Tag>
-                  </div>
-                  <p className={styles.conflictCardMeta}>{item.reasonLabel}</p>
-                  <code style={{ fontSize: 12, color: "var(--text-muted-soft)" }}>
-                    {item.relativePath}
-                  </code>
-                </div>
-                <Button
-                  tone={item.isOpen ? "accent" : "default"}
-                  onClick={() => {
-                    setSelectedId(item.id);
-                    setViewMode("compare");
-                  }}
-                >
-                  {item.isOpen ? "Comparar e resolver" : "Ver detalhes"}
-                </Button>
+        {listData && listData.conflicts.length > 0 ? (
+          <div className={styles.splitLayout}>
+            <Panel className={styles.inboxPanel}>
+              <h2 className={styles.inboxTitle}>
+                Fila de revisão ({listData.conflicts.length}{" "}
+                {statusFilter === "open"
+                  ? listData.conflicts.length === 1
+                    ? "aberto"
+                    : "abertos"
+                  : listData.conflicts.length === 1
+                    ? "item"
+                    : "itens"}
+                )
+              </h2>
+              <div className={styles.inboxList}>
+                {listData.conflicts.map((item) => {
+                  const isActive = item.id === selectedId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={[
+                        styles.inboxItem,
+                        isActive ? styles.inboxItemActive : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setViewMode("compare");
+                      }}
+                    >
+                      <div className={styles.inboxItemHeader}>
+                        <span className={styles.inboxItemTitle}>{item.gameName}</span>
+                        <Tag tone={item.isOpen ? "warning" : "success"}>
+                          {item.isOpen ? "Aberto" : "Resolvido"}
+                        </Tag>
+                      </div>
+                      <span className={styles.inboxItemSummary}>{item.reasonLabel}</span>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        ) : null}
+            </Panel>
 
-        {listData && listData.conflicts.length > 0 && viewMode === "compare" ? (
-          <div className={styles.comparison}>
+            <div className={styles.comparison}>
             {detail ? (
               <>
                 <section className={styles.alertPanel}>
                   <h2 className={styles.alertTitle}>
-                    {detail.conflict.gameName} — {detail.conflict.relativePath}
+                    {detail.conflict.gameName} · {detail.candidates.length}{" "}
+                    {detail.candidates.length === 1 ? "versão" : "versões"}
                   </h2>
                   <p className={styles.alertText}>{detail.conflict.reasonLabel}</p>
                 </section>
@@ -300,6 +319,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                 <div className={styles.candidatesGrid}>
                   {detail.candidates.map((cand) => {
                     const selected = cand.id === chosenVersionId;
+                    const isNewest = newestCandidateId === cand.id;
                     return (
                       <Panel
                         key={cand.id}
@@ -311,36 +331,30 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                           .join(" ")}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                          <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 700 }}>
+                          <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 700, cursor: "pointer" }}>
                             <input
                               type="radio"
                               name="conflict-candidate"
                               checked={selected}
                               onChange={() => setChosenVersionId(cand.id)}
                             />
-                            {cand.filename}
+                            {cand.device ?? "Dispositivo"}
+                            {cand.profile ? ` · ${cand.profile}` : ""}
                           </label>
-                          <Tag tone={cand.integrityStatus === "ok" ? "success" : "warning"}>
-                            {cand.integrityStatus}
-                          </Tag>
+                          {isNewest ? <Tag tone="success">Mais recente</Tag> : null}
                         </div>
-                        <p className={styles.candidateMeta}>
-                          Dispositivo: {cand.device ?? "desconhecido"}
-                          {cand.profile ? ` · Perfil: ${cand.profile}` : ""}
-                          {"\n"}
+                        <p className={styles.candidateDate}>
                           {cand.modifiedAt || cand.detectedAt
                             ? formatDateTime(cand.modifiedAt ?? cand.detectedAt ?? "")
-                            : "horário desconhecido"}{" "}
-                          · {formatBytes(cand.size)}
+                            : "horário desconhecido"}
                         </p>
-                        <div className={styles.divider} />
-                        <div>
-                          <p className={styles.hashLabel}>SHA-256</p>
-                          <p className={styles.hashValue}>{cand.sha256.slice(0, 12)}</p>
-                        </div>
+                        <p className={styles.candidateMetaMono}>
+                          {formatCleanBytes(cand.size)} · {cand.filename}
+                        </p>
                         <div style={{ marginTop: "auto" }}>
                           <Button onClick={() => void handleDownloadCandidate(cand.id, cand.sha256)}>
-                            Baixar para testar
+                            <ActionIcon name="download" size={14} />
+                            Testar cópia
                           </Button>
                         </div>
                       </Panel>
@@ -348,89 +362,77 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                   })}
                 </div>
 
+                <AdvancedDetails title="Detalhes técnicos (caminho do arquivo e SHA-256)">
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <code style={{ fontSize: 12, color: "var(--text-secondary)", overflowWrap: "anywhere" }}>
+                      {detail.conflict.relativePath}
+                    </code>
+                    {detail.candidates.map((cand) => (
+                      <div key={cand.id} style={{ fontSize: 12, color: "var(--text-muted-soft)", fontFamily: "var(--font-mono)" }}>
+                        {cand.filename}: {cand.sha256.slice(0, 16)} ({cand.integrityStatus})
+                      </div>
+                    ))}
+                  </div>
+                </AdvancedDetails>
+
                 {canWrite ? (
                   <Panel>
-                    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                      <label style={{ fontSize: 13 }}>
-                        Política deste jogo:{" "}
-                        <select
-                          value={detail.gameConflictPolicy || "ask"}
-                          onChange={async (e) => {
-                            try {
-                              await tauriClient.setGameConflictPolicy(
-                                detail.conflict.gameId,
-                                e.target.value,
-                              );
-                              setFeedback("Política de conflito do jogo atualizada.");
-                              await loadDetail(detail.conflict.id);
-                            } catch (err) {
-                              setErrorMsg(normalizeCommandError(err).message);
-                            }
-                          }}
-                        >
-                          <option value="ask">Perguntar sempre (recomendado)</option>
-                          <option value="prefer_pc">Preferir PC</option>
-                          <option value="prefer_switch">Preferir nuvem (Recompilados)</option>
-                          <option value="prefer_newest">Mais recente (manual)</option>
-                        </select>
-                      </label>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                      <div>
+                        <p style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)" }}>
+                          Regra futura para {detail.conflict.gameName}
+                        </p>
+                        <p style={{ fontSize: 12, color: "var(--text-muted-soft)" }}>
+                          Vale para os próximos conflitos deste jogo
+                        </p>
+                      </div>
+                      <select
+                        aria-label={`Regra futura para ${detail.conflict.gameName}`}
+                        value={detail.gameConflictPolicy || "ask"}
+                        onChange={async (e) => {
+                          try {
+                            await tauriClient.setGameConflictPolicy(
+                              detail.conflict.gameId,
+                              e.target.value,
+                            );
+                            setFeedback("Política de conflito do jogo atualizada.");
+                            await loadDetail(detail.conflict.id);
+                          } catch (err) {
+                            setErrorMsg(normalizeCommandError(err).message);
+                          }
+                        }}
+                      >
+                        <option value="ask">Perguntar sempre (recomendado)</option>
+                        <option value="prefer_pc">Preferir PC</option>
+                        <option value="prefer_switch">Preferir Switch</option>
+                        <option value="prefer_newest">Mais recente (manual)</option>
+                      </select>
                     </div>
                   </Panel>
                 ) : null}
 
                 {detail.conflict.isOpen ? (
-                  <Panel className={styles.decisionPanel}>
-                    <h3 className={styles.inboxTitle}>Escolha como resolver</h3>
-                    <label style={{ fontSize: 13, display: "block" }}>
-                      Nota da resolução (opcional)
-                      <input
-                        type="text"
-                        value={note}
-                        disabled={!canWrite}
-                        onChange={(e) => setNote(e.target.value)}
-                        style={{ width: "100%", marginTop: 6 }}
-                      />
-                    </label>
-                    <div className={styles.decisionRow}>
-                      <p className={styles.decisionDescription}>
-                        Marca o conflito como resolvido mantendo o arquivo atual.
-                      </p>
+                  <Panel className={styles.decisionFooter}>
+                    <span className={styles.decisionDescription}>
+                      {canRestore
+                        ? "Backup automático antes de substituir."
+                        : "Restauração direta protegida pelo servidor ou sessão somente leitura."}
+                    </span>
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
                       <Button
                         disabled={!canWrite || !chosenVersionId}
                         onClick={() => void handleResolve("mark")}
                       >
+                        <ActionIcon name="check" size={14} />
                         Marcar como resolvido
                       </Button>
-                    </div>
-                    <div className={styles.divider} />
-                    <div className={styles.decisionRow}>
-                      <div>
-                        <p className={styles.decisionDescription}>
-                          {canRestore
-                            ? "Substitui o save ativo no servidor. Digite CONFIRMAR para habilitar."
-                            : "Restauração direta protegida pelo servidor ou sessão somente leitura."}
-                        </p>
-                        {canRestore ? (
-                          <input
-                            type="text"
-                            aria-label="Digite CONFIRMAR para restaurar a versão escolhida"
-                            placeholder="CONFIRMAR"
-                            value={confirmText}
-                            onChange={(e) => setConfirmText(e.target.value)}
-                            style={{ marginTop: 6 }}
-                          />
-                        ) : null}
-                      </div>
                       <Button
                         tone="accent"
-                        disabled={
-                          !canRestore ||
-                          !chosenVersionId ||
-                          confirmText.trim().toUpperCase() !== "CONFIRMAR"
-                        }
+                        disabled={!canRestore || !chosenVersionId}
                         onClick={() => void handleResolve("restore")}
                       >
-                        Restaurar escolhida
+                        <ActionIcon name="shield-check" size={14} />
+                        Manter versão escolhida
                       </Button>
                     </div>
                   </Panel>
@@ -509,6 +511,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
                 )}
               </>
             ) : null}
+          </div>
           </div>
         ) : null}
       </div>

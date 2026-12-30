@@ -2490,6 +2490,58 @@ pub struct PreRegisteredPcGameSpec {
     pub wrapped: bool,
 }
 
+/// Remove uma entrada de jogo em `memcard-pc-sync/config.json` por nome exato ou canônico.
+/// Preserva todas as demais entradas e grava atomicamente.
+pub fn remove_game_from_pc_agent_config(config_path: &Path, game_name: &str) -> AppResult<bool> {
+    if !config_path.is_file() {
+        return Ok(false);
+    }
+    let want_trimmed = game_name.trim();
+    if want_trimmed.is_empty() {
+        return Ok(false);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|err| {
+        DomainError::Unexpected(format!(
+            "Falha ao ler config do agente PC ({}): {err}",
+            config_path.display()
+        ))
+    })?;
+    let mut root: Value = serde_json::from_str(&raw).map_err(|err| {
+        DomainError::Unexpected(format!(
+            "Config do agente PC inválida ({}): {err}",
+            config_path.display()
+        ))
+    })?;
+    let Some(games) = root.get_mut("games").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+    let want_canon = crate::domain::game_name::canonical_game_key(want_trimmed);
+    let before = games.len();
+    games.retain(|item| {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            return true;
+        };
+        let n_trim = name.trim();
+        if n_trim.eq_ignore_ascii_case(want_trimmed) {
+            return false;
+        }
+        if !want_canon.is_empty()
+            && crate::domain::game_name::canonical_game_key(n_trim) == want_canon
+        {
+            return false;
+        }
+        true
+    });
+    if games.len() == before {
+        return Ok(false);
+    }
+    let serialized = serde_json::to_vec_pretty(&root).map_err(|err| {
+        DomainError::Unexpected(format!("Falha ao serializar config do agente PC: {err}"))
+    })?;
+    atomic_write_bytes(config_path, &serialized, false)?;
+    Ok(true)
+}
+
 /// Pré-registra ou atualiza um jogo Windows/Proton em `memcard-pc-sync/config.json` antes mesmo do 1º save.
 pub fn upsert_preregistered_pc_game(
     config_path: &Path,
@@ -4376,5 +4428,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(second, 0);
+    }
+
+    #[test]
+    fn remove_game_from_pc_agent_config_removes_matching_entry_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config.json");
+        let initial = serde_json::json!({
+            "games": [
+                { "name": "Hades II", "exe_path": "/lib/pc-games/Hades II/Hades2.exe" },
+                { "name": "Hollow Knight", "exe_path": "/lib/pc-games/Hollow Knight/HK.exe" }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        assert!(remove_game_from_pc_agent_config(&cfg_path, "hades ii").unwrap());
+        assert!(!remove_game_from_pc_agent_config(&cfg_path, "Hades II").unwrap());
+
+        let updated: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        let games = updated["games"].as_array().unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0]["name"].as_str(), Some("Hollow Knight"));
     }
 }

@@ -25,7 +25,6 @@ describe("ConflictsPage", () => {
   it("renders default state with inbox, candidate hashes, and manual actions", () => {
     renderConflictsRoute("/conflicts");
 
-    expect(screen.getByText("REVISÃO MANUAL")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Conflitos" })).toBeInTheDocument();
     expect(screen.getByText("△ 2 aguardando revisão")).toBeInTheDocument();
     expect(screen.getByText("Hollow Knight")).toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { useBackend } from "../../app/providers/BackendContext";
 import { useDialog } from "../../app/providers/Dialogs";
+import { ActionIcon } from "../../components/ui/ActionIcon";
 import { ActionMenu } from "../../components/ui/ActionMenu";
 import { AdvancedDetails } from "../../components/ui/AdvancedDetails";
 import { Button, LinkButton } from "../../components/ui/Button";
@@ -204,7 +205,6 @@ export function IntegrationsPage(_props: { variant?: string }) {
   return (
     <>
       <PageHeader
-        eyebrow="SINCRONIZAÇÃO"
         title="Conexões"
         subtitle="Servidor MemCard, pasta na nuvem e integrações deste computador em um só lugar."
       />
@@ -262,6 +262,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
                 items={[
                   {
                     id: "server-setup",
+                    icon: "settings",
                     label: showServerSetup
                       ? "Ocultar configuração do servidor"
                       : "Configurar / trocar servidor…",
@@ -271,12 +272,14 @@ export function IntegrationsPage(_props: { variant?: string }) {
                     ? [
                         {
                           id: "repair",
+                          icon: "refresh" as const,
                           label: "Reparear pasta na nuvem",
                           disabled: pairingBusy,
                           onSelect: () => void handlePairWebDav(),
                         },
                         {
                           id: "disconnect",
+                          icon: "trash" as const,
                           label: "Desconectar pasta na nuvem…",
                           danger: true,
                           dividerBefore: true,
@@ -308,25 +311,37 @@ export function IntegrationsPage(_props: { variant?: string }) {
           <AdvancedDetails title="Avançado (endereço do servidor e configuração manual)">
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div className={styles.formGrid}>
-                <input
-                  type="url"
-                  placeholder="https://memcard.home.arpa/dav/"
-                  value={davUrl}
-                  onChange={(e) => setDavUrl(e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Usuário da pasta na nuvem"
-                  value={davUser}
-                  onChange={(e) => setDavUser(e.target.value)}
-                />
-                <input
-                  type="password"
-                  placeholder="Senha (salva no cofre do sistema)"
-                  value={davPass}
-                  onChange={(e) => setDavPass(e.target.value)}
-                  autoComplete="off"
-                />
+                <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--text-primary)" }}>
+                  <span>Endereço WebDAV</span>
+                  <input
+                    id="webdav-url"
+                    type="url"
+                    placeholder="https://memcard.home.arpa/dav/"
+                    value={davUrl}
+                    onChange={(e) => setDavUrl(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--text-primary)" }}>
+                  <span>Usuário</span>
+                  <input
+                    id="webdav-user"
+                    type="text"
+                    placeholder="daniel"
+                    value={davUser}
+                    onChange={(e) => setDavUser(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--text-primary)" }}>
+                  <span>Senha (salva no cofre)</span>
+                  <input
+                    id="webdav-pass"
+                    type="password"
+                    placeholder="••••••••••••"
+                    value={davPass}
+                    onChange={(e) => setDavPass(e.target.value)}
+                    autoComplete="off"
+                  />
+                </label>
               </div>
               <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
                 <input
@@ -404,10 +419,7 @@ export function IntegrationsPage(_props: { variant?: string }) {
               </p>
             </div>
             {switchGamesCount === 0 ? (
-              <LinkButton
-                to="/pc-sync?expand=recomps"
-                tone={serverConnected && backend.webdav ? "accent" : "default"}
-              >
+              <LinkButton to="/pc-sync?expand=recomps">
                 Procurar jogos
               </LinkButton>
             ) : (
@@ -432,7 +444,10 @@ export function IntegrationsPage(_props: { variant?: string }) {
                     : "Diretório do RetroArch não encontrado neste computador.")}
               </p>
             </div>
-            <Button onClick={() => void handleScanRetroArch()}>Escanear</Button>
+            <Button onClick={() => void handleScanRetroArch()}>
+              <ActionIcon name="search" size={14} />
+              Escanear
+            </Button>
           </div>
 
           <div className={styles.divider} aria-hidden="true" />

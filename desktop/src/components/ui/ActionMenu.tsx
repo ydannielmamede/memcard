@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePresence } from "../../styles/motion";
+import { ActionIcon, type ActionIconName } from "./ActionIcon";
 import styles from "./ActionMenu.module.css";
 
 export type ActionMenuItem = {
   id: string;
   label: string;
+  icon?: ActionIconName;
   onSelect: () => void;
   disabled?: boolean;
   danger?: boolean;
@@ -32,7 +34,7 @@ type MenuCoords = { top: number; left: number; flipped: boolean };
 export function ActionMenu({
   items,
   ariaLabel = "Mais ações",
-  triggerLabel = "⋯",
+  triggerLabel,
   disabled = false,
   className,
 }: ActionMenuProps) {
@@ -134,7 +136,7 @@ export function ActionMenu({
           setOpen((prev) => !prev);
         }}
       >
-        {triggerLabel}
+        {triggerLabel ?? <ActionIcon name="more-horizontal" size={16} />}
       </button>
 
       {presence.mounted && typeof document !== "undefined"
@@ -177,7 +179,10 @@ export function ActionMenu({
                       item.onSelect();
                     }}
                   >
-                    <span>{item.label}</span>
+                    <span className={styles.itemRow}>
+                      {item.icon ? <ActionIcon name={item.icon} size={15} /> : null}
+                      <span>{item.label}</span>
+                    </span>
                     {item.description ? (
                       <span className={styles.itemDesc}>{item.description}</span>
                     ) : null}

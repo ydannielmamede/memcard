@@ -2,6 +2,7 @@ pub mod activity_monitor;
 pub mod app_updater;
 pub mod desktop_integration;
 pub mod game_installer;
+pub mod game_uninstall;
 pub mod ludusavi_manifest;
 pub mod overlap_detector;
 pub mod pc_agent;

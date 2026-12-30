@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useBackend } from "../app/providers/BackendContext";
+import { ActionIcon } from "../components/ui/ActionIcon";
 import { usePresence } from "../styles/motion";
 import styles from "./LiveGamePill.module.css";
 
@@ -129,7 +130,7 @@ export const LiveGamePill = memo(function LiveGamePill() {
         {rendered.mode === "pre_launch" || rendered.mode === "post_exit" ? (
           <span className={styles.spinner} />
         ) : rendered.mode === "done" ? (
-          <span className={styles.check}>✓</span>
+          <span className={styles.check}><ActionIcon name="check" size={12} /></span>
         ) : (
           <span className={styles.liveDot} />
         )}

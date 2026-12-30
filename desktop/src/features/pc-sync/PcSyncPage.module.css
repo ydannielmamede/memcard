@@ -3,6 +3,140 @@
   flex-direction: column;
   gap: 20px;
   width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.readinessBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 20px 24px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+}
+
+.readinessBannerOk {
+  border-color: var(--border-success);
+}
+
+.readinessBannerWarn {
+  border-color: var(--border-warning);
+}
+
+.readinessLeft {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.readinessIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+}
+
+.readinessIconOk {
+  background: var(--surface-success);
+  border-color: var(--border-success);
+  color: var(--text-success);
+}
+
+.readinessIconWarn {
+  background: var(--surface-warning);
+  border-color: var(--border-warning);
+  color: var(--text-warning);
+}
+
+.readinessCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.readinessTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.readinessSubtitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.removedPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.removedHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.removedTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.removedList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.removedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel-elevated);
+}
+
+:global([data-theme="light"]) .removedRow {
+  background: var(--surface-window);
+}
+
+.removedCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.removedGameName {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.removedMeta {
+  font-size: 0.78125rem;
+  color: var(--text-secondary);
 }
 
 .tabBar {

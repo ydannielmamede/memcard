@@ -413,7 +413,7 @@ fn is_valid_app_id(app_id: &str) -> bool {
     !app_id.is_empty() && app_id.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_managed_desktop_content(content: &str) -> bool {
+pub(crate) fn is_managed_desktop_content(content: &str) -> bool {
     content.contains(MANAGED_MARKER) || content.contains(LEGACY_SRM_MARKER)
 }
 
@@ -623,7 +623,7 @@ fn resolve_icon_with_source(
     (None, "missing".to_string())
 }
 
-fn extract_managed_app_id(content: &str) -> Option<String> {
+pub(crate) fn extract_managed_app_id(content: &str) -> Option<String> {
     if !is_managed_desktop_content(content) {
         return None;
     }

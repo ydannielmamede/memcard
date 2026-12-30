@@ -637,7 +637,7 @@ export function AddGameSheet({
             disabled={busy}
             onClick={onClose}
           >
-            ✕
+            <ActionIcon name="x" size={16} />
           </button>
         </div>
 
