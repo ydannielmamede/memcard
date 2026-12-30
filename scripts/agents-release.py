@@ -110,14 +110,17 @@ def main() -> int:
     manifest_path = ROOT / "panel/saves/client_scripts/agent_manifest.json"
     desktop_manifest_path = DESKTOP_RESOURCES / "agent-manifest.json"
     if args.check:
-        if not desktop_manifest_path.is_file():
-            print(f"Erro: manifesto desktop ausente: {desktop_manifest_path}", file=sys.stderr)
-            failed = True
-        elif manifest_path.is_file():
-            src_m = json.loads(manifest_path.read_text(encoding="utf-8"))
-            dst_m = json.loads(desktop_manifest_path.read_text(encoding="utf-8"))
-            if src_m.get("agents") != dst_m.get("agents"):
-                print("Erro: agentes em agent-manifest.json desktop divergem do canônico.", file=sys.stderr)
+        for path in (manifest_path, desktop_manifest_path):
+            try:
+                saved = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"Erro ao ler manifesto {path}: {exc}", file=sys.stderr)
+                failed = True
+                continue
+            # The source commit may precede the packaging commit.
+            if (not isinstance(saved, dict) or saved.get("schema") != manifest["schema"]
+                    or saved.get("agents") != manifest["agents"]):
+                print(f"Erro: manifesto não corresponde aos agentes atuais: {path}", file=sys.stderr)
                 failed = True
     else:
         manifest_path.write_text(manifest_text, encoding="utf-8")

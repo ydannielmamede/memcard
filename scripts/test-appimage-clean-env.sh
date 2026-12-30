@@ -58,6 +58,12 @@ for required in "$RCLONE_BIN" "$LUDUSAVI_BIN" "$PC_AGENT" "$SW_AGENT"; do
   fi
 done
 
+echo "[clean-env] Conferindo agentes e manifesto com as fontes do painel..."
+python3 "$ROOT/scripts/agents-release.py" --check
+cmp "$ROOT/panel/saves/client_scripts/agent_manifest.json" "$RES_DIR/agent-manifest.json"
+cmp "$ROOT/panel/saves/client_scripts/pc_save_sync.py" "$PC_AGENT"
+cmp "$ROOT/panel/saves/client_scripts/switch_pc_sync.py" "$SW_AGENT"
+
 echo "[clean-env] Validando binários embutidos dentro do AppImage..."
 python3 - "$RES_DIR/tools-manifest.json" "$RES_DIR/tools" <<'PY'
 import hashlib, json, subprocess, sys

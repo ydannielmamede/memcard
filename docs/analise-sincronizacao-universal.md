@@ -2,6 +2,8 @@
 
 Análise de 29/12/2026 sobre o commit `81139df`. Inclui servidor Django, agentes Python 1.3.10 e 2.6.0, desktop Linux e Android 1.2.1. O foco é o progresso do jogador ao trocar de aparelho. A avaliação da interface é baseada nos fluxos e textos do código. As reproduções usam dados sintéticos e não estimam a frequência dos problemas em produção.
 
+> **Atualização de 30/12/2026.** O [plano de entrega](../plan/roadmap-universal.md) registra as correções posteriores, os testes de regressão e o consumo observado. O parecer abaixo documenta o comportamento da revisão original.
+
 ## Parecer
 
 O MemCard já tem boas peças para backup pessoal, recuperação e automação por jogo. Eu o manteria em piloto para sincronização entre aparelhos. **Hoje, dois clientes podem discordar sobre qual versão usar, ambos indicar sucesso e um deles remover o arquivo do outro.** Isso precisa ser corrigido antes de tornar a automação mais abrangente ou silenciosa.

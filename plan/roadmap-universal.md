@@ -2,6 +2,20 @@
 
 Referência inicial em [auditoria de 29/12/2026](../docs/analise-sincronizacao-universal.md), revisão 81139df. O objetivo é fechar o jogo em A e continuar em B sem abrir o MemCard, preservando cada progresso mesmo quando a rede cai.
 
+## Situação em 30/12/2026
+
+**Recomendação atual · piloto controlado.** Os cenários críticos reproduzidos na auditoria têm regressões automatizadas. O envio manual no desktop ganhou comparação por arquivo com o Django. A garantia ainda depende de todos os escritores respeitarem o protocolo. Agentes WebDAV, versões antigas, dispositivos móveis e gravações externas podem produzir versões concorrentes.
+
+| Área | Evidência disponível | Falta para considerar excelente |
+|---|---|---|
+| Preservação | Testes de exclusão, conflito, captura instável e restauração interrompida | Recuperar conjuntos após queda real, inclusive com armazenamento cheio ou removido |
+| Continuidade | Dois estados locais e rclone real em A → B → A, monitor reiniciado e perfil trocado | Confirmar a continuação dentro do jogo em aparelhos distintos, incluindo Android e perfis diferentes |
+| Automação | Atalhos alimentam a fila dos monitores locais. A retomada depende de o monitor estar ativo ou ser iniciado depois | Unificar identidade, confirmar a revisão em cada dispositivo e mostrar pendências de vínculo na interface |
+| Facilidade | Conexão e status simplificados, sucessos rotineiros silenciosos nos agentes novos | Medir o primeiro uso, reduzir passos para ativar vários jogos e testar a recuperação de conflitos sem suporte |
+| Consumo | CPU abaixo de 0,5% no ensaio local dos agentes. Ambos excedem 30 MB de RSS | Reduzir o consumo residente e medir o conjunto com desktop, WebDAV, jogo e bateria |
+
+**Próxima entrega prioritária.** Construir a publicação condicional de um conjunto de vários arquivos com manifesto, base imutável e recibo por dispositivo. Testar duas publicações da mesma base, falha entre arquivos, repetição após perda de resposta e leitura por cliente antigo. Só avançar a versão ativa quando o conjunto inteiro estiver validado.
+
 ## Regras de entrega
 
 Cada fase tem um commit local com código, testes de regressão e evidência de validação. Separar subfases quando os clientes puderem ser lançados independentemente. Manter os formatos legados legíveis, preservar os arquivos originais e só promover um formato novo após testar a ida e volta. Usar dados sintéticos até a validação assistida com jogos reais. Distribuir clientes compatíveis antes de ativar mudanças de protocolo. Para reverter, manter as versões gravadas, desativar a função nova e permitir a recuperação pelo histórico.
@@ -13,14 +27,13 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
 - [x] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
 - [x] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
-
 - [x] 1F. Preservar progresso e cópias de segurança diante de uma exclusão remota em PC e recompilados.
 - [x] 1G. Validar destinos e conteúdo de restauração nos recompilados. Reverter falhas de escrita e bloquear o envio de conjuntos parciais após interrupção.
 
 ## 2 · Contrato de sincronização
 
 - [x] 2A. Fila durável nos monitores PC e recompilados. Testar 65 jogos, falhas consecutivas e reinício.
-- [ ] 2B. Unificar a fila com o atalho, proteger a base por conjunto entre processos e deduplicar publicações após perda de resposta.
+- [ ] 2B. Concluir proteção de base por conjunto e deduplicação quando outro aparelho publica entre uma falha e a repetição. A retomada local e a repetição sem concorrente estão cobertas em 2E a 2I.
 - [ ] Identidade por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
 - [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
 - [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
@@ -36,7 +49,6 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 - [x] 3A. Conservar três destinos de conexão e reunir ferramentas avançadas em uma seção opcional. Separar presença no servidor de confirmação do cliente.
 - [x] 3B. Usar padrões silenciosos e conservadores em novos agentes e manter escolhas explícitas.
-
 - [ ] Parear, mostrar jogos detectados e permitir ativação conjunta dos compatíveis. Uma única autoridade de escrita por pasta. Distinguir manual, somente backup, atalho e automático.
 - [ ] Jogos, Pendências e Ajustes como navegação diária. Preservar ferramentas avançadas e rotas existentes. Indicar procedência, última confirmação e cópia local. Sucessos rotineiros silenciosos e conflitos reversíveis.
 - [ ] Validar o percurso A → B → A com zero intervenções após parear, queda de rede, suspensão, reinício, dois perfis e perda de permissão.
@@ -44,7 +56,6 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 4 · Desempenho
 
 - [x] 4A. Reutilizar o hash remoto em conferências repetidas de ZIPs PC com revisão verificável.
-
 - [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
 - [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
 - [x] 4B. Invalidar cache local do RetroArch quando o arquivo mudar mesmo com tamanho e data preservados.
@@ -55,7 +66,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 5A. Preservar caminhos aninhados e slots homônimos dos adaptadores Android diretos.
 - [x] 5B. Tornar a suíte reproduzível, inclusive o teste Rust com Django temporário.
 - [x] 5C. Verificar o pacote Linux e os agentes distribuídos.
-
+- [x] 5D. Recalcular versões, tamanhos e hashes a partir das fontes. Conferir que o AppImage contém exatamente os agentes e o manifesto do painel.
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
 - [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
 - [ ] Tornar a suíte reproduzível em ambiente isolado. Validar Django, Rust, React e Android, empacotar AppImage e testar recuperação com backup independente. Registrar resultados e limitações por fase. Uma avaliação excelente requer evidência em aparelho real.
@@ -107,3 +118,24 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1G** · 105 testes direcionados e 21 testes universais em rodada posterior passaram. Falha no segundo arquivo desfez as escritas, saída abrupta manteve o marcador e a cópia local. A recuperação de um conjunto parcial pede conferência do backup. Não houve ensaio com corte de energia real.
 
 - **4C** · 23 testes universais passaram. A amostra inicial de 12 s registrou 12 gravações no PC e 6 nos recompilados. O teste com relógio controlado cobre renovação, transição para pausa e falha de escrita. A consulta de metadados de um destino local de recompilado dispensa o processo rclone.
+
+- **5D** · 308 testes Django passaram na última rodada, incluindo dois manifestos idênticos e desatualizados. No desktop, typecheck, 242 testes React, 201 testes Rust e uma integração separada com Django passaram. A corrida HTTP confirmou um envio aceito, um conflito e repetição idempotente. O último ensaio Android continua sendo o de 5A. `make appimage` gerou `appimage/MemCard Desktop_0.1.0_amd64.AppImage` com 140,92 MiB. SHA-256 `4dead6e1c2cf038a0e199f9d2f5c0a218148f6295028e7c467814a18287a2bdb`. O teste em ambiente limpo comparou as fontes com os agentes extraídos e executou PC 1.3.21, Switch 2.6.10, rclone 1.70.3 e Ludusavi 0.31.0. A interface gráfica e aparelhos reais seguem sem validação.
+
+### Repouso dos agentes · 4C
+
+Comando de reprodução em Linux com rclone disponível, a partir da raiz do repositório.
+
+```sh
+python3 scripts/benchmark-agent-idle.py --seconds 60
+```
+
+Python 3.14.10, inotify, diretórios temporários, um jogo sem atividade, destino local, atualização e instalação automática de atalhos desativadas. A janela começa após o primeiro status. A CPU usa os tempos do processo e filhos já coletados, divididos pelo tempo decorrido. A memória é o maior RSS observado só no agente em amostras de 250 ms, em MB decimais. Os números são de uma execução por agente.
+
+| Versão | Janela | CPU de um núcleo | Pico de RSS observado | Atualizações de status observadas |
+|---|---:|---:|---:|---:|
+| PC 1.3.20 | 12,03 s | 0,083% | 45,99 MB | 12 |
+| PC 1.3.21 | 60,09 s | 0,050% | 46,36 MB | 2 |
+| Recompilados 2.6.9 | 12,02 s | 0,749% | 44,46 MB | 6 |
+| Recompilados 2.6.10 | 60,10 s | 0,017% | 44,90 MB | 1 |
+
+As janelas têm durações diferentes e a resolução do relógio de CPU limita a precisão para valores baixos. Os eventos de status incluem somente mudanças de data do arquivo vistas pelo amostrador. Ainda faltam medições do app minimizado, dos picos de memória de filhos, da rede real, de escrita de saves em jogo e de tempos de quadro.

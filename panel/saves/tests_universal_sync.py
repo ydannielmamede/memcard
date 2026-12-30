@@ -3,6 +3,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import shutil
+import subprocess
+import sys
 import zipfile
 
 from django.test import SimpleTestCase
@@ -51,6 +53,26 @@ class UniversalSyncTests(SimpleTestCase):
             self.pc.sync_pc_game(self.game, config=self.cfg, state={}, backend=backend, ludusavi=self.ludu)
         self.assertEqual(path.read_text(), '{"games":')
         self.assertFalse(backend.pushed_dirs)
+
+    def test_release_check_rejects_two_identically_stale_manifests(self):
+        repo = Path(__file__).resolve().parents[2]
+        tool = self.root / "scripts/agents-release.py"
+        tool.parent.mkdir()
+        shutil.copy2(repo / "scripts/agents-release.py", tool)
+        source = self.root / "panel/saves/client_scripts"
+        source.mkdir(parents=True)
+        for name in ("pc_save_sync", "switch_pc_sync"):
+            agent = source / f"{name}.py"
+            agent.write_text('AGENT_VERSION = "1.0"\n')
+            (tool.parent / agent.name.replace("_", "-")).symlink_to(agent)
+        cmd = [sys.executable, str(tool)]
+        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run([*cmd, "--check"], check=True, capture_output=True)
+        agent.write_text('AGENT_VERSION = "1.1"\n')
+        shutil.copy2(agent, self.root / "desktop/src-tauri/resources/switch-pc-sync.py")
+        check = subprocess.run([*cmd, "--check"], capture_output=True, text=True)
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("manifesto não corresponde", check.stderr)
 
     def test_mobile_archive_is_visible_but_ambiguous_layout_is_blocked(self):
         archive = "Android - phone - 20261229T220000Z.zip"
