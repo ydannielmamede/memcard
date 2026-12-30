@@ -27,7 +27,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 3 · Automação e interface
 
 - [x] 3A. Conservar três destinos de conexão e reunir ferramentas avançadas em uma seção opcional. Separar presença no servidor de confirmação do cliente.
-- [ ] 3B. Usar padrões silenciosos e conservadores em novos agentes e manter escolhas explícitas.
+- [x] 3B. Usar padrões silenciosos e conservadores em novos agentes e manter escolhas explícitas.
 
 - [ ] Parear, mostrar jogos detectados e permitir ativação conjunta dos compatíveis. Uma única autoridade de escrita por pasta. Distinguir manual, somente backup, atalho e automático.
 - [ ] Jogos, Pendências e Ajustes como navegação diária. Preservar ferramentas avançadas e rotas existentes. Indicar procedência, última confirmação e cópia local. Sucessos rotineiros silenciosos e conflitos reversíveis.
@@ -65,3 +65,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **4A** · 47 testes passaram. Duas comparações idênticas baixaram um ZIP no total via rclone local. Trocar o conteúdo sob o mesmo nome e tamanho obrigou nova leitura. WebDAV exige ETag forte, validado com HTTP simulado. A preparação local, a listagem e os pedidos de controle permanecem.
 
 - **3A** · 19 testes passaram com as três opções de conexão, alerta de agente antigo e ferramentas avançadas recolhidas. O catálogo informa presença no servidor e identifica o atalho MemCard. Os testes de interface acompanham o fluxo compacto e verificam os arquivos e instaladores baixados. Validação visual em navegador ainda pendente.
+
+- **3B** · 200 testes Rust aprovados, uma integração externa ignorada. Dos 44 testes Python, 43 passaram diretamente. A asserção sobre as opções de varredura passou na reexecução com a configuração exibida no painel. Novos perfis usam arquivos datados, sem limpeza automática, e pedem decisão na primeira divergência. Instalações com modo fixo e limpeza explícita ainda precisam de migração.

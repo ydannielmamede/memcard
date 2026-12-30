@@ -208,3 +208,18 @@ class UniversalSyncTests(SimpleTestCase):
             self.assertIsNone(backend._archive_revision("A B", "X #.zip"))
             headers["ETag"] = '"strong"'
             self.assertIsNotNone(backend._archive_revision("A B", "X #.zip"))
+
+    def test_quiet_defaults_keep_warning_channel_and_history(self):
+        from .services.providers import default_switch_sync_payload
+        sw = _load_switch_pc_sync()
+        config = self.pc.PcSyncConfig.from_dict({})
+        self.assertFalse(config.notify_on_sync)
+        self.assertTrue(self.pc.PcSyncConfig.from_dict(config.to_dict()).notify_on_problem)
+        self.assertFalse(self.pc.PcSyncConfig.from_dict({"notify_on_sync": False}).notify_on_problem)
+        self.assertTrue(self.pc.PcSyncConfig.from_dict({"notify_on_sync": True}).notify_on_sync)
+        for raw in ({}, default_switch_sync_payload()):
+            cfg = sw.SyncConfig.from_dict(raw)
+            self.assertFalse(cfg.notify_on_sync)
+            self.assertFalse(cfg.cleanup_old_pc_zips)
+            self.assertEqual(cfg.pc_zip_mode, "timestamped")
+            self.assertEqual(cfg.initial_conflict_policy, "ask")

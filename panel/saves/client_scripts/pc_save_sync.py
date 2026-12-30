@@ -55,7 +55,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.16"
+AGENT_VERSION = "1.3.17"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -960,7 +960,8 @@ class PcSyncConfig:
     auto_update: bool = True
     auto_discover: bool = False
     auto_wrap: bool = True
-    notify_on_sync: bool = True
+    notify_on_sync: bool = False
+    notify_on_problem: bool = True
     save_debounce_seconds: float = 5.0
     conflict_policy: str = "ask"  # ask | remote | local
     games: list[PcGameEntry] = field(default_factory=list)
@@ -993,6 +994,7 @@ class PcSyncConfig:
             "auto_discover": self.auto_discover,
             "auto_wrap": self.auto_wrap,
             "notify_on_sync": self.notify_on_sync,
+            "notify_on_problem": self.notify_on_problem,
             "save_debounce_seconds": self.save_debounce_seconds,
             "conflict_policy": self.conflict_policy,
             "games": [g.to_dict() for g in self.games],
@@ -1048,7 +1050,8 @@ class PcSyncConfig:
             auto_update=bool(raw.get("auto_update", True)),
             auto_discover=bool(raw.get("auto_discover", False)),
             auto_wrap=bool(raw.get("auto_wrap", True)),
-            notify_on_sync=bool(raw.get("notify_on_sync", True)),
+            notify_on_sync=bool(raw.get("notify_on_sync", False)),
+            notify_on_problem=bool(raw.get("notify_on_problem", raw.get("notify_on_sync", True))),
             save_debounce_seconds=max(1.0, float(raw.get("save_debounce_seconds", 5.0))),
             conflict_policy=policy,
             games=games,
@@ -6041,14 +6044,14 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Modo offline · {game.name}",
             "Servidor indisponível; abrindo com o save local.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="network-offline",
         )
     elif pre.action == "conflict":
         send_desktop_notification(
             f"Conflito detectado em {game.name}",
             "Save local e servidor diferem. Abra o aplicativo para decidir.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="dialog-warning",
             urgency="critical",
         )
@@ -6056,7 +6059,7 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Falha no sync de {game.name}",
             pre.detail or "Erro ao preparar o save antes de abrir o jogo.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="dialog-error",
             urgency="critical",
         )
@@ -6110,7 +6113,7 @@ def run_wrapped_game(
             send_desktop_notification(
                 f"Prefixo Proton reparado · {game.name}" if repaired else f"Prefixo Proton corrompido · {game.name}",
                 repair_msg,
-                enabled=config.notify_on_sync,
+                enabled=config.notify_on_problem,
                 icon="dialog-information" if repaired else "dialog-error",
                 urgency="normal" if repaired else "critical",
             )
@@ -6136,7 +6139,7 @@ def run_wrapped_game(
             send_desktop_notification(
                 f"Proton corrompido · {tool_dir.name}",
                 warn_msg,
-                enabled=config.notify_on_sync,
+                enabled=config.notify_on_problem,
                 icon="dialog-error",
                 urgency="critical",
             )
@@ -6177,7 +6180,7 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Envio bloqueado ({game.name})",
             post.detail,
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="dialog-error",
             urgency="critical",
         )
@@ -6185,7 +6188,7 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Conflito detectado em {game.name}",
             "Save local e servidor diferem. Abra o aplicativo para decidir.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="dialog-warning",
             urgency="critical",
         )
@@ -6193,7 +6196,7 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Jogo encerrado (offline) · {game.name}",
             "Servidor indisponível; save preservado localmente.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="network-offline",
         )
     elif post.action == "pulled":
@@ -6221,7 +6224,7 @@ def run_wrapped_game(
         send_desktop_notification(
             f"Falha ao enviar save de {game.name}",
             post.detail or "Não foi possível enviar o save ao servidor.",
-            enabled=config.notify_on_sync,
+            enabled=config.notify_on_problem,
             icon="dialog-error",
             urgency="critical",
         )

@@ -2404,8 +2404,8 @@ class ClientScriptsTests(TestCase):
         self.client.force_login(user)
         resp = self.client.get(reverse("saves:connect_hub"))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "chk-auto-scan-mounted-drives")
-        self.assertContains(resp, "switch-scan-roots-list")
+        self.assertContains(resp, "auto_scan_mounted_drives")
+        self.assertContains(resp, "recomp_scan_roots")
 
     def test_switch_pc_sync_remote_config_refresh_and_initial_policy(self):
         import json
@@ -2627,6 +2627,9 @@ class ClientScriptsTests(TestCase):
             state_dir=state_dir,
             pc_prefix="PC - ",
             games=(game,),
+            # Existing opt-in fixed-name installations retain their legacy behavior.
+            pc_zip_mode="fixed",
+            cleanup_old_pc_zips=True,
             jksv_profile="daniel",
         )
         state: dict = {"games": {}}

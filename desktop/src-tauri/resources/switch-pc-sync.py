@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.4"
+AGENT_VERSION = "2.6.5"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -835,7 +835,7 @@ class SyncConfig:
     pc_prefix: str
     games: tuple[GameMapping, ...]
     emulator_save_roots: tuple[EmulatorSaveRoot, ...] = ()
-    auto_discover_recomps: bool = True
+    auto_discover_recomps: bool = False
     auto_scan_mounted_drives: bool = True
     recomp_scan_roots: tuple[Path, ...] = tuple(
         _expand_path(p) for p in DEFAULT_RECOMP_SCAN_ROOTS
@@ -849,10 +849,10 @@ class SyncConfig:
     game_profiles: dict[str, str] = field(default_factory=dict)
     config_updated_at: str = ""
     remote_scan_requested_at: str = ""
-    pc_zip_mode: str = "fixed"
-    cleanup_old_pc_zips: bool = True
+    pc_zip_mode: str = "timestamped"
+    cleanup_old_pc_zips: bool = False
     preserve_local_paths: bool = False
-    notify_on_sync: bool = True
+    notify_on_sync: bool = False
     auto_update: bool = True
     device_id: str = ""
     agent_url: str = ""
@@ -877,7 +877,7 @@ class SyncConfig:
         state_dir = _expand_path(str(raw.get("state_dir") or DEFAULT_STATE_DIR))
         pc_prefix = str(raw.get("pc_prefix", DEFAULT_PC_PREFIX))
 
-        auto_discover_recomps = bool(raw.get("auto_discover_recomps", True))
+        auto_discover_recomps = bool(raw.get("auto_discover_recomps", False))
         auto_scan_mounted_drives = bool(raw.get("auto_scan_mounted_drives", True))
         raw_scan_roots = raw.get("recomp_scan_roots")
         if isinstance(raw_scan_roots, list) and raw_scan_roots:
@@ -907,12 +907,12 @@ class SyncConfig:
         jksv_profile = str(raw.get("jksv_profile") or "").strip()
         config_updated_at = str(raw.get("updated_at") or "").strip()
         remote_scan_requested_at = str(raw.get("remote_scan_requested_at") or "").strip()
-        pc_zip_mode = str(raw.get("pc_zip_mode") or "fixed").strip().lower()
+        pc_zip_mode = str(raw.get("pc_zip_mode") or "timestamped").strip().lower()
         if pc_zip_mode not in {"fixed", "timestamped"}:
-            pc_zip_mode = "fixed"
-        cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", True))
+            pc_zip_mode = "timestamped"
+        cleanup_old_pc_zips = bool(raw.get("cleanup_old_pc_zips", False))
         preserve_local_paths = bool(raw.get("preserve_local_paths", False))
-        notify_on_sync = bool(raw.get("notify_on_sync", True))
+        notify_on_sync = bool(raw.get("notify_on_sync", False))
         auto_update = bool(raw.get("auto_update", True))
         device_id = str(raw.get("device_id") or "").strip()
         agent_url = str(raw.get("agent_url") or "").strip()
@@ -1817,7 +1817,7 @@ def sync_game(
                 notify_desktop(f"MemCard — Alerta de integridade em {game.name}", msg, urgency="critical")
                 return GameSyncResult(game=game.name, action="error", detail=msg)
 
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
         # Se está usando subpasta dedicada por perfil, não duplica o nome do perfil no zip
         zip_profile = "" if remote_folder != game.jksv_folder else effective_profile
         zip_name = _build_pc_zip_name(

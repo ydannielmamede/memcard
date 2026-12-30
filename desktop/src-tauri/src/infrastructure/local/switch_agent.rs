@@ -325,8 +325,8 @@ fn default_switch_sync_object() -> Map<String, Value> {
         json!("~/.local/state/memcard/switch-sync"),
     );
     obj.insert("pc_prefix".into(), json!("PC - "));
-    obj.insert("pc_zip_mode".into(), json!("fixed"));
-    obj.insert("cleanup_old_pc_zips".into(), json!(true));
+    obj.insert("pc_zip_mode".into(), json!("timestamped"));
+    obj.insert("cleanup_old_pc_zips".into(), json!(false));
     obj.insert("jksv_profile".into(), json!(""));
     obj.insert("game_profiles".into(), json!({}));
     obj.insert("auto_discover_recomps".into(), json!(true));
@@ -340,7 +340,7 @@ fn default_switch_sync_object() -> Map<String, Value> {
     obj.insert("remote_config_sync".into(), json!(false));
     obj.insert("auto_wrap_desktop".into(), json!(true));
     obj.insert("wrap_emulators".into(), json!(false));
-    obj.insert("notify_on_sync".into(), json!(true));
+    obj.insert("notify_on_sync".into(), json!(false));
     obj.insert("auto_update".into(), json!(true));
     obj.insert("save_debounce_seconds".into(), json!(3));
     obj.insert("emulator_save_roots".into(), json!([]));
@@ -1535,6 +1535,15 @@ mod tests {
         assert_eq!(saved["initial_conflict_policy"], "switch");
         assert_eq!(saved["emulator_save_roots"].as_array().unwrap().len(), 0);
         assert_eq!(saved["games"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn new_switch_config_preserves_history_without_success_notifications() {
+        let cfg = default_switch_sync_object();
+        assert_eq!(cfg["notify_on_sync"], false);
+        assert_eq!(cfg["cleanup_old_pc_zips"], false);
+        assert_eq!(cfg["pc_zip_mode"], "timestamped");
+        assert_eq!(cfg["initial_conflict_policy"], "ask");
     }
 
     #[test]
