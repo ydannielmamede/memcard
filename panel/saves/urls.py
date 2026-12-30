@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api_v1, api_v1_writes
+from . import api_save_sets, api_v1, api_v1_writes
 from .views import catalog as dashboard_views
 from .views import conflicts as conflict_views
 from .views import connect as connect_views
@@ -14,7 +14,15 @@ from .views import versions as version_views
 
 app_name = "saves"
 
+SET_PATH = "api/v1/games/<int:game_id>/save-sets/<slug:player>/<slug:profile>/<slug:format_id>/"
+REVISION_PATH = SET_PATH + "revisions/<uuid:revision_id>/"
+
 urlpatterns = [
+    path(SET_PATH, api_save_sets.save_set, name="api_v1_save_set"),
+    path(SET_PATH + "revisions/", api_save_sets.revision_history, name="api_v1_set_history"),
+    path(REVISION_PATH, api_save_sets.revision_detail, name="api_v1_set_revision"),
+    path(REVISION_PATH + "payload/", api_save_sets.revision_payload, name="api_v1_set_payload"),
+    path(REVISION_PATH + "confirm/", api_save_sets.revision_confirm, name="api_v1_set_confirm"),
     path("healthz/", operations_views.healthz, name="healthz"),
     path("operations/", operations_views.operations_dashboard, name="operations_dashboard"),
     path("api/diagnostics/", operations_views.diagnostics_api, name="diagnostics_api"),

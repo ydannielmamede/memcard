@@ -40,10 +40,10 @@ Hoje o Django e o desktop conseguem comparar a base de um arquivo. Um jogo pode 
 
 ### 1B. Servidor e repetição segura
 
-- [ ] Receber os arquivos em área temporária. Conferir o manifesto completo antes de tornar uma revisão visível. Manter os objetos imutáveis e trocar a referência ativa em uma transação condicional à base.
-- [ ] Registrar o resultado da operação junto com a publicação. Uma repetição da mesma operação e conteúdo devolve o recibo original, mesmo se outra revisão já estiver ativa. Recusar reutilização do identificador com conteúdo diferente.
-- [ ] Preservar a proposta concorrente quando a base estiver desatualizada. Separar o recibo de publicação da confirmação de aplicação em cada aparelho. Proteger revisões em uso, pendentes ou em conflito contra a limpeza.
-- [ ] Testar dois envios simultâneos da mesma base, reenvio após perda da resposta e uma terceira publicação antes da repetição. Exigir uma só promoção por base, nenhuma duplicação e nenhuma regressão da revisão ativa.
+- [x] Receber os arquivos em área temporária. Conferir o manifesto completo antes de tornar uma revisão visível. Manter os objetos imutáveis e trocar a referência ativa em uma transação condicional à base.
+- [x] Registrar o resultado da operação junto com a publicação. Uma repetição da mesma operação e conteúdo devolve o recibo original, mesmo se outra revisão já estiver ativa. Recusar reutilização do identificador com conteúdo diferente.
+- [x] Preservar a proposta concorrente quando a base estiver desatualizada. Separar o recibo de publicação da confirmação de aplicação em cada aparelho. Proteger revisões em uso, pendentes ou em conflito contra a limpeza.
+- [x] Testar dois envios simultâneos da mesma base, reenvio após perda da resposta e uma terceira publicação antes da repetição. Exigir uma só promoção por base, nenhuma duplicação e nenhuma regressão da revisão ativa.
 
 ### 1C. Aplicação nos clientes e convivência com versões antigas
 
@@ -113,3 +113,5 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 ## Evidências
 
 - **1A** · 23 decisões compartilhadas passaram em Python, Rust e Kotlin. Cinco testes do contrato em Django, 202 testes Rust e 33 testes JVM passaram, assim como lintRelease. A integração com Django real é separada. A política é isolada dos fluxos legados até a integração de cada cliente. Os identificadores de formato representam famílias de dados e exigem compatibilidade validada por jogo.
+
+- **1B** · Servidor e contrato publicados no código do piloto. A [documentação da API](../docs/save-sets-v1.md) descreve os limites e a separação de WebDAV. Os testes HTTP em SQLite e PostgreSQL 17 preservaram os dois conjuntos na disputa e mantiveram os recibos após outra publicação. Uma falha no segundo bloco reverteu a transação. Os dados ficam no banco em blocos de 256 KiB, sem limpeza automática. Avaliar uso de disco antes de ampliar a adesão.

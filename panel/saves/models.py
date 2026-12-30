@@ -583,3 +583,59 @@ class BackgroundJob(models.Model):
 
     def __str__(self) -> str:
         return f"Job #{self.pk} [{self.job_type}] ({self.status})"
+
+
+class SaveSet(models.Model):
+    """Account/game/player/profile/format binding, independent of device paths."""
+
+    key = models.CharField(max_length=64, primary_key=True)
+    binding = models.JSONField()
+    head = models.ForeignKey(
+        "SaveSetRevision", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+
+class SaveSetRevision(models.Model):
+    """Immutable proposal and original receipt, including rejected concurrent proposals."""
+
+    id = models.UUIDField(primary_key=True)
+    collection = models.ForeignKey(SaveSet, on_delete=models.PROTECT, related_name="revisions")
+    device_id = models.PositiveBigIntegerField()
+    operation = models.UUIDField()
+    manifest = models.JSONField()
+    content_id = models.CharField(max_length=64)
+    head_at_decision = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["collection", "device_id", "operation"], name="unique_set_publication"
+            )
+        ]
+
+
+class SaveSetChunk(models.Model):
+    """Kept inside the same transaction and database backup as the revision."""
+
+    revision = models.ForeignKey(SaveSetRevision, on_delete=models.PROTECT, related_name="chunks")
+    position = models.PositiveIntegerField()
+    data = models.BinaryField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["revision", "position"], name="unique_set_chunk")
+        ]
+
+
+class SaveSetConfirmation(models.Model):
+    revision = models.ForeignKey(
+        SaveSetRevision, on_delete=models.PROTECT, related_name="confirmations"
+    )
+    device_id = models.PositiveBigIntegerField()
+    applied_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["revision", "device_id"], name="unique_set_confirmation")
+        ]

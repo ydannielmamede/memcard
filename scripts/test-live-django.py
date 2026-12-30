@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the desktop HTTP integration against an isolated, temporary MemCard instance."""
 import hashlib
+import json
 import os
 import secrets
 import subprocess
@@ -10,6 +11,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from socketserver import ThreadingMixIn
+from uuid import uuid4
 from wsgiref.simple_server import WSGIServer, make_server
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +54,73 @@ def check_two_writers(url, fixture):
     assert replay.status_code == 200 and replay.json()["already_current"]
     assert fixture.save_path.stat().st_ino == previous_inode
     print("Concurrent uploads passed. One commit, one conflict, one idempotent retry.")
+
+
+def check_save_sets(url, game_id):
+    import requests
+    from django.contrib.auth import get_user_model
+    from saves.models import Device, SaveSetRevision
+    from saves.services.audit import create_api_token
+
+    owner = get_user_model().objects.create_user("sets-pilot")
+    endpoint = f"{url}/api/v1/games/{game_id}/save-sets/demo/one/raw-v1/"
+    barrier = threading.Barrier(2, timeout=10)
+
+    def paired(name):
+        _, token = create_api_token(
+            name=name, created_by=owner, device=Device.objects.create(name=name), scopes=["write"]
+        )
+        client = requests.Session()
+        client.trust_env = False
+        client.headers["Authorization"] = f"Bearer {token}"
+        return client
+
+    def proposal(base, marker):
+        entries = []
+        payload = bytearray()
+        for root in ("index", "slots"):
+            data = root.encode() + marker * 32768
+            entries.append({
+                "root": root, "path": "slot.dat", "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+            payload.extend(data)
+        return json.dumps({
+            "schema": 1, "operation": str(uuid4()), "base": base, "roots": ["index", "slots"],
+            "files": entries, "deleted": [],
+        }), bytes(payload)
+
+    def send(client, package, race=False):
+        if race:
+            barrier.wait()
+        return client.post(endpoint, data={"manifest": package[0]},
+                           files={"payload": ("set.bin", package[1])}, timeout=20)
+
+    with paired("Linux A") as a, paired("Linux B") as b:
+        initial = send(a, proposal(None, b"origin"))
+        assert initial.status_code == 200, initial.text
+        base = initial.json()["receipt"]["revision"]
+        packages = [proposal(base, b"progress A"), proposal(base, b"progress B")]
+        clients = [a, b]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(send, clients[i], packages[i], True) for i in range(2)]
+            results = [job.result() for job in futures]
+        assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
+        winner = next(i for i, r in enumerate(results) if r.status_code == 200)
+        accepted = results[winner].json()["receipt"]
+        for package, response in zip(packages, results):
+            receipt = response.json()["receipt"]
+            assert receipt["head_at_decision"] == accepted["revision"]
+            resource = endpoint + "revisions/" + receipt["revision"] + "/payload/"
+            assert b.get(resource, timeout=10).content == package[1]
+        next_version = send(clients[1 - winner], proposal(accepted["revision"], b"next"))
+        assert next_version.status_code == 200, next_version.text
+        for i in range(2):
+            replay = send(clients[i], packages[i])
+            assert replay.status_code == results[i].status_code and replay.json() == results[i].json()
+        assert SaveSetRevision.objects.count() == 4
+        assert a.get(endpoint, timeout=10).json()["head"]["receipt"] == next_version.json()["receipt"]
+    print("Save sets passed: two roots, one winner, both copies retained, stable receipts after advance.")
 
 
 def main():
@@ -113,6 +182,7 @@ def main():
                     ).returncode
                     if code == 0:
                         check_two_writers(cargo_env["MEMCARD_E2E_URL"], fixture)
+                        check_save_sets(cargo_env["MEMCARD_E2E_URL"], fixture.game.pk)
                     return code
                 finally:
                     server.shutdown()

@@ -101,6 +101,7 @@ def api_v1_index(request):
                 "me": "GET /api/v1/me/",
                 "games": "GET /api/v1/games/?q=&platform=&favorite=1&page=1&per_page=30",
                 "games_index": "GET /api/v1/games/index/",
+                "save_sets": "GET/POST /api/v1/games/<id>/save-sets/<player>/<profile>/<format>/",
                 "game_detail": "GET /api/v1/games/<id>/",
                 "game_cover": "GET /api/v1/games/<id>/cover/",
                 "game_banner": "GET /api/v1/games/<id>/banner/",
