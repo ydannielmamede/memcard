@@ -1,6 +1,6 @@
 # MemCard universal · segundo ciclo
 
-**Estado em 30/12/2026 — em execução.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+**Estado em 30/12/2026 — 1A e 1B concluídas, 1C em piloto.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
 
 ## Resultado esperado
 
@@ -21,7 +21,7 @@ Registrar cada subfase concluída em commit separado, com testes, evidências e 
 
 ## 1. Publicação atômica de conjuntos
 
-Hoje o Django e o desktop conseguem comparar a base de um arquivo. Um jogo pode depender de vários slots, índices, metadados e pastas. A unidade de sincronização deve incluir tudo o que precisa ser restaurado junto.
+No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jogo pode depender de vários slots, índices, metadados e pastas. A unidade de sincronização deve incluir tudo o que precisa ser restaurado junto.
 
 ### 1A. Identidade e decisões compartilhadas
 
@@ -115,6 +115,14 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 
 - **1A** · 23 decisões compartilhadas passaram em Python, Rust e Kotlin. Cinco testes do contrato em Django, 202 testes Rust e 33 testes JVM passaram, assim como lintRelease. A integração com Django real é separada. A política é isolada dos fluxos legados até a integração de cada cliente. Os identificadores de formato representam famílias de dados e exigem compatibilidade validada por jogo.
 
-- **1B** · Servidor e contrato publicados no código do piloto. A [documentação da API](../docs/save-sets-v1.md) descreve os limites e a separação de WebDAV. Os testes HTTP em SQLite e PostgreSQL 17 preservaram os dois conjuntos na disputa e mantiveram os recibos após outra publicação. Uma falha no segundo bloco reverteu a transação. Os dados ficam no banco em blocos de 256 KiB, sem limpeza automática. Avaliar uso de disco antes de ampliar a adesão.
+- **1B** · Servidor e contrato implementados para o piloto. A [documentação da API](../docs/save-sets-v1.md) descreve os limites e a separação de WebDAV. Os testes HTTP em SQLite e PostgreSQL 17 preservaram os dois conjuntos na disputa e mantiveram os recibos após outra publicação. Uma falha no segundo bloco reverteu a transação. Os dados ficam no banco em blocos de 256 KiB, sem limpeza automática. Avaliar uso de disco antes de ampliar a adesão.
 
 - **1C.1** · Seis testes locais e o percurso HTTP com Django passaram. O piloto preservou dois arquivos homônimos em raízes diferentes, retomou a comparação após resposta perdida e reteve a divergência offline. O teste de interrupção bloqueou o uso de arquivos misturados. O [adaptador interno](../docs/save-sets-v1.md#piloto-linux) usa dados sintéticos sob bloqueio cooperativo. Ainda falta integrar os agentes distribuídos, as filas e o Android.
+
+### Validação da primeira entrega
+
+Em 30/12/2026, a suíte completa do painel passou com 327 testes em SQLite. O percurso A → B → A e a disputa HTTP passaram em SQLite e em PostgreSQL 17, com bancos temporários. Em PostgreSQL passaram também 14 testes direcionados. Durante a verificação, a tarefa local de segundo plano passou a aguardar a confirmação da transação. O teste de reversão confirmou que uma tarefa cancelada não inicia.
+
+O desktop passou em 202 testes Rust e na integração com Django real, executada separadamente. O Android passou em 33 testes JVM e lintRelease. O comando `make appimage` gerou `appimage/MemCard Desktop_0.1.0_amd64.AppImage` de 140,91 MiB. SHA-256 `dcdf6ebac5fb20ae05597340804876fc417d16a507c3fd05ec81838da1eb8018`. O teste em ambiente limpo conferiu os dois agentes distribuídos e as ferramentas incluídas.
+
+**Limite desta entrega.** O AppImage ainda usa os agentes PC 1.3.21 e Switch 2.6.10. A política em Rust e Kotlin foi verificada isoladamente. O adaptador Linux está no repositório e foi exercitado com duas instalações simuladas na mesma máquina. A migração 0026 foi aplicada somente em bancos de teste. A próxima etapa de 1C é ligar a fila e o atalho a um vínculo de teste explícito, com verificação de espaço e de interrupções antes de ampliar o piloto.
