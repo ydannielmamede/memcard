@@ -37,6 +37,7 @@ import threading
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -54,7 +55,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.15"
+AGENT_VERSION = "1.3.16"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -3443,7 +3444,7 @@ class RclonePcBackend:
         self._init_http_probe()
         if not self._http_base_url:
             return None
-        url = f"{self._http_base_url}/{rel_name.lstrip('/')}"
+        url = f"{self._http_base_url}/{urllib.parse.quote(rel_name.lstrip('/'))}"
         req = urllib.request.Request(url, method="HEAD")
         if self._http_auth_header:
             req.add_header("Authorization", self._http_auth_header)
@@ -3458,6 +3459,49 @@ class RclonePcBackend:
             return "" if exc.code == 404 else None
         except Exception:
             return None
+
+    def _archive_revision(self, folder: str, name: str) -> str | None:
+        rel = f"{folder}/{name}"
+        if Path(self.remote).is_absolute():
+            try:
+                st = Path(self.remote, rel).stat()
+            except OSError:
+                return None
+            return f"{self.remote}/{rel}|{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}:{st.st_mtime_ns}:{st.st_size}"
+        marker = self.stat_root_file(rel)
+        # Modification time and size alone can match a different archive.
+        if not marker or not marker.startswith('"') or not self._http_base_url:
+            return None
+        identity = f"{self._http_base_url}/{rel}|{marker}"
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def compare_archive(
+        self, folder: str, dest: Path, local_hash: str, gstate: dict,
+    ) -> str:
+        """Only reuse bytes previously hashed while the same strong revision was current."""
+        self.last_pulled_archive = None
+        name = self._latest_game_archive(folder)
+        if not name:
+            if self._pull_legacy_dir(folder, dest):
+                return hash_ludusavi_game_dir(dest)
+            return ""
+        name = _validate_archive_filename(name)
+        before = self._archive_revision(folder, name)
+        cache = gstate.get("verified_archive")
+        if (local_hash and before and isinstance(cache, dict)
+                and cache.get("hash") == local_hash == gstate.get("last_synced_hash")
+                and cache.get("revision") == before):
+            self.last_pulled_archive = name
+            return local_hash
+        self.pull_game_dir(folder, dest, archive_name=name)
+        remote_hash = hash_ludusavi_game_dir(dest)
+        if before:
+            if self._archive_revision(folder, name) != before:
+                raise ConnectionError("O arquivo remoto mudou durante a leitura. Tente novamente.")
+            # Mobile layout validation must run before accepting a new checkpoint.
+            if not name.lower().startswith("android - "):
+                gstate["verified_archive"] = {"revision": before, "hash": remote_hash}
+        return remote_hash
 
     def pull_game_dir(
         self,
@@ -3478,6 +3522,10 @@ class RclonePcBackend:
             self.last_pulled_archive = clean_name
             return True
 
+        return self._pull_legacy_dir(game_name, dest_dir)
+
+    def _pull_legacy_dir(self, game_name: str, dest_dir: Path) -> bool:
+        dest_dir.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
             [self.rclone_bin, "sync", self._remote_path(game_name), str(dest_dir)],
             capture_output=True,
@@ -5499,24 +5547,20 @@ def sync_pc_game(
             remote_hash = ""
             if mode != "push" or not force_push:
                 try:
-                    if archive_name:
-                        has_remote = backend.pull_game_dir(
-                            safe_dir_name, remote_game_dir, archive_name=archive_name
-                        )
-                    else:
-                        has_remote = backend.pull_game_dir(safe_dir_name, remote_game_dir)
-                    if not has_remote and safe_dir_name != game.name:
-                        if archive_name:
-                            has_remote = backend.pull_game_dir(
-                                game.name, remote_game_dir, archive_name=archive_name
-                            )
-                        else:
-                            has_remote = backend.pull_game_dir(game.name, remote_game_dir)
-                    if has_remote:
-                        remote_hash = hash_ludusavi_game_dir(remote_game_dir)
-                        selected = archive_name or getattr(backend, "last_pulled_archive", "") or ""
-                        if selected.lower().startswith("android - "):
-                            validate_mobile_layout(local_game_dir, remote_game_dir)
+                    for folder in dict.fromkeys((safe_dir_name, game.name)):
+                        if (isinstance(backend, RclonePcBackend) and mode == "sync"
+                                and not archive_name and not force_push and not force_pull):
+                            remote_hash = backend.compare_archive(folder, remote_game_dir, local_hash, gstate)
+                        elif archive_name:
+                            if backend.pull_game_dir(folder, remote_game_dir, archive_name=archive_name):
+                                remote_hash = hash_ludusavi_game_dir(remote_game_dir)
+                        elif backend.pull_game_dir(folder, remote_game_dir):
+                            remote_hash = hash_ludusavi_game_dir(remote_game_dir)
+                        if remote_hash:
+                            selected = archive_name or getattr(backend, "last_pulled_archive", "") or ""
+                            if selected.lower().startswith("android - "):
+                                validate_mobile_layout(local_game_dir, remote_game_dir)
+                            break
                 except IncompatibleSaveError as exc:
                     return PcSyncResult(game=game.name, action="error", detail=str(exc), local_hash=local_hash)
                 except (FileNotFoundError, PermissionError) as exc:
@@ -6016,7 +6060,12 @@ def run_wrapped_game(
             icon="dialog-error",
             urgency="critical",
         )
-    elif pre.action == "up_to_date":
+    elif pre.action == "skipped_empty":
+        send_desktop_notification(
+            game.name, pre.detail or "Aguardando o primeiro save.", enabled=config.notify_on_sync,
+            icon="dialog-information",
+        )
+    elif pre.action in {"up_to_date", "noop"}:
         send_desktop_notification(
             "Save atualizado · pronto para jogar",
             f"{game.name} em dia. Bom jogo.",

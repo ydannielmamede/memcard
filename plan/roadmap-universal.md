@@ -32,6 +32,8 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 ## 4 · Desempenho
 
+- [x] 4A. Reutilizar o hash remoto em conferências repetidas de ZIPs PC com revisão verificável.
+
 - [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
 - [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
 
@@ -56,3 +58,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1F** · 35 testes aprovados. Duas leituras seguidas de uma exclusão datada em 2099 preservaram o save e o backup ou metadados e impediram o reenvio automático. A exclusão local explícita continua disponível.
 
 - **2A** · 44 testes direcionados aprovados. Os dois monitores entregaram 101 de 101 jogos em lotes de 64 ou menos. Retentativas de 15 a 300 s sobreviveram a reinícios e eventos durante o envio. A fila garante nova tentativa, ainda pode repetir uma publicação não confirmada. O benchmark trata leituras ausentes como desconhecidas. A suíte ampliada encontrou uma divergência anterior de interface na página de conexão.
+
+- **4A** · 47 testes passaram. Duas comparações idênticas baixaram um ZIP no total via rclone local. Trocar o conteúdo sob o mesmo nome e tamanho obrigou nova leitura. WebDAV exige ETag forte, validado com HTTP simulado. A preparação local, a listagem e os pedidos de controle permanecem.

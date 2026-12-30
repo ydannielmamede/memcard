@@ -169,3 +169,42 @@ class UniversalSyncTests(SimpleTestCase):
                     self.assertEqual(queue.pop_ready(0, now), [])
                 self.assertEqual(queue.backoff_games(), ["demo"])
                 queue.close()
+
+    def test_verified_zip_skips_content_only_until_revision_changes(self):
+        if not shutil.which("rclone"):
+            self.skipTest("rclone não instalado")
+        folder = self.root / "remote" / "Demo"
+        folder.mkdir(parents=True)
+        archive = folder / "Demo_01-01-2026_01-01-01.zip"
+        def write_zip(data):
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr(self.rel, data)
+        write_zip(self.slot.read_bytes())
+        backend = self.pc.RclonePcBackend(str(folder.parent))
+        state = {}
+        def compare():
+            return self.pc.sync_pc_game(self.game, config=self.cfg, backend=backend,
+                                        ludusavi=self.ludu, state=state)
+        with patch.object(backend, "download_root_file", return_value=False), patch.object(
+            backend, "_download_game_archive", wraps=backend._download_game_archive,
+        ) as download:
+            self.assertEqual(compare().action, "up_to_date")
+            self.assertEqual(compare().action, "up_to_date")
+            self.assertEqual(download.call_count, 1)
+            write_zip(b"CLOUD" * 256)
+            self.assertEqual(compare().action, "pulled")
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual(self.slot.read_bytes(), b"CLOUD" * 256)
+
+    def test_http_revision_requires_strong_validator_and_encodes_names(self):
+        backend = self.pc.RclonePcBackend("test:")
+        backend._http_probe_loaded = True
+        backend._http_base_url = "https://example.invalid/pc"
+        with patch.object(self.pc.urllib.request, "urlopen") as request:
+            headers = request.return_value.__enter__.return_value.headers = {"Content-Length": "32"}
+            self.assertIsNone(backend._archive_revision("A B", "X #.zip"))
+            self.assertEqual(request.call_args.args[0].full_url, "https://example.invalid/pc/A%20B/X%20%23.zip")
+            headers["ETag"] = 'W/"weak"'
+            self.assertIsNone(backend._archive_revision("A B", "X #.zip"))
+            headers["ETag"] = '"strong"'
+            self.assertIsNotNone(backend._archive_revision("A B", "X #.zip"))
