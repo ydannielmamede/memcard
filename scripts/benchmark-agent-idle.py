@@ -16,7 +16,7 @@ import time
 AGENTS = Path(__file__).resolve().parents[1] / "panel/saves/client_scripts"
 
 
-def sample(process, status):
+def sample(process, status=None):
     if process.poll() is not None:
         raise RuntimeError(f"Agente encerrou com código {process.returncode}")
     proc = Path("/proc") / str(process.pid)
@@ -32,7 +32,7 @@ def sample(process, status):
                 children += int(fields[1]) * os.sysconf("SC_PAGE_SIZE")
         except (FileNotFoundError, ProcessLookupError):
             continue
-    return cpu, rss, children, status.stat().st_mtime_ns
+    return cpu, rss, children, status.stat().st_mtime_ns if status else None
 
 
 @contextmanager
@@ -110,13 +110,16 @@ def run_agent(agent, root, seconds, polling, library, url, maintenance):
         process = subprocess.Popen(cmd, env=env, cwd=root, stdout=log, stderr=log)
         try:
             deadline = time.monotonic() + max(30, len(library))
+            startup_peak = 0
             while not status.exists():
                 if process.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError((root / "log").read_text()[-1000:])
-                time.sleep(0.1)
+                _, resident, children, _ = sample(process)
+                startup_peak = max(startup_peak, resident + children)
+                time.sleep(0.025)
             start = time.monotonic()
             initial_cpu, peak, children_peak, stamp = sample(process, status)
-            total_peak = peak + children_peak
+            initial_peak = total_peak = peak + children_peak
             changes = 0
             while time.monotonic() - start < seconds:
                 time.sleep(0.25)
@@ -130,6 +133,8 @@ def run_agent(agent, root, seconds, polling, library, url, maintenance):
             return {
                 "agent": agent, "games": len(library), "destination": "webdav" if url else "local",
                 "maintenance": maintenance,
+                "startup_cpu_s": round(initial_cpu, 3),
+                "startup_total_peak_sampled_rss_MB": round(max(startup_peak, initial_peak) / 1e6, 2),
                 "startup_observed_s": round(start - launch, 3),
                 "children_peak_sampled_rss_MB": round(children_peak / 1e6, 2),
                 "total_peak_sampled_rss_MB": round(total_peak / 1e6, 2),

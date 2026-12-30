@@ -68,6 +68,7 @@ Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino l
 - [x] 2A.1. Medir repouso e reduzir a memória dos dois monitores Linux com destino local.
 - [x] 2B.1. Evitar processos por consulta ausente em bibliotecas locais de recompilados.
 - [x] 2B.2. Medir WebDAV local e eliminar sondagens de manutenção desativadas.
+- [x] 2B.3. Medir os filhos na partida e reduzir o custo residente das consultas periódicas WebDAV.
 - [x] 2C.1. Evitar releitura de conteúdo em revisões Linux já confirmadas e estáveis.
 - [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
 - [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
@@ -171,3 +172,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **2B.2** · WebDAV em loopback, um jogo vazio, três janelas de 10 s. Sem manutenção, os picos dos agentes caíram de 34,76 e 36,44 para 29,93 e 29,70 MB. Com manutenção ativa a pilha HTTP ainda ocupou 34,75 e 34,72 MB.
 
 - **1C.8** · Se o prefixo ativo estiver vazio, o agente PC interrompe a restauração quando existe uma cópia divergente em outro prefixo. Uma cópia idêntica continua permitindo a primeira partida. Testes isolam HOME e os caminhos Steam.
+
+- **2B.3** · Linux com curl do sistema, WebDAV local, manutenção ativa, três rodadas de 10 s. Picos de 29,45 MB no PC e 29,72 MB no agente Switch. CPU máxima entre as médias de 0,10% e 0,399% de um núcleo. O Switch com filhos chegou a 42,39 MB na janela e 112,73 MB na inicialização. Sem curl, os agentes mantêm a consulta Python.

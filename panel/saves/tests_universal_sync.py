@@ -618,3 +618,60 @@ class UniversalSyncTests(SimpleTestCase):
             self.assertFalse(cfg.cleanup_old_pc_zips)
             self.assertEqual(cfg.pc_zip_mode, "timestamped")
             self.assertEqual(cfg.initial_conflict_policy, "ask")
+
+
+class WebDavMaintenanceTests(SimpleTestCase):
+    @patch("saves.client_scripts.memcard_sets.probe.subprocess.run")
+    def test_probe_reads_final_response_without_exposing_credentials(self, run):
+        from .client_scripts.memcard_sets.probe import marker
+
+        run.return_value = SimpleNamespace(returncode=0, stdout=(
+            b'HTTP/1.1 200 Connection established\r\nETag: old\r\n\r\n'
+            b'HTTP/2 200\r\neTAG: "new"\r\nLast-Modified: Mon, 12:00:01\r\ncontent-length: 321\r\n\r\n'
+        ))
+        value = marker("https://example.invalid/private/", "version.json", "Basic dGVzdA==")
+        self.assertEqual(value, '"new"|Mon, 12:00:01|321')
+        args = run.call_args.args[0]
+        self.assertEqual(args[:2], ["/usr/bin/curl", "-q"])
+        self.assertNotIn("dGVzdA==", " ".join(args))
+        self.assertNotIn("private", " ".join(args))
+        self.assertIn(b'header = "Authorization: Basic dGVzdA=="', run.call_args.kwargs["input"])
+        self.assertNotIn("--location", args)
+        self.assertNotIn("-L", args)
+
+    @patch("saves.client_scripts.memcard_sets.probe.subprocess.run")
+    def test_probe_never_confuses_errors_with_absence(self, run):
+        from .client_scripts.memcard_sets.probe import marker
+
+        for status, expected in [(301, None), (401, None), (404, ""), (500, None), (200, None)]:
+            run.return_value = SimpleNamespace(returncode=0, stdout=f"HTTP/2 {status}\r\n\r\n".encode())
+            self.assertEqual(marker("https://example.invalid", "version.json", None), expected)
+        run.side_effect = subprocess.TimeoutExpired("curl", 5)
+        self.assertIsNone(marker("https://example.invalid", "version.json", None))
+
+    @patch("saves.client_scripts.memcard_sets.probe.subprocess.run")
+    def test_probe_rejects_unsafe_config(self, run):
+        from .client_scripts.memcard_sets.probe import marker
+
+        for url in ("file:///tmp/test", "https://a@b", 'https://a/"\nlocation', "https://a/?query"):
+            self.assertIsNone(marker(url, "version.json", None))
+        self.assertIsNone(marker("https://example.invalid", "version.json", "Basic abc\nlocation"))
+        run.assert_not_called()
+
+    def test_missing_curl_preserves_the_python_probe(self):
+        from .client_scripts import pc_save_sync, switch_pc_sync
+
+        for backend, path in (
+            (pc_save_sync.RclonePcBackend, ".memcard-agent/version.json"),
+            (switch_pc_sync.RcloneBackend, switch_pc_sync.REMOTE_CONFIG_FILENAME),
+        ):
+            instance = backend.__new__(backend)
+            instance._http_probe_loaded = True
+            instance._http_base_url = "https://example.invalid"
+            instance._http_auth_header = None
+            instance.remote = "test:"
+            with patch("saves.client_scripts.memcard_sets.probe.marker", side_effect=FileNotFoundError) as probe, \
+                    patch("urllib.request.urlopen") as urlopen:
+                urlopen.return_value.__enter__.return_value.headers = {"ETag": "old"}
+                self.assertEqual(instance.stat_root_file(path), "old||")
+                probe.assert_called_once()

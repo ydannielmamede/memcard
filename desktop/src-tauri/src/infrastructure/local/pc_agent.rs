@@ -502,6 +502,7 @@ pub(crate) fn install_save_set_support(binary: &Path) -> AppResult<()> {
         module!("linux.py"),
         module!("agent.py"),
         module!("resolution.py"),
+        module!("probe.py"),
     ] {
         let file = dir.join(name);
         if file.is_symlink() || (file.exists() && !file.is_file()) {
@@ -3642,7 +3643,7 @@ mod tests {
         install_save_set_support(&bin).unwrap();
         assert!(std::process::Command::new("python3")
             .current_dir(dir.path())
-            .args(["-ESB", "-c", "from memcard_sets.resolution import choose_set"])
+            .args(["-ESB", "-c", "from memcard_sets.resolution import choose_set; from memcard_sets.probe import marker"])
             .status().unwrap().success());
         #[cfg(unix)]
         {

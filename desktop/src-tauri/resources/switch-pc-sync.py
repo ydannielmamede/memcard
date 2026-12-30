@@ -37,7 +37,6 @@ if (__name__ == "__main__" and sys.platform.startswith("linux") and sys.executab
 import argparse
 import base64
 import contextlib
-import csv
 import ctypes
 import ctypes.util
 import fnmatch
@@ -45,13 +44,11 @@ import hashlib
 import io
 import json
 import logging
-import platform
 import re
 import select
 import shlex
 import shutil
 import sqlite3
-import socket
 import stat
 import struct
 import subprocess
@@ -76,7 +73,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.16"
+AGENT_VERSION = "2.6.17"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -483,11 +480,20 @@ def detect_os_tag() -> str:
     return "linux"
 
 
+def _hostname() -> str:
+    if sys.platform.startswith("linux"):
+        return os.uname().nodename
+    import platform
+    import socket
+
+    return socket.gethostname() or platform.node()
+
+
 def get_client_device_id(config: "SyncConfig | None" = None) -> str:
     """Retorna um device_id estável por máquina para telemetria em `.memcard-clients/<id>.json`."""
     if config is not None and config.device_id:
         return slugify_name(config.device_id)
-    host = (socket.gethostname() or platform.node() or "device").strip()
+    host = (_hostname() or "device").strip()
     os_tag = detect_os_tag()
     return slugify_name(f"{host}-{os_tag}")
 
@@ -695,6 +701,8 @@ def _parse_windows_tasklist_csv(output: str, targets: list[str], my_pid: int | N
     """Extrai processos correspondentes da saída CSV de `tasklist /FO CSV /NH`."""
     found: set[str] = set()
     pid_str = str(my_pid if my_pid is not None else os.getpid())
+    import csv
+
     reader = csv.reader(io.StringIO(output or ""))
     for row in reader:
         if len(row) < 2:
@@ -1128,6 +1136,15 @@ class RcloneBackend:
         self._init_http_probe()
         if not self._http_base_url:
             return None
+        if sys.platform.startswith("linux") and filename in (REMOTE_CONFIG_FILENAME, REMOTE_AGENT_VERSION_PATH):
+            try:
+                if __package__:
+                    from .memcard_sets.probe import marker as probe_marker
+                else:
+                    from memcard_sets.probe import marker as probe_marker
+                return probe_marker(self._http_base_url, filename, self._http_auth_header)
+            except (ImportError, FileNotFoundError):
+                pass  # Standalone agent or no system curl.
         import urllib.request
 
         url = f"{self._http_base_url}/{filename.lstrip('/')}"
@@ -2297,7 +2314,7 @@ def _publish_switch_conflict(
     if dry_run or not hasattr(backend, "upload_root_file"):
         return
     device_id = get_client_device_id(config)
-    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    hostname = (_hostname() or device_id).strip()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     pc_zip_name = f"CONFLICT-{game.slug}-{device_id}-{stamp}.zip"
     descriptor = {
@@ -4828,7 +4845,9 @@ def publish_pc_sync_status(
         return
     now_iso = datetime.now(timezone.utc).isoformat()
     device_id = get_client_device_id(config)
-    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    import platform
+
+    hostname = (_hostname() or device_id).strip()
     os_tag = detect_os_tag()
 
     games_map: dict[str, dict] = {}

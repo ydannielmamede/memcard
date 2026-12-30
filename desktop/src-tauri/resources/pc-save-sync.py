@@ -37,12 +37,10 @@ import fnmatch
 import hashlib
 import json
 import logging
-import platform
 import re
 import select
 import shlex
 import shutil
-import socket
 import sqlite3
 import stat
 import struct
@@ -50,7 +48,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import unicodedata
 import urllib.parse
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -67,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.26"
+AGENT_VERSION = "1.3.27"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -238,8 +235,14 @@ _GENERIC_EXECUTABLE_NAMES = frozenset(
 
 
 def _fold_ascii_key(raw: str) -> str:
-    norm = unicodedata.normalize("NFD", raw or "")
-    stripped = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
+    norm = raw or ""
+    if norm.isascii():
+        stripped = norm
+    else:
+        import unicodedata
+
+        norm = unicodedata.normalize("NFD", norm)
+        stripped = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", stripped.lower())).strip()
 
 
@@ -700,10 +703,19 @@ def default_state_dir() -> Path:
     return base / "memcard-pc-sync"
 
 
+def _hostname() -> str:
+    if sys.platform.startswith("linux"):
+        return os.uname().nodename
+    import platform
+    import socket
+
+    return socket.gethostname() or platform.node()
+
+
 def get_client_device_id(device_id: str = "") -> str:
     if device_id.strip():
         return slugify_name(device_id)
-    host = socket.gethostname() or platform.node() or "pc"
+    host = _hostname() or "pc"
     return slugify_name(host)
 
 
@@ -3459,6 +3471,15 @@ class RclonePcBackend:
         self._init_http_probe()
         if not self._http_base_url:
             return None
+        if sys.platform.startswith("linux") and rel_name == f"{REMOTE_AGENT_DIR}/version.json":
+            try:
+                if __package__:
+                    from .memcard_sets.probe import marker as probe_marker
+                else:
+                    from memcard_sets.probe import marker as probe_marker
+                return probe_marker(self._http_base_url, rel_name, self._http_auth_header)
+            except (ImportError, FileNotFoundError):
+                pass  # Standalone agent or no system curl.
         import urllib.request
 
         url = f"{self._http_base_url}/{urllib.parse.quote(rel_name.lstrip('/'))}"
@@ -3691,7 +3712,7 @@ def _publish_pc_conflict(
     if dry_run or not hasattr(backend, "upload_root_file"):
         return
     device_id = get_client_device_id(config.device_id)
-    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    hostname = (_hostname() or device_id).strip()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     pc_zip = f"CONFLICT-{game.slug}-{device_id}-{stamp}.zip"
     descriptor = {
@@ -5991,7 +6012,9 @@ def publish_pc_client_status(
     if dry_run or not hasattr(backend, "upload_root_file"):
         return
     device_id = get_client_device_id(config.device_id)
-    hostname = (socket.gethostname() or platform.node() or device_id).strip()
+    import platform
+
+    hostname = (_hostname() or device_id).strip()
     now_iso = datetime.now(timezone.utc).isoformat()
     res_map = {r.game: r for r in results}
     games_payload: dict[str, dict] = {}
