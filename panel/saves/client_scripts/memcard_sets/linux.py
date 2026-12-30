@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -14,9 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-import requests
-
-from ..services.save_set import (
+from .contract import (
     MAX_BYTES,
     MAX_FILES,
     InvalidSet,
@@ -26,9 +25,73 @@ from ..services.save_set import (
     parse_manifest,
     resolve_roots,
 )
-from .pc_save_sync import _atomic_write_json, acquire_game_lock
 
 BLOCK = 128 * 1024
+
+
+def _atomic_write_json(path, payload):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        staging = Path(tmp.name)
+        try:
+            tmp.write(json.dumps(payload).encode())
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(staging, path)
+            fd = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+@contextmanager
+def _state_lock(path):
+    with (path / "session.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise TimeoutError("Já existe uma sessão nesta pasta.") from exc
+        yield
+
+
+def _space(roots, state_dir, before, after):
+    # Each filesystem must have room for its own staging and backup files.
+    required = {}
+
+    def reserve(directory, size):
+        dev = directory.stat().st_dev
+        amount = required.get(dev, 0) + size
+        if shutil.disk_usage(directory).free < amount:
+            raise InvalidSet("Espaço insuficiente. Nenhum save foi substituído.")
+        required[dev] = amount
+
+    reserve(state_dir, sum(f["size"] for f in (before or {}).get("files", [])) + 65536)
+    for item in after["files"]:
+        reserve(roots[item["root"]], item["size"] + 4096)
+
+
+class OfflineError(ConnectionError):
+    """A transient transport failure. Never treat an HTTP denial as an empty cloud."""
+
+
+class _Reply:
+    def __init__(self, response):
+        self.raw = response
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.raw.close()
+
+    def json(self):
+        with self.raw:
+            data = self.raw.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise InvalidSet("Resposta acima do limite.")
+        return json.loads(data)
 
 
 def _fail_scan(error):
@@ -129,6 +192,7 @@ def _apply(roots, state_dir, before, after, incoming):
     """Never remove an unlisted slot. Preserve a recovery marker across abrupt exits."""
     if not _paths(before) <= _paths(after):
         raise InvalidSet("Exclusão requer recuperação assistida.")
+    _space(roots, state_dir, before, after)
     targets = {(r, p): local_path(roots, r, p) for r, p in _paths(after)}
     if any(dest.exists() and not dest.is_file() for dest in targets.values()):
         raise InvalidSet("Um destino de save está ocupado.")
@@ -172,7 +236,7 @@ class LinuxSaveSet:
             or url.username
             or url.fragment
             or url.query
-            or not url.path.endswith("/raw-v1/")
+            or not url.path.endswith(("/raw-v1/", "/retroarch-sram-v1/", "/jksv-v1/"))
             or not token
         ):
             raise InvalidSet("Endpoint do piloto inválido.")
@@ -186,20 +250,44 @@ class LinuxSaveSet:
             raise InvalidSet("Use raízes de save separadas da pasta de estado.")
         self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state_file = self.state_dir / "state.json"
-        self.http = requests.Session()
-        self.http.trust_env = False
-        self.http.headers.update(Authorization=f"Bearer {token}")
+        self.token = token
+        self.url = url
+        self.http = None
 
-    def _request(self, method, suffix="", **kwargs):
-        response = self.http.request(
-            method, self.endpoint + suffix, timeout=(5, 30), allow_redirects=False, **kwargs
-        )
-        if response.status_code != 200:
+    def close(self):
+        if self.http is not None:
+            self.http.close()
+            self.http = None
+
+    def _request(self, method, suffix="", *, headers=None, data=None, body=None):
+        if self.http is None:
+            transport = (
+                http.client.HTTPSConnection
+                if self.url.scheme == "https"
+                else http.client.HTTPConnection
+            )
+            self.http = transport(self.url.hostname, self.url.port, timeout=10)
+        header = {"Authorization": "Bearer " + self.token, **(headers or {})}
+        if body is not None:
+            data = json.dumps(body).encode()
+            header["Content-Type"] = "application/json"
+        elif data is not None:
+            header["Content-Length"] = str(os.fstat(data.fileno()).st_size)
+        try:
+            self.http.request(method, self.url.path + suffix, body=data, headers=header)
+            response = self.http.getresponse()
+        except (OSError, http.client.HTTPException) as exc:
+            self.close()
+            raise OfflineError("Servidor indisponível.") from exc
+        if response.status != 200:
             response.close()
-            if response.status_code == 409:
+            self.close()
+            if response.status == 409:
                 raise InvalidSet("Publicação em conflito. Confira o histórico antes de continuar.")
-            raise InvalidSet(f"Operação indisponível (HTTP {response.status_code}).")
-        return response
+            if response.status in (408, 429, 502, 503, 504):
+                raise OfflineError("Servidor temporariamente indisponível.")
+            raise InvalidSet(f"Operação indisponível (HTTP {response.status}).")
+        return _Reply(response)
 
     def _head(self):
         info = self._request("GET").json()
@@ -224,7 +312,7 @@ class LinuxSaveSet:
 
     def _publish(self, snapshot, stage, info):
         boundary = uuid4().hex
-        # requests' files= API buffers the entire upload. Stream a seekable body instead.
+        # Spool multipart content without loading the full save into RAM.
         with tempfile.TemporaryFile() as body:
             body.write(
                 f'--{boundary}\r\nContent-Disposition: form-data; name="manifest"\r\n\r\n'.encode()
@@ -262,7 +350,6 @@ class LinuxSaveSet:
         with self._request(
             "GET",
             f"revisions/{revision}/payload/",
-            stream=True,
             headers={"Accept-Encoding": "identity"},
         ) as response:
             for entry in head["manifest"]["files"]:
@@ -286,7 +373,7 @@ class LinuxSaveSet:
     @contextmanager
     def _session(self):
         with ExitStack() as stack:
-            stack.enter_context(acquire_game_lock(self.state_dir, "save-set", timeout_s=0))
+            stack.enter_context(_state_lock(self.state_dir))
             for root in sorted(self.roots.values()):
                 fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 stack.callback(os.close, fd)
@@ -366,6 +453,7 @@ class LinuxSaveSet:
             if action == "apply":
                 if remote_id == "deleted" or not _paths(local) <= _paths(head["manifest"]):
                     return "conflict"
+                _space(self.roots, self.state_dir, local, head["manifest"])
                 self._download(head, stage)
                 current = self._head()
                 if not current["head"] or current["head"]["receipt"] != receipt:
@@ -378,7 +466,7 @@ class LinuxSaveSet:
         _atomic_write_json(self.state_file, {"binding": binding, "base": receipt})
         revision = receipt["revision"]
         ack = self._request(
-            "POST", f"revisions/{revision}/confirm/", json={"content_id": receipt["content_id"]}
+            "POST", f"revisions/{revision}/confirm/", body={"content_id": receipt["content_id"]}
         ).json()
         if not ack["ok"] or ack["revision"] != revision or ack["device"] != info["device"]:
             raise InvalidSet("Confirmação de aparelho inválida.")

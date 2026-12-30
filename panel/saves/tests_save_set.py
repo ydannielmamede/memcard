@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.test import SimpleTestCase
 
-from .services.save_set import (
+from .client_scripts.memcard_sets.contract import (
     Binding,
     InvalidSet,
     content_id,

@@ -6,8 +6,8 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
-from .client_scripts import save_set_linux as pilot
-from .services.save_set import InvalidSet, content_id
+from .client_scripts.memcard_sets import linux as pilot
+from .client_scripts.memcard_sets.contract import InvalidSet, content_id
 from .tests_save_set import entry, manifest
 
 
@@ -23,7 +23,7 @@ class LinuxPilotTests(SimpleTestCase):
         self.state = self.base / "state"
         self.url = "https://example.invalid/api/v1/games/1/save-sets/player/main/raw-v1/"
         self.agent = pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.state)
-        self.addCleanup(self.agent.http.close)
+        self.addCleanup(self.agent.close)
         self.info = {"set": "demo", "device": 1, "schema": 1, "head": None, "uploads_enabled": True}
 
     def test_controlled_session_refuses_concurrent_work_and_blocks_conflicts(self):
@@ -33,7 +33,7 @@ class LinuxPilotTests(SimpleTestCase):
             other = pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.base / "other")
             with self.assertRaises(BlockingIOError):
                 other.sync()
-            other.http.close()
+            other.close()
 
         with patch.object(self.agent, "_compare", side_effect=["confirm", "publish", "conflict"]):
             self.assertEqual(self.agent.run_session(play), "publish")
@@ -121,4 +121,13 @@ class LinuxPilotTests(SimpleTestCase):
         after = manifest(entry("slot", b"new"))
         with self.assertRaises(InvalidSet):
             pilot._apply(self.roots, self.state, before, after, self.base / "missing")
+        self.assertEqual(content_id(before), content_id(pilot._capture(self.roots)))
+
+    def test_space_check_precedes_every_local_write(self):
+        before = pilot._capture(self.roots)
+        with patch.object(pilot.shutil, "disk_usage", return_value=Mock(free=1)):
+            with self.assertRaisesRegex(InvalidSet, "Espaço"):
+                pilot._apply(self.roots, self.state, before, before, self.base)
+        self.assertFalse((self.state / "backups").exists())
+        self.assertFalse((self.state / "restore.json").exists())
         self.assertEqual(content_id(before), content_id(pilot._capture(self.roots)))

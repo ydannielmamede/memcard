@@ -128,7 +128,7 @@ def check_linux_round_trip(url, game_id):
 
     import requests
     from django.contrib.auth import get_user_model
-    from saves.client_scripts.save_set_linux import LinuxSaveSet
+    from saves.client_scripts.memcard_sets.linux import LinuxSaveSet
     from saves.models import Device, SaveSetRevision
     from saves.services.audit import create_api_token
 
@@ -191,8 +191,8 @@ def check_linux_round_trip(url, game_id):
         assert a.sync() == "conflict"
         verify(a, b"offline")
         verify(b, b"online")
-        a.http.close()
-        b.http.close()
+        a.close()
+        b.close()
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
 
 

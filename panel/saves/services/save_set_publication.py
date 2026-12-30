@@ -8,8 +8,14 @@ from uuid import uuid4
 
 from django.db import transaction
 
+from ..client_scripts.memcard_sets.contract import (
+    Binding,
+    InvalidSet,
+    content_id,
+    parse_manifest,
+    validate_successor,
+)
 from ..models import SaveSet, SaveSetChunk, SaveSetConfirmation, SaveSetRevision
-from .save_set import Binding, InvalidSet, content_id, parse_manifest, validate_successor
 
 BLOCK = 256 * 1024
 

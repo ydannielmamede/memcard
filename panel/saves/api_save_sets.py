@@ -14,9 +14,9 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .api_v1_writes import WRITE_SCOPES, _authorize_v1, _json_error, _no_store, _parse_json_body
+from .client_scripts.memcard_sets.contract import MAX_BYTES, MAX_MANIFEST, Binding, InvalidSet
 from .models import Game, SaveSet, SaveSetRevision
 from .services.audit import is_user_readonly
-from .services.save_set import MAX_BYTES, MAX_MANIFEST, Binding, InvalidSet
 from .services.save_set_publication import OperationReused, confirm, publish, read_payload
 
 

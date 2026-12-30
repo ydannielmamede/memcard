@@ -39,7 +39,7 @@ Cada manifesto descreve o conjunto completo. Indicar em `base` o UUID da revisã
 
 GET em `revisions/?page=1` lista recibos de publicações e conflitos. GET em `revisions/{uuid}/` traz manifesto, recibo e confirmação local. GET em `revisions/{uuid}/payload/` baixa os bytes da revisão escolhida, inclusive de uma proposta em conflito.
 
-Verificar tamanhos e hashes, preparar o conjunto fora das pastas ativas, aplicar com proteção da sessão e reler os arquivos. O identificador de conteúdo é o SHA-256 do JSON de `files` e `roots` ordenados, com chaves ordenadas, UTF-8, sem espaços e sem escapar caracteres não ASCII. Para remoção total, usar `deleted`. A referência é `content_id` em `panel/saves/services/save_set.py`.
+Verificar tamanhos e hashes, preparar o conjunto fora das pastas ativas, aplicar com proteção da sessão e reler os arquivos. O identificador de conteúdo é o SHA-256 do JSON de `files` e `roots` ordenados, com chaves ordenadas, UTF-8, sem espaços e sem escapar caracteres não ASCII. Para remoção total, usar `deleted`. A referência é `content_id` em `panel/saves/client_scripts/memcard_sets/contract.py`.
 
 POST em `revisions/{uuid}/confirm/` com JSON contendo somente `content_id` registra a declaração do aparelho. Conferir localmente o conteúdo antes de confirmar. O servidor rejeita divergência e propostas que nunca foram publicadas. Uma confirmação antiga não confirma a revisão mais recente.
 
@@ -49,7 +49,7 @@ O servidor valida os bytes em arquivo temporário e mantém cada revisão comple
 
 ## Piloto Linux
 
-O adaptador interno `saves.client_scripts.save_set_linux.LinuxSaveSet` usa o formato `raw-v1`. O ensaio em `scripts/test-live-django.py` cria duas instalações temporárias com dois diretórios de saves cada. A partir da raiz, executar `panel/.venv/bin/python scripts/test-live-django.py` em ambiente de desenvolvimento com o desktop Rust disponível. O script não precisa dos tokens de uma instância pessoal.
+O adaptador interno `saves.client_scripts.memcard_sets.linux.LinuxSaveSet` usa o formato `raw-v1`. O ensaio em `scripts/test-live-django.py` cria duas instalações temporárias com dois diretórios de saves cada. A partir da raiz, executar `panel/.venv/bin/python scripts/test-live-django.py` em ambiente de desenvolvimento com o desktop Rust disponível. O script não precisa dos tokens de uma instância pessoal.
 
 O piloto exige pastas dedicadas. Todos os arquivos regulares dessas pastas entram no conjunto. O cliente permite HTTPS ou HTTP de loopback, recusa redirecionamentos e registra o destino, o vínculo, o aparelho e as raízes na primeira verificação. Uma instalação deve manter sua própria pasta de estado, fora das raízes. Trocas de perfil ou dispositivo interrompem a operação.
 
