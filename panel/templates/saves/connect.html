@@ -322,7 +322,11 @@
 
     <div id="webdav-test-status" class="muted" style="font-size:0.82rem;margin-top:0.6rem;" role="status" aria-live="polite"></div>
   </section>
-  {% include "saves/connect_advanced.html" %}
+  {% if advanced %}
+    {% include "saves/connect_advanced.html" %}
+  {% else %}
+    <a class="btn btn-ghost" href="?advanced=1{% if selected_device %}&amp;device={{ selected_device.pk }}{% endif %}#switch-pc">Ferramentas avançadas</a>
+  {% endif %}
 </div>
 {% endblock %}
 

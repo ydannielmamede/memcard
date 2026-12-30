@@ -220,6 +220,6 @@ async fn live_django_end_to_end_flow() {
             .await
             .unwrap_err()
             .code(),
-        ErrorCode::AuthInvalidToken
+        ErrorCode::AuthRevoked
     );
 }

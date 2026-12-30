@@ -43,7 +43,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 5 · Compatibilidade e lançamento
 
 - [x] 5A. Preservar caminhos aninhados e slots homônimos dos adaptadores Android diretos.
-- [ ] 5B. Tornar a suíte reproduzível, inclusive o teste Rust com Django temporário.
+- [x] 5B. Tornar a suíte reproduzível, inclusive o teste Rust com Django temporário.
 - [ ] 5C. Verificar o pacote Linux e os agentes distribuídos.
 
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
@@ -73,3 +73,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **3B** · 200 testes Rust aprovados, uma integração externa ignorada. Dos 44 testes Python, 43 passaram diretamente. A asserção sobre as opções de varredura passou na reexecução com a configuração exibida no painel. Novos perfis usam arquivos datados, sem limpeza automática, e pedem decisão na primeira divergência. Instalações com modo fixo e limpeza explícita ainda precisam de migração.
 
 - **5A** · 32 testes JVM e lintRelease passaram. O cenário com dois núcleos e o mesmo nome de slot restaurou os dois conteúdos. O cliente aplica filtros, trata prefixos WebDAV, verifica tamanho e revalida a pasta no download. Uma árvore acima dos limites é recusada. A escrita de vários arquivos ainda não é transacional.
+
+- **5B** · 291 testes Django, 238 React, 200 Rust e 32 JVM passaram. O teste Rust de integração antes ignorado foi executado separadamente e passou com Django real e dados sintéticos via panel/.venv/bin/python scripts/test-live-django.py. A tela simples deixou de carregar scripts, perfis e agentes avançados. A suíte distingue revogação de credencial inválida e simula a chamada HTTP efetivamente usada nos diagnósticos.

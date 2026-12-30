@@ -808,7 +808,7 @@ class WebViewsTests(TestCase):
         import json
 
         self.client.force_login(self.user)
-        page = self.client.get(reverse("saves:connect_hub"))
+        page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Steam ROM Manager")
         self.assertContains(page, "Baixar memcard-srm.sh")
@@ -884,7 +884,7 @@ class WebViewsTests(TestCase):
         import tempfile
 
         self.client.force_login(self.user)
-        page = self.client.get(reverse("saves:connect_hub"))
+        page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertContains(page, "Baixar memcard-srm-desktop.py")
         self.assertContains(page, "steam://rungameid/ID")
         self.assertContains(page, "SteamGridDB")
@@ -1246,6 +1246,9 @@ class WebViewsTests(TestCase):
             self.assertContains(resp, "Conectar um dispositivo")
             for tab in ("pc", "mobile", "webdav"):
                 self.assertContains(resp, f'data-connect-tab="{tab}"')
+            self.assertContains(resp, "?advanced=1#switch-pc")
+            self.assertNotContains(resp, "super-secret-webdav-pass")
+            resp = self.client.get(url, {"advanced": "1"})
             self.assertContains(resp, "http://192.168.0.50:8085/retroarch/")
             self.assertContains(resp, "http://100.64.0.10:8085")
             self.assertContains(resp, "https://dav.example.com")
@@ -1264,7 +1267,7 @@ class WebViewsTests(TestCase):
             WEBDAV_PUBLIC_URL="",
         ):
             page = self.client.get(
-                reverse("saves:connect_hub"),
+                reverse("saves:connect_hub"), {"advanced": "1"},
                 HTTP_HOST="127.0.0.1:8003",
             )
             self.assertEqual(page.status_code, 200)
@@ -1374,7 +1377,7 @@ class WebViewsTests(TestCase):
         self.client.force_login(self.user)
 
         # Page renders editable textareas for provider files
-        page = self.client.get(reverse("saves:connect_hub"))
+        page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'id="code-jksv"')
         self.assertContains(page, 'id="code-retroarch"')
@@ -1423,7 +1426,7 @@ class WebViewsTests(TestCase):
         from saves.services.providers import render_ludusavi_systemd_install_cmd
 
         self.client.force_login(self.user)
-        page = self.client.get(reverse("saves:connect_hub"))
+        page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'id="code-ludusavi-install"')
         self.assertContains(page, "mkdir -p ~/.config/systemd/user")
@@ -1453,7 +1456,7 @@ class WebViewsTests(TestCase):
         import json
 
         self.client.force_login(self.user)
-        page = self.client.get(reverse("saves:connect_hub"))
+        page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'id="code-jksv-pc-rclone"')
         self.assertContains(page, 'id="code-switch-sync-json"')
@@ -1498,7 +1501,7 @@ class WebViewsTests(TestCase):
             / "Super Mario Odyssey"
             / "AUTO - Odyssey - 2026-12-13_19-27-12.zip"
         ).write_bytes(b"zip")
-        page2 = self.client.get(reverse("saves:connect_hub"))
+        page2 = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertContains(page2, "Metroid Dread")
         self.assertContains(page2, "Perfis encontrados")
         self.assertContains(page2, 'data-profile="Daniel"')
@@ -1550,7 +1553,7 @@ class WebViewsTests(TestCase):
         self.assertTrue(is_ignored_file("jksv/.memcard-switch-sync.json"))
 
         # Reloading connect_hub preserves the saved multi-game list and shows auto-discovery controls
-        page3 = self.client.get(reverse("saves:connect_hub"))
+        page3 = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertContains(page3, "MetroidDreadRecomp")
         self.assertContains(page3, 'id="code-switch-sync-json"')
         saved = json.loads(page3.context["snippets"]["switch_sync_json"])
@@ -2402,7 +2405,7 @@ class ClientScriptsTests(TestCase):
 
         user = get_user_model().objects.create_user(username="drive_tester", password="pw")
         self.client.force_login(user)
-        resp = self.client.get(reverse("saves:connect_hub"))
+        resp = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "auto_scan_mounted_drives")
         self.assertContains(resp, "recomp_scan_roots")
@@ -4391,7 +4394,7 @@ class SwitchAgentCycle2Tests(TestCase):
         self.assertEqual(agg["outdated_clients"][0]["device_id"], "pixel-android")
 
         # Connect page shows agent version, outdated alert, and Windows/macOS installers work
-        connect_page = self.client.get(reverse("saves:connect_hub"))
+        connect_page = self.client.get(reverse("saves:connect_hub"), {"advanced": "1"})
         self.assertEqual(connect_page.status_code, 200)
         self.assertContains(connect_page, f"Agente v{mod.AGENT_VERSION}")
         self.assertContains(connect_page, "Agente desatualizado detectado")
@@ -6329,10 +6332,11 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 MEDIA_ROOT=self.tmp_data / "media",
                 DB_PATH=self.tmp_data / "db.sqlite3",
                 SNAPSHOT_VERIFY_INTERVAL_DAYS=7,
+                WEBDAV_USER="", WEBDAV_PASS="",
             ),
             patch.dict(os.environ, {"WEBDAV_INTERNAL_URL": "http://webdav:8080"}),
             patch(
-                "saves.services.observability.requests.get",
+                "saves.services.observability.requests.request",
                 return_value=Mock(status_code=401),
             ) as webdav_probe,
             patch(
@@ -6351,7 +6355,8 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 1,
             )
             webdav_probe.assert_called_once_with(
-                "http://webdav:8080/",
+                "GET", "http://webdav:8080/",
+                auth=None,
                 timeout=(1.5, 1.5),
                 allow_redirects=False,
                 stream=True,
@@ -6389,7 +6394,7 @@ class Section5OpsApiMetricsBackupTests(TestCase):
                 side_effect=OperationalError("database unavailable"),
             ),
             patch(
-                "saves.services.observability.requests.get",
+                "saves.services.observability.requests.request",
                 side_effect=ConnectionError("offline"),
             ),
         ):

@@ -104,7 +104,7 @@
       <div class="manage-box" style="margin-top:0.8rem;padding:0.65rem 0.85rem;font-size:0.8rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.3rem;">
           <strong>Agentes vinculados</strong>
-          <a href="{% url 'saves:connect_hub' %}#switch-pc" class="muted" style="font-size:0.76rem;">Configurar →</a>
+          <a href="{% url 'saves:connect_hub' %}?advanced=1#switch-pc" class="muted" style="font-size:0.76rem;">Configurar →</a>
         </div>
         <div style="display:flex;flex-direction:column;gap:0.3rem;">
           {% for cli in steam_cloud.clients %}

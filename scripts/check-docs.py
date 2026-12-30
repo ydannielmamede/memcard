@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -22,6 +23,16 @@ def is_external(link: str) -> bool:
     return bool(re.match(r"^[a-z][a-z0-9+.-]*:", link, re.I)) or link.startswith("//")
 
 
+def project_guides():
+    # Generated dependencies contain their own relative links and release notes.
+    excluded = {".git", ".venv", "node_modules", "target", ".gradle", "dist", "build", "plan"}
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if d not in excluded)
+        for name in sorted(files):
+            if Path(name).suffix in MARKDOWN_SUFFIXES:
+                yield Path(root, name)
+
+
 def main() -> int:
     failed = False
     for path in REQUIRED:
@@ -38,7 +49,7 @@ def main() -> int:
             if line.strip() and not line.startswith("#") and "=" in line
         }
 
-    for md in sorted(path for path in ROOT.rglob("*.md") if "plan" not in path.relative_to(ROOT).parts):
+    for md in project_guides():
         text = md.read_text(encoding="utf-8", errors="replace")
         for match in re.finditer(r"(?<!!)\[[^\]]*\]\(([^)]+)\)", text):
             target = match.group(1).strip().split("#", 1)[0]

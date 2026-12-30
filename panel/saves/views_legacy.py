@@ -154,7 +154,6 @@ from .services.providers import (
     render_ludusavi_systemd_timer,
     render_pc_sync_all_in_one_installer,
     render_pc_sync_config_json,
-    render_pc_sync_launch_options,
     render_pc_sync_macos_installer,
     render_pc_sync_windows_installer,
     render_retroarch_cfg,
@@ -1819,8 +1818,9 @@ def connect_hub(request):
     from saves.version import get_version_info
     from saves.views.device_pairing import resolve_panel_pairing_origin
 
-    jksv_folders = list_jksv_game_folders()
-    jksv_profiles = list_jksv_profiles()
+    advanced = request.GET.get("advanced") == "1"
+    jksv_folders = list_jksv_game_folders() if advanced else []
+    jksv_profiles = list_jksv_profiles() if advanced else []
     app_releases = get_app_releases()
     panel_pairing_origin, _ = resolve_panel_pairing_origin(request)
     if not panel_pairing_origin:
@@ -1855,19 +1855,15 @@ def connect_hub(request):
         "app_releases": app_releases,
         "version_info": get_version_info(),
         "deep_link_url": reverse("saves:connect_desktop_deep_link"),
-        "switch_agent_url": request.build_absolute_uri(
-            reverse("saves:connect_switch_sync_agent")
-        ),
+        "advanced": advanced,
+        "snippets": {"retroarch": render_retroarch_cfg(default_origin, webdav_user, PASSWORD_PLACEHOLDER)},
+    }
+    if not advanced:
+        return render(request, "saves/connect.html", context)
+    context.update({
         "switch_agent_info": get_switch_pc_sync_agent_info(),
-        "pc_agent_url": request.build_absolute_uri(
-            reverse("saves:connect_pc_save_sync_agent")
-        ),
-        "pc_agent_info": get_pc_save_sync_agent_info(),
-        "pc_launch_options": render_pc_sync_launch_options(),
         "connected_clients": read_all_client_statuses(
-            origin=default_origin,
-            username=webdav_user,
-            password=settings.WEBDAV_PASS or None,
+            origin=default_origin, username=webdav_user, password=settings.WEBDAV_PASS or None,
         ),
         "snippets": {
             "retroarch": render_retroarch_cfg(
@@ -1902,7 +1898,7 @@ def connect_hub(request):
                 default_origin, webdav_user, PASSWORD_PLACEHOLDER, "retroarch"
             ),
         },
-    }
+    })
     context["editable_configs"] = [
         {"label": label, "artifact": key, "content": context["snippets"][key]}
         for key, label in (("jksv", "JKSV"), ("retroarch", "RetroArch"))
