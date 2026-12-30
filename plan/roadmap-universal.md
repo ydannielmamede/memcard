@@ -1,0 +1,39 @@
+# MemCard universal · plano de entrega
+
+Referência inicial em [auditoria de 29/12/2026](../docs/analise-sincronizacao-universal.md), revisão 81139df. O objetivo é fechar o jogo em A e continuar em B sem abrir o MemCard, preservando cada progresso mesmo quando a rede cai.
+
+## Regras de entrega
+
+Cada fase tem um commit local com código, testes de regressão e evidência de validação. Separar subfases quando os clientes puderem ser lançados independentemente. Manter os formatos legados legíveis, preservar os arquivos originais e só promover um formato novo após testar a ida e volta. Usar dados sintéticos até a validação assistida com jogos reais. Distribuir clientes compatíveis antes de ativar mudanças de protocolo. Para reverter, manter as versões gravadas, desativar a função nova e permitir a recuperação pelo histórico.
+
+## 1 · Proteger o progresso
+
+- [ ] 1A. Remover limpeza destrutiva e migração implícita no envio. Validar pacotes de outros dispositivos e impedir promoção de layout ambíguo. Exercitar rclone em diretório temporário.
+- [ ] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
+- [ ] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
+- [ ] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
+- [ ] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
+
+## 2 · Contrato de sincronização
+
+- [ ] Fila durável, um executor por conjunto, retomada idempotente e espera crescente. Testar 65 jogos, falhas consecutivas e reinício.
+- [ ] Identidade por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
+- [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
+- [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
+
+## 3 · Automação e interface
+
+- [ ] Parear, mostrar jogos detectados e permitir ativação conjunta dos compatíveis. Uma única autoridade de escrita por pasta. Distinguir manual, somente backup, atalho e automático.
+- [ ] Jogos, Pendências e Ajustes como navegação diária. Preservar ferramentas avançadas e rotas existentes. Indicar procedência, última confirmação e cópia local. Sucessos rotineiros silenciosos e conflitos reversíveis.
+- [ ] Validar o percurso A → B → A com zero intervenções após parear, queda de rede, suspensão, reinício, dois perfis e perda de permissão.
+
+## 4 · Desempenho
+
+- [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
+- [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
+
+## 5 · Compatibilidade e lançamento
+
+- [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
+- [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
+- [ ] Tornar a suíte reproduzível em ambiente isolado. Validar Django, Rust, React e Android, empacotar AppImage e testar recuperação com backup independente. Registrar resultados e limitações por fase. Uma avaliação excelente requer evidência em aparelho real.
