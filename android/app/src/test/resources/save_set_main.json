@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "uploads_enabled": true,
+  "set": "3f2d0e8f2d8b32443c86bbcc399de14f0cd3b3902a247c39be811c5b783c451a",
+  "device": 2,
+  "head": {
+    "receipt": {
+      "accepted": true,
+      "revision": "363f2bb9-d574-499d-abec-cdf201660415",
+      "head_at_decision": "363f2bb9-d574-499d-abec-cdf201660415",
+      "device": 2,
+      "content_id": "73a736931a5f06f2cf37d3d3fb9c7d3c334568194bd0f11d968e1db424ab1f4f",
+      "operation": "7d9bb541-d237-48ca-8a58-7e6e48989766",
+      "set": "3f2d0e8f2d8b32443c86bbcc399de14f0cd3b3902a247c39be811c5b783c451a"
+    },
+    "manifest": {
+      "schema": 1,
+      "operation": "7d9bb541-d237-48ca-8a58-7e6e48989766",
+      "base": null,
+      "roots": [
+        "main"
+      ],
+      "deleted": [],
+      "files": [
+        {
+          "root": "main",
+          "path": "data/slot.sav",
+          "sha256": "c7ff6dcd94d7161eff5da0585684a8d16fb00090c0f38336d31950819e2f2003",
+          "size": 5
+        },
+        {
+          "root": "main",
+          "path": "índice",
+          "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "size": 1
+        }
+      ]
+    },
+    "confirmed_here": false,
+    "device_name": "Console"
+  }
+}
