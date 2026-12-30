@@ -275,7 +275,7 @@ export function OverviewReadinessCard({
     cardTone = styles.readinessWarn;
     iconKind = "warn";
     iconTone = styles.readinessIconWarn;
-    title = `${pluralize(unverifiedCount, "jogo sem verificação", "jogos sem verificação")} neste PC`;
+    title = unverifiedCount === 0 ? "Verificação incompleta" : `${pluralize(unverifiedCount, "jogo sem verificação", "jogos sem verificação")} neste PC`;
     meta = `${verifiedPart} · ${monitoredPart}`;
     actionNode = (
       <Button tone="accent" disabled={!canSyncLocal} onClick={onSyncNow}>

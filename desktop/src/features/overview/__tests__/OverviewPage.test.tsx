@@ -145,8 +145,10 @@ describe("OverviewPage (live Tauri)", () => {
     pcAgentError?: string | null;
     fromCache?: boolean;
     localDeviceName?: string | null;
+    failedFeed?: string;
   }) {
     invokeMock.mockImplementation(async (cmd: string) => {
+      if (opts.failedFeed === cmd) throw new Error("indisponível");
       if (cmd === "app_get_status") {
         return {
           appVersion: "0.4.0",
@@ -253,6 +255,22 @@ describe("OverviewPage (live Tauri)", () => {
       return null;
     });
   }
+
+  it.each(["server_list_games", "server_list_conflicts", "games_local_sync_statuses"])(
+    "does not claim sync when %s fails",
+    async (failedFeed) => {
+      setupTauriOverviewMock({
+        openConflicts: 0,
+        games: [{ id: 1, name: "Hades II", platform: "PC", openConflicts: 0, versionsCount: 1, lastModified: "2026-12-26T14:55:00Z" }],
+        comparisons: [],
+        failedFeed,
+      });
+      renderAt("/overview");
+      await waitFor(() => expect(invokeMock.mock.calls.some(([cmd]) => cmd === failedFeed)).toBe(true));
+      expect(await screen.findByText("Verificação incompleta")).toBeInTheDocument();
+      expect(screen.queryByText("Tudo em dia neste PC")).not.toBeInTheDocument();
+    },
+  );
 
   it("renders calm unified readiness block, discreet SyncOriginBadge, plain-text versions count, and no Atualizar button", async () => {
     setupTauriOverviewMock({
@@ -504,7 +522,8 @@ describe("OverviewPage (live Tauri)", () => {
 
     await user.click(screen.getByRole("button", { name: "Confirmar download" }));
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("pc_agent_force_pull", { gameName: "Hades II" });
+      expect(invokeMock).toHaveBeenCalledWith("pc_agent_run_sync", { gameName: "Hades II" });
+      expect(invokeMock).not.toHaveBeenCalledWith("pc_agent_force_pull", expect.anything());
     });
   });
 

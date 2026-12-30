@@ -99,6 +99,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
   const checkInFlightRef = useRef(false);
   const lastCheckMsRef = useRef(0);
 
+  const [verificationIncomplete, setVerificationIncomplete] = useState(true);
   const loadFeed = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!backend.isTauri || !backend.serverProfile) return;
@@ -120,12 +121,15 @@ export function OverviewPage({ variant }: { variant?: string }) {
           tauriClient.listConflicts("open"),
         ]);
 
+        let incomplete = conflictsRes.status !== "fulfilled" || !conflictsRes.value?.conflicts ||
+          Boolean(conflictsRes.value.fromCache);
         if (conflictsRes.status === "fulfilled" && conflictsRes.value) {
           setOpenConflictsList(conflictsRes.value.conflicts ?? []);
         }
 
         if (firstGamesRes.status === "fulfilled" && firstGamesRes.value) {
           const first = firstGamesRes.value;
+          incomplete ||= Boolean(first.fromCache) || !first.games || first.numPages > 20;
           const collected = [...(first.games ?? [])];
           const maxPages = Math.min(Math.max(1, first.numPages ?? 1), 20);
           if (maxPages > 1) {
@@ -137,9 +141,13 @@ export function OverviewPage({ variant }: { variant?: string }) {
             for (const r of rest) {
               if (r.status === "fulfilled" && r.value?.games) {
                 collected.push(...r.value.games);
+                incomplete ||= Boolean(r.value.fromCache);
+              } else {
+                incomplete = true;
               }
             }
           }
+          incomplete ||= new Set(collected.map((g) => g.id)).size !== first.total;
           setAllGames(collected);
           if (first.fetchedAt && !first.fromCache) {
             setServerCheckedAt(first.fetchedAt);
@@ -167,16 +175,25 @@ export function OverviewPage({ variant }: { variant?: string }) {
                   map[item.gameId] = item;
                 }
               }
+              incomplete ||= collected.some((g) => !map[g.id]?.state);
               setComparisons(map);
               setLocalCheckedAt(new Date().toISOString());
             } catch {
-              // Falha não-fatal: mantém última comparação válida sem piscar a lista.
+              setComparisons({});
+              incomplete = true;
             }
           } else {
             setComparisons({});
             setLocalCheckedAt(new Date().toISOString());
           }
+          setVerificationIncomplete(incomplete);
+        } else {
+          setVerificationIncomplete(true);
+          setComparisons({});
         }
+      } catch {
+        setVerificationIncomplete(true);
+        setComparisons({});
       } finally {
         checkInFlightRef.current = false;
         setRecentLoading(false);
@@ -412,76 +429,29 @@ export function OverviewPage({ variant }: { variant?: string }) {
     localCheckedAt,
   );
 
-  const findMatchedSwitchGame = (game: GameSummaryDto) => {
+  const syncComparedGame = async (game: GameSummaryDto, cmp?: GameSyncComparisonDto) => {
     const key = normalizeGameKey(game.name);
-    return (
-      backend.switchAgent?.games.find(
-        (sg) =>
-          normalizeGameKey(sg.name) === key || normalizeGameKey(sg.jksvFolder) === key,
-      ) ?? null
-    );
-  };
-
-  const findMatchedPcGame = (game: GameSummaryDto) => {
-    const key = normalizeGameKey(game.name);
-    return (
-      backend.pcAgent?.games.find((pg) => normalizeGameKey(pg.name) === key) ?? null
-    );
-  };
-
-  const handleQuickPull = async (game: GameSummaryDto, cmp: GameSyncComparisonDto | undefined) => {
-    setBusyGameId(game.id);
-    setActionErr(null);
-    setFeedbackMsg(null);
-    try {
-      const sw = cmp?.local?.source === "switch_agent" ? findMatchedSwitchGame(game) : null;
-      const pc = findMatchedPcGame(game);
-      if (sw && backend.switchAgent?.installed) {
-        const op = await tauriClient.forcePullSwitchGame(sw.name);
-        const msg = op.message ?? `Save de "${game.name}" baixado para o local.`;
-        setFeedbackMsg(msg);
-        toast.success(msg);
-      } else {
-        const op = await tauriClient.forcePullPcGame(pc?.name ?? game.name);
-        const msg = op.message ?? `Save de "${game.name}" baixado para o local.`;
-        setFeedbackMsg(msg);
-        toast.success(msg);
-      }
-      await Promise.all([backend.refreshPcAgent(), loadFeed({ silent: true })]);
-    } catch (err) {
-      const normalized = normalizeCommandError(err);
-      setActionErr(normalized.message);
-      toast.error(normalized.message);
-      const dialogId = mapErrorCodeToDialogId(normalized.code);
-      if (dialogId) openDialog(dialogId);
-    } finally {
-      setBusyGameId(null);
+    if (cmp?.local?.source === "switch_agent" && canSyncSwitch) {
+      const matches = backend.switchAgent?.games.filter(
+        (sg) => normalizeGameKey(sg.name) === key || normalizeGameKey(sg.jksvFolder) === key,
+      );
+      if (matches?.length === 1) return tauriClient.runSwitchAgentSync(matches[0].name, "sync");
     }
+    if (cmp?.local?.source === "pc_agent" && canSyncPc) {
+      const matches = backend.pcAgent?.games.filter((pg) => normalizeGameKey(pg.name) === key);
+      if (matches?.length === 1) return tauriClient.runPcAgentSync(matches[0].name);
+    }
+    throw new Error("Verifique o vínculo do jogo com o agente local antes de sincronizar.");
   };
 
-  const handleQuickPush = async (game: GameSummaryDto, cmp: GameSyncComparisonDto | undefined) => {
+  const handleQuickSync = async (game: GameSummaryDto, cmp?: GameSyncComparisonDto) => {
     setBusyGameId(game.id);
     setActionErr(null);
     setFeedbackMsg(null);
+    setVerificationIncomplete(true);
     try {
-      const sw = cmp?.local?.source === "switch_agent" ? findMatchedSwitchGame(game) : null;
-      const pc = findMatchedPcGame(game);
-      if (sw && backend.switchAgent?.installed) {
-        const op = await tauriClient.forcePushSwitchGame(sw.name);
-        const msg = op.message ?? `Save de "${game.name}" enviado para o servidor.`;
-        setFeedbackMsg(msg);
-        toast.success(msg);
-      } else {
-        const op = await tauriClient.runPcAgentSync(pc?.name ?? game.name);
-        const msg = op.message ?? `Save de "${game.name}" enviado para o servidor.`;
-        setFeedbackMsg(msg);
-        toast.success(msg);
-      }
-      await Promise.all([
-        backend.refreshPcAgent(),
-        backend.refreshOverview(true),
-        loadFeed({ silent: true }),
-      ]);
+      await syncComparedGame(game, cmp);
+      setFeedbackMsg(`Agente executado para ${game.name}.`);
     } catch (err) {
       const normalized = normalizeCommandError(err);
       setActionErr(normalized.message);
@@ -489,12 +459,14 @@ export function OverviewPage({ variant }: { variant?: string }) {
       const dialogId = mapErrorCodeToDialogId(normalized.code);
       if (dialogId) openDialog(dialogId);
     } finally {
+      await Promise.allSettled([backend.refreshPcAgent(), backend.refreshSwitchAgent(), backend.refreshOverview(true), loadFeed({ silent: true })]);
       setBusyGameId(null);
     }
   };
 
   const handleSyncPending = async () => {
     const queue = [...pendingDownloadGames, ...pendingUploadGames];
+    setVerificationIncomplete(true);
     setSyncingPending(true);
     setSyncProgressDone(0);
     setSyncProgressTotal(queue.length);
@@ -503,26 +475,11 @@ export function OverviewPage({ variant }: { variant?: string }) {
     try {
       let okCount = 0;
       for (const game of queue) {
-        const cmp = comparisons[game.id];
-        const sw = cmp?.local?.source === "switch_agent" ? findMatchedSwitchGame(game) : null;
-        const pc = findMatchedPcGame(game);
-        if (cmp?.state === "server_ahead") {
-          if (sw && backend.switchAgent?.installed) {
-            await tauriClient.forcePullSwitchGame(sw.name);
-          } else {
-            await tauriClient.forcePullPcGame(pc?.name ?? game.name);
-          }
-        } else {
-          if (sw && backend.switchAgent?.installed) {
-            await tauriClient.forcePushSwitchGame(sw.name);
-          } else {
-            await tauriClient.runPcAgentSync(pc?.name ?? game.name);
-          }
-        }
+        await syncComparedGame(game, comparisons[game.id]);
         okCount += 1;
         setSyncProgressDone(okCount);
       }
-      const msg = `${pluralize(okCount, "jogo sincronizado", "jogos sincronizados")} com sucesso.`;
+      const msg = pluralize(okCount, "jogo processado", "jogos processados");
       setFeedbackMsg(msg);
       toast.success(msg);
     } catch (err) {
@@ -532,6 +489,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
     } finally {
       await Promise.all([
         backend.refreshPcAgent(),
+        backend.refreshSwitchAgent(),
         backend.refreshOverview(true),
         loadFeed({ silent: true }),
       ]).catch(() => {});
@@ -541,6 +499,7 @@ export function OverviewPage({ variant }: { variant?: string }) {
 
   const handleSyncLocalAll = async () => {
     if (!canSyncPc && !canSyncSwitch) return;
+    setVerificationIncomplete(true);
     setSyncingAll(true);
     setSyncProgressDone(0);
     setSyncProgressTotal((canSyncPc ? 1 : 0) + (canSyncSwitch ? 1 : 0));
@@ -597,9 +556,9 @@ export function OverviewPage({ variant }: { variant?: string }) {
   else if (backend.connectionState === "expired") readinessMode = "expired";
   else if (isOfflineOrCache) readinessMode = "offline";
   else if (syncingAll || syncingPending) readinessMode = "syncing";
-  else if (isEmptyFirstUse) readinessMode = "first_use";
   else if (openConflictsCount > 0 || localDivergedCount > 0 || totalPendingCount > 0) readinessMode = "attention";
-  else if (unverifiedCount > 0) readinessMode = "unverified";
+  else if (verificationIncomplete || agentError || !ov?.dbOk || unverifiedCount > 0) readinessMode = "unverified";
+  else if (isEmptyFirstUse) readinessMode = "first_use";
   else readinessMode = "ready";
 
   const diagSummaryParts = ov
@@ -669,8 +628,8 @@ export function OverviewPage({ variant }: { variant?: string }) {
                 switchGames={backend.switchAgent?.games}
                 localDeviceName={backend.pcAgent?.localDeviceName ?? null}
                 busyGameId={busyGameId}
-                onQuickPull={(g, cmp) => void handleQuickPull(g, cmp)}
-                onQuickPush={(g, cmp) => void handleQuickPush(g, cmp)}
+                onQuickPull={(g, cmp) => void handleQuickSync(g, cmp)}
+                onQuickPush={(g, cmp) => void handleQuickSync(g, cmp)}
               />
             ) : null}
 

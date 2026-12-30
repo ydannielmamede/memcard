@@ -16,7 +16,7 @@ const MENU_QUIT: &str = "tray-quit";
 static STATUS_LABEL: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn last_status_slot() -> &'static Mutex<String> {
-    STATUS_LABEL.get_or_init(|| Mutex::new("Em dia".to_string()))
+    STATUS_LABEL.get_or_init(|| Mutex::new("Sem verificação".to_string()))
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -74,10 +74,10 @@ fn build_memcard_tray_icon() -> tauri::image::Image<'static> {
 }
 
 pub fn init_tray<R: Runtime>(app: &AppHandle<R>, state: Arc<AppState>) -> tauri::Result<()> {
-    let status_item = MenuItem::with_id(app, MENU_STATUS, "Status: Em dia", false, None::<&str>)?;
+    let status_item = MenuItem::with_id(app, MENU_STATUS, "Status: Sem verificação", false, None::<&str>)?;
     let open_item = MenuItem::with_id(app, MENU_OPEN, "Abrir MemCard", true, None::<&str>)?;
-    let sync_item = MenuItem::with_id(app, MENU_SYNC, "Sincronizar agora", true, None::<&str>)?;
-    let pause_item = MenuItem::with_id(app, MENU_PAUSE, "Pausar monitoramento", true, None::<&str>)?;
+    let sync_item = MenuItem::with_id(app, MENU_SYNC, "Sincronizar jogos de PC", true, None::<&str>)?;
+    let pause_item = MenuItem::with_id(app, MENU_PAUSE, "Ativar/desativar detecção fora do atalho", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "Sair do MemCard", true, None::<&str>)?;
 
@@ -91,7 +91,7 @@ pub fn init_tray<R: Runtime>(app: &AppHandle<R>, state: Arc<AppState>) -> tauri:
     let state_for_menu = Arc::clone(&state);
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("MemCard Desktop — Em dia")
+        .tooltip("MemCard Desktop — Sem verificação")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -109,25 +109,24 @@ pub fn init_tray<R: Runtime>(app: &AppHandle<R>, state: Arc<AppState>) -> tauri:
                 MENU_OPEN => show_main_window(app_handle),
                 MENU_SYNC => {
                     let st = Arc::clone(&state_for_menu);
+                    let app = app_handle.clone();
+                    update_tray_state(&app, "Sincronizando jogos de PC…");
                     tauri::async_runtime::spawn(async move {
-                        let _ = crate::application::use_cases::pc_agent_run_sync(&st, None).await;
+                        let result = crate::application::use_cases::pc_agent_run_sync(&st, None).await;
+                        update_tray_state(&app, if result.is_ok() { "Verificação do PC concluída" } else { "Verifique as pendências do PC" });
                     });
                 }
                 MENU_PAUSE => {
                     let st = Arc::clone(&state_for_menu);
-                    let current = st
-                        .repo
-                        .get_settings()
-                        .map(|s| s.detect_games_outside_wrapper)
-                        .unwrap_or(true);
-                    if let Ok(mut s) = st.repo.get_settings() {
-                        s.detect_games_outside_wrapper = !current;
-                        let _ = st.repo.save_settings(&s);
-                    }
-                    let label = if current {
-                        "Monitoramento pausado"
-                    } else {
-                        "Em dia"
+                    let saved = st.repo.get_settings().and_then(|mut settings| {
+                        settings.detect_games_outside_wrapper = !settings.detect_games_outside_wrapper;
+                        st.repo.save_settings(&settings)?;
+                        Ok(settings.detect_games_outside_wrapper)
+                    });
+                    let label = match saved {
+                        Ok(true) => "Detecção fora do atalho ativa",
+                        Ok(false) => "Detecção fora do atalho pausada",
+                        Err(_) => "Falha ao alterar detecção",
                     };
                     update_tray_state(app_handle, label);
                 }
@@ -154,8 +153,8 @@ pub fn update_tray_state<R: Runtime>(app: &AppHandle<R>, label: &str) {
         if let (Ok(status_item), Ok(open_item), Ok(sync_item), Ok(pause_item), Ok(sep), Ok(quit_item)) = (
             MenuItem::with_id(app, MENU_STATUS, format!("Status: {label}"), false, None::<&str>),
             MenuItem::with_id(app, MENU_OPEN, "Abrir MemCard", true, None::<&str>),
-            MenuItem::with_id(app, MENU_SYNC, "Sincronizar agora", true, None::<&str>),
-            MenuItem::with_id(app, MENU_PAUSE, "Pausar monitoramento", true, None::<&str>),
+            MenuItem::with_id(app, MENU_SYNC, "Sincronizar jogos de PC", true, None::<&str>),
+            MenuItem::with_id(app, MENU_PAUSE, "Ativar/desativar detecção fora do atalho", true, None::<&str>),
             PredefinedMenuItem::separator(app),
             MenuItem::with_id(app, MENU_QUIT, "Sair do MemCard", true, None::<&str>),
         ) {

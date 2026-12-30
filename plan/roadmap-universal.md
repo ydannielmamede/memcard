@@ -12,7 +12,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
 - [x] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
 - [x] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
-- [ ] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
+- [x] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
 
 ## 2 · Contrato de sincronização
 
@@ -47,3 +47,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1C** · 53 testes passaram. A captura instável não avança o índice, a varredura seguinte recupera o save e verify_snapshots identifica referências antigas inconsistentes.
 
 - **1D** · 29 testes JVM e lintRelease passaram em Docker offline. A política de retentativa foi exercitada com timeout simulado e o backup alterado foi rejeitado antes da extração. Ainda falta instrumentação em aparelho para validar Shizuku, suspensão e escrita do provedor.
+
+- **1E** · 238 testes React, typecheck, 199 testes Rust e 35 testes dos agentes passaram. Uma integração Rust com Django externo ficou ignorada. Verificação parcial não libera o selo, a bandeja descreve somente a última operação e ações rápidas reavaliam os saves.

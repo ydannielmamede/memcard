@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.1"
+AGENT_VERSION = "2.6.2"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -6480,7 +6480,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     logger.info("[%s] %s: %s", res.game, res.action, res.detail)
                     recorded_results.append((game, res, eff_prof))
-                    if res.action in {"conflict", "error"}:
+                    if res.action in {"conflict", "error", "skipped_running"}:
                         exit_code = 1
                 except Exception as exc:
                     logger.error("[%s] Falha inesperada: %s", game.name, exc)

@@ -1,22 +1,22 @@
 {
   "schema": 1,
-  "commit": "69350f2adea3769f5ec3a710b76526b0e583555f",
+  "commit": "c04d3b1b5445e5fb13904cb62d5a992817d42bd1",
   "agents": [
     {
       "name": "switch",
       "source": "panel/saves/client_scripts/switch_pc_sync.py",
       "artifact": "scripts/switch-pc-sync.py",
-      "version": "2.6.1",
-      "sha256": "c7f27d6633b1edea23e96f1664ee715c9a65a9f0cfd3684fc6a62d2afce485f9",
-      "size": 248932
+      "version": "2.6.2",
+      "sha256": "6320182281daeae7c9e21cbc0963fd2a5705f9cabf7b54e7ab7e9f6ad20b5b18",
+      "size": 248951
     },
     {
       "name": "pc",
       "source": "panel/saves/client_scripts/pc_save_sync.py",
       "artifact": "scripts/pc-save-sync.py",
-      "version": "1.3.12",
-      "sha256": "99014ca5148a4e55cf8ad50aa2eb5da355689ef4004ca91ababe1d901b8c7b3a",
-      "size": 279825
+      "version": "1.3.13",
+      "sha256": "5b70e9ceb6b076356aa6d1cb9576c381e8819b557af83c3b03591d6bd335c217",
+      "size": 279968
     }
   ]
 }

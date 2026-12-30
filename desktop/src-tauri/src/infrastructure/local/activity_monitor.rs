@@ -792,12 +792,12 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                     let st = Arc::clone(&state);
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = crate::application::use_cases::pc_agent_run_sync(
+                        let result = crate::application::use_cases::pc_agent_run_sync(
                             &st,
                             Some(&game_name),
                         )
                         .await;
-                        update_tray_state(&app_clone, "Em dia");
+                        update_tray_state(&app_clone, if result.is_ok() { "Verificação do PC concluída" } else { "Verifique as pendências do PC" });
                         let _ = app_clone.emit(
                             AUTOSYNC_EVENT_NAME,
                             serde_json::json!({ "postExitGame": game_name }),
@@ -811,25 +811,45 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
 
 fn derive_tray_label_from_status(status_path: &Path) -> String {
     let Ok(raw) = fs::read_to_string(status_path) else {
-        return "Em dia".to_string();
+        return "Sem verificação".to_string();
     };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return "Em dia".to_string();
+        return "Sem verificação".to_string();
     };
     if let Some(active) = val.get("active_game").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         return format!("Jogando: {active}");
     }
-    match val.get("status").and_then(|v| v.as_str()).unwrap_or("ok") {
+    match val.get("status").and_then(|v| v.as_str()).unwrap_or_default() {
         "syncing" => "Sincronizando…".to_string(),
         "conflict" => "Conflito pendente".to_string(),
         "error" => "Erro no último sync".to_string(),
-        _ => "Em dia".to_string(),
+        "ok" => "Última operação concluída".to_string(),
+        _ => "Sem verificação".to_string(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_requires_explicit_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("status.json");
+        assert_eq!(derive_tray_label_from_status(&file), "Sem verificação");
+        for value in ["invalid", "{}", r#"{"status":"unknown"}"#] {
+            fs::write(&file, value).unwrap();
+            assert_eq!(derive_tray_label_from_status(&file), "Sem verificação");
+        }
+        for (status, label) in [
+            ("ok", "Última operação concluída"),
+            ("error", "Erro no último sync"),
+            ("conflict", "Conflito pendente"),
+        ] {
+            fs::write(&file, serde_json::json!({"status": status}).to_string()).unwrap();
+            assert_eq!(derive_tray_label_from_status(&file), label);
+        }
+    }
 
     #[test]
     fn load_configured_process_names_skips_opted_out_and_includes_pending_enable() {

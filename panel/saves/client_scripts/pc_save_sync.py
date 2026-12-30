@@ -54,7 +54,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.12"
+AGENT_VERSION = "1.3.13"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -1067,6 +1067,13 @@ class PcSyncResult:
     detail: str = ""
     local_hash: str = ""
     remote_hash: str = ""
+    def status(self) -> str:
+        if self.action == "conflict":
+            return "conflict"
+        if self.action in {"pulled", "pushed", "up_to_date", "deleted", "noop"}:
+            return "ok"
+        return "empty" if self.action == "skipped_empty" else "error"
+
 
 
 # ---------------------------------------------------------------------------
@@ -5993,9 +6000,12 @@ def run_wrapped_game(
         origin="wrapper",
         active_game=game.name,
     )
-    pre = sync_pc_game(
-        game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync", dry_run=dry_run
-    )
+    try:
+        pre = sync_pc_game(
+            game, config=config, backend=backend, ludusavi=ludusavi, state=state, mode="sync", dry_run=dry_run
+        )
+    except Exception as exc:
+        pre = PcSyncResult(game.name, "error", str(exc))
     pre_ms = int((time.monotonic() - pre_t0) * 1000)
     if pre.action == "pulled":
         stamp = _format_archive_short_stamp(
@@ -6034,7 +6044,7 @@ def run_wrapped_game(
             icon="dialog-warning",
             urgency="critical",
         )
-    elif pre.action == "error":
+    elif pre.action in {"error", "skipped_corrupt"}:
         send_desktop_notification(
             f"Falha no sync de {game.name}",
             pre.detail or "Erro ao preparar o save antes de abrir o jogo.",
@@ -6042,7 +6052,7 @@ def run_wrapped_game(
             icon="dialog-error",
             urgency="critical",
         )
-    else:
+    elif pre.action == "up_to_date":
         send_desktop_notification(
             "Save atualizado · pronto para jogar",
             f"{game.name} em dia. Bom jogo.",
@@ -6053,11 +6063,11 @@ def run_wrapped_game(
         config.state_dir,
         game=game.name,
         phase="running",
-        status="error" if pre.action == "error" else ("conflict" if pre.action == "conflict" else "ok"),
+        status=pre.status(),
         message=pre.detail or f"Pré-abertura: {pre.action}",
         origin="wrapper",
         duration_ms=pre_ms,
-        last_error=pre.detail if pre.action == "error" else "",
+        last_error=pre.detail if pre.status() == "error" else "",
         active_game=game.name,
     )
     _save_state(config.state_dir, state)
@@ -6127,7 +6137,7 @@ def run_wrapped_game(
         game=game.name,
         phase="post_exit",
         status="syncing",
-        message=f"Enviando save de {game.name} ao servidor…",
+        message=f"Verificando save de {game.name}…",
         origin="wrapper",
         active_game=None,
     )
@@ -6186,7 +6196,7 @@ def run_wrapped_game(
             enabled=config.notify_on_sync,
             icon="emblem-default",
         )
-    elif post.action == "skipped_empty":
+    elif post.action in {"skipped_empty", "deleted"}:
         send_desktop_notification(
             f"{game.name}",
             post.detail or "Nenhum save local encontrado.",
@@ -6206,11 +6216,7 @@ def run_wrapped_game(
         config.state_dir,
         game=game.name,
         phase="post_exit",
-        status=(
-            "error"
-            if post.action in {"error", "skipped_corrupt", "offline_local"}
-            else ("conflict" if post.action == "conflict" else "ok")
-        ),
+        status=post.status(),
         message=post.detail or f"Pós-fechamento: {post.action}",
         origin="wrapper",
         duration_ms=post_ms,
@@ -7218,9 +7224,8 @@ def main(argv: list[str] | None = None) -> int:
         dur_ms = int((time.monotonic() - t0) * 1000)
         results.append(r)
         print(f"[{g.name}] {r.action}: {r.detail}")
-        failed_here = r.action == "error" or (
-            explicit_transfer
-            and r.action in {"offline_local", "skipped_corrupt", "skipped_empty"}
+        failed_here = r.status() in {"error", "conflict"} or (
+            explicit_transfer and r.status() == "empty"
         )
         if failed_here:
             has_error = True
@@ -7229,7 +7234,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.state_dir,
                 game=g.name,
                 phase="manual",
-                status="error" if failed_here else ("conflict" if r.action == "conflict" else "ok"),
+                status="error" if failed_here and r.status() == "empty" else r.status(),
                 message=r.detail or r.action,
                 origin="manual",
                 duration_ms=dur_ms,

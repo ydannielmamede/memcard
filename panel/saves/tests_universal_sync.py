@@ -107,3 +107,11 @@ class UniversalSyncTests(SimpleTestCase):
             result = sw.sync_game(game, config=cfg, backend=backend, state=state, mode=mode, process_checker=lambda _: [])
             self.assertEqual(result.action, expected)
             self.assertEqual(self.slot.read_bytes(), local)
+
+    def test_agent_result_requires_confirmed_success(self):
+        for action in ["error", "offline_local", "skipped_corrupt", "unknown"]:
+            self.assertEqual(self.pc.PcSyncResult("Demo", action).status(), "error")
+        for action in ["pulled", "pushed", "up_to_date"]:
+            self.assertEqual(self.pc.PcSyncResult("Demo", action).status(), "ok")
+        self.assertEqual(self.pc.PcSyncResult("Demo", "conflict").status(), "conflict")
+        self.assertEqual(self.pc.PcSyncResult("Demo", "skipped_empty").status(), "empty")
