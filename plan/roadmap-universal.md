@@ -25,6 +25,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
 - [x] 2C. Publicar um arquivo pela API e pelo painel com comparação da base e confirmação pelo conteúdo.
 - [x] 2D. Usar a base revisada no envio manual do desktop e validar o recibo do servidor.
+- [x] 2E. Reler a base do PC sob bloqueio e mesclar somente o jogo sincronizado entre processos.
 
 ## 3 · Automação e interface
 
@@ -86,3 +87,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2D** · TypeScript e 242 testes React passaram. O cliente Rust foi testado contra Django real, inclusive com base obsoleta. A tela não usa a ordem da linha do tempo como base. O envio por servidor legado exige confirmação manual, e não há reenvio automático em caso de divergência.
 
 - **4B** · 201 testes Rust passaram, incluindo substituição com data preservada em Unix. O teste de integração externa roda separadamente.
+
+- **2E** · 83 testes passaram. Duas cópias antigas de estado convergem sem apagar outro jogo. Uma simulação não cria state.json e uma base ilegível bloqueia transferências.

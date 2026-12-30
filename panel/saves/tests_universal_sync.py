@@ -24,6 +24,34 @@ class UniversalSyncTests(SimpleTestCase):
         self.rel = "drive-0/" + self.slot.as_posix().lstrip("/")
         self.ludu = _FakeLudusavi([self.slot])
 
+    def test_stale_process_reads_latest_base_and_preserves_other_games(self):
+        backend = _FakeBackend({self.rel: self.slot.read_bytes()})
+        stale = self.pc._load_state(self.cfg.state_dir)
+        def sync(game, state, dry=False):
+            return self.pc.sync_pc_game(game, config=self.cfg, state=state, backend=backend,
+                                        ludusavi=self.ludu, dry_run=dry)
+        sync(self.game, {}, dry=True)
+        path = self.cfg.state_dir / "state.json"
+        self.assertFalse(path.exists())
+        self.assertEqual(sync(self.game, {}).action, "up_to_date")
+        other = self.pc.PcGameEntry("Other")
+        self.assertEqual(sync(other, stale).action, "up_to_date")
+        self.slot.write_bytes(b"NEW" * 512)
+        self.assertEqual(sync(self.game, stale).action, "pushed")
+        games = self.pc._load_state(self.cfg.state_dir)["games"]
+        self.assertEqual(set(games), {other.slug, self.game.slug})
+        self.assertNotEqual(games[other.slug]["last_synced_hash"], games[self.game.slug]["last_synced_hash"])
+
+    def test_unreadable_state_does_not_turn_into_a_first_sync(self):
+        path = self.cfg.state_dir / "state.json"
+        path.parent.mkdir()
+        path.write_text('{"games":')
+        backend = _FakeBackend({})
+        with self.assertRaises(ValueError):
+            self.pc.sync_pc_game(self.game, config=self.cfg, state={}, backend=backend, ludusavi=self.ludu)
+        self.assertEqual(path.read_text(), '{"games":')
+        self.assertFalse(backend.pushed_dirs)
+
     def test_mobile_archive_is_visible_but_ambiguous_layout_is_blocked(self):
         archive = "Android - phone - 20261229T220000Z.zip"
         backend = self.pc.RclonePcBackend("test:")

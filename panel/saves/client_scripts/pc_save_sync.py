@@ -55,7 +55,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.17"
+AGENT_VERSION = "1.3.18"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -3609,18 +3609,39 @@ class RclonePcBackend:
 # ---------------------------------------------------------------------------
 
 
-def _load_state(state_dir: Path) -> dict:
-    sf = state_dir / "state.json"
-    if not sf.is_file():
-        return {"games": {}}
+def _load_state(state_dir: Path, *, strict: bool = False) -> dict:
     try:
-        data = json.loads(sf.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            data.setdefault("games", {})
-            return data
-    except (OSError, ValueError):
+        data = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.setdefault("games", {}), dict):
+            raise ValueError("Estrutura inválida em state.json")
+        return data
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError):
+        if strict:
+            raise
     return {"games": {}}
+
+
+@contextmanager
+def _locked_game_state(state_dir: Path, state: dict, slug: str, dry_run: bool):
+    # Read the base after the previous owner has published its result. Keep the
+    # cross-game lock short, even on slow network transfers.
+    with acquire_game_lock(state_dir, slug):
+        disk = _load_state(state_dir, strict=True)
+        current = disk["games"].get(slug, state.get("games", {}).get(slug, {}))
+        if not isinstance(current, dict):
+            raise ValueError(f"Estado inválido em state.json para {slug}")
+        updated = current.copy()
+        yield updated
+        if dry_run:
+            return
+        if updated != current:
+            with acquire_game_lock(state_dir, ".state"):
+                latest = _load_state(state_dir, strict=True)
+                latest["games"][slug] = updated
+                _save_state(state_dir, latest)
+        state.setdefault("games", {})[slug] = updated
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -3845,7 +3866,7 @@ def purge_local_pc_game_saves(
     """Limpa estado local de sincronização e opcionalmente apaga saves locais do jogo via Ludusavi."""
     files_removed = 0
     safety_removed = 0
-    with acquire_game_lock(config.state_dir, game.slug):
+    with _locked_game_state(config.state_dir, state, game.slug, dry_run) as gstate:
         if purge_files:
             with tempfile.TemporaryDirectory(prefix=f"memcard-pc-purge-{game.slug}-") as tmpdir:
                 stage_root = Path(tmpdir) / "local"
@@ -3858,12 +3879,8 @@ def purge_local_pc_game_saves(
                 files_removed, safety_removed = _purge_pc_files_from_stage(
                     game, config, local_game_dir, dry_run=dry_run
                 )
-        games_state = state.setdefault("games", {})
-        gstate = games_state.setdefault(game.slug, {})
         gstate.pop("last_synced_hash", None)
         gstate["last_deleted_at"] = deleted_at or datetime.now(timezone.utc).isoformat()
-        if not dry_run:
-            _save_state(config.state_dir, state)
     return files_removed, safety_removed
 
 
@@ -5475,11 +5492,8 @@ def sync_pc_game(
     if not game.enabled:
         return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
 
-    games_state = state.setdefault("games", {})
-    gstate = games_state.setdefault(game.slug, {})
-    last_hash = str(gstate.get("last_synced_hash") or "")
-
-    with acquire_game_lock(config.state_dir, game.slug):
+    with _locked_game_state(config.state_dir, state, game.slug, dry_run) as gstate:
+        last_hash = str(gstate.get("last_synced_hash") or "")
         with tempfile.TemporaryDirectory(prefix=f"memcard-pc-{game.slug}-") as tmpdir:
             tmp_root = Path(tmpdir)
             local_stage_root = tmp_root / "local"
@@ -6086,7 +6100,6 @@ def run_wrapped_game(
         last_error=pre.detail if pre.status() == "error" else "",
         active_game=game.name,
     )
-    _save_state(config.state_dir, state)
 
     # Verifica e auto-repara prefixo/ferramenta Proton corrompida (ex.: kernel32.dll 0 bytes)
     safety_root = config.state_dir / "safety"
@@ -6239,7 +6252,6 @@ def run_wrapped_game(
         last_error=post.detail if post.action in {"error", "skipped_corrupt", "offline_local"} else "",
         active_game=None,
     )
-    _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, [post], dry_run=dry_run)
     return exit_code
 
@@ -7114,14 +7126,10 @@ def main(argv: list[str] | None = None) -> int:
                         # Fingerprints cannot distinguish same-size edits with restored mtimes.
                         try:
                             with worker_lock:
-                                state.clear()
-                                state.update(_load_state(config.state_dir))
                                 r = sync_pc_game(
                                     g, config=config, backend=backend, ludusavi=ludusavi, state=state,
                                     mode="sync", dry_run=args.dry_run,
                                 )
-                                if not args.dry_run:
-                                    _save_state(config.state_dir, state)
                         except Exception as exc:
                             r = PcSyncResult(g.name, "error", str(exc))
                         results.append(r)
@@ -7279,7 +7287,6 @@ def main(argv: list[str] | None = None) -> int:
             )
     if not args.dry_run and [g.to_dict() for g in config.games] != before_games_snapshot:
         config.save(cfg_path)
-    _save_state(config.state_dir, state)
     publish_pc_client_status(backend, config, results, dry_run=args.dry_run)
     return 1 if has_error else 0
 
