@@ -29,6 +29,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 2F. Permitir que processos externos incluam trabalho na fila sem tomar o lugar do monitor.
 - [x] 2G. Reagendar falhas do atalho PC com verificação de pasta, destino e ativação. Evitar a gravação de configuração antiga depois de jogar.
 - [x] 2H. Retomar sessões dos recompilados somente no perfil e pasta de origem. Resguardar progresso local pendente durante troca de perfil.
+- [x] 2I. Confirmar bytes do ZIP enviado pelos recompilados e conferir a repetição após resposta perdida nos dois agentes.
 
 ## 3 · Automação e interface
 
@@ -98,3 +99,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2G** · 85 testes passaram. Com rede simulada, o jogo termina com código 7, o monitor reinicia com uma tarefa em andamento e entrega o progresso. A fila fica vazia. Com modo manual ou pasta alterada, o evento fica retido.
 
 - **2H** · 103 testes passaram. Um envio offline de Alice sobrevive ao reinício com Bob, bloqueia a varredura automática desse jogo e volta a funcionar com Alice. O teste de sessão ativa não lê o conteúdo do jogo.
+
+- **2I** · 19 testes universais passaram. Com rclone real local, o PC simulou A → B → A com duas bases, o mesmo caminho e Ludusavi simulado. A resposta perdida não criou um terceiro ZIP. Nos recompilados um byte alterado na confirmação bloqueou o avanço do estado e a repetição encontrou o ZIP correto. A confirmação adiciona uma leitura remota por envio.

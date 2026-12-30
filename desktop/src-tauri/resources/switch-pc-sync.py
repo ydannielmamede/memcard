@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.7"
+AGENT_VERSION = "2.6.8"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1229,6 +1229,18 @@ class RcloneBackend:
                 f"Erro ao enviar '{dest}' via rclone: {(proc.stderr or '').strip()}"
             )
 
+        # Verify before acknowledging the base or pruning any older fixed-mode ZIP.
+        with tempfile.TemporaryDirectory(prefix="memcard-receipt-") as tmp:
+            receipt = Path(tmp) / "received.zip"
+            self.download_file(jksv_folder, filename, receipt)
+            with src.open("rb") as sent, receipt.open("rb") as received:
+                while True:
+                    block = sent.read(128 * 1024)
+                    if received.read(128 * 1024) != block:
+                        raise OSError(f"Falha na confirmação do conteúdo de {filename}.")
+                    if not block:
+                        break
+
     def delete_file(self, jksv_folder: str, filename: str) -> None:
         target = self._remote_file(jksv_folder, filename)
         proc = subprocess.run(
@@ -1771,7 +1783,8 @@ def sync_game(
             and latest_remote.mod_time == last_remote_mtime
             and bool(last_synced_hash)
         )
-        if same_as_last_remote and mode == "sync" and not force_pull:
+        if (same_as_last_remote and mode == "sync" and not force_pull
+                and local_hash == last_synced_hash and config.pc_zip_mode != "fixed"):
             remote_hash = last_synced_hash
         else:
             with tempfile.TemporaryDirectory(prefix="memcard-jksv-") as tmpdir:

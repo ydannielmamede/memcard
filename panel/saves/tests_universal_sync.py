@@ -82,6 +82,77 @@ class UniversalSyncTests(SimpleTestCase):
         for path, data in before.items():
             self.assertEqual(path.read_bytes(), data)
 
+    def test_real_rclone_round_trip_reconciles_lost_pc_receipt_without_duplicate(self):
+        if not shutil.which("rclone"):
+            self.skipTest("rclone não instalado")
+        remote = self.root / "remote" / "Demo"
+        remote.mkdir(parents=True)
+        backend = self.pc.RclonePcBackend(str(remote.parent))
+        other = self.pc.PcSyncConfig(state_dir=self.root / "state-B", notify_on_problem=False)
+        original = self.slot.read_bytes()
+        progress = b"NEXT-LEVEL" * 256
+
+        def sync(cfg):
+            return self.pc.sync_pc_game(self.game, config=cfg, backend=backend,
+                                        ludusavi=self.ludu, state={})
+
+        def play(*a, **kw):
+            self.slot.write_bytes(progress)
+            return SimpleNamespace(returncode=0)
+
+        download = backend._download_game_archive
+
+        def interrupt_receipt(folder, name, dest):
+            if dest.name.startswith("verify-"):
+                raise ConnectionError("lost receipt")
+            return download(folder, name, dest)
+
+        with patch.object(backend, "download_root_file", return_value=False):
+            self.assertEqual(sync(self.cfg).action, "pushed")
+            # Alternate two independent device states at the same literal Ludusavi path.
+            self.slot.unlink()
+            self.assertEqual(sync(other).action, "pulled")
+            self.assertEqual(self.slot.read_bytes(), original)
+            with patch.object(backend, "_download_game_archive", side_effect=interrupt_receipt), \
+                 patch.object(self.pc, "publish_pc_client_status"):
+                self.pc.run_wrapped_game(self.game, ["demo"], config=other, backend=backend,
+                                         ludusavi=self.ludu, state={}, runner=play)
+            self.assertEqual(len(list(remote.glob("*.zip"))), 2)
+            self.assertEqual(sync(other).action, "up_to_date")
+            self.assertEqual(len(list(remote.glob("*.zip"))), 2)
+            self.slot.write_bytes(original)
+            self.assertEqual(sync(self.cfg).action, "pulled")
+            self.assertEqual(self.slot.read_bytes(), progress)
+
+    def test_real_rclone_recomp_rejects_bad_receipt_and_reuses_delivered_zip(self):
+        if not shutil.which("rclone"):
+            self.skipTest("rclone não instalado")
+        sw = _load_switch_pc_sync()
+        local = self.root / "recomp"
+        local.mkdir()
+        (local / "slot.sav").write_bytes(b"RECOMP" * 256)
+        remote = self.root / "remote" / "Demo"
+        remote.mkdir(parents=True)
+        game = sw.GameMapping("Demo", "Demo", local)
+        cfg = sw.SyncConfig(str(remote.parent), self.root / "state", "PC - ", (game,))
+        backend = sw.RcloneBackend(cfg.remote)
+        state = {}
+
+        def sync():
+            return sw.sync_game(game, config=cfg, backend=backend, state=state, ignore_running=True)
+
+        def corrupt(folder, name, dest):
+            data = (remote / name).read_bytes()
+            dest.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+
+        with patch.object(backend, "download_root_file", return_value=False):
+            with patch.object(backend, "download_file", side_effect=corrupt):
+                with self.assertRaisesRegex(OSError, "confirmação"):
+                    sync()
+            self.assertNotIn(game.slug, state["games"])
+            self.assertEqual(sync().action, "up_to_date")
+            self.assertEqual(len(list(remote.glob("*.zip"))), 1)
+
     def test_pc_offline_wrapper_resumes_only_with_matching_enabled_game(self):
         self.game.wrapped = True
         self.cfg.games = [self.game]
