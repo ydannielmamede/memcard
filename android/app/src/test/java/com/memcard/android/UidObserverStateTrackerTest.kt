@@ -30,12 +30,12 @@ class UidObserverStateTrackerTest {
         tracker.onUidStateChanged(10101, UidSessionStateTracker.PROCESS_STATE_TOP)
         assertEquals(listOf(10101 to "com.example.game1"), fgEvents)
 
-        // Transitioning to cached fires background once
+        // A suspended process is still a live session.
         tracker.onUidStateChanged(10101, UidSessionStateTracker.PROCESS_STATE_CACHED_ACTIVITY)
         tracker.onUidStateChanged(10101, 16)
-        assertEquals(listOf(10101 to "com.example.game1"), bgEvents)
+        assertTrue(bgEvents.isEmpty())
 
-        // onUidGone / onUidIdle fire only if UID was previously foreground
+        // Only the actual end of a known session permits transfer.
         tracker.onUidGone(10101)
         assertEquals(1, bgEvents.size)
 
@@ -45,7 +45,8 @@ class UidObserverStateTrackerTest {
         assertEquals(10202 to "com.example.game2", bgEvents.last())
 
         tracker.onUidStateChanged(10202, UidSessionStateTracker.PROCESS_STATE_TOP)
-        tracker.onUidIdle(10202)
+        tracker.onUidGone(10202)
+        tracker.onUidGone(10202)
         assertEquals(3, bgEvents.size)
     }
 }

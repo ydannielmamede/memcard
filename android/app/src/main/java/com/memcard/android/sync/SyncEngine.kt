@@ -36,7 +36,11 @@ import com.memcard.android.sync.adapters.JksvRecompZipAdapter
 import com.memcard.android.sync.adapters.LudusaviPcZipAdapter
 import com.memcard.android.sync.adapters.RetroArchDirectAdapter
 import com.memcard.android.sync.adapters.StandaloneDirectAdapter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -51,6 +55,16 @@ class SyncEngine(
     private val settingsPrefs: SettingsPrefs? = null,
     private val onSyncCompleted: (() -> Unit)? = null,
 ) {
+    // All callers (worker, activity and foreground service) share this engine.
+    private val operationLock = Mutex()
+    private val activePackages = ConcurrentHashMap.newKeySet<String>()
+
+    fun setSessionActive(pkg: String, active: Boolean) {
+        if (active) activePackages.add(pkg) else activePackages.remove(pkg)
+    }
+
+    private fun busy(game: MonitoredGameEntity) = game.packageName?.let(activePackages::contains) == true
+
     private val ludusaviCache = File(context.filesDir, "ludusavi_templates")
 
     private fun adapterFor(bucket: String): BucketAdapter = when (bucket.lowercase()) {
@@ -89,9 +103,12 @@ class SyncEngine(
         return Triple(isConnected, isUnmetered, isPowerSave)
     }
 
+    suspend fun deferSession(game: MonitoredGameEntity) {
+        enqueueDeferred(game, "Aguardando sincronização em segundo plano", 0L, game.accessLayer == "SHIZUKU", false)
+    }
+
     private suspend fun enqueueDeferred(
         game: MonitoredGameEntity,
-        direction: String?,
         reason: String,
         estimatedBytes: Long,
         requiresShizuku: Boolean,
@@ -100,7 +117,7 @@ class SyncEngine(
         db.syncQueueDao().replaceForGame(
             SyncQueueEntity(
                 gameId = game.id,
-                direction = direction ?: "sync",
+                direction = "sync",
                 reason = reason,
                 estimatedBytes = estimatedBytes,
                 requiresShizuku = requiresShizuku,
@@ -113,6 +130,21 @@ class SyncEngine(
         game: MonitoredGameEntity,
         forceDirection: String? = null,
         isManualTrigger: Boolean = true,
+    ): SyncOutcome = operationLock.withLock {
+        val current = db.monitoredGameDao().getById(game.id)
+            ?: return@withLock SyncOutcome(game.id, false, "missing", "Jogo removido.")
+        if (!SyncPolicy.allowed(current.enabled, current.syncMode, isManualTrigger)) {
+            db.syncQueueDao().clearForGame(game.id)
+            return@withLock SyncOutcome(game.id, false, "disabled", "Sincronização desativada.")
+        }
+        if (busy(current)) return@withLock SyncOutcome(game.id, false, "playing", "Feche o jogo para sincronizar.")
+        syncLocked(current, SyncPolicy.direction(forceDirection, isManualTrigger), isManualTrigger)
+    }
+
+    private suspend fun syncLocked(
+        game: MonitoredGameEntity,
+        forceDirection: String?,
+        isManualTrigger: Boolean,
     ): SyncOutcome = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
         val provider = router.providerForName(game.accessLayer)
@@ -120,7 +152,6 @@ class SyncEngine(
             if (game.accessLayer == "SHIZUKU") {
                 enqueueDeferred(
                     game = game,
-                    direction = forceDirection,
                     reason = "Shizuku inativo",
                     estimatedBytes = 0L,
                     requiresShizuku = true,
@@ -172,7 +203,6 @@ class SyncEngine(
             }
             enqueueDeferred(
                 game = game,
-                direction = forceDirection,
                 reason = reason,
                 estimatedBytes = 0L,
                 requiresShizuku = game.accessLayer == "SHIZUKU",
@@ -208,7 +238,6 @@ class SyncEngine(
                 val reason = if (requiresWifi) "Save > 10 MB aguardando Wi-Fi" else "Aguardando rede"
                 enqueueDeferred(
                     game = game,
-                    direction = forceDirection,
                     reason = reason,
                     estimatedBytes = estimatedBytes,
                     requiresShizuku = game.accessLayer == "SHIZUKU",
@@ -217,6 +246,7 @@ class SyncEngine(
                 return@withContext recordAndReturn(game, false, "deferred", "$reason — adicionado à fila.", 0L, start)
             }
 
+            if (busy(game)) return@withContext recordAndReturn(game, false, "playing", "Jogo aberto. Sincronização adiada.", 0L, start)
             if (forceDirection == "push") {
                 return@withContext executePush(effGame, adapter, staged, localHash, webDav, workDir, start)
             }
@@ -228,6 +258,10 @@ class SyncEngine(
             }
 
             if (remote == null) {
+                if (!game.lastSyncedRemoteTag.isNullOrBlank()) {
+                    return@withContext recordAndReturn(game, false, "missing_remote",
+                        "A cópia da nuvem desapareceu. Verifique antes de reenviar.", 0L, start)
+                }
                 if (staged.isEmpty()) {
                     return@withContext recordAndReturn(game, true, "noop", "Sem saves locais ou remotos.", 0L, start)
                 }
@@ -249,7 +283,8 @@ class SyncEngine(
             when (decision) {
                 is ThreeWayDecision.UpToDate -> {
                     db.monitoredGameDao().update(
-                        game.copy(lastSyncedAt = System.currentTimeMillis(), lastKnownStatus = SyncStateBadge.SYNCED.name),
+                        game.copy(lastSyncedHash = localHash, lastSyncedRemoteTag = remoteTag,
+                            lastSyncedAt = System.currentTimeMillis(), lastKnownStatus = SyncStateBadge.SYNCED.name),
                     )
                     db.syncQueueDao().clearForGame(game.id)
                     recordAndReturn(game, true, "synced", "Já está em dia.", 0L, start)
@@ -297,7 +332,12 @@ class SyncEngine(
                     }
                 }
             }
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (SyncPolicy.retry(game.syncMode, e)) {
+                enqueueDeferred(game, "Transferência interrompida", 0L, game.accessLayer == "SHIZUKU", wifiOnlyAlways)
+            }
             recordAndReturn(game, false, "error", e.message ?: "Erro durante sincronização.", 0L, start)
         } finally {
             workDir.deleteRecursively()
@@ -335,29 +375,61 @@ class SyncEngine(
         }
     }
 
+    private suspend fun backupCurrent(game: MonitoredGameEntity, localStaged: List<Pair<String, File>>, label: String) {
+        if (localStaged.isNotEmpty()) {
+            val snap = ringBuffer.createSnapshot(game.id, localStaged)
+            db.localSafetyBackupDao().insert(
+                LocalSafetyBackupEntity(
+                    gameId = game.id,
+                    createdAt = snap.createdAtMs,
+                    trigger = label,
+                    archivePath = snap.file.absolutePath,
+                    sha256 = snap.sha256,
+                    sizeBytes = snap.sizeBytes,
+                ),
+            )
+            trimBackupRows(game.id)
+        }
+    }
+
     suspend fun restoreLocalBackup(game: MonitoredGameEntity, backup: LocalSafetyBackupEntity): SyncOutcome =
+        operationLock.withLock {
+            val current = db.monitoredGameDao().getById(game.id)
+                ?: return@withLock SyncOutcome(game.id, false, "missing", "Jogo removido.")
+            if (busy(current) || backup.gameId != current.id) {
+                return@withLock SyncOutcome(game.id, false, "blocked", "Restauração indisponível.")
+            }
+            restoreLocked(current, backup)
+        }
+
+    private suspend fun restoreLocked(game: MonitoredGameEntity, backup: LocalSafetyBackupEntity): SyncOutcome =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
             val provider = router.providerForName(game.accessLayer)
             val tmp = File(context.cacheDir, "restore_${game.id}_${System.currentTimeMillis()}").apply { mkdirs() }
             try {
-                val files = ringBuffer.restoreSnapshot(File(backup.archivePath), tmp)
+                val archive = File(backup.archivePath)
+                val files = ringBuffer.restoreSnapshot(archive, File(tmp, "extract"), backup.sha256)
+                check(files.isNotEmpty() && !busy(game)) { "Restauração interrompida." }
+                backupCurrent(game, stageLocalFiles(effectiveGame(game), provider, File(tmp, "previous").apply { mkdirs() }), "Antes de restaurar")
+                check(!busy(game)) { "Jogo aberto." }
                 val restoredPairs = mutableListOf<Pair<String, File>>()
                 for (rel in files) {
-                    val srcFile = File(tmp, rel)
+                    val srcFile = File(File(tmp, "extract"), rel)
                     provider.writeRelativeFileAtomic(game.rootPath, rel, srcFile)
                     restoredPairs.add(rel to srcFile)
                 }
-                val newLocalHash = computeTreeHash(restoredPairs)
                 db.monitoredGameDao().update(
                     game.copy(
-                        lastSyncedHash = newLocalHash,
+                        // Preserve the last common base until a successful transfer.
                         lastKnownStatus = SyncStateBadge.PUSH_NEEDED.name,
                     ),
                 )
                 updateTrackedFiles(game.id, restoredPairs)
                 recordAndReturn(game, true, "restore", "${files.size} arquivo(s) restaurado(s) offline.", backup.sizeBytes, start)
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 recordAndReturn(game, false, "restore", e.message ?: "Falha ao restaurar backup.", 0L, start)
             } finally {
                 tmp.deleteRecursively()
@@ -386,8 +458,15 @@ class SyncEngine(
             is SanityResult.Blocked -> return recordAndReturn(game, false, "sanity_blocked", sanity.reason, 0L, start)
             is SanityResult.Safe -> Unit
         }
+        check(!busy(game)) { "Jogo reaberto. Envio adiado." }
         val pushed = adapter.packAndPush(game, staged, secretStore.getDeviceSlug(), webDav, workDir)
-        val authoritative = runCatching { adapter.findLatestRemote(game, webDav) }.getOrNull() ?: pushed
+        val authoritative = adapter.findLatestRemote(game, webDav)
+            ?: error("Envio sem confirmação do servidor.")
+        if (adapter !is RetroArchDirectAdapter && adapter !is StandaloneDirectAdapter) {
+            check(authoritative.remotePath == pushed.remotePath && authoritative.sizeBytes == pushed.sizeBytes) {
+                "Outra versão apareceu durante o envio. Verifique as cópias."
+            }
+        }
         val remoteTag = remoteTagOf(authoritative)
         val persisted = db.monitoredGameDao().getById(game.id) ?: game
         db.monitoredGameDao().update(
@@ -420,22 +499,13 @@ class SyncEngine(
         workDir: File,
         start: Long,
     ): SyncOutcome {
-        if (localStaged.isNotEmpty()) {
-            val snap = ringBuffer.createSnapshot(game.id, localStaged)
-            db.localSafetyBackupDao().insert(
-                LocalSafetyBackupEntity(
-                    gameId = game.id,
-                    createdAt = snap.createdAtMs,
-                    trigger = "Antes do Pull",
-                    archivePath = snap.file.absolutePath,
-                    sha256 = snap.sha256,
-                    sizeBytes = snap.sizeBytes,
-                ),
-            )
-            trimBackupRows(game.id)
-        }
+        backupCurrent(game, localStaged, "Antes do Pull")
         val extractDir = File(workDir, "extract")
         val pulled = adapter.pullAndUnpack(game, remote, webDav, extractDir)
+        check(pulled.isNotEmpty() && pulled.map { it.first }.distinct().size == pulled.size) {
+            "Pacote vazio ou com destinos duplicados."
+        }
+        check(!busy(game)) { "Jogo reaberto. Aplicação adiada." }
         val provider = router.providerForName(game.accessLayer)
         for ((rel, file) in pulled) {
             provider.writeRelativeFileAtomic(game.rootPath, rel, file)
@@ -494,6 +564,7 @@ class SyncEngine(
         for (entry in entries.filter { it.relativePath in matched }) {
             val dest = ZipSafety.resolveSafeChild(stageDir, entry.relativePath)
             provider.readToFile(entry.absolutePath, dest)
+            if (entry.lastModifiedMs > 0) dest.setLastModified(entry.lastModifiedMs)
             out.add(entry.relativePath to dest)
         }
         return out

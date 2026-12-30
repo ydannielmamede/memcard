@@ -26,8 +26,8 @@ interface MonitoredGameDao {
     @Query("SELECT * FROM monitored_games WHERE enabled = 1 AND syncMode = 'AUTO' AND appUid IS NOT NULL")
     suspend fun getAutoWatchedGames(): List<MonitoredGameEntity>
 
-    @Query("SELECT * FROM monitored_games WHERE packageName = :pkg LIMIT 1")
-    suspend fun findByPackage(pkg: String): MonitoredGameEntity?
+    @Query("SELECT * FROM monitored_games WHERE packageName = :pkg AND enabled = 1 AND syncMode = 'AUTO'")
+    suspend fun findByPackage(pkg: String): List<MonitoredGameEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: MonitoredGameEntity): Long

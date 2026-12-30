@@ -28,20 +28,12 @@ class UidSessionStateTracker(
         if (isFg && !wasFg) {
             lastForegroundState[uid] = true
             onForeground(uid, pkg)
-        } else if (!isFg && wasFg && procState >= PROCESS_STATE_CACHED_ACTIVITY) {
-            lastForegroundState[uid] = false
-            onBackgroundOrGone(uid, pkg)
         }
+        // Cached and idle processes may resume with their previous in-memory save.
+        // Only UID_GONE ends the session and authorizes a background transfer.
     }
 
     fun onUidGone(uid: Int) {
-        if (uid !in watchedUids) return
-        if (lastForegroundState.remove(uid) == true) {
-            onBackgroundOrGone(uid, uidToPackage[uid] ?: "uid:$uid")
-        }
-    }
-
-    fun onUidIdle(uid: Int) {
         if (uid !in watchedUids) return
         if (lastForegroundState.remove(uid) == true) {
             onBackgroundOrGone(uid, uidToPackage[uid] ?: "uid:$uid")
@@ -67,7 +59,6 @@ object UidObserverCompat {
     private const val DESCRIPTOR = "android.app.IUidObserver"
     private const val UID_OBSERVER_PROCSTATE = 1 shl 0
     private const val UID_OBSERVER_GONE = 1 shl 1
-    private const val UID_OBSERVER_IDLE = 1 shl 2
 
     private var activeProxy: Any? = null
     private var activeTracker: UidSessionStateTracker? = null
@@ -76,7 +67,6 @@ object UidObserverCompat {
         private val tracker: UidSessionStateTracker,
         private val txStateChanged: Int,
         private val txGone: Int,
-        private val txIdle: Int,
     ) : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             return when {
@@ -90,11 +80,6 @@ object UidObserverCompat {
                 txGone > 0 && code == txGone -> {
                     data.enforceInterface(DESCRIPTOR)
                     tracker.onUidGone(data.readInt())
-                    true
-                }
-                txIdle > 0 && code == txIdle -> {
-                    data.enforceInterface(DESCRIPTOR)
-                    tracker.onUidIdle(data.readInt())
                     true
                 }
                 code in IBinder.FIRST_CALL_TRANSACTION..IBinder.LAST_CALL_TRANSACTION -> {
@@ -123,8 +108,7 @@ object UidObserverCompat {
 
             val txStateChanged = readTransactionCode(stubClass, "TRANSACTION_onUidStateChanged")
             val txGone = readTransactionCode(stubClass, "TRANSACTION_onUidGone")
-            val txIdle = readTransactionCode(stubClass, "TRANSACTION_onUidIdle")
-            if (txStateChanged <= 0 && txGone <= 0) {
+            if (txStateChanged <= 0 || txGone <= 0) {
                 Log.w(TAG, "Códigos de transação IUidObserver\$Stub indisponíveis.")
                 return false
             }
@@ -135,7 +119,7 @@ object UidObserverCompat {
                 onForeground = onForeground,
                 onBackgroundOrGone = onBackgroundOrGone,
             )
-            val binder = UidObserverBinder(tracker, txStateChanged, txGone, txIdle)
+            val binder = UidObserverBinder(tracker, txStateChanged, txGone)
             val proxy = Proxy.newProxyInstance(
                 observerClass.classLoader,
                 arrayOf(observerClass),
@@ -151,11 +135,6 @@ object UidObserverCompat {
                     "onUidGone" -> {
                         val uid = (args?.getOrNull(0) as? Int) ?: return@newProxyInstance null
                         tracker.onUidGone(uid)
-                        null
-                    }
-                    "onUidIdle" -> {
-                        val uid = (args?.getOrNull(0) as? Int) ?: return@newProxyInstance null
-                        tracker.onUidIdle(uid)
                         null
                     }
                     "hashCode" -> System.identityHashCode(self)
@@ -174,7 +153,7 @@ object UidObserverCompat {
                 return false
             }
 
-            val flags = UID_OBSERVER_PROCSTATE or UID_OBSERVER_GONE or UID_OBSERVER_IDLE
+            val flags = UID_OBSERVER_PROCSTATE or UID_OBSERVER_GONE
             registerMethod.invoke(iActivityManager, proxy, flags, -1, "com.memcard.android")
             activeTracker = tracker
             activeProxy = proxy

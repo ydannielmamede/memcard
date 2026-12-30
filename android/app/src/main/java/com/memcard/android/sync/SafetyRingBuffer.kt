@@ -59,8 +59,9 @@ class SafetyRingBuffer(
         sorted.drop(maxSlots).forEach { it.delete() }
     }
 
-    fun restoreSnapshot(archive: File, destDir: File): List<String> {
+    fun restoreSnapshot(archive: File, destDir: File, expectedSha256: String? = null): List<String> {
         require(archive.exists()) { "Backup local não encontrado: ${archive.name}" }
+        check(expectedSha256 == null || sha256Of(archive) == expectedSha256) { "Backup local inválido." }
         destDir.mkdirs()
         val restored = mutableListOf<String>()
         ZipFile(archive).use { zf ->

@@ -31,12 +31,11 @@ class SessionSyncCoordinator(
 
     val callback: IMemCardSessionCallback = object : IMemCardSessionCallback.Stub() {
         override fun onGameForeground(uid: Int, packageName: String) {
+            syncEngine.setSessionActive(packageName, true)
             pendingPushJobs.remove(packageName)?.cancel()
             scope.launch {
-                val game = db.monitoredGameDao().findByPackage(packageName) ?: return@launch
-                if (!game.enabled || game.syncMode != "AUTO") return@launch
-                val newer = syncEngine.checkRemoteHasNewer(game)
-                if (newer != null) {
+                for (game in db.monitoredGameDao().findByPackage(packageName)) {
+                    val newer = syncEngine.checkRemoteHasNewer(game) ?: continue
                     notifications.notifyGameHasNewerSave(game.id, game.title, packageName, newer.sourceDevice)
                 }
             }
@@ -44,11 +43,16 @@ class SessionSyncCoordinator(
 
         override fun onGameBackgroundOrGone(uid: Int, packageName: String) {
             pendingPushJobs.remove(packageName)?.cancel()
+            syncEngine.setSessionActive(packageName, false)
             val job = scope.launch {
                 delay(POST_EXIT_DEBOUNCE_MS)
-                val game = db.monitoredGameDao().findByPackage(packageName) ?: return@launch
-                if (!game.enabled || game.syncMode != "AUTO") return@launch
-                DataSyncForegroundService.startSyncGame(context, game.id, "Enviando save de ${game.title}…", "push")
+                for (game in db.monitoredGameDao().findByPackage(packageName)) {
+                    try {
+                        DataSyncForegroundService.startSyncGame(context, game.id, "Verificando save de ${game.title}…")
+                    } catch (e: IllegalStateException) {
+                        syncEngine.deferSession(game)
+                    }
+                }
             }
             pendingPushJobs[packageName] = job
         }
@@ -61,6 +65,8 @@ class SessionSyncCoordinator(
                 return@launch
             }
             val games = db.monitoredGameDao().getAutoWatchedGames()
+                .filter { it.appUid != null && !it.packageName.isNullOrBlank() }
+                .distinctBy { it.packageName }
             val uids = games.mapNotNull { it.appUid }.toIntArray()
             val pkgs = games.mapNotNull { it.packageName }.toTypedArray()
             bridge.setSessionCallback(callback)
@@ -71,9 +77,15 @@ class SessionSyncCoordinator(
     fun forceStopPullAndRelaunch(gameId: Long, packageName: String) {
         scope.launch {
             val game = db.monitoredGameDao().getById(gameId) ?: return@launch
-            runCatching { bridge.service?.forceStopPackage(packageName) }
+            if (game.packageName != packageName || runCatching { bridge.service?.forceStopPackage(packageName) }.getOrNull() != true) return@launch
             delay(600L)
-            syncEngine.syncGame(game, forceDirection = "pull")
+            pendingPushJobs.remove(packageName)?.cancel()
+            syncEngine.setSessionActive(packageName, false)
+            val result = syncEngine.syncGame(game)
+            if (!result.success) {
+                if (result.conflictOpened) notifications.notifyConflict(game.id, game.title)
+                return@launch
+            }
             val launch = context.packageManager.getLaunchIntentForPackage(packageName)
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

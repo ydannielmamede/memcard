@@ -11,7 +11,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 1A. Remover limpeza destrutiva e migração implícita no envio. Validar pacotes de outros dispositivos e impedir promoção de layout ambíguo. Exercitar rclone em diretório temporário.
 - [x] 1B. Proteger sessões do PC e recompilados. Preservar conflitos e progresso offline, sem forçar uma direção no encerramento. Confirmar que uma nuvem alterada durante a partida não perde sua versão.
 - [x] 1C. Garantir consistência entre arquivo, snapshot, índice e banco. Reproduzir mudança de bytes durante a captura e confirmar que a próxima varredura recupera o trabalho.
-- [ ] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
+- [x] 1D. Impedir que atalho, observador e agendamento Android contornem a comparação, o modo manual ou o estado da sessão. Testar restauração offline e falha de rede.
 - [ ] 1E. Eliminar falso sucesso na bandeja e na visão geral. Reavaliar operações em lote no motor. Cobrir falhas parciais e status desconhecido.
 
 ## 2 · Contrato de sincronização
@@ -45,3 +45,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **1B** · 59 testes passaram. Incluem divergência prévia, edição concorrente durante a partida, alteração offline de um lado e o relógio simulado do monitor.
 
 - **1C** · 53 testes passaram. A captura instável não avança o índice, a varredura seguinte recupera o save e verify_snapshots identifica referências antigas inconsistentes.
+
+- **1D** · 29 testes JVM e lintRelease passaram em Docker offline. A política de retentativa foi exercitada com timeout simulado e o backup alterado foi rejeitado antes da extração. Ainda falta instrumentação em aparelho para validar Shizuku, suspensão e escrita do provedor.

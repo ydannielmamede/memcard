@@ -246,16 +246,16 @@ fun GameDetailScreen(
                             enabled = !busy,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("Enviar (Push)") }
+                        ) { Text("Enviar cópia local") }
                         OutlinedButton(
                             onClick = { showPullConfirm = true },
                             enabled = !busy,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("Baixar (Pull)") }
+                        ) { Text("Restaurar da nuvem") }
                     }
                     if (feedback != null) {
-                        Text(feedback!!, style = MaterialTheme.typography.labelMedium, color = c.TextSuccess)
+                        Text(feedback!!, style = MaterialTheme.typography.labelMedium, color = c.TextSecondary)
                     }
                     HorizontalDivider(color = c.BorderSubtle)
                     Row(
@@ -265,7 +265,7 @@ fun GameDetailScreen(
                     ) {
                         Column {
                             Text("Auto sync", style = MaterialTheme.typography.bodyLarge, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
-                            Text("Sincronizar ao abrir e fechar o jogo", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
+                            Text("Verificar ao abrir e sincronizar ao encerrar com Shizuku", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                         Switch(
                             checked = g.syncMode == "AUTO",
@@ -303,7 +303,7 @@ fun GameDetailScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Abrir via MemCard", style = MaterialTheme.typography.bodyMedium, color = c.TextPrimary, fontWeight = FontWeight.SemiBold)
-                            Text("Baixa o save novo antes de iniciar o jogo.", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
+                            Text("Verifica as duas cópias antes de iniciar o jogo.", style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
                         }
                         OutlinedButton(
                             onClick = { GameWrapperShortcutActivity.requestPinShortcut(context, g.id, g.title, g.packageName) },

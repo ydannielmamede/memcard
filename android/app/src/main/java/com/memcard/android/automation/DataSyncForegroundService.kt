@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
  * Também suporta o toggle opcional de serviço visível para OEMs agressivos.
  */
 class DataSyncForegroundService : Service() {
+    private var pending = 0
+    private var latestStart = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,6 +48,8 @@ class DataSyncForegroundService : Service() {
         val notif = app.notificationHelper.buildShortSyncNotification(label)
         startForegroundCompat(notif)
 
+        pending++
+        latestStart = startId
         scope.launch {
             runCatching {
                 when {
@@ -60,7 +64,6 @@ class DataSyncForegroundService : Service() {
                             }
                             val res = app.syncEngine.syncGame(
                                 game = game,
-                                forceDirection = item.direction.takeIf { it != "sync" },
                                 isManualTrigger = false,
                             )
                             if (res.conflictOpened) app.notificationHelper.notifyConflict(game.id, game.title)
@@ -86,17 +89,21 @@ class DataSyncForegroundService : Service() {
                     }
                 }
             }
-            MemCardSyncWidgetProvider.requestRefresh(applicationContext)
-            if (app.settingsPrefs.persistentOemService.value) {
-                startForegroundCompat(
-                    app.notificationHelper.buildShortSyncNotification("Monitoramento OEM ativo"),
-                )
-            } else {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
-            }
+            scope.launch(Dispatchers.Main) { finishTransfer(app) }
         }
         return if (app.settingsPrefs.persistentOemService.value) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun finishTransfer(app: MemCardApp) {
+        if (--pending > 0) return
+        MemCardSyncWidgetProvider.requestRefresh(applicationContext)
+        if (app.settingsPrefs.persistentOemService.value) {
+            startForegroundCompat(
+                app.notificationHelper.buildShortSyncNotification("Monitoramento OEM ativo"),
+            )
+        } else {
+            if (stopSelfResult(latestStart)) stopForeground(STOP_FOREGROUND_REMOVE)
+        }
     }
 
     private fun startForegroundCompat(notif: android.app.Notification) {

@@ -33,7 +33,7 @@ class PeriodicReconcileWorker(
         val isUnmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         val wifiOnlyAlways = app.settingsPrefs.isWifiOnlyAlways()
 
-        val games = app.database.monitoredGameDao().getAll().filter { it.enabled }
+        val games = app.database.monitoredGameDao().getAll().filter { it.enabled && it.syncMode == "AUTO" }
         val layer2Pending = games.count { it.accessLayer == "SHIZUKU" }
         if (layer2Pending > 0 && !app.shizukuBridge.isShizukuActive()) {
             app.notificationHelper.notifyShizukuOfflineOncePerBoot(layer2Pending)
@@ -55,13 +55,12 @@ class PeriodicReconcileWorker(
                 continue
             }
             val game = app.database.monitoredGameDao().getById(item.gameId)
-            if (game == null) {
+            if (game == null || !game.enabled || game.syncMode != "AUTO") {
                 app.database.syncQueueDao().remove(item)
                 continue
             }
             val outcome = app.syncEngine.syncGame(
                 game = game,
-                forceDirection = item.direction.takeIf { it != "sync" },
                 isManualTrigger = false,
             )
             if (outcome.success || outcome.conflictOpened) {
@@ -71,7 +70,8 @@ class PeriodicReconcileWorker(
         }
 
         // Reconciliação leve de jogos públicos (Camada 1)
-        for (game in games.filter { it.accessLayer == "PUBLIC" || it.accessLayer == "SAF" }) {
+        val queued = dueQueue.mapTo(mutableSetOf()) { it.gameId }
+        for (game in games.filter { it.id !in queued && it.accessLayer in setOf("PUBLIC", "SAF") }) {
             if (wifiOnlyAlways && !isUnmetered) break
             val outcome = app.syncEngine.syncGame(game, isManualTrigger = false)
             if (outcome.conflictOpened) app.notificationHelper.notifyConflict(game.id, game.title)

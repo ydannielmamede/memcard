@@ -1,6 +1,7 @@
 package com.memcard.android.automation
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -12,32 +13,53 @@ import com.memcard.android.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 /**
- * Atalho na tela inicial ("Abrir via MemCard"): Pull rápido -> abre o jogo.
+ * Atalho na tela inicial ("Abrir via MemCard"): compara o progresso antes de iniciar.
  */
 class GameWrapperShortcutActivity : Activity() {
+    private val scope = CoroutineScope(Dispatchers.Main)
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val gameId = intent.getLongExtra(EXTRA_GAME_ID, -1L)
         val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
         val app = application as MemCardApp
-
-        CoroutineScope(Dispatchers.IO).launch {
-            if (gameId > 0L) {
-                val game = app.database.monitoredGameDao().getById(gameId)
-                if (game != null) {
-                    runCatching { app.syncEngine.syncGame(game, forceDirection = "pull") }
-                }
+        scope.launch {
+            val game = app.database.monitoredGameDao().getById(gameId)
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (game == null || game.packageName != pkg || launch == null) {
+                finish()
+                return@launch
             }
-            if (pkg.isNotBlank()) {
-                val launch = packageManager.getLaunchIntentForPackage(pkg)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(launch)
-                }
+            fun openGame() {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                finish()
             }
-            finish()
+            val result = app.syncEngine.syncGame(game)
+            if (result.success) {
+                openGame()
+                return@launch
+            }
+            val dialog = AlertDialog.Builder(this@GameWrapperShortcutActivity)
+                .setTitle(game.title)
+                .setMessage(result.message)
+                .setOnCancelListener { finish() }
+                .setNegativeButton("Cancelar") { _, _ -> finish() }
+                .setPositiveButton("Abrir MemCard") { _, _ ->
+                    startActivity(Intent(this@GameWrapperShortcutActivity, com.memcard.android.MainActivity::class.java))
+                    finish()
+                }
+            if (result.action == "deferred" && !game.lastSyncedHash.isNullOrBlank()) {
+                dialog.setNeutralButton("Jogar offline") { _, _ -> openGame() }
+            }
+            dialog.show()
         }
     }
 
