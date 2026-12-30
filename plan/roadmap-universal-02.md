@@ -122,6 +122,7 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 ### 4C. Liberação e reversão
 
 - [x] 4C.1. Pausar e retomar a publicação por conjunto sem interromper o histórico ou as rotas legadas.
+- [x] 4C.2. Recuperar uma revisão confirmada em diretório privado sem substituir a revisão ativa.
 - [ ] Rodar as suítes Django, Rust, React e Android, a integração com Django real e os testes de concorrência e recuperação. Para mudanças do desktop, gerar o AppImage com `make appimage` e validar o pacote em ambiente limpo.
 - [ ] Publicar a matriz de compatibilidade e os limites observados. Habilitar gradualmente por combinação aprovada. Manter as demais no modo mais seguro já verificado.
 - [ ] Ensaiar a reversão. Suspender novas promoções, conservar a fila e as versões imutáveis, restaurar uma revisão confirmada e conferir o progresso dentro do jogo antes de retomar.
@@ -177,3 +178,5 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 - **2B.3** · Linux com curl do sistema, WebDAV local, manutenção ativa, três rodadas de 10 s. Picos de 29,45 MB no PC e 29,72 MB no agente Switch. CPU máxima entre as médias de 0,10% e 0,399% de um núcleo. O Switch com filhos chegou a 42,39 MB na janela e 112,73 MB na inicialização. Sem curl, os agentes mantêm a consulta Python.
 
 - **4C.1** · A lista SAVE_SET_PUBLISH_KEYS limita novas publicações. A pausa e o retorno passaram na API e na fila do agente PC com Django local. A mudança depende da recarga da configuração de todos os processos.
+
+- **4C.2** · O comando export_save_set conferiu duas raízes com nomes de arquivo iguais e reteve a revisão seguinte. Os testes recusaram vínculo diferente, ausência de confirmação e conteúdo alterado, truncado ou excedente. A validação dentro do jogo permanece em aberto.

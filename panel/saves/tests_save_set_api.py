@@ -1,9 +1,13 @@
 import json
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.test import Client, TestCase, override_settings
 
 from .models import Device, Game, SaveSet, SaveSetChunk, SaveSetConfirmation, SaveSetRevision
@@ -66,6 +70,45 @@ class SaveSetApiTests(TestCase):
             self.assertEqual(self.send(pending, b"new", self.b).json()["receipt"], accepted)
             self.assertEqual(SaveSetRevision.objects.count(), 2)
             self.assertEqual(b"".join(self.a.get(url + "payload/").streaming_content), b"level")
+
+    def test_export_only_confirmed_revision_with_two_roots_after_advance(self):
+        first = self.send(manifest(entry(), entry("slot.sav", b"i", "meta")), b"ilevel").json()[
+            "receipt"
+        ]
+        with TemporaryDirectory() as tmp:
+            args = ("export_save_set", first["set"], first["revision"], tmp)
+            with self.assertRaises(CommandError):
+                call_command(*args)
+            body = {"content_id": first["content_id"]}
+            self.b.post(self.revision(first) + "confirm/", body, content_type="application/json")
+            second = self.send(
+                manifest(
+                    entry(payload=b"other"), entry("slot.sav", b"i", "meta"), base=first["revision"]
+                ),
+                b"iother",
+            ).json()["receipt"]
+            with self.settings(SAVE_SET_PUBLISH_KEYS=frozenset()):
+                out = Path(call_command(*args, stdout=StringIO()))
+            self.assertEqual((out / "slots/slot.sav").read_bytes(), b"level")
+            self.assertEqual((out / "meta/slot.sav").read_bytes(), b"i")
+            self.assertEqual(self.a.get(self.url).json()["head"]["receipt"], second)
+            with self.assertRaises(CommandError):
+                call_command("export_save_set", "different", first["revision"], tmp)
+            self.assertEqual(len(list(Path(tmp).iterdir())), 1)
+
+    def test_export_corrupt_payload_never_completes(self):
+        first = self.send(manifest(entry())).json()["receipt"]
+        self.b.post(
+            self.revision(first) + "confirm/",
+            {"content_id": first["content_id"]},
+            content_type="application/json",
+        )
+        with TemporaryDirectory() as tmp:
+            for content in (b"other", b"leve", b"level+"):
+                SaveSetChunk.objects.filter(revision_id=first["revision"]).update(data=content)
+                with self.assertRaises(CommandError):
+                    call_command("export_save_set", first["set"], first["revision"], tmp)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_confirm_is_separate_and_only_for_the_bound_device(self):
         self.assertIsNone(self.a.get(self.url).json()["head"])

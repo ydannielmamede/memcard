@@ -47,6 +47,21 @@ POST em `revisions/{uuid}/confirm/` com JSON contendo somente `content_id` regis
 
 O servidor valida os bytes em arquivo temporário e mantém cada revisão completa em blocos de 256 KiB no banco, junto ao manifesto e recibo. A transação também atualiza a referência ativa. O custo de armazenamento cresce com todas as versões, inclusive conflitos. A limpeza dos snapshots legados não remove estes blocos. Para reverter o piloto, suspender publicações, preservar o banco em backup e restaurar a revisão desejada em pasta separada. Reverter a migração apagaria o histórico do piloto.
 
+### Pausar e recuperar uma revisão confirmada
+
+O operador pode limitar a publicação v1 por conjunto com `SAVE_SET_PUBLISH_KEYS`. O padrão `*` mantém os vínculos elegíveis quando `ALLOW_RESTORE=True`. Para liberar apenas os conjuntos testados, use os valores exatos do campo `set` do GET, separados por vírgulas. A chave identifica conta, jogo, jogador, perfil e formato. A lista vale para todos os aparelhos autorizados desse conjunto.
+
+1. Feche os jogos, pause os monitores e preserve a fila, as pastas de estado e os backups. Interrompa outros escritores, inclusive os legados. Aguarde o término de envios em curso.
+2. Defina `SAVE_SET_PUBLISH_KEYS=` com valor vazio e recarregue a configuração em todas as instâncias. Confira `uploads_enabled=false` e a revisão ativa. Downloads e histórico HTTP continuam disponíveis. O comando não altera o WebDAV. O cliente Kotlin exige a publicação habilitada para sincronizar.
+3. Faça uma cópia do banco. Escolha uma revisão já publicada e confirmada por algum aparelho. Em ambiente administrativo, a partir de `panel/`, use uma pasta privada existente fora das pastas de jogo e de sincronização.
+
+```sh
+.venv/bin/python manage.py export_save_set "$SET" "$REVISION" "$DESTINO"
+```
+
+4. O comando cria uma subpasta exclusiva, confere o manifesto e relê cada arquivo. Reserve espaço para o pacote temporário e os arquivos finais. Use apenas o diretório `saves` indicado ao final. Uma pasta `.partial` representa uma operação interrompida. A exportação não move a referência ativa do servidor.
+5. Abra a cópia em um perfil de teste isolado e confira o progresso dentro do jogo. Revise alterações locais pendentes antes de retomar. Para publicar uma escolha, use a comparação do cliente com os jogos fechados. Reative apenas os conjuntos conferidos e verifique o recibo em cada aparelho.
+
 ## Piloto Linux
 
 O adaptador interno `saves.client_scripts.memcard_sets.linux.LinuxSaveSet` usa o formato `raw-v1`. O ensaio em `scripts/test-live-django.py` cria duas instalações temporárias com dois diretórios de saves cada. A partir da raiz, executar `panel/.venv/bin/python scripts/test-live-django.py` em ambiente de desenvolvimento com o desktop Rust disponível. O script não precisa dos tokens de uma instância pessoal.
@@ -55,7 +70,7 @@ O piloto exige pastas dedicadas. Todos os arquivos regulares dessas pastas entra
 
 O método `run_session` recebe uma função que deve esperar o fim do jogo. Mantém o bloqueio entre clientes participantes enquanto a função roda. Uma alteração após a captura impede a confirmação, e uma divergência impede o início automático da partida. Um erro na troca de arquivos tenta restaurar o backup. Se sobrar `restore.json`, preservar a pasta de estado, interromper os escritores e conferir a cópia apontada em `backup` antes de voltar a jogar.
 
-Este adaptador ainda não está ligado aos atalhos distribuídos ou ao agendamento Android. Ele não coordena jogos iniciados por fora, não propaga exclusões automaticamente e mantém os backups locais. Uma nova chamada retoma a comparação após falha de rede. O reprocessamento agendado pelas filas dos agentes permanece pendente.
+Os agentes gerenciados usam o adaptador com os atalhos e as filas locais. Um jogo iniciado por fora pode ignorar o bloqueio. O adaptador mantém os backups locais e não propaga exclusões automaticamente. Depois de uma interrupção, sincronize novamente com o jogo fechado. Uma troca parcial reconhecida pode ser revertida pelo backup conferido. Uma edição externa ou um backup incompleto exigem revisão.
 
 ### Agentes Linux vinculados ao desktop
 
@@ -68,7 +83,7 @@ memcard-switch-sync --config switch.json --game "Pilot" --bind-set 12 --set-play
 
 Execute um comando em cada instalação, com o ID correto do jogo no painel. Cada agente usa seu próprio diretório de estado. Vincular consulta a identidade remota. A próxima sincronização compara o progresso e pode transferir o conjunto inteiro. O protocolo substitui o caminho WebDAV apenas para o jogo vinculado. Não misture produtores antigos nas mesmas pastas. Os nomes de formato identificam bytes já compatíveis, sem conversão. O agente Switch aqui é o processo Linux para uma pasta local de emulador ou recompilado. O console físico não participa deste teste.
 
-O atalho deve esperar pelo processo real até o fim da partida. Mudanças de jogo, conta, dispositivo, servidor, perfil ou pasta exigem revisão. Preserve o diretório de estado, a fila, o histórico e os backups ao diagnosticar erros. Não apague o vínculo para resolver uma divergência. O modo manual do PC impede o reenvio automático. A integração em `scripts/test-live-django.py` substitui apenas o acesso ao perfil e ao cofre por credenciais descartáveis para este percurso.
+O atalho deve esperar pelo processo real até o fim da partida. Mudanças de jogo, conta, dispositivo, servidor, perfil ou pasta exigem revisão. Preserve o diretório de estado, a fila, o histórico e os backups ao diagnosticar erros. Não apague o vínculo para resolver uma divergência. O modo manual do PC impede o reenvio automático. A integração em `scripts/test-live-django.py` lê um perfil SQLite temporário. Ela simula o acesso ao cofre e a execução do jogo.
 
 ### Escolha e reversão no piloto Linux
 
@@ -77,3 +92,13 @@ Em **Pendências**, abra **Comparar progresso** para o jogo vinculado. Confira j
 As duas escolhas preservam uma alternativa independente na pasta de estado. Para voltar, compare novamente e use **Desfazer escolha** antes de jogar ou publicar outra versão. A reversão publica uma nova revisão, conservando o histórico. A confirmação da ação se refere ao aparelho atual. Sincronize o segundo aparelho para conferir a aplicação nele.
 
 A operação exige os mesmos caminhos nas duas versões. Se algum slot estiver ausente, preserve o histórico e os backups para recuperação assistida. Uma alteração concorrente invalida a comparação. A interface de linha de comando oferece `--review-set` e `--choose-set local|remote|undo --review-id ID` para o mesmo fluxo.
+
+### Ativação pela interface e Android
+
+1. Pareie cada instalação com a mesma conta. Use um token de escrita próprio de cada aparelho. Confirme o jogo no servidor e preserve uma cópia independente em cada ponta.
+2. No desktop, abra **Jogos → Opções → Vincular progresso entre aparelhos**. Confira a pasta exclusiva e o formato. O vínculo visual aceita uma única raiz já configurada. Ative o atalho que aguarda o processo do jogo e mantenha o monitor ativo para novas tentativas.
+3. No Android, abra o jogo habilitado e escolha **Vincular progresso entre aparelhos**. A opção exige uma pasta pública acessível e um jogo associado no servidor. O aplicativo escolhe `retroarch-sram-v1` para RetroArch, `jksv-v1` para JKSV e `raw-v1` nos demais casos. Escolha o mesmo formato no desktop.
+4. Confirme os mesmos identificadores de jogador e perfil nas duas pontas. Use um perfil distinto por jogador e por combinação incompatível de jogo, versão ou núcleo. O formato de SRAM exclui estados do emulador.
+5. Com os jogos fechados, sincronize a instalação que contém o progresso desejado e depois confira a segunda. Se ambas já tiverem progresso diferente, examine **Pendências**. Os dados WebDAV antigos continuam separados. SAF, Shizuku e root continuam no fluxo legado.
+
+O protocolo admite até 512 arquivos e 64 MiB de dados por revisão. Consulte a [matriz de validação](validacao-universal.md) para os limites dos ensaios e os comandos de reprodução.
