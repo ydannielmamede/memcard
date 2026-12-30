@@ -419,6 +419,29 @@ class UniversalSyncTests(SimpleTestCase):
         switch = _load_switch_pc_sync()
         return [(self.pc, self.pc.BoundedWatcherQueue), (switch, switch.BoundedSwitchQueue)]
 
+    def test_idle_status_heartbeat_retries_io_errors_and_never_hides_transitions(self):
+        for mod, _ in self.queues():
+            clock = mod.datetime
+            with self.subTest(agent=mod.__name__), patch.object(mod, "datetime") as now, \
+                 patch.object(mod, "_atomic_write_json", side_effect=[OSError(), None, None, None]) as write:
+                writer = mod.WatcherStatusWriter()
+                for second in range(33):
+                    now.now.return_value = clock.fromtimestamp(second, mod.timezone.utc)
+                    writer.write(self.root, {"state": "running" if second < 32 else "paused"})
+                self.assertEqual(write.call_count, 4)
+                self.assertEqual([call.args[1]["updated_at"][17:19] for call in write.call_args_list],
+                                 ["00", "01", "31", "32"])
+                self.assertEqual(write.call_args.args[1]["state"], "paused")
+
+    def test_local_recomp_marker_does_not_spawn_rclone(self):
+        sw = _load_switch_pc_sync()
+        backend = sw.RcloneBackend(str(self.root))
+        with patch.object(sw.subprocess, "run", side_effect=AssertionError("rclone")):
+            self.assertIsNone(backend.stat_root_file("missing"))
+            initial = backend.stat_root_file(self.slot.name)
+            self.slot.write_bytes(b"changed")
+            self.assertNotEqual(initial, backend.stat_root_file(self.slot.name))
+
     def test_external_writer_does_not_recover_running_jobs_or_lose_new_events(self):
         for mod, queue_cls in self.queues():
             with self.subTest(queue=queue_cls):

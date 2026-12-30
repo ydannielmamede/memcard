@@ -48,6 +48,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
 - [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
 - [x] 4B. Invalidar cache local do RetroArch quando o arquivo mudar mesmo com tamanho e data preservados.
+- [x] 4C. Publicar mudanças de status imediatamente e renovar o estado inalterado a cada 30 segundos. Medir os monitores reais em Linux com um jogo temporário.
 
 ## 5 · Compatibilidade e lançamento
 
@@ -104,3 +105,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2I** · 19 testes universais passaram. Com rclone real local, o PC simulou A → B → A com duas bases, o mesmo caminho e Ludusavi simulado. A resposta perdida não criou um terceiro ZIP. Nos recompilados um byte alterado na confirmação bloqueou o avanço do estado e a repetição encontrou o ZIP correto. A confirmação adiciona uma leitura remota por envio.
 
 - **1G** · 105 testes direcionados e 21 testes universais em rodada posterior passaram. Falha no segundo arquivo desfez as escritas, saída abrupta manteve o marcador e a cópia local. A recuperação de um conjunto parcial pede conferência do backup. Não houve ensaio com corte de energia real.
+
+- **4C** · 23 testes universais passaram. A amostra inicial de 12 s registrou 12 gravações no PC e 6 nos recompilados. O teste com relógio controlado cobre renovação, transição para pausa e falha de escrita. A consulta de metadados de um destino local de recompilado dispensa o processo rclone.

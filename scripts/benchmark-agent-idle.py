@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Measure the real Linux --watch processes against temporary local rclone roots."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+AGENTS = Path(__file__).resolve().parents[1] / "panel/saves/client_scripts"
+
+
+def sample(process, status):
+    if process.poll() is not None:
+        raise RuntimeError(f"Agente encerrou com código {process.returncode}")
+    proc = Path("/proc") / str(process.pid)
+    # utime, stime, cutime, cstime include waited children such as rclone.
+    fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    cpu = sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
+    rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+    return cpu, rss, status.stat().st_mtime_ns
+
+
+def measure(agent, root, seconds):
+    root.mkdir()
+    remote = root / "remote"
+    saves = root / "local"
+    state = root / "state"
+    status = state / "watcher-status.json"
+    remote.mkdir()
+    saves.mkdir()
+    (remote / "Demo").mkdir()
+    pc = agent == "pc_save_sync"
+    game = {"name": "Demo", "save_dirs": [str(saves)]} if pc else {
+        "name": "Demo", "local_dir": str(saves), "jksv_folder": "Demo",
+    }
+    config = root / "config.json"
+    config.write_text(json.dumps({
+        "remote": str(remote) + "/", "state_dir": str(state), "games": [game],
+        "auto_update": False, "auto_wrap": False, "auto_wrap_desktop": False,
+        "auto_scan_mounted_drives": False, "auto_discover_recomps": False,
+    }))
+    env = {"HOME": str(root), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
+           "RCLONE_CONFIG": str(root / "rclone.conf")}
+    cmd = [sys.executable, str(AGENTS / f"{agent}.py"), "--config", str(config), "--watch"]
+    if not pc:
+        cmd.append("--no-remote-config")
+    with (root / "log").open("w") as log:
+        process = subprocess.Popen(cmd, env=env, cwd=root, stdout=log, stderr=log)
+        try:
+            deadline = time.monotonic() + 30
+            while not status.exists():
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError((root / "log").read_text()[-1000:])
+                time.sleep(0.1)
+            start = time.monotonic()
+            initial_cpu, peak, stamp = sample(process, status)
+            changes = 0
+            while time.monotonic() - start < seconds:
+                time.sleep(0.25)
+                cpu, rss, new_stamp = sample(process, status)
+                peak = max(peak, rss)
+                changes += new_stamp != stamp
+                stamp = new_stamp
+            elapsed = time.monotonic() - start
+            return {
+                "agent": agent, "seconds": round(elapsed, 3),
+                "cpu_pct_one_core_including_waited_children": round(100 * (cpu - initial_cpu) / elapsed, 3),
+                "agent_peak_sampled_rss_MB": round(peak / 1e6, 2),
+                "observed_status_rewrites": changes,
+                "backend": json.loads(status.read_text()).get("watcher_backend"),
+            }
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seconds", type=int, default=60, help="Sample duration per agent")
+    args = parser.parse_args()
+    if args.seconds < 1 or not sys.platform.startswith("linux") or not shutil.which("rclone"):
+        parser.error("Use Linux com rclone e pelo menos um segundo por agente.")
+    with tempfile.TemporaryDirectory(prefix="memcard-idle-") as tmp:
+        for agent in ("pc_save_sync", "switch_pc_sync"):
+            print(json.dumps(measure(agent, Path(tmp) / agent, args.seconds)), flush=True)
+
+
+if __name__ == "__main__":
+    main()

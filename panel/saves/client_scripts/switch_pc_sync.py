@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.9"
+AGENT_VERSION = "2.6.10"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1292,6 +1292,12 @@ class RcloneBackend:
 
     def stat_root_file(self, filename: str) -> str | None:
         """Retorna um token de versão (ETag/Last-Modified via HTTP HEAD ou ModTime|Size via rclone), ou None."""
+        if os.path.isabs(self.remote):
+            try:
+                info = (Path(self.remote) / filename.lstrip("/")).stat()
+            except FileNotFoundError:
+                return None
+            return f"{info.st_mtime_ns}|{info.st_size}"
         http_marker = self._stat_root_file_http(filename)
         if http_marker is not None:
             return http_marker or None
@@ -5281,12 +5287,24 @@ def _is_watcher_paused(control: dict) -> tuple[bool, str | None]:
     return False, None
 
 
-def _write_watcher_status(state_dir: Path, payload: dict) -> None:
-    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
-    try:
-        _atomic_write_json(state_dir / "watcher-status.json", payload)
-    except OSError:
-        pass
+class WatcherStatusWriter:
+    """Publish every transition immediately. Refresh unchanged status twice a minute."""
+
+    def __init__(self):
+        self._previous = None
+        self._published = None
+
+    def write(self, state_dir: Path, payload: dict) -> None:
+        now = datetime.now(timezone.utc)
+        if (self._previous == (state_dir, payload) and self._published is not None
+                and 0 <= (now - self._published).total_seconds() < 30):
+            return
+        try:
+            _atomic_write_json(state_dir / "watcher-status.json", {**payload, "updated_at": now.isoformat()})
+        except OSError:
+            return
+        self._previous = (state_dir, payload.copy())
+        self._published = now
 
 
 def _dir_fingerprint(game_dir: Path) -> tuple[int, int, int]:
@@ -5526,9 +5544,11 @@ def run_watch_loop(
                 return True
         return False
 
+    status_writer = WatcherStatusWriter()
+
     def _publish_status(label: str, paused_until: str | None = None, control: dict | None = None) -> None:
         ctrl = control or load_watcher_control(config.state_dir)
-        _write_watcher_status(
+        status_writer.write(
             config.state_dir,
             {
                 "state": label,
