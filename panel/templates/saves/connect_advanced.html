@@ -1,0 +1,68 @@
+<details class="disclosure" id="switch-pc">
+  <summary>Ferramentas avançadas e configurações manuais</summary>
+  <div class="disclosure-body">
+    <p>Use apenas um sincronizador por pasta. Se o aplicativo já cuida dos seus saves, dispense os scripts e temporizadores.</p>
+    <details class="disclosure">
+      <summary>Endereços e arquivos WebDAV</summary>
+      <p>PC · <code id="url-pc">{{ default_origin }}/pc/</code></p>
+      {% for preset in presets %}
+        <p>{{ preset.label }} · <code>{{ preset.url }}/retroarch/</code></p>
+      {% endfor %}
+      <p>Os modelos abaixo usam uma senha de exemplo. Substitua-a no arquivo baixado.</p>
+      {% for item in editable_configs %}
+        <form method="post" action="{% url 'saves:connect_download' item.artifact %}">
+          {% csrf_token %}
+          <label for="code-{{ item.artifact }}">{{ item.label }}</label>
+          <textarea class="code-editor" id="code-{{ item.artifact }}" name="custom_content" rows="6" spellcheck="false">{{ item.content }}</textarea>
+          <button class="btn btn-sm" type="submit">Baixar arquivo editado</button>
+        </form>
+      {% endfor %}
+    </details>
+    <details class="disclosure">
+      <summary>Steam ROM Manager</summary>
+      <p>Importe o preset sem CLI ou crie atalhos com o script Python. Os atalhos usam steam://rungameid/ID e podem exibir capas do SteamGridDB.</p>
+      {% for item in steam_downloads %}
+        <form method="post" class="connect-inline-form" action="{% url 'saves:connect_download' item.artifact %}">
+          {% csrf_token %}
+          <button class="btn btn-sm" type="submit">Baixar {{ item.name }}</button>
+        </form>
+      {% endfor %}
+    </details>
+    <details class="disclosure">
+      <summary>Recompilados · Agente v{{ switch_agent_info.version }}</summary>
+      <p>Confira o perfil e as pastas antes de ativar a sincronização.</p>
+      {% if jksv_profiles %}
+        <p>Perfis encontrados · {% for profile in jksv_profiles %}<span class="badge" data-profile="{{ profile }}">{{ profile }}</span> {% endfor %}</p>
+      {% endif %}
+      {% if jksv_folders %}<p>Pastas de jogos · {{ jksv_folders|join:", " }}</p>{% endif %}
+      <p><a href="{% url 'saves:connect_switch_sync_agent' %}">Baixar agente Python</a></p>
+      <form method="post" class="connect-inline-form" action="{% url 'saves:connect_download' 'switch-sync-config' %}">
+        {% csrf_token %}
+        <button class="btn btn-sm" type="submit">Baixar configuração atual</button>
+      </form>
+      <form method="post" class="connect-inline-form" action="{% url 'saves:connect_download' 'switch-sync-all-in-one' %}">
+        {% csrf_token %}
+        <button class="btn btn-sm" type="submit">Baixar instalador Linux</button>
+      </form>
+      <pre class="code-editor" id="code-jksv-pc-rclone">{{ snippets.jksv_pc_rclone }}</pre>
+      <pre class="code-editor" id="code-switch-sync-json">{{ snippets.switch_sync_json }}</pre>
+      <pre class="code-editor" id="code-switch-sync-install">{{ snippets.switch_sync_install }}</pre>
+      <pre class="code-editor">{{ snippets.switch_sync_launch_options }}</pre>
+      <details class="disclosure">
+        <summary>Android com Termux</summary>
+        <form method="post" action="{% url 'saves:connect_download' 'switch-sync-android' %}">
+          {% csrf_token %}
+          <label>Emulador <input class="input" name="android_emu_name" required></label>
+          <label>Pasta de saves <input class="input" name="android_emu_dir" required></label>
+          <button class="btn btn-sm" type="submit">Baixar instalador para Termux</button>
+        </form>
+      </details>
+    </details>
+    <details class="disclosure">
+      <summary>Ludusavi e emuladores independentes</summary>
+      <p>Confira o destino do backup antes de iniciar o temporizador.</p>
+      <pre class="code-editor" id="code-ludusavi-install">{{ snippets.ludusavi_systemd_install }}</pre>
+      <pre class="code-editor">{{ snippets.standalone_rclone }}</pre>
+    </details>
+  </div>
+</details>

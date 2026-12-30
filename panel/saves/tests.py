@@ -947,7 +947,8 @@ class WebViewsTests(TestCase):
                 desktop_launcher = desktop / launcher.name
                 contents = launcher.read_text(encoding="utf-8")
                 self.assertIn("Name=Hollow Knight Silksong", contents)
-                self.assertIn(f"Exec=xdg-open steam://rungameid/{app_id}", contents)
+                launch_id = (app_id << 32) | 0x02000000
+                self.assertIn(f"Exec=xdg-open steam://rungameid/{launch_id}", contents)
                 expected_icon = (
                     root / "xdg-data" / "icons" / "memcard-srm" / f"memcard-srm-icon-{app_id}.png"
                 )
@@ -1242,7 +1243,9 @@ class WebViewsTests(TestCase):
         ):
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, "Conectar Dispositivos")
+            self.assertContains(resp, "Conectar um dispositivo")
+            for tab in ("pc", "mobile", "webdav"):
+                self.assertContains(resp, f'data-connect-tab="{tab}"')
             self.assertContains(resp, "http://192.168.0.50:8085/retroarch/")
             self.assertContains(resp, "http://100.64.0.10:8085")
             self.assertContains(resp, "https://dav.example.com")
@@ -1497,15 +1500,14 @@ class WebViewsTests(TestCase):
         ).write_bytes(b"zip")
         page2 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page2, "Metroid Dread")
-        self.assertContains(page2, 'id="input-jksv-profile"')
+        self.assertContains(page2, "Perfis encontrados")
         self.assertContains(page2, 'data-profile="Daniel"')
         self.assertContains(page2, 'data-profile="MarioWonde"')
         self.assertNotContains(page2, 'data-profile="PC"')
         self.assertNotContains(page2, 'data-profile="AUTO"')
-        self.assertContains(page2, 'id="input-pick-jksv-game"')
-        self.assertNotContains(page2, "btn-quick-add-jksv")
-        self.assertContains(page2, 'id="switch-games-builder"')
-        self.assertContains(page2, 'id="form-switch-all-in-one"')
+        self.assertContains(page2, "Pastas de jogos")
+        self.assertContains(page2, reverse("saves:connect_download", args=["switch-sync-all-in-one"]))
+        self.assertContains(page2, reverse("saves:connect_download", args=["switch-sync-config"]))
 
         custom_cfg = json.dumps(
             {
@@ -1550,17 +1552,11 @@ class WebViewsTests(TestCase):
         # Reloading connect_hub preserves the saved multi-game list and shows auto-discovery controls
         page3 = self.client.get(reverse("saves:connect_hub"))
         self.assertContains(page3, "MetroidDreadRecomp")
-        self.assertContains(page3, 'id="chk-auto-discover-recomps"')
-        self.assertContains(page3, 'id="chk-remote-config-sync"')
-        self.assertContains(page3, 'id="chk-auto-wrap-desktop"')
-        self.assertContains(page3, 'id="sel-initial-conflict-policy"')
-        self.assertContains(page3, 'id="switch-pass-banner"')
-        self.assertContains(page3, 'id="details-switch-manual-games"')
-        body3 = page3.content.decode("utf-8")
-        self.assertLess(
-            body3.index('id="form-switch-all-in-one"'),
-            body3.index('id="details-switch-manual-games"'),
-        )
+        self.assertContains(page3, 'id="code-switch-sync-json"')
+        saved = json.loads(page3.context["snippets"]["switch_sync_json"])
+        self.assertEqual(len(saved["games"]), 2)
+        for key in ("auto_discover_recomps", "remote_config_sync", "auto_wrap_desktop", "initial_conflict_policy"):
+            self.assertIn(key, saved)
         dl_all = self.client.post(
             reverse("saves:connect_download", args=["switch-sync-all-in-one"]),
             {
@@ -1584,10 +1580,9 @@ class WebViewsTests(TestCase):
         self.assertIn("systemctl --user enable --now switch-sync-watch.service", installer_body)
 
         # Android (Termux) installer download + parser device_hint="android"
-        self.assertContains(page3, 'id="switch-android-section"')
-        self.assertContains(page3, 'id="jksv-subtabs"')
-        self.assertContains(page3, 'id="code-switch-pc-preview"')
-        self.assertContains(page3, 'id="code-switch-android-preview"')
+        self.assertContains(page3, reverse("saves:connect_download", args=["switch-sync-android"]))
+        self.assertContains(page3, 'name="android_emu_name"')
+        self.assertContains(page3, 'name="android_emu_dir"')
         self.assertContains(page3, "/connect/agent/switch-pc-sync.py")
         # Agent download endpoint works cleanly with curl (no session cookie needed)
         self.client.logout()
@@ -4577,11 +4572,12 @@ class PanelUxCycle2Tests(TestCase):
         dash = self.client.get(reverse("saves:dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, "gaming-pc")
-        self.assertContains(dash, "☁ Steam Cloud")
+        self.assertContains(dash, "Atalho MemCard")
+        self.assertNotContains(dash, "Sincronizado")
 
         detail = self.client.get(reverse("saves:game_detail", args=[game.pk]))
         self.assertEqual(detail.status_code, 200)
-        self.assertContains(detail, "☁ Steam Cloud ativo")
+        self.assertContains(detail, "Atalho MemCard configurado")
         self.assertContains(detail, "odyssey.desktop")
 
         # Remote --scan trigger publishes remote_scan_requested_at into /jksv/.memcard-switch-sync.json

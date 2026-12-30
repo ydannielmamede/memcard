@@ -1903,6 +1903,15 @@ def connect_hub(request):
             ),
         },
     }
+    context["editable_configs"] = [
+        {"label": label, "artifact": key, "content": context["snippets"][key]}
+        for key, label in (("jksv", "JKSV"), ("retroarch", "RetroArch"))
+    ]
+    context["steam_downloads"] = [
+        {"artifact": "steam-rom-manager-preset", "name": "preset JSON"},
+        {"artifact": "steam-rom-manager-script", "name": "memcard-srm.sh"},
+        {"artifact": "steam-rom-manager-desktop", "name": "memcard-srm-desktop.py"},
+    ]
     context["outdated_clients"] = [
         c for c in context["connected_clients"] if c.get("agent_outdated")
     ]

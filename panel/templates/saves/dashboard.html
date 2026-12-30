@@ -170,7 +170,7 @@
         <td>
           <span class="game-status-line">
             <span class="game-status-dot {% if game.open_conflicts %}is-conflict{% endif %}" aria-hidden="true"></span>
-            <span>{% if game.open_conflicts %}Conflito ({{ game.open_conflicts }}){% else %}Sincronizado{% endif %}</span>
+            <span>{% if game.open_conflicts %}Conflito ({{ game.open_conflicts }}){% elif game.version_count %}No servidor{% else %}Sem versão{% endif %}</span>
           </span>
         </td>
       </tr>
@@ -234,9 +234,12 @@
 
       <div class="game-status-line" style="margin-top:8px;">
         <span class="game-status-dot {% if game.open_conflicts %}is-conflict{% endif %}" aria-hidden="true"></span>
-        <span>{% if game.open_conflicts %}Conflito{% else %}Sincronizado{% endif %}</span>
+        <span>{% if game.open_conflicts %}Conflito{% elif game.version_count %}No servidor{% else %}Sem versão{% endif %}</span>
       </div>
     </a>
+    {% if game.steam_cloud.has_wrapped %}
+      <small class="muted">Atalho MemCard · {% for cli in game.steam_cloud.clients %}{% if cli.wrapped %}{{ cli.hostname }} {% endif %}{% endfor %}</small>
+    {% endif %}
   </article>
   {% endfor %}
 </section>

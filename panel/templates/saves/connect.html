@@ -24,6 +24,12 @@
     </div>
   </header>
 
+  {% if outdated_clients %}
+    <p role="status">Agente desatualizado detectado em {% for client in outdated_clients %}{{ client.hostname|default:client.device_id }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+      <a href="{% url 'saves:updates_hub' %}">Ver atualizações</a>
+    </p>
+  {% endif %}
+
   <!-- Exatamente 3 cartões: PC, Mobile (APK) e WebDAV -->
   <div class="connect-cards-grid" role="tablist" aria-label="Destinos de conexão">
     <button type="button" role="tab" aria-selected="true" class="connect-dest-card is-active" data-connect-tab="pc">
@@ -316,6 +322,7 @@
 
     <div id="webdav-test-status" class="muted" style="font-size:0.82rem;margin-top:0.6rem;" role="status" aria-live="polite"></div>
   </section>
+  {% include "saves/connect_advanced.html" %}
 </div>
 {% endblock %}
 
