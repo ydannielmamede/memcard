@@ -44,7 +44,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 - [x] 5A. Preservar caminhos aninhados e slots homônimos dos adaptadores Android diretos.
 - [x] 5B. Tornar a suíte reproduzível, inclusive o teste Rust com Django temporário.
-- [ ] 5C. Verificar o pacote Linux e os agentes distribuídos.
+- [x] 5C. Verificar o pacote Linux e os agentes distribuídos.
 
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
 - [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
@@ -75,3 +75,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **5A** · 32 testes JVM e lintRelease passaram. O cenário com dois núcleos e o mesmo nome de slot restaurou os dois conteúdos. O cliente aplica filtros, trata prefixos WebDAV, verifica tamanho e revalida a pasta no download. Uma árvore acima dos limites é recusada. A escrita de vários arquivos ainda não é transacional.
 
 - **5B** · 291 testes Django, 238 React, 200 Rust e 32 JVM passaram. O teste Rust de integração antes ignorado foi executado separadamente e passou com Django real e dados sintéticos via panel/.venv/bin/python scripts/test-live-django.py. A tela simples deixou de carregar scripts, perfis e agentes avançados. A suíte distingue revogação de credencial inválida e simula a chamada HTTP efetivamente usada nos diagnósticos.
+
+- **5C** · make appimage gerou appimage/MemCard Desktop_0.1.0_amd64.AppImage de 140,90 MiB. SHA-256 verificado em SHA256SUMS. O teste scripts/test-appimage-clean-env.sh executou os agentes PC 1.3.17 e Switch 2.6.5, rclone 1.70.3 e Ludusavi 0.31.0 sem depender de ferramentas no PATH do usuário. A janela gráfica não foi exercitada.
