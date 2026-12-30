@@ -1,0 +1,153 @@
+"""Review, resolve and undo a divergence between two dedicated installations."""
+
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from .contract import InvalidSet, decide
+from .linux import _apply, _atomic_write_json, _capture, _identity, _paths, _sync_directory
+
+
+def _review(client):
+    info = client._head()
+    head = info["head"]
+    if not head or not client.state_file.is_file():
+        raise InvalidSet("Sincronize uma vez para conferir a base.")
+    state = json.loads(client.state_file.read_text())
+    binding = {
+        "url": client.endpoint,
+        "set": info["set"],
+        "device": info["device"],
+        "roots": {key: str(path) for key, path in client.roots.items()},
+    }
+    if state["binding"] != binding:
+        raise InvalidSet("O vínculo mudou.")
+    local = _capture(client.roots)
+    remote = head["manifest"]
+    if not local or _paths(local) != _paths(remote):
+        raise InvalidSet("Os arquivos das versões diferem. Revise as pastas e os backups.")
+    receipt = head["receipt"]
+    base = state["base"]
+    decision = decide(
+        base=base["content_id"] if base else None,
+        local=_identity(local),
+        remote=_identity(remote),
+        readable=True,
+        same_binding=True,
+        playing=False,
+    )
+    undo_path = client.state_dir / "undo.json"
+    undo = json.loads(undo_path.read_text()) if undo_path.is_file() else None
+    can_undo = bool(
+        decision == "confirm"
+        and undo
+        and undo["winner"] == base == receipt
+        and head["confirmed_here"]
+        and undo["binding"] == binding
+    )
+    stamp = [binding, base, receipt, _identity(local), undo if can_undo else None]
+    review = {
+        "review": hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest(),
+        "local": info["device"],
+        "remote": receipt["device"],
+        "remote_name": head.get("device_name"),
+        "uploaded": head.get("created_at"),
+        "revision": receipt["revision"],
+        "action": decision,
+        "undo": can_undo,
+        "local_modified": max((client.roots[k] / p).stat().st_mtime for k, p in _paths(local)),
+        "local_bytes": sum(f["size"] for f in local["files"]),
+        "remote_bytes": sum(f["size"] for f in remote["files"]),
+    }
+    return review, info, local, binding, undo
+
+
+def review_set(client):
+    with client._session():
+        return _review(client)[0]
+
+
+def choose_set(client, choice, expected):
+    """Never select by timestamp. Refuse changes to the local tree or the server head."""
+    with client._session():
+        review, info, local, binding, undo = _review(client)
+        if not expected or review["review"] != expected:
+            raise InvalidSet("As versões mudaram. Compare novamente.")
+        head = info["head"]
+        receipt = head["receipt"]
+        if not info["uploads_enabled"]:
+            raise InvalidSet("O servidor está em modo de leitura.")
+        undo_file = client.state_dir / "undo.json"
+        if choice == "undo" and review["undo"]:
+            directory = client.state_dir / "alternatives" / str(UUID(undo["folder"]))
+            if directory.is_symlink() or directory.parent.is_symlink():
+                raise InvalidSet("Diretório de recuperação inválido.")
+            restored = _capture({key: directory / key for key in client.roots})
+            if _identity(restored) != undo["content"] or _paths(restored) != _paths(local):
+                raise InvalidSet("A cópia para desfazer não confere.")
+            if _review(client)[0]["review"] != expected:
+                raise InvalidSet("A revisão mudou. Confira o histórico.")
+            # The verified winner is still the common base. A concurrent upload
+            # after this point is handled by the regular three-way comparison.
+            _apply(client.roots, client.state_dir, local, restored, directory)
+            result = client._compare(reviewed=(receipt, _identity(restored)))
+            if result in ("confirm", "publish"):
+                undo_file.unlink()
+                _sync_directory(client.state_dir)
+            return result
+        if choice not in ("local", "remote") or review["action"] != "conflict":
+            raise InvalidSet("Esta escolha não está disponível para a revisão atual.")
+
+        directory = client.state_dir / "alternatives" / str(uuid4())
+        directory.mkdir(mode=0o700, parents=True)
+        for key in client.roots:
+            (directory / key).mkdir()
+        if choice == "local":
+            client._download(head, directory)
+            losing = head["manifest"]
+        else:
+            losing = local
+            _capture(client.roots, directory)
+        saved = _capture({key: directory / key for key in client.roots})
+        if _identity(saved) != _identity(losing):
+            raise InvalidSet("A versão alternativa mudou. Compare novamente.")
+        for parent, _, names in os.walk(directory, topdown=False):
+            for name in names:
+                with open(os.path.join(parent, name), "rb") as source:
+                    os.fsync(source.fileno())
+            _sync_directory(parent)
+        _sync_directory(directory.parent)
+
+        with tempfile.TemporaryDirectory(dir=client.state_dir) as tmp:
+            stage = Path(tmp)
+            if choice == "local":
+                selected = _capture(client.roots, stage)
+                if _identity(selected) != _identity(local):
+                    raise InvalidSet("O progresso local mudou.")
+                selected["base"] = receipt["revision"]
+            else:
+                client._download(head, stage)
+            if _review(client)[0]["review"] != expected:
+                raise InvalidSet("A revisão mudou. Compare novamente.")
+            if choice == "local":
+                winner = client._publish(selected, stage, info)
+            else:
+                _apply(client.roots, client.state_dir, local, head["manifest"], stage)
+                winner = receipt
+            _atomic_write_json(
+                undo_file,
+                {
+                    "binding": binding,
+                    "folder": directory.name,
+                    "content": _identity(losing),
+                    "winner": winner,
+                },
+            )
+            if _identity(_capture(client.roots)) != winner["content_id"]:
+                return "defer"
+            if client._head()["head"]["receipt"] != winner:
+                return "defer"
+            return client._compare(reviewed=(winner, winner["content_id"]))

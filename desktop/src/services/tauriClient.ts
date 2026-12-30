@@ -152,7 +152,32 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
+export type LinkedSaveSet = {
+  agent: "pc" | "switch";
+  game: string;
+  player: string;
+  profile: string;
+};
+
+export type SaveSetChoice = "local" | "remote" | "undo";
+export type SaveSetReview = {
+  review: string;
+  action: string;
+  remote: number;
+  remote_name?: string | null;
+  local_modified: number;
+  uploaded: string | null;
+  local_bytes: number;
+  remote_bytes: number;
+  undo: boolean;
+};
+
 export const tauriClient = {
+  listSaveSets: () => call<LinkedSaveSet[]>("list_save_sets"),
+  reviewSaveSet: ({ agent, game }: LinkedSaveSet) =>
+    call<SaveSetReview>("review_save_set", { agent, game }),
+  chooseSaveSet: ({ agent, game }: LinkedSaveSet, choice: SaveSetChoice, reviewId: string) =>
+    call<void>("review_save_set", { agent, game, choice, reviewId }),
   // App & preferências
   getAppStatus: () => call<AppStatusDto>("app_get_status"),
   getSettings: () => call<AppSettingsDto>("settings_get"),

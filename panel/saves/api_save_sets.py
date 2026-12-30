@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from .api_v1_writes import WRITE_SCOPES, _authorize_v1, _json_error, _no_store, _parse_json_body
 from .client_scripts.memcard_sets.contract import MAX_BYTES, MAX_MANIFEST, Binding, InvalidSet
-from .models import Game, SaveSet, SaveSetRevision
+from .models import Device, Game, SaveSet, SaveSetRevision
 from .services.audit import is_user_readonly
 from .services.save_set_publication import OperationReused, confirm, publish, read_payload
 
@@ -70,6 +70,10 @@ def _metadata(revision, device):
     return {
         "receipt": _receipt(revision),
         "manifest": revision.manifest,
+        "created_at": revision.created_at.isoformat(),
+        "device_name": Device.objects.filter(pk=revision.device_id)
+        .values_list("name", flat=True)
+        .first(),
         "confirmed_here": revision.confirmations.filter(device_id=device).exists(),
     }
 

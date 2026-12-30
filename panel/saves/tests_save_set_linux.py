@@ -29,13 +29,21 @@ class LinuxPilotTests(SimpleTestCase):
     def test_only_verified_unchanged_revision_can_skip_reading_content(self):
         manifest = pilot._capture(self.roots)
         receipt = {"content_id": content_id(manifest), "revision": "a"}
-        info = dict(self.info, head={"receipt": receipt, "confirmed_here": True, "manifest": manifest})
-        binding = {"url": self.url, "set": "demo", "device": 1,
-                   "roots": {name: str(path) for name, path in self.roots.items()}}
+        info = dict(
+            self.info, head={"receipt": receipt, "confirmed_here": True, "manifest": manifest}
+        )
+        binding = {
+            "url": self.url,
+            "set": "demo",
+            "device": 1,
+            "roots": {name: str(path) for name, path in self.roots.items()},
+        }
         pilot._atomic_write_json(self.agent.state_file, {"binding": binding, "base": receipt})
-        with patch.object(self.agent, "_head", return_value=info), patch.object(
-            pilot, "_fingerprint", return_value="same"
-        ), patch.object(pilot, "_capture", wraps=pilot._capture) as capture:
+        with (
+            patch.object(self.agent, "_head", return_value=info),
+            patch.object(pilot, "_fingerprint", return_value="same"),
+            patch.object(pilot, "_capture", wraps=pilot._capture) as capture,
+        ):
             self.assertEqual(self.agent.sync(), "confirm")
             self.assertEqual(self.agent.sync(), "confirm")
             self.assertEqual(capture.call_count, 1)
@@ -51,8 +59,9 @@ class LinuxPilotTests(SimpleTestCase):
     def test_replacing_same_length_file_invalidates_index_even_with_preserved_mtime(self):
         slot = self.roots["meta"] / "slot"
         stat = slot.stat()
-        with patch.object(pilot, "_local_devices", return_value={stat.st_dev}), patch.object(
-            pilot.time, "time_ns", return_value=stat.st_ctime_ns + 10**12
+        with (
+            patch.object(pilot, "_local_devices", return_value={stat.st_dev}),
+            patch.object(pilot.time, "time_ns", return_value=stat.st_ctime_ns + 10**12),
         ):
             first = pilot._fingerprint(self.roots)
             slot.write_bytes(b"EDIT")
@@ -154,7 +163,7 @@ class LinuxPilotTests(SimpleTestCase):
         with self.agent._session():
             self.assertEqual(content_id(pilot._capture(self.roots)), content_id(after))
             self.assertFalse((self.state / "restore.json").exists())
-        backup, = (self.state / "backups").iterdir()
+        (backup,) = (self.state / "backups").iterdir()
         self.assertEqual((backup / "slots/slot").read_bytes(), b"slots")
 
     def test_invalid_download_is_rejected_without_touching_disk_saves(self):

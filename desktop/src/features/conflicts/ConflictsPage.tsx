@@ -16,6 +16,7 @@ import { formatCleanBytes, formatDateTime } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type { ConflictDetailDto, ConflictsListDto } from "../../services/types";
 import { CandidateCard } from "./components/CandidateCard";
+import { LinkedProgress } from "./components/LinkedProgress";
 import { ConflictInbox } from "./components/ConflictInbox";
 import { DecisionPanel } from "./components/DecisionPanel";
 import {
@@ -241,6 +242,7 @@ export function ConflictsPage({ variant: rawVariant }: { variant?: string }) {
         }
       />
       <div className={styles.content}>
+        <LinkedProgress canWrite={canWrite} />
         {[
           { name: "PC", status: backend.pcAgent?.watcherStatus },
           { name: "Recompilados", status: backend.switchAgent?.watcherStatus },

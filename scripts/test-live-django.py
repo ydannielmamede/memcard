@@ -203,6 +203,36 @@ def check_linux_round_trip(url, game_id):
         assert a.sync() == "conflict"
         verify(a, b"offline")
         verify(b, b"online")
+        from saves.client_scripts.memcard_sets.resolution import choose_set, review_set, InvalidSet
+        stale = review_set(a)
+        assert stale["action"] == "conflict"
+        save(b, b"advance")
+        assert b.sync() == "publish"
+        try:
+            choose_set(a, "remote", stale["review"])
+        except InvalidSet:
+            pass
+        else:
+            raise AssertionError("stale approval accepted")
+        verify(a, b"offline")
+        assert choose_set(a, "remote", review_set(a)["review"]) == "confirm"
+        verify(a, b"advance")
+        assert review_set(a)["undo"]
+        assert choose_set(a, "undo", review_set(a)["review"]) == "publish"
+        assert b.sync() == "apply"
+        verify(b, b"offline")
+        save(a, b"first choice")
+        save(b, b"other choice")
+        assert b.sync() == "publish"
+        assert choose_set(a, "local", review_set(a)["review"]) == "confirm"
+        assert b.sync() == "apply"
+        verify(b, b"first choice")
+        assert choose_set(a, "undo", review_set(a)["review"]) == "publish"
+        assert b.sync() == "apply"
+        verify(a, b"other choice")
+        verify(b, b"other choice")
+        assert not review_set(a)["undo"]
+        print("Stale conflict refused and both choices undone on two installations.")
         a.close()
         b.close()
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
@@ -226,8 +256,19 @@ def check_bound_agents(url, game_id):
             name=label, created_by=owner, device=Device.objects.create(name=label), scopes=["write"]
         )[1]
 
-    with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "_profile", return_value=url):
+    import io
+    import sqlite3
+    from contextlib import closing, redirect_stdout
+
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
         root = Path(tmp)
+        home = root / "br.memcard.desktop"
+        home.mkdir()
+        with closing(sqlite3.connect(home / "memcard.db")) as connection:
+            connection.execute("CREATE TABLE server_profile (id INTEGER, base_url, status, credential_ref)")
+            connection.execute("INSERT INTO server_profile VALUES (1, ?, 'connected', 'memcard-server-token')", (url,))
+            connection.commit()
+        assert agent._profile() == url
         for name in ("a", "b"):
             (root / name).mkdir()
         a = pc.PcGameEntry("Pilot", save_dirs=[str(root / "a")], wrapped=True)
@@ -245,7 +286,11 @@ def check_bound_agents(url, game_id):
             return SimpleNamespace(returncode=0)
 
         with patch.object(agent, "_key", return_value=ka):
-            agent.bind(ca, a, game_id, "demo", "bound", "raw-v1")
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            cli = ["--config", str(cfg_path), "--game=Pilot"]
+            assert pc.main([*cli, "--bind-set", str(game_id), "--set-player", "demo",
+                            "--set-profile", "bound"]) == 0
             with patch.object(agent.LinuxSaveSet, "_publish", side_effect=agent.OfflineError()):
                 assert pc.run_wrapped_game(a, ["game"], **args, runner=play) == 0
             journal = ca.state_dir / "pc-pending.sqlite3"
@@ -271,6 +316,12 @@ def check_bound_agents(url, game_id):
             assert pc.sync_pc_game(a, **args).action == "pulled"
             assert (root / "a/slot").read_bytes() == b"B2"
             assert pc.sync_pc_game(a, **args, force_push=True).action == "conflict"
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                assert pc.main([*cli, "--review-set"]) == 0
+            details = json.loads(buffer.getvalue())
+            assert details["action"] == "confirm" and details["remote_name"] == "Agent B"
         assert SaveSetRevision.objects.count() == first + 2
         assert all(ka.encode() not in f.read_bytes() and kb.encode() not in f.read_bytes()
                    for f in root.rglob("*") if f.is_file())

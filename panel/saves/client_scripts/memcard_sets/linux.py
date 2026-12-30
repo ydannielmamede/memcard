@@ -132,13 +132,27 @@ def _fingerprint(roots):
                 for name in names:
                     source = Path(parent) / name
                     st = source.lstat()
-                    if (st.st_dev not in devices or not stat.S_ISREG(st.st_mode)
-                            or st.st_nlink != 1 or st.st_ctime_ns % 1_000_000 == 0
-                            or st.st_ctime_ns >= time.time_ns() - 10_000_000
-                            or not os.access(source, os.R_OK) or len(entries) >= MAX_FILES):
+                    if (
+                        st.st_dev not in devices
+                        or not stat.S_ISREG(st.st_mode)
+                        or st.st_nlink != 1
+                        or st.st_ctime_ns % 1_000_000 == 0
+                        or st.st_ctime_ns >= time.time_ns() - 10_000_000
+                        or not os.access(source, os.R_OK)
+                        or len(entries) >= MAX_FILES
+                    ):
                         return None
-                    entries.append([root, source.relative_to(directory).as_posix(), st.st_dev,
-                                    st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size])
+                    entries.append(
+                        [
+                            root,
+                            source.relative_to(directory).as_posix(),
+                            st.st_dev,
+                            st.st_ino,
+                            st.st_ctime_ns,
+                            st.st_mtime_ns,
+                            st.st_size,
+                        ]
+                    )
         if entries and boot:
             return hashlib.sha256(json.dumps([boot, sorted(entries)]).encode()).hexdigest()
     except (OSError, ValueError):
@@ -301,10 +315,15 @@ def _apply(roots, state_dir, before, after, incoming):
     for directory, _, _ in os.walk(backup, topdown=False):
         _sync_directory(directory)
     _sync_directory(backup.parent)
-    _atomic_write_json(marker, {
-        "backup": str(backup), "before": before, "after": after,
-        "roots": {k: str(v) for k, v in roots.items()},
-    })
+    _atomic_write_json(
+        marker,
+        {
+            "backup": str(backup),
+            "before": before,
+            "after": after,
+            "roots": {k: str(v) for k, v in roots.items()},
+        },
+    )
     try:
         for (root, path), target in sorted(targets.items()):
             _replace(incoming / root / path, target)
@@ -415,7 +434,8 @@ class LinuxSaveSet:
             )
             body.write(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode())
             body.write(
-                f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="payload"; filename="set.bin"\r\n\r\n'.encode()
+                f'\r\n--{boundary}\r\nContent-Disposition: form-data; '
+                'name="payload"; filename="set.bin"\r\n\r\n'.encode()
             )
             for root, path in sorted(_paths(snapshot)):
                 with (stage / root / path).open("rb") as src:
@@ -490,11 +510,11 @@ class LinuxSaveSet:
             play()
             return self._compare()
 
-    def _compare(self):
+    def _compare(self, reviewed=None):
         with tempfile.TemporaryDirectory(dir=self.state_dir) as tmp:
-            return self._sync_locked(Path(tmp))
+            return self._sync_locked(Path(tmp), reviewed)
 
-    def _sync_locked(self, stage):
+    def _sync_locked(self, stage, reviewed=None):
         info = self._head()
         binding = {
             "url": self.endpoint,
@@ -511,12 +531,16 @@ class LinuxSaveSet:
             _atomic_write_json(self.state_file, state)
         base = state["base"]
         head = info["head"]
-        confirmed = head and head["confirmed_here"] and head["receipt"] == base
+        if reviewed and (not head or head["receipt"] != reviewed[0]):
+            return "defer"
+        confirmed = not reviewed and head and head["confirmed_here"] and head["receipt"] == base
         fingerprint = _fingerprint(self.roots) if confirmed else None
         if fingerprint and fingerprint == state.get("fingerprint") and not state.get("pending"):
             return "confirm"
         local = _capture(self.roots)
         local_id = _identity(local)
+        if reviewed and local_id != reviewed[1]:
+            return "defer"
         remote_id = head["receipt"]["content_id"] if head else None
         action = decide(
             base=base["content_id"] if base else None,
@@ -562,9 +586,14 @@ class LinuxSaveSet:
             raise InvalidSet("Alteração local antes da confirmação.")
         if action == "confirm" and confirmed:
             if fingerprint and fingerprint == _fingerprint(self.roots):
-                _atomic_write_json(self.state_file, {
-                    "binding": binding, "base": receipt, "fingerprint": fingerprint,
-                })
+                _atomic_write_json(
+                    self.state_file,
+                    {
+                        "binding": binding,
+                        "base": receipt,
+                        "fingerprint": fingerprint,
+                    },
+                )
             return "confirm"
         _atomic_write_json(self.state_file, {"binding": binding, "base": receipt})
         revision = receipt["revision"]

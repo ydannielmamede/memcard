@@ -144,6 +144,8 @@ pub fn run() {
             commands::server_writes::server_set_game_conflict_policy,
             // local
             commands::local::pc_agent_status,
+            commands::save_sets::list_save_sets,
+            commands::save_sets::review_save_set,
             commands::local::pc_agent_run_scan,
             commands::local::pc_agent_run_sync,
             commands::local::pc_agent_install_persistent,

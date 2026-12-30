@@ -69,3 +69,11 @@ memcard-switch-sync --config switch.json --game "Pilot" --bind-set 12 --set-play
 Execute um comando em cada instalação, com o ID correto do jogo no painel. Cada agente usa seu próprio diretório de estado. Vincular consulta a identidade remota. A próxima sincronização compara o progresso e pode transferir o conjunto inteiro. O protocolo substitui o caminho WebDAV apenas para o jogo vinculado. Não misture produtores antigos nas mesmas pastas. Os nomes de formato identificam bytes já compatíveis, sem conversão. O agente Switch aqui é o processo Linux para uma pasta local de emulador ou recompilado. O console físico não participa deste teste.
 
 O atalho deve esperar pelo processo real até o fim da partida. Mudanças de jogo, conta, dispositivo, servidor, perfil ou pasta exigem revisão. Preserve o diretório de estado, a fila, o histórico e os backups ao diagnosticar erros. Não apague o vínculo para resolver uma divergência. O modo manual do PC impede o reenvio automático. A integração em `scripts/test-live-django.py` substitui apenas o acesso ao perfil e ao cofre por credenciais descartáveis para este percurso.
+
+### Escolha e reversão no piloto Linux
+
+Em **Pendências**, abra **Comparar progresso** para o jogo vinculado. Confira jogador, perfil, aparelho, tamanho e data de cada cópia. A data da nuvem é a de publicação. O agente valida a versão exibida e o conteúdo local novamente ao confirmar. Durante a recuperação, mantenha os jogos fechados em todos os aparelhos.
+
+As duas escolhas preservam uma alternativa independente na pasta de estado. Para voltar, compare novamente e use **Desfazer escolha** antes de jogar ou publicar outra versão. A reversão publica uma nova revisão, conservando o histórico. A confirmação da ação se refere ao aparelho atual. Sincronize o segundo aparelho para conferir a aplicação nele.
+
+A operação exige os mesmos caminhos nas duas versões. Se algum slot estiver ausente, preserve o histórico e os backups para recuperação assistida. Uma alteração concorrente invalida a comparação. A interface de linha de comando oferece `--review-set` e `--choose-set local|remote|undo --review-id ID` para o mesmo fluxo.

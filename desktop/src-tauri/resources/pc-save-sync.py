@@ -67,7 +67,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.23"
+AGENT_VERSION = "1.3.24"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -6946,7 +6946,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verbose", "-v", action="store_true", help="Logs detalhados.")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Comando do jogo após '--'.")
     parser.add_argument("--no-inotify", action="store_true", help="Usar varredura adaptativa no monitor.")
-    parser.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular as pastas dedicadas ao jogo do painel")
+    sets = parser.add_mutually_exclusive_group()
+    sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
+    sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
+    sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")
     parser.add_argument("--set-format",default="raw-v1",choices=("raw-v1","jksv-v1","retroarch-sram-v1"))
@@ -6972,8 +6976,17 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg_path = _expand_path(args.config)
     config = PcSyncConfig.from_file(cfg_path)
-    if args.bind_set is not None:
-        return _set_agent().bind_cli(args, config)
+    if args.bind_set is not None or args.review_set or args.choose_set:
+        try:
+            adapter = _set_agent()
+        except ImportError:
+            print("Reinstale o agente pelo MemCard Desktop para usar conjuntos.", file=sys.stderr)
+            return 2
+        return adapter.set_cli(
+            args, config,
+            lambda g: acquire_game_lock(config.state_dir, ".session-" + g.slug, timeout_s=0),
+            lambda g: is_pc_game_running(g) != "stopped",
+        )
     state = _load_state(config.state_dir)
     backend = RclonePcBackend(
         config.remote,

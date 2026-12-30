@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.13"
+AGENT_VERSION = "2.6.14"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -6104,7 +6104,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="Comando do jogo a executar com --wrap (separe com '--').",
     )
-    parser.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular as pastas dedicadas ao jogo do painel")
+    sets = parser.add_mutually_exclusive_group()
+    sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
+    sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
+    sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")
     parser.add_argument("--set-format",default="raw-v1",choices=("raw-v1","jksv-v1","retroarch-sram-v1"))
@@ -6441,8 +6445,17 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Configuração inválida em %s: %s", args.config, exc)
         return 2
 
-    if args.bind_set is not None:
-        return _set_agent().bind_cli(args, config)
+    if args.bind_set is not None or args.review_set or args.choose_set:
+        try:
+            adapter = _set_agent()
+        except ImportError:
+            print("Reinstale o agente pelo MemCard Desktop para usar conjuntos.", file=sys.stderr)
+            return 2
+        return adapter.set_cli(
+            args, config,
+            lambda g: acquire_local_lock(_session_dir(config, g), blocking=False),
+            lambda g: bool(find_running_processes(g.process_names)),
+        )
     if args.watch:
         return run_watch_loop(
             args.config,

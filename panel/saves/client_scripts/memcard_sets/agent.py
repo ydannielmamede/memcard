@@ -162,7 +162,7 @@ def synchronize(config, game, local_profile="", *, dry_run=False, forced=False):
     }[decision]
 
 
-def bind_cli(args, config):
+def set_cli(args, config, guard, running):
     try:
         matches = [g for g in config.games if g.name == args.game]
         if len(matches) != 1 or args.dry_run:
@@ -173,20 +173,38 @@ def bind_cli(args, config):
             local_profile = (
                 game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
             ).strip()
-        bind(
-            config,
-            game,
-            args.bind_set,
-            args.set_player,
-            args.set_profile,
-            args.set_format,
-            local_profile,
-        )
+        with guard(game):
+            if running(game):
+                raise InvalidSet("Feche o jogo antes de revisar ou vincular.")
+            if args.bind_set is not None:
+                bind(
+                    config,
+                    game,
+                    args.bind_set,
+                    args.set_player,
+                    args.set_profile,
+                    args.set_format,
+                    local_profile,
+                )
+                print(
+                    "Conjunto vinculado. A próxima sincronização vai conferir os dois progressos."
+                )
+                return 0
+            from .resolution import choose_set, review_set
+
+            with closing(client_for(config, game, local_profile)) as client:
+                if args.review_set:
+                    print(json.dumps(review_set(client)))
+                    return 0
+                result = choose_set(client, args.choose_set, args.review_id)
+                if result in {"confirm", "publish"}:
+                    print("Versão confirmada neste aparelho. Sincronize os outros aparelhos.")
+                    return 0
+                raise InvalidSet("A aplicação ainda precisa ser confirmada. Confira as versões.")
     except InvalidSet as exc:
         print(str(exc))
-        return 2
+    except (TimeoutError, BlockingIOError):
+        print("Sessão ocupada. Aguarde o fim da partida ou transferência.")
     except Exception:
-        print("Não foi possível vincular o jogo. Confira o pareamento e as pastas.")
-        return 2
-    print("Conjunto vinculado. A próxima sincronização vai conferir os dois progressos.")
-    return 0
+        print("Não foi possível conferir o conjunto. Verifique o pareamento, o cofre e as pastas.")
+    return 2
