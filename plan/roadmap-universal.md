@@ -41,6 +41,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 - [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
 - [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
+- [x] 4B. Invalidar cache local do RetroArch quando o arquivo mudar mesmo com tamanho e data preservados.
 
 ## 5 · Compatibilidade e lançamento
 
@@ -83,3 +84,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **2C** · 41 testes de servidor e a integração HTTP passaram. Dois envios simultâneos produziram 200 e 409. Repetir o vencedor manteve o arquivo intacto. O servidor verifica a versão ativa por caminho e aceita o protocolo antigo sem base. Escritas WebDAV externas continuam fora da trava. O teste de retenção agora cria as duas cópias do mesmo dia longe da meia-noite UTC.
 
 - **2D** · TypeScript e 242 testes React passaram. O cliente Rust foi testado contra Django real, inclusive com base obsoleta. A tela não usa a ordem da linha do tempo como base. O envio por servidor legado exige confirmação manual, e não há reenvio automático em caso de divergência.
+
+- **4B** · 201 testes Rust passaram, incluindo substituição com data preservada em Unix. O teste de integração externa roda separadamente.

@@ -55,15 +55,44 @@ pub fn detect_retroarch_saves_dir(custom_path: Option<&str>) -> Option<PathBuf> 
 const MAX_HASH_FILE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
 
 #[cfg(test)]
-static TEST_HASH_RECOMPUTES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static TEST_HASH_RECOMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SaveIdentity {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
+}
+
+impl From<&fs::Metadata> for SaveIdentity {
+    fn from(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            inode: (meta.dev(), meta.ino()),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            #[cfg(not(unix))]
+            created: meta.created().ok(),
+        }
+    }
+}
 
 fn sha256_file_hex(path: &Path) -> AppResult<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    use std::time::UNIX_EPOCH;
 
-    static HASH_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u128, String)>>> = OnceLock::new();
+    static HASH_CACHE: OnceLock<Mutex<HashMap<PathBuf, (SaveIdentity, String)>>> = OnceLock::new();
 
     let meta_pre = fs::metadata(path).map_err(|err| {
         DomainError::Unexpected(format!(
@@ -71,25 +100,18 @@ fn sha256_file_hex(path: &Path) -> AppResult<String> {
             path.display()
         ))
     })?;
-    let size_pre = meta_pre.len();
-    let mtime_pre = meta_pre
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-
+    let initial = SaveIdentity::from(&meta_pre);
     let cache = HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some((cs, cm, ch)) = guard.get(path) {
-            if *cs == size_pre && *cm == mtime_pre {
-                return Ok(ch.clone());
+        if let Some((identity, hash)) = guard.get(path) {
+            if initial.modified.is_some() && *identity == initial {
+                return Ok(hash.clone());
             }
         }
     }
 
     #[cfg(test)]
-    TEST_HASH_RECOMPUTES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    TEST_HASH_RECOMPUTES.with(|count| count.set(count.get() + 1));
 
     let mut file = File::open(path).map_err(|err| match err.kind() {
         std::io::ErrorKind::PermissionDenied => DomainError::PermissionDenied(format!(
@@ -111,6 +133,12 @@ fn sha256_file_hex(path: &Path) -> AppResult<String> {
         )));
     }
 
+    let changed = || DomainError::Conflict("Save alterado durante a leitura. Verifique novamente.".into());
+    if SaveIdentity::from(&meta) != initial {
+        return Err(changed());
+    }
+
+    let mut bytes_read = 0_u64;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; HASH_BUFFER_BYTES];
     loop {
@@ -120,20 +148,26 @@ fn sha256_file_hex(path: &Path) -> AppResult<String> {
         if read == 0 {
             break;
         }
+        bytes_read += read as u64;
+        if bytes_read > initial.size {
+            return Err(changed());
+        }
         hasher.update(&buffer[..read]);
     }
+    let after = file.metadata().map_err(|_| changed())?;
+    let current = fs::metadata(path).map_err(|_| changed())?;
+    if bytes_read != initial.size
+        || SaveIdentity::from(&after) != initial
+        || SaveIdentity::from(&current) != initial
+    {
+        return Err(changed());
+    }
     let digest = hex::encode(hasher.finalize());
-    let mtime_post = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() > 4096 {
+        if guard.len() >= 4096 {
             guard.clear();
         }
-        guard.insert(path.to_path_buf(), (meta.len(), mtime_post, digest.clone()));
+        guard.insert(path.to_path_buf(), (initial, digest.clone()));
     }
     Ok(digest)
 }
@@ -569,17 +603,35 @@ mod tests {
         assert_eq!(items[0]["path"], "saves/Snes9x/Chrono.srm");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn replaced_save_with_preserved_size_and_mtime_invalidates_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = dir.path().join("slot.srm");
+        let next = dir.path().join("next.srm");
+        fs::write(&slot, b"old").unwrap();
+        let modified = fs::metadata(&slot).unwrap().modified().unwrap();
+        let old = sha256_file_hex(&slot).unwrap();
+        fs::write(&next, b"new").unwrap();
+        File::open(&next).unwrap().set_modified(modified).unwrap();
+        fs::rename(&next, &slot).unwrap();
+        assert_eq!(fs::metadata(&slot).unwrap().modified().unwrap(), modified);
+        let new = sha256_file_hex(&slot).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(new, hex::encode(Sha256::digest(b"new")));
+    }
+
     #[test]
     fn sha256_file_hex_hits_cache_until_size_or_mtime_changes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let save = dir.path().join("cache_check.srm");
         fs::write(&save, b"initial-bytes").unwrap();
 
-        let before = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let before = TEST_HASH_RECOMPUTES.with(|count| count.get());
         let h1 = sha256_file_hex(&save).unwrap();
-        let after_first = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let after_first = TEST_HASH_RECOMPUTES.with(|count| count.get());
         let h2 = sha256_file_hex(&save).unwrap();
-        let after_second = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let after_second = TEST_HASH_RECOMPUTES.with(|count| count.get());
         assert_eq!(h1, h2);
         assert_eq!(after_first, before + 1);
         assert_eq!(after_second, after_first, "unchanged file must hit HASH_CACHE");
@@ -592,7 +644,7 @@ mod tests {
         // Alterando o tamanho/conteúdo do arquivo, o hash deve ser recalculado imediatamente.
         fs::write(&save, b"updated-bytes-different-size").unwrap();
         let h3 = sha256_file_hex(&save).unwrap();
-        let after_update = TEST_HASH_RECOMPUTES.load(std::sync::atomic::Ordering::SeqCst);
+        let after_update = TEST_HASH_RECOMPUTES.with(|count| count.get());
         assert_eq!(after_update, after_second + 1);
         assert_eq!(h3, hex::encode(Sha256::digest(b"updated-bytes-different-size")));
         assert_ne!(h1, h3);
