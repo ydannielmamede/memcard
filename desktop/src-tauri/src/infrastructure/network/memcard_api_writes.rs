@@ -135,6 +135,7 @@ fn build_multipart_upload(
     filename: &str,
     file_bytes: &[u8],
     force_corrupt: bool,
+    base_sha256: Option<&str>,
 ) -> (String, Vec<u8>) {
     let boundary = format!("----MemCardBoundary{}", Uuid::new_v4().simple());
     let safe_name: String = filename
@@ -153,6 +154,12 @@ fn build_multipart_upload(
     body.extend_from_slice(b"Content-Disposition: form-data; name=\"target_path\"\r\n\r\n");
     body.extend_from_slice(target_path.as_bytes());
     body.extend_from_slice(b"\r\n");
+    if let Some(base) = base_sha256 {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(b"Content-Disposition: form-data; name=\"base_sha256\"\r\n\r\n");
+        body.extend_from_slice(base.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
     // force_corrupt
     if force_corrupt {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
@@ -279,6 +286,8 @@ struct RawRestoreResponse {
 
 #[derive(Debug, Deserialize)]
 struct RawUploadResponse {
+    #[serde(default)]
+    sha256: Option<String>,
     game_id: i64,
     target_path: String,
     integrity_status: String,
@@ -659,6 +668,7 @@ impl HttpMemCardServerAdapter {
         filename: &str,
         file_bytes: Vec<u8>,
         force_corrupt: bool,
+        base_sha256: Option<&str>,
     ) -> AppResult<SaveUploadResultDto> {
         if game_id <= 0 {
             return Err(DomainError::Validation("ID de jogo inválido.".into()));
@@ -674,8 +684,18 @@ impl HttpMemCardServerAdapter {
         let base = validate_base_url(base_url, allow_insecure_local_http)?;
         let tok = ensure_token(token)?;
         let path = format!("/api/v1/games/{game_id}/upload-save/");
+        if let Some(revision) = base_sha256 {
+            if revision.len() != 64 || !revision.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(DomainError::Validation("Revisão de origem inválida.".into()));
+            }
+        }
+        let expected = base_sha256.map(|_| {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(&file_bytes))
+        });
         let (content_type, body) =
-            build_multipart_upload(target_path, filename, &file_bytes, force_corrupt);
+            build_multipart_upload(target_path, filename, &file_bytes, force_corrupt, base_sha256);
+        drop(file_bytes);
         let client = build_http_client(
             &base,
             allow_insecure_local_http,
@@ -702,6 +722,13 @@ impl HttpMemCardServerAdapter {
                 redact_secrets(&err.to_string())
             ))
         })?;
+        if raw.game_id != game_id || raw.target_path != target_path.trim_start_matches('/')
+            || (expected.is_some() && expected != raw.sha256)
+        {
+            return Err(DomainError::ServerIncompatible(
+                "O servidor não confirmou o conteúdo enviado. Confira o histórico antes de repetir.".into(),
+            ));
+        }
         Ok(SaveUploadResultDto {
             game_id: raw.game_id,
             target_path: raw.target_path,

@@ -542,6 +542,7 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             .await?;
 
         Ok(GameDetailDto {
+            upload_bases: raw.upload_bases,
             id: raw.game.id,
             name: raw.game.name,
             platform: raw.game.platform,
@@ -813,6 +814,7 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
         filename: &str,
         file_bytes: Vec<u8>,
         force_corrupt: bool,
+        base_sha256: Option<&str>,
     ) -> AppResult<SaveUploadResultDto> {
         self.do_upload_game_save(
             base_url,
@@ -823,6 +825,7 @@ impl MemCardServerPort for HttpMemCardServerAdapter {
             filename,
             file_bytes,
             force_corrupt,
+            base_sha256,
         )
         .await
     }
@@ -1233,6 +1236,8 @@ impl From<RawSaveVersion> for SaveVersionDto {
 
 #[derive(Debug, Deserialize)]
 struct RawGameDetailResponse {
+    #[serde(default)]
+    upload_bases: Option<std::collections::BTreeMap<String, String>>,
     game: RawGameHeader,
     #[serde(default)]
     versions: Vec<RawSaveVersion>,

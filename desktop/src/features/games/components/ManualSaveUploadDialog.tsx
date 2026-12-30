@@ -12,6 +12,8 @@ export type ManualSaveUploadDialogProps = {
   open: boolean;
   gameName: string;
   initialTargetPath: string;
+  uploadBases?: Record<string, string> | null;
+  fromCache: boolean;
   busy: boolean;
   onClose: () => void;
   onSubmit: (targetPath: string, localFilePath: string) => Promise<void>;
@@ -21,6 +23,8 @@ export function ManualSaveUploadDialog({
   open,
   gameName,
   initialTargetPath,
+  uploadBases,
+  fromCache,
   busy,
   onClose,
   onSubmit,
@@ -28,6 +32,7 @@ export function ManualSaveUploadDialog({
   const [localFilePath, setLocalFilePath] = useState("");
   const [targetPath, setTargetPath] = useState(initialTargetPath);
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
+  const [allowLegacy, setAllowLegacy] = useState(false);
   const [picking, setPicking] = useState(false);
   const presence = usePresence(open, 160);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -35,9 +40,12 @@ export function ManualSaveUploadDialog({
 
   useEffect(() => {
     if (!open) return;
-    setTargetPath(initialTargetPath);
+    setAllowLegacy(false);
+    setLocalFilePath("");
+    const paths = Object.keys(uploadBases ?? {});
+    setTargetPath(!uploadBases || paths.includes(initialTargetPath) ? initialTargetPath : paths.length === 1 ? paths[0] : "");
     setPickerNotice(null);
-  }, [open, initialTargetPath]);
+  }, [open, initialTargetPath, uploadBases]);
 
   useFocusTrap(dialogRef, {
     active: open,
@@ -68,10 +76,19 @@ export function ManualSaveUploadDialog({
     }
   };
 
+  const paths = Object.keys(uploadBases ?? {});
+  const reviewed = uploadBases
+    ? paths.includes(targetPath) && /^[0-9a-f]{64}$/.test(uploadBases[targetPath])
+    : allowLegacy && Boolean(targetPath.trim());
+  const canSubmit = !busy && !picking && !fromCache && reviewed && Boolean(localFilePath.trim());
+
   const handleConfirm = async () => {
-    if (!localFilePath.trim() || !targetPath.trim()) return;
-    await onSubmit(targetPath.trim(), localFilePath.trim());
-    setLocalFilePath("");
+    if (!canSubmit) return;
+    try {
+      await onSubmit(targetPath.trim(), localFilePath.trim());
+    } catch (err) {
+      setPickerNotice(normalizeCommandError(err).message);
+    }
   };
 
   return (
@@ -136,18 +153,44 @@ export function ManualSaveUploadDialog({
 
         <div className={styles.field}>
           <label htmlFor="manual-upload-target" className={styles.label}>
-            Destino no servidor (pré-preenchido)
+            Destino no servidor
           </label>
-          <input
-            id="manual-upload-target"
-            type="text"
-            className={styles.input}
-            placeholder="pc/jogo/save.zip"
-            value={targetPath}
-            disabled={busy}
-            onChange={(e) => setTargetPath(e.target.value)}
-          />
+          {uploadBases ? (
+            <select
+              id="manual-upload-target"
+              className={styles.input}
+              value={targetPath}
+              disabled={busy || paths.length === 0}
+              onChange={(e) => setTargetPath(e.target.value)}
+            >
+              <option value="" disabled>Escolha o save</option>
+              {paths.map((path) => <option key={path} value={path}>{path}</option>)}
+            </select>
+          ) : (
+            <input
+              id="manual-upload-target"
+              type="text"
+              className={styles.input}
+              value={targetPath}
+              disabled={busy}
+              onChange={(e) => { setTargetPath(e.target.value); setAllowLegacy(false); }}
+            />
+          )}
         </div>
+
+        {fromCache ? (
+          <Callout tone="warning">Reconecte e atualize o histórico para conferir a versão ativa.</Callout>
+        ) : !uploadBases ? (
+          <Callout tone="warning">
+            Este servidor não verifica se o save mudou durante o envio. Atualize o servidor para proteger a versão ativa.
+            <label>
+              <input type="checkbox" checked={allowLegacy} onChange={(e) => setAllowLegacy(e.target.checked)} />
+              Enviar mesmo sem verificação
+            </label>
+          </Callout>
+        ) : paths.length === 0 ? (
+          <Callout tone="warning">Nenhuma cópia ativa confirmada. Atualize os saves no painel antes de enviar.</Callout>
+        ) : null}
 
         <div className={styles.footer}>
           <Button disabled={busy} onClick={onClose}>
@@ -155,7 +198,7 @@ export function ManualSaveUploadDialog({
           </Button>
           <Button
             tone="accent"
-            disabled={busy || !localFilePath.trim() || !targetPath.trim()}
+            disabled={!canSubmit}
             onClick={() => void handleConfirm()}
           >
             <TimelineIcon name="upload" size={14} />

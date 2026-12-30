@@ -133,8 +133,8 @@ export function GameDetailPage({
   const [confirmLocalPull, setConfirmLocalPull] = useState(false);
   const [pullBusy, setPullBusy] = useState(false);
   const [confirmText, setConfirmText] = useState("");
-  const [uploadTarget, setUploadTarget] = useState("");
-  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  // Freeze the reviewed revision while the dialog is open, including during background refreshes.
+  const [uploadSnapshot, setUploadSnapshot] = useState<GameDetailDto | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [coverRev, setCoverRev] = useState(0);
   const [bannerRev, setBannerRev] = useState(0);
@@ -186,9 +186,6 @@ export function GameDetailPage({
       setRetentionInput(
         res.retentionKeepOverride !== null ? String(res.retentionKeepOverride) : "",
       );
-      if (res.versions.length > 0) {
-        setUploadTarget((prev) => prev || res.versions[0].relativePath);
-      }
     } catch (err) {
       setErrorMsg(normalizeCommandError(err).message);
     } finally {
@@ -839,23 +836,35 @@ export function GameDetailPage({
   };
 
   const handleUploadSubmit = async (targetPath: string, localFilePath: string) => {
-    if (!detail || !targetPath.trim() || !localFilePath.trim()) return;
+    if (!uploadSnapshot || uploadSnapshot.id !== numericId || uploadSnapshot.fromCache) return;
+    const bases = uploadSnapshot.uploadBases;
+    if (bases && !Object.prototype.hasOwnProperty.call(bases, targetPath)) return;
     setUploadBusy(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
       const res = await tauriClient.uploadGameSave(
-        detail.id,
-        targetPath.trim(),
+        uploadSnapshot.id,
+        targetPath,
         localFilePath.trim(),
         false,
+        bases?.[targetPath] ?? null,
       );
-      setUploadDialogOpen(false);
+      setUploadSnapshot(null);
       setFeedback(`Save enviado para ${res.targetPath} (integridade: ${res.integrityStatus}).`);
       toast.success("Save enviado para o servidor.");
       await loadDetail();
     } catch (err) {
-      handleActionError(err);
+      const error = normalizeCommandError(err);
+      if (error.code === "CONFLICT") {
+        setUploadSnapshot(null);
+        await loadDetail();
+        const message = "O save no servidor mudou. Seu arquivo local foi preservado. Confira o histórico antes de enviar de novo.";
+        setErrorMsg(message);
+        toast.error(message);
+      } else {
+        throw error;
+      }
     } finally {
       setUploadBusy(false);
     }
@@ -1703,7 +1712,7 @@ export function GameDetailPage({
           onPush={() => void handleComparisonPush()}
           onPull={() => void handleComparisonPull()}
           onResolveConflict={heroHasServerConflict ? () => navigate("/conflicts") : undefined}
-          onUploadManual={canRestore ? () => setUploadDialogOpen(true) : undefined}
+          onUploadManual={canRestore ? () => setUploadSnapshot(detail) : undefined}
           onDownloadLatest={
             detail.versions[0]
               ? () => void handleDownload(detail.versions[0].id, detail.versions[0].sha256)
@@ -1767,7 +1776,7 @@ export function GameDetailPage({
                     ? "Upload direto protegido: requer permissão de escrita e restauração habilitada no servidor."
                     : "Enviar arquivo de save manualmente para o servidor"
                 }
-                onClick={() => setUploadDialogOpen(true)}
+                onClick={() => setUploadSnapshot(detail)}
               >
                 <TimelineIcon name="upload" size={14} />
                 Enviar save manual…
@@ -2083,11 +2092,13 @@ export function GameDetailPage({
 
       {detail ? (
         <ManualSaveUploadDialog
-          open={uploadDialogOpen}
+          open={Boolean(uploadSnapshot && uploadSnapshot.id === numericId)}
           gameName={detail.name}
-          initialTargetPath={uploadTarget || detail.versions[0]?.relativePath || ""}
+          initialTargetPath={uploadSnapshot?.versions[0]?.relativePath ?? ""}
+          uploadBases={uploadSnapshot?.uploadBases}
+          fromCache={Boolean(uploadSnapshot?.fromCache)}
           busy={uploadBusy}
-          onClose={() => setUploadDialogOpen(false)}
+          onClose={() => setUploadSnapshot(null)}
           onSubmit={handleUploadSubmit}
         />
       ) : null}

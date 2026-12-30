@@ -193,6 +193,7 @@ pub trait MemCardServerPort: Send + Sync {
         filename: &str,
         file_bytes: Vec<u8>,
         force_corrupt: bool,
+        base_sha256: Option<&str>,
     ) -> AppResult<SaveUploadResultDto>;
 
     async fn update_version_pin(

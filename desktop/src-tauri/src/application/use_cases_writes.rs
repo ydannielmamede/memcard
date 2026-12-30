@@ -258,6 +258,7 @@ pub async fn server_upload_game_save(
     target_path: &str,
     local_file_path: &str,
     force_corrupt: bool,
+    base_sha256: Option<&str>,
 ) -> AppResult<SaveUploadResultDto> {
     let ops = state.operations.clone();
     let guard = blocking(move || {
@@ -331,6 +332,7 @@ pub async fn server_upload_game_save(
                 &filename,
                 bytes,
                 force_corrupt,
+                base_sha256,
             )
             .await?;
         invalidate_cache(state).await?;

@@ -82,6 +82,8 @@ async fn live_django_end_to_end_flow() {
         .await
         .unwrap();
     assert_eq!(detail.id, game_id);
+    let bases = detail.upload_bases.expect("API must return indexed upload bases");
+    let original = bases.get(&target_path).expect("missing active path");
 
     // 5. Favorite + retention + pin
     let fav = adapter
@@ -128,6 +130,7 @@ async fn live_django_end_to_end_flow() {
             "bad.srm",
             vec![0u8; 512],
             false,
+            Some(original),
         )
         .await
         .unwrap_err();
@@ -144,10 +147,26 @@ async fn live_django_end_to_end_flow() {
             "good.srm",
             good_bytes,
             false,
+            Some(original),
         )
         .await
         .unwrap();
     assert_eq!(up.game_id, game_id);
+    let stale = adapter
+        .upload_game_save(
+            &base_url,
+            &wr_token,
+            true,
+            game_id,
+            &target_path,
+            "stale.srm",
+            b"STALE_SAVE_DEVICE_B".repeat(32),
+            false,
+            Some(original),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), ErrorCode::Conflict);
 
     // 8. Conflict detail + resolve
     let cdet = adapter

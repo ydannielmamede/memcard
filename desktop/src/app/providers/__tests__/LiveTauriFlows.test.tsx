@@ -506,6 +506,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
           };
         case "server_get_game_detail":
           return {
+            uploadBases: { "retroarch/saves/chrono.srm": "c".repeat(64) },
             id: 7,
             name: "Chrono Trigger",
             platform: "SNES",
@@ -1567,7 +1568,51 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         targetPath: "retroarch/saves/chrono.srm",
         localFilePath: "/home/user/Downloads/chrono.srm",
         forceCorrupt: false,
+        baseSha256: "c".repeat(64),
       });
     });
   });
+
+  it("keeps the local file and refreshes the timeline after a stale upload", async () => {
+    const user = userEvent.setup();
+    const prev = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "server_upload_game_save") throw { code: "CONFLICT", message: "base_changed" };
+      return prev?.(cmd, args);
+    });
+    renderLive("/games/7");
+    await user.click(await screen.findByRole("button", { name: "Enviar save manual…" }));
+    await user.type(screen.getByLabelText("Arquivo local"), "/tmp/slot.srm");
+    await user.click(screen.getByRole("button", { name: "Enviar save" }));
+    expect((await screen.findAllByText(/Seu arquivo local foi preservado/)).length).toBeGreaterThan(0);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "server_upload_game_save")).toHaveLength(1);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "server_get_game_detail").length).toBeGreaterThan(1);
+  });
+
+  it.each(["legacy", "cached", "unindexed"])(
+    "requires a valid upload base or explicit legacy approval in %s mode",
+    async (mode) => {
+      const user = userEvent.setup();
+      const prev = invokeMock.getMockImplementation();
+      invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+        const value = await prev?.(cmd, args);
+        if (cmd !== "server_get_game_detail") return value;
+        return {
+          ...value,
+          uploadBases: mode === "legacy" ? null : mode === "unindexed" ? {} : value.uploadBases,
+          fromCache: mode === "cached",
+        };
+      });
+      renderLive("/games/7");
+      await user.click(await screen.findByRole("button", { name: "Enviar save manual…" }));
+      await user.type(screen.getByLabelText("Arquivo local"), "/tmp/slot.srm");
+      const submit = screen.getByRole("button", { name: "Enviar save" });
+      expect(submit).toBeDisabled();
+      if (mode === "legacy") {
+        await user.click(screen.getByLabelText("Enviar mesmo sem verificação"));
+        expect(submit).toBeEnabled();
+      }
+      expect(invokeMock.mock.calls.some(([cmd]) => cmd === "server_upload_game_save")).toBe(false);
+    },
+  );
 });

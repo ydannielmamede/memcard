@@ -24,6 +24,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
 - [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
 - [x] 2C. Publicar um arquivo pela API e pelo painel com comparação da base e confirmação pelo conteúdo.
+- [x] 2D. Usar a base revisada no envio manual do desktop e validar o recibo do servidor.
 
 ## 3 · Automação e interface
 
@@ -80,3 +81,5 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - **5C** · make appimage gerou appimage/MemCard Desktop_0.1.0_amd64.AppImage de 140,90 MiB. SHA-256 verificado em SHA256SUMS. O teste scripts/test-appimage-clean-env.sh executou os agentes PC 1.3.17 e Switch 2.6.5, rclone 1.70.3 e Ludusavi 0.31.0 sem depender de ferramentas no PATH do usuário. A janela gráfica não foi exercitada.
 
 - **2C** · 41 testes de servidor e a integração HTTP passaram. Dois envios simultâneos produziram 200 e 409. Repetir o vencedor manteve o arquivo intacto. O servidor verifica a versão ativa por caminho e aceita o protocolo antigo sem base. Escritas WebDAV externas continuam fora da trava. O teste de retenção agora cria as duas cópias do mesmo dia longe da meia-noite UTC.
+
+- **2D** · TypeScript e 242 testes React passaram. O cliente Rust foi testado contra Django real, inclusive com base obsoleta. A tela não usa a ordem da linha do tempo como base. O envio por servidor legado exige confirmação manual, e não há reenvio automático em caso de divergência.

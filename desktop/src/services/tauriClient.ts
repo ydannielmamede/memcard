@@ -260,12 +260,14 @@ export const tauriClient = {
     targetPath: string,
     localFilePath: string,
     forceCorrupt = false,
+    baseSha256: string | null = null,
   ) =>
     call<SaveUploadResultDto>("server_upload_game_save", {
       gameId,
       targetPath,
       localFilePath,
       forceCorrupt,
+      baseSha256,
     }),
   updateVersionPin: (versionId: number, pinned?: boolean, note?: string) =>
     call<PinUpdateResultDto>("server_update_version_pin", { versionId, pinned, note }),

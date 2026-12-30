@@ -77,6 +77,7 @@ def main():
         from django.core.management import call_command
         from django.core.wsgi import get_wsgi_application
         from django.db import connections
+        from saves.models import TrackedFile
         from saves.tests_api_v1_writes import ApiV1WritesTests
 
         db_path = Path(settings.DATABASES["default"]["NAME"])
@@ -87,6 +88,10 @@ def main():
         fixture = ApiV1WritesTests()
         fixture.setUp()
         try:
+            TrackedFile.objects.create(
+                relative_path=fixture.ver_a.relative_path, size=fixture.ver_a.size,
+                mtime_ns=fixture.save_path.stat().st_mtime_ns, last_sha256=fixture.ver_a.sha256,
+            )
             with make_server("127.0.0.1", 0, get_wsgi_application(), server_class=LocalServer) as server:
                 cargo_env.update(
                     MEMCARD_E2E_URL=f"http://127.0.0.1:{server.server_port}",

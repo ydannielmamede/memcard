@@ -161,6 +161,7 @@ impl MemCardServerPort for FakeServer {
     ) -> AppResult<GameDetailDto> {
         self.check_error()?;
         Ok(GameDetailDto {
+            upload_bases: None,
             id: game_id,
             name: "Hollow Knight".into(),
             platform: "PC".into(),
@@ -338,6 +339,7 @@ impl MemCardServerPort for FakeServer {
         _filename: &str,
         _file_bytes: Vec<u8>,
         _force_corrupt: bool,
+        _base_sha256: Option<&str>,
     ) -> AppResult<SaveUploadResultDto> {
         self.check_error()?;
         Ok(SaveUploadResultDto {
@@ -734,6 +736,7 @@ async fn authorize_picked_save_file_allows_only_exact_file_and_rejects_symlink()
         "pc/game/sibling.sav",
         &sibling.to_string_lossy(),
         false,
+        None,
     )
     .await
     .unwrap_err();
@@ -961,6 +964,7 @@ async fn upload_game_save_blocks_unauthorized_paths_and_symlinks() {
         "retroarch/saves/test.srm",
         &secret.to_string_lossy(),
         false,
+        None,
     )
     .await
     .unwrap_err();
@@ -1092,7 +1096,8 @@ async fn http_write_adapter_maps_401_403_scopes_restore_disabled_and_422() {
                 "a.srm",
                 "a.srm",
                 b"000".to_vec(),
-                false
+                false,
+                None,
             )
             .await
             .unwrap_err()

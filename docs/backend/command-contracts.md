@@ -28,7 +28,7 @@ Todos os comandos vivem em `desktop/src-tauri/src/commands/`, usam `camelCase` n
 - `server_download_version({ versionId, gameName, expectedSha256? })` → `VersionDownloadResultDto` (`GET /api/v1/versions/<id>/download/`, verifica SHA-256 e grava em `~/Downloads/MemCard/<slug>/` sem sobrescrever)
 - `server_toggle_game_favorite({ gameId, isFavorite? })` → `FavoriteResultDto` (`POST /api/v1/games/<id>/favorite/`, escopos `write`/`admin`)
 - `server_set_game_retention({ gameId, retentionKeepOverride })` → `RetentionUpdateResultDto` (`POST /api/v1/games/<id>/retention/`, escopos `write`/`admin`)
-- `server_upload_game_save({ gameId, targetPath, localFilePath, forceCorrupt? })` → `SaveUploadResultDto` (`POST /api/v1/games/<id>/upload-save/`, multipart, escopos `write`/`admin`, `ALLOW_RESTORE=True`, cap 64 MiB)
+- `server_upload_game_save({ gameId, targetPath, localFilePath, forceCorrupt?, baseSha256? })` → `SaveUploadResultDto` (`POST /api/v1/games/<id>/upload-save/`, multipart, escopos `write`/`admin`, `ALLOW_RESTORE=True`, cap 64 MiB)
 - `server_update_version_pin({ versionId, pinned?, note? })` → `PinUpdateResultDto` (`POST /api/v1/versions/<id>/pin/`, escopos `write`/`admin`)
 - `server_restore_version({ versionId, confirmText })` → `VersionRestoreResultDto` (`POST /api/v1/versions/<id>/restore/`, exige `CONFIRMAR`, escopos `write`/`admin`, `ALLOW_RESTORE=True`)
 - `server_resolve_conflict({ conflictId, chosenVersionId, action, note?, resolutionReason?, cleanupSyncConflicts?, confirmText? })` → `ConflictResolveResultDto` (`POST /api/v1/conflicts/<id>/resolve/`, escopos `write`/`admin`)
@@ -106,3 +106,6 @@ O campo `upload_bases` de `GET /api/v1/games/<id>/` associa o destino canônico 
 O cliente envia `base_sha256` em hexadecimal minúsculo junto de `target_path` e `save_file` no formulário multipart. O servidor compara a base com os bytes ativos dentro da trava do scanner. Uma resposta 200 inclui `sha256` e `already_current`. Repetir o mesmo conteúdo após perda da resposta retorna `already_current=true` enquanto os bytes continuarem ativos. Após uma nova alteração, a base anterior gera 409 com `error=base_changed` e `current_sha256`, que pode ser nulo durante uma mudança externa ou exclusão. Preserve o arquivo local e apresente a divergência. Não repita automaticamente com o novo hash.
 
 O protocolo legado sem base continua disponível. Arquivos diferentes de um mesmo save ainda são operações separadas. Escritas WebDAV diretas não participam da trava. Esse contrato oferece comparação de conteúdo por arquivo e não identifica duas revisões de conteúdo idêntico como eventos diferentes.
+
+
+No desktop o diálogo conserva a base exibida ao abrir. Uma atualização em segundo plano não muda a base de uma operação em andamento. Se a lista vier do cache ou o destino estiver sem índice, atualize o histórico antes de enviar. Em um servidor anterior ao campo `upload_bases`, o envio manual exige consentimento explícito. Ao receber conflito, o desktop atualiza o histórico sem repetir o envio. Quando enviou uma base, o cliente só aceita uma confirmação com o mesmo jogo, caminho e hash dos bytes transmitidos.

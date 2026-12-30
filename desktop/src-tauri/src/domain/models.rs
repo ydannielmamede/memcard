@@ -465,6 +465,8 @@ pub struct SaveVersionDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GameDetailDto {
+    #[serde(default)]
+    pub upload_bases: Option<std::collections::BTreeMap<String, String>>,
     pub id: i64,
     pub name: String,
     pub platform: String,

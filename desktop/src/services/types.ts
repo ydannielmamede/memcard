@@ -364,6 +364,7 @@ export type SaveVersionDto = {
 };
 
 export type GameDetailDto = {
+  uploadBases?: Record<string, string> | null;
   id: number;
   name: string;
   platform: string;

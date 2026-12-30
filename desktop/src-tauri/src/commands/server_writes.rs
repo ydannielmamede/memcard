@@ -78,6 +78,7 @@ pub async fn server_upload_game_save(
     target_path: String,
     local_file_path: String,
     force_corrupt: Option<bool>,
+    base_sha256: Option<String>,
 ) -> Result<SaveUploadResultDto, CommandErrorDto> {
     use_cases_writes::server_upload_game_save(
         &state,
@@ -85,6 +86,7 @@ pub async fn server_upload_game_save(
         &target_path,
         &local_file_path,
         force_corrupt.unwrap_or(false),
+        base_sha256.as_deref(),
     )
     .await
     .map_err(Into::into)
