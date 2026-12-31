@@ -1,6 +1,6 @@
 # MemCard universal · segundo ciclo
 
-**Estado em 30/12/2026 — 1A e 1B concluídas. Piloto Linux e Android com medições de consumo, interface e recuperação.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
+**Estado em 31/12/2026 · 1A e 1B concluídas. Piloto Linux e Android com recuperação de recibos, importação revisada e desfazer.** Referência do produto em `44e219a`. Este plano detalha as pendências do [primeiro ciclo](roadmap-universal.md) e mantém a [auditoria inicial](../docs/analise-sincronizacao-universal.md) como histórico.
 
 A [matriz de validação](../docs/validacao-universal.md) reúne os percursos testados, os resultados e os limites. As etapas numeradas registram entregas verificadas. Os requisitos mais amplos permanecem abertos quando dependem de outras plataformas ou ensaios físicos.
 
@@ -57,6 +57,9 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 - [x] 1C.6. Interpretar e transferir uma raiz de conjuntos v1 pelo cliente Kotlin.
 - [x] 1C.7. Vincular Android em pasta pública dedicada ao protocolo v1 e exercitar Linux → Kotlin → Linux.
 - [x] 1C.8. Preservar progresso divergente ao mudar o prefixo Wine ou Proton.
+- [x] 1C.9. Recuperar uma publicação v1 sem resposta após avanço por outro aparelho. Validar os tipos de arquivo do RetroArch nos dois clientes e no servidor.
+- [x] 1C.10. Importar uma pasta externa extraída ou montada no Linux com revisão, integridade, verificação da base e reversão.
+- [x] 1C.11. Simular download interrompido e perda da resposta de confirmação em duas raízes. Conferir os bytes e o número de revisões após a retomada.
 - [ ] Integrar primeiro dois clientes Linux, depois Android, RetroArch e recompilados. Reutilizar as filas persistentes. Revalidar vínculo, sessão, permissão e base quando um trabalho sair da fila.
 - [ ] Preparar a revisão inteira fora das pastas ativas. Verificar espaço e alterações locais, manter backup e registrar as etapas de aplicação. Em múltiplas raízes, bloquear o acesso pelo atalho durante a troca e recuperar ou reverter antes de liberar a sessão.
 - [ ] Confirmar a aplicação somente após reler e validar todos os arquivos. Quando o sistema não puder impedir a abertura durante uma troca parcial, limitar o modo oferecido à capacidade comprovada.
@@ -68,10 +71,14 @@ No início do ciclo, o Django e o desktop comparavam a base de um arquivo. Um jo
 Referência do primeiro ciclo em Linux, com inotify, um jogo inativo e destino local. O PC registrou 46,36 MB de RSS e 0,050% de um núcleo. O agente de recompilados registrou 44,90 MB e 0,017%. A medição de memória excluiu os filhos. Uso em rede, bateria e impacto durante partidas continuam em aberto.
 
 - [x] 2A.1. Medir repouso e reduzir a memória dos dois monitores Linux com destino local.
+- [x] 2A.2. Repetir três rodadas por cenário com 1 e 100 jogos, disco e WebDAV, inotify e varredura. Registrar os filhos e uma amostra separada do desktop.
 - [x] 2B.1. Evitar processos por consulta ausente em bibliotecas locais de recompilados.
 - [x] 2B.2. Medir WebDAV local e eliminar sondagens de manutenção desativadas.
 - [x] 2B.3. Medir os filhos na partida e reduzir o custo residente das consultas periódicas WebDAV.
+- [x] 2B.4. Agrupar a descoberta inicial de pastas WebDAV vazias no agente de recompilados, com retorno ao fluxo individual em caso de dúvida.
 - [x] 2C.1. Evitar releitura de conteúdo em revisões Linux já confirmadas e estáveis.
+- [x] 2C.2. Observar o arquivo de teste com inotify durante uma sessão simulada no PC e três tentativas concorrentes.
+- [x] 2C.3. Medir o trecho do atalho até a chamada do jogo e a transferência de 64 KiB a 8 MiB entre agentes no mesmo computador.
 - [ ] **2A. Medir antes de alterar.** Repetir `scripts/benchmark-agent-idle.py` em janelas iguais, com pelo menos três rodadas por cenário. Separar agente, desktop minimizado, processos filhos e total. Comparar um jogo e biblioteca grande, disco local e WebDAV, inotify e varredura de reserva.
 - [ ] **2B. Reduzir o custo residente.** Identificar memória do interpretador, módulos, índices, observadores e filas. Comparar carregamento sob demanda, trabalho pesado em processos temporários e reaproveitamento do monitor existente. Escolher pela medição do conjunto e pela latência de abertura.
 - [ ] **2C. Reduzir o trabalho por sincronização.** Consultar revisões antes de preparar ZIPs. Processar arquivos em blocos, limitar operações simultâneas e indexar caminhos alterados. Invalidar o índice quando a evidência de conteúdo ficar inconclusiva. Preservar a conferência de integridade.
@@ -91,10 +98,13 @@ Medir também o tempo entre fechar em A e ficar disponível em B por tamanho de 
 
 - [x] 3A.1. Oferecer seleção em lote de atalhos locais na tela Jogos e revisar o modo manual a cada item.
 - [x] 3A.2. Vincular uma pasta dedicada ao protocolo de conjuntos pelo desktop, com revisão do perfil e do formato.
+- [x] 3A.3. Revisar de 1 a 16 pastas no PC e bloquear caminho omitido, ordem divergente, sobreposição com outro agente gerenciado ou nuvem ativa informada pelo Heroic.
 - [ ] **3A. Parear e ativar.** Oferecer QR ou URL, detectar instalações, explicar permissões quando necessárias e agrupar jogos prontos, jogos que precisam de acesso e jogos com outra nuvem ativa. Permitir ativação em lote dos compatíveis e respeitar o modo manual.
 - [x] 3B.1. Reunir fila e conflitos em Pendências, destacar Jogos e Ajustes e manter as ferramentas disponíveis.
 - [ ] **3B. Simplificar o uso diário.** Organizar desktop e Android em Jogos, Pendências e Ajustes. Manter ferramentas avançadas acessíveis. Indicar por jogo o modo disponível, a origem do progresso e a última confirmação. Explicar quando o monitor precisa estar ativo ou o jogo precisa ser aberto pelo atalho.
 - [x] 3C.1. Comparar as versões vinculadas, revalidar a escolha e desfazer pelos agentes Linux.
+- [x] 3C.2. Desfazer no Android com uma cópia privada verificada e condicionada à revisão ou à operação do aparelho.
+- [x] 3C.3. Exibir origem e confirmação de conjuntos no desktop e revalidar o candidato externo no momento da escolha.
 - [ ] **3C. Resolver exceções.** Apresentar as versões por aparelho, perfil e horário. Oferecer ações como “Continuar do PC”, “Continuar do celular” e “Desfazer”. Revalidar a revisão no momento da escolha. Diferenciar cópia local disponível, envio pendente, escolha registrada e aplicação confirmada.
 - [ ] **3D. Testar a compreensão.** Observar pessoas usando o produto pela primeira vez. Medir tempo, erros, pedidos de ajuda e entendimento sobre qual save será usado. Testar teclado, leitor de tela, texto ampliado e telas pequenas.
 
@@ -115,6 +125,8 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 
 ### 4B. Roteiro por combinação
 
+Os ensaios em loopback e na JVM são pré-requisitos. Cada item abaixo exige evidência no aparelho com o jogo e a versão propostos.
+
 - [ ] Criar uma cópia independente e provar a restauração antes do ensaio. Completar A → B → A com progresso diferente em cada etapa e sem intervenção no fluxo normal.
 - [ ] Repetir com B offline, retorno da rede, resposta perdida, reinício do servidor, suspensão e encerramento do monitor. Conferir a retomada sem publicação duplicada.
 - [ ] Avançar em A e B separadamente. Escolher uma versão, conferir a confirmação nas duas pontas, desfazer e recuperar a alternativa.
@@ -127,6 +139,7 @@ Registrar jogo, versão, formato, sistema, dispositivo, adaptador, método de ab
 - [x] 4C.2. Recuperar uma revisão confirmada em diretório privado sem substituir a revisão ativa.
 - [x] Rodar as suítes Django, Rust, React e Android, a integração com Django real e os testes de concorrência e recuperação. Para mudanças do desktop, gerar o AppImage com `make appimage` e validar o pacote em ambiente limpo.
 - [x] 4C.3. Registrar a matriz de compatibilidade, os limites observados e a verificação do pacote.
+- [x] 4C.4. Pausar o servidor de teste, exportar a revisão inicial após o avanço dos dois clientes, restaurá-la por importação revisada e desfazer. Conferir o conteúdo dos dois slots nos dois clientes a cada etapa.
 - [ ] Habilitar gradualmente por combinação aprovada. Manter as demais no modo mais seguro já verificado.
 - [ ] Ensaiar a reversão. Suspender novas promoções, conservar a fila e as versões imutáveis, restaurar uma revisão confirmada e conferir o progresso dentro do jogo antes de retomar.
 
@@ -193,3 +206,27 @@ O desktop passou em 202 testes Rust e na integração com Django real, executada
 O comando `make appimage` gerou `appimage/MemCard Desktop_0.1.0_amd64.AppImage` de 140,94 MiB. SHA-256 `9be4886817a7eef745b8afc7da6fe7eac4a6fe8610e435dec8b5884ee24f3469`. O ensaio com ambiente limpo conferiu os agentes PC 1.3.27 e Switch 2.6.17, o manifesto, os seis módulos de conjuntos, rclone e Ludusavi.
 
 O piloto continua opcional. A ativação em outras plataformas, a importação de gravações legadas, as interrupções em todas as etapas, as medições durante partidas, a avaliação por usuários e a validação em aparelhos físicos permanecem abertas. Os testes usaram bancos temporários.
+
+### Verificação do piloto em 31/12/2026
+
+O protocolo v1 permanece opcional por jogo. Esta rodada usou bancos descartáveis, pastas sintéticas e credenciais temporárias, sem migração de saves reais.
+
+| Verificação | Resultado |
+|---|---|
+| Django com SQLite | 366 testes aprovados |
+| Desktop | 218 testes Rust e uma integração adicional com o Django local. Tipagem e 262 testes React aprovados |
+| Android | 43 testes na JVM e lint de release aprovados. A integração com o Django executou duas revisões Linux → Kotlin → Linux |
+| Sessão, fila e retomada | Perda do recibo com avanço remoto, importação e desfazer, falha de download, confirmação perdida e três tentativas concorrentes durante a sessão simulada |
+| Desempenho | 25 comparações sem alteração em loopback, p95 de 13,96 ms. Em 25 chamadas do atalho com o save atualizado, p95 de 16,18 ms até chamar o processo simulado, sem transferência de conteúdo. A [matriz](../docs/validacao-universal.md) registra memória, CPU e inicialização em ensaios separados |
+| Distribuição | AppImage de 141,00 MiB com agentes PC 1.3.33 e recompilados 2.6.22. SHA-256 e execução das ferramentas e agentes em ambiente limpo aprovados |
+
+O AppImage gerado em `appimage/MemCard Desktop_0.1.0_amd64.AppImage` tem SHA-256 `dde16b63dfdde914045e51e08f71a48e23c556048150142c098342ec650d3ebe`. O código embarcado corresponde a `bdb99f4`. As medições de tempo anteriores a essa compilação continuam associadas às versões indicadas na tabela de medições.
+
+O APK de teste local em `android/releases/pilot/memcard-universal-debug.apk` tem SHA-256 `bd76e3d105f3aad17461a3690c5e458a654568c614e03d09c36cb162b73e79fa`. O SDK validou a assinatura de depuração e o identificador separado `com.memcard.android.debug`. Para o piloto, use uma cópia independente em pasta exclusiva e um pareamento de teste. A compilação de depuração não foi publicada no painel. A chave é temporária e outra compilação pode exigir nova instalação.
+
+### Condições para ampliar o piloto
+
+1. Completar a matriz em dois aparelhos com jogo, núcleo, versão e formato identificados. Conferir uma restauração independente e o progresso dentro do jogo nas duas direções.
+2. Repetir o protocolo de falhas com suspensão, perda de acesso, armazenamento cheio e mídia removida, incluindo dois perfis e a reversão da liberação. Terminar a cobertura de interrupções em cada etapa no Android.
+3. Medir a abertura na LAN, o desktop minimizado, os tempos de quadro no PC e no portátil e a bateria no Android. Validar o primeiro uso, a acessibilidade e os fluxos em lote.
+4. Concluir a integração com os demais clientes e formatos, a indexação das mudanças e a redução do trabalho em segundo plano. Os clientes nativos Windows e macOS e a avaliação de iOS e consoles continuam no [primeiro ciclo](roadmap-universal.md).

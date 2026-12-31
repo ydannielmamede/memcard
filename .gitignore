@@ -61,4 +61,5 @@ android/build/
 android/app/build/
 android/local.properties
 android/releases/*.apk
+android/releases/pilot/*.apk
 android/releases/SHA256SUMS

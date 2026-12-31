@@ -2,7 +2,7 @@
 
 Referência inicial em [auditoria de 29/12/2026](../docs/analise-sincronizacao-universal.md), revisão 81139df. O objetivo é fechar o jogo em A e continuar em B sem abrir o MemCard, preservando cada progresso mesmo quando a rede cai.
 
-## Situação em 30/12/2026
+## Situação em 31/12/2026
 
 **Recomendação atual · piloto controlado.** Os cenários críticos reproduzidos na auditoria têm regressões automatizadas. O envio manual no desktop ganhou comparação por arquivo com o Django. A garantia ainda depende de todos os escritores respeitarem o protocolo. Agentes WebDAV, versões antigas, dispositivos móveis e gravações externas podem produzir versões concorrentes.
 
@@ -10,11 +10,11 @@ Referência inicial em [auditoria de 29/12/2026](../docs/analise-sincronizacao-u
 |---|---|---|
 | Preservação | Testes de exclusão, conflito, captura instável e restauração interrompida | Recuperar conjuntos após queda real, inclusive com armazenamento cheio ou removido |
 | Continuidade | Dois estados locais e rclone real em A → B → A, monitor reiniciado e perfil trocado | Confirmar a continuação dentro do jogo em aparelhos distintos, incluindo Android e perfis diferentes |
-| Automação | Atalhos alimentam a fila dos monitores locais. A retomada depende de o monitor estar ativo ou ser iniciado depois | Unificar identidade, confirmar a revisão em cada dispositivo e mostrar pendências de vínculo na interface |
+| Automação | Fila persistente, base por aparelho, atalhos e vínculo v1 explícito por jogo | Validar retomada após suspensão e perda de acesso em hardware real |
 | Facilidade | Conexão e status simplificados, sucessos rotineiros silenciosos nos agentes novos | Medir o primeiro uso, reduzir passos para ativar vários jogos e testar a recuperação de conflitos sem suporte |
-| Consumo | CPU abaixo de 0,5% no ensaio local dos agentes. Ambos excedem 30 MB de RSS | Reduzir o consumo residente e medir o conjunto com desktop, WebDAV, jogo e bateria |
+| Consumo | CPU até 0,20% por agente nas janelas de 5 s e pico de 30,01 MB em repouso | Reduzir consumo do desktop e medir em partida, com portátil e bateria |
 
-**Próxima entrega prioritária.** Construir a publicação condicional de um conjunto de vários arquivos com manifesto, base imutável e recibo por dispositivo. Testar duas publicações da mesma base, falha entre arquivos, repetição após perda de resposta e leitura por cliente antigo. Só avançar a versão ativa quando o conjunto inteiro estiver validado.
+**Estado do protocolo.** A publicação condicional por conjunto já funciona no piloto v1. O [segundo ciclo](roadmap-universal-02.md) detalha as entregas e os critérios de abertura. A [matriz de validação](../docs/validacao-universal.md) distingue simulações de partidas em hardware real. Permanecem pendentes a validação física, as medições durante o jogo, a revisão de primeiro uso e os clientes nativos adicionais.
 
 ## Regras de entrega
 
@@ -33,10 +33,11 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 2 · Contrato de sincronização
 
 - [x] 2A. Fila durável nos monitores PC e recompilados. Testar 65 jogos, falhas consecutivas e reinício.
-- [ ] 2B. Concluir proteção de base por conjunto e deduplicação quando outro aparelho publica entre uma falha e a repetição. A retomada local e a repetição sem concorrente estão cobertas em 2E a 2I.
-- [ ] Identidade por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
-- [ ] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
-- [ ] Integrar publicação nos clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
+- [x] 2B. Recuperar a base v1 pelo recibo da operação do aparelho, inclusive após publicação de outra revisão entre uma resposta perdida e a repetição. Coberto em Python e Kotlin.
+- [x] Identidade v1 por jogador, formato, perfil e conjunto de arquivos. Casos comuns de decisão para Python e Kotlin, incluindo primeira ligação, exclusão e colisão de nomes.
+- [x] Revisões imutáveis no servidor, manifesto de caminhos e hashes, publicação condicional à base e confirmação por aparelho. Repetir o envio após perda de resposta. Em disputa entre A e B preservar as duas versões.
+- [x] Vínculo v1 por jogo no Linux e no Android, importação revisada de uma pasta externa pelo desktop e recuperação de troca interrompida nas raízes dedicadas Linux.
+- [ ] Completar a validação da publicação e recuperação nos demais clientes controlados. Manter WebDAV externo como origem de candidatos. Recuperar conjuntos interrompidos sem misturar arquivos.
 - [x] 2C. Publicar um arquivo pela API e pelo painel com comparação da base e confirmação pelo conteúdo.
 - [x] 2D. Usar a base revisada no envio manual do desktop e validar o recibo do servidor.
 - [x] 2E. Reler a base do PC sob bloqueio e mesclar somente o jogo sincronizado entre processos.
@@ -49,6 +50,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 
 - [x] 3A. Conservar três destinos de conexão e reunir ferramentas avançadas em uma seção opcional. Separar presença no servidor de confirmação do cliente.
 - [x] 3B. Usar padrões silenciosos e conservadores em novos agentes e manter escolhas explícitas.
+- [x] Conferir pastas do outro agente gerenciado, proteger a escolha em caso de nuvem Heroic ativa e oferecer desfazer no Android e no Linux.
 - [ ] Parear, mostrar jogos detectados e permitir ativação conjunta dos compatíveis. Uma única autoridade de escrita por pasta. Distinguir manual, somente backup, atalho e automático.
 - [ ] Jogos, Pendências e Ajustes como navegação diária. Preservar ferramentas avançadas e rotas existentes. Indicar procedência, última confirmação e cópia local. Sucessos rotineiros silenciosos e conflitos reversíveis.
 - [ ] Validar o percurso A → B → A com zero intervenções após parear, queda de rede, suspensão, reinício, dois perfis e perda de permissão.
@@ -56,6 +58,7 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 ## 4 · Desempenho
 
 - [x] 4A. Reutilizar o hash remoto em conferências repetidas de ZIPs PC com revisão verificável.
+- [x] Medir dois monitores com um e cem jogos, amostrar os filhos e verificar leituras em uma sessão simulada com concorrência.
 - [ ] Sem mudanças, nenhuma transferência do conteúdo. Verificar metadados antes de preparar os arquivos e revalidar durante a publicação. Indexar mudanças no servidor e limitar memória por operação.
 - [ ] Medir leituras reais e processos filhos. Orçamento inicial de 0,5% de um núcleo em repouso, 30 MB de RAM do agente, p95 de abertura adicional em LAN abaixo de 500 ms, zero leitura de saves durante a sessão controlada e aumento máximo de frametime de 2% no p95 e 3% no p99. Coletar amostras com e sem agente em PC e portátil e medir bateria no Android. Manter monitores opcionais enquanto faltar evidência.
 - [x] 4B. Invalidar cache local do RetroArch quando o arquivo mudar mesmo com tamanho e data preservados.
@@ -69,7 +72,8 @@ Cada fase tem um commit local com código, testes de regressão e evidência de 
 - [x] 5D. Recalcular versões, tamanhos e hashes a partir das fontes. Conferir que o AppImage contém exatamente os agentes e o manifesto do painel.
 - [ ] Começar com Linux, Android, RetroArch e recompilados. Testar subpastas, múltiplas raízes, slots homônimos, versões e conversões reversíveis. Confirmar o progresso dentro do jogo em cada ponta.
 - [ ] Desenvolver clientes nativos Windows e macOS e avaliar acesso permitido no iOS e consoles. Publicar matriz com versões validadas e limitações de cada cliente.
-- [ ] Tornar a suíte reproduzível em ambiente isolado. Validar Django, Rust, React e Android, empacotar AppImage e testar recuperação com backup independente. Registrar resultados e limitações por fase. Uma avaliação excelente requer evidência em aparelho real.
+- [x] 5E. Executar as suítes em ambiente isolado, empacotar o desktop e ensaiar a recuperação de uma cópia independente com Django e dois agentes Linux. Registrar resultados e limitações por fase.
+- [ ] Repetir a recuperação em aparelhos reais e verificar o progresso dentro do jogo antes da aprovação.
 
 ## Registro de validação
 
