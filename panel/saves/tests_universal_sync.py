@@ -26,6 +26,45 @@ class UniversalSyncTests(SimpleTestCase):
         self.rel = "drive-0/" + self.slot.as_posix().lstrip("/")
         self.ludu = _FakeLudusavi([self.slot])
 
+    def test_startup_listing_does_not_guess_about_ambiguous_or_failed_listings(self):
+        sw = _load_switch_pc_sync()
+        backend = sw.RcloneBackend("fake:")
+        folders = b'[{"Path":"Game","IsDir":true},{"Path":"Second","IsDir":true}'
+        def listing(data, code=0):
+            def run(cmd, **kwargs):
+                kwargs["stdout"].write(data)
+                return SimpleNamespace(returncode=code)
+            with patch.object(sw.subprocess, "run", side_effect=run):
+                return backend.empty_remote_folders()
+        self.assertEqual(listing(folders + b',{"Path":"Second/Slot.zip"}]'), {"Game"})
+        self.assertEqual(listing(folders + b',{"Path":"Game/Alice"}]'), {"Second"})
+        self.assertFalse(listing(folders + b',{"Path":".memcard-deleted/foo.json"}]'))
+        self.assertFalse(listing(folders + b"]", 1))
+        self.assertFalse(listing(folders))
+        self.assertFalse(listing(folders + b"]" + b" " * (1024 * 1024)))
+
+    def test_empty_startup_shortcut_never_authorizes_a_write_or_bypasses_prior_state(self):
+        sw = _load_switch_pc_sync()
+        local = self.root / "empty"
+        local.mkdir()
+        game = sw.GameMapping("Demo", "Demo", local)
+        cfg = sw.SyncConfig("fake:", self.root / "state", "PC - ", (game,))
+        backend = Mock()
+        backend.list_zips.side_effect = ConnectionError("must check")
+        def sync(state, **kw):
+            return sw.sync_game(game, config=cfg, backend=backend, state=state,
+                                ignore_running=True, empty_at_start={"Demo"}, **kw)
+        self.assertEqual(sync({}).action, "up_to_date")
+        self.assertEqual(backend.mock_calls, [])
+        with self.assertRaises(ConnectionError):
+            sync({"games": {game.slug: {"last_remote_zip": "slot.zip"}}})
+        with self.assertRaises(ConnectionError):
+            sync({}, profile_override="Alice")
+        (local / "progress.sav").write_bytes(b"local")
+        with self.assertRaises(ConnectionError):
+            sync({})
+        self.assertEqual(backend.list_zips.call_count, 3)
+
     def test_local_empty_library_does_not_spawn_per_game_processes(self):
         sw = _load_switch_pc_sync()
         backend = sw.RcloneBackend(str(self.root))

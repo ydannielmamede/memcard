@@ -94,3 +94,26 @@ Registre aparelho, sistema, versão do jogo e do núcleo, formato, método de ab
 3. Revogue acesso à pasta, desconecte a mídia, simule falta de espaço e interrompa a restauração. Confira a integridade do slot, do segundo perfil e dos backups em cada caso.
 4. Compare com uma execução sem MemCard. Registre CPU e memória do desktop minimizado e dos filhos, bateria, latência de abertura p95, leitura de saves durante a sessão e tempo de quadro p95 e p99 na mesma cena.
 5. Aplique o [roteiro do segundo ciclo](../plan/roadmap-universal-02.md) com pessoas usando o aplicativo pela primeira vez, incluindo teclado, leitor de tela, texto ampliado e telas pequenas. Guarde os resultados por combinação antes de ampliar a liberação.
+
+## Medições locais de 31/12/2026
+
+Linux, pastas sintéticas vazias, WebDAV em loopback, três rodadas de 5 s por cenário e agente. Para reproduzir, execute o comando abaixo com cada uma das opções indicadas na tabela. A inicialização é a mediana até o monitor ficar pronto. As duas últimas colunas trazem o maior RSS amostrado da árvore de processos em repouso e na inicialização do agente Switch. RSS somado pode contar páginas compartilhadas mais de uma vez.
+
+```sh
+python3 scripts/benchmark-agent-idle.py --runs 3 --games 100 --webdav --polling
+```
+
+| Jogos | Destino | Monitor | PC 1.3.31 (s) | Switch 2.6.18 (s) | Switch 2.6.19 (s) | Repouso (MB) | Início (MB) |
+|---|---|---|---:|---:|---:|---:|---:|
+| 1 | local | inotify | 0,280 | 0,412 | — | 29,59 | 108,88 |
+| 1 | local | varredura | 0,281 | 0,386 | — | 29,64 | 103,13 |
+| 1 | WebDAV | inotify | 0,281 | 0,747 | — | 29,79 | 111,20 |
+| 1 | WebDAV | varredura | 0,282 | 0,724 | — | 29,74 | 112,32 |
+| 100 | local | inotify | 0,306 | 0,487 | — | 30,01 | 106,41 |
+| 100 | local | varredura | 0,306 | 0,436 | — | 29,81 | 105,91 |
+| 100 | WebDAV | inotify | 0,306 | 31,040 | 1,725 | 29,85 → 29,35 | 114,79 → 109,81 |
+| 100 | WebDAV | varredura | 0,282 | 27,718 | 1,692 | 29,92 → 29,45 | 114,43 → 110,80 |
+
+O PC chegou a 29,59 MB em repouso e 41,90 MB na inicialização. A CPU em repouso chegou a 0,20% de um núcleo por agente, incluindo filhos já recolhidos. A descoberta agrupada evita uma consulta por pasta vazia na primeira varredura Switch. Os travessões indicam cenários sem repetição após a mudança. O pico de 30,01 MB ultrapassou por pouco a meta de 30 MB.
+
+Em três janelas separadas de 5 s com `--desktop-pid`, o desktop que já estava em execução atingiu 225,46 MB no processo principal, 460,77 MB nos filhos e 686,23 MB somados, com CPU de 0,194%. A versão instalada e o estado da janela ficaram sem controle. Ainda é preciso repetir com o AppImage final minimizado. Estes tempos de inicialização do monitor não medem o p95 de abertura do jogo. Faltam ensaios longos com saves reais, portátil, bateria e tempos de quadro.

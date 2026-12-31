@@ -16,6 +16,56 @@ import time
 AGENTS = Path(__file__).resolve().parents[1] / "panel/saves/client_scripts"
 
 
+def desktop_sample(pid):
+    """Read only resource counters. Do not collect file names, arguments or window titles."""
+    root = Path("/proc") / str(pid)
+    if (root / "comm").read_text().strip() != "memcard-desktop" or root.stat().st_uid != os.getuid():
+        raise RuntimeError("Use o PID do MemCard Desktop desta sessão.")
+    pending = [root]
+    seen = set()
+    total = cpu = parent = 0
+    while pending:
+        proc = pending.pop()
+        if proc in seen:
+            continue
+        seen.add(proc)
+        try:
+            fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        cpu += sum(map(int, fields[11:15]))
+        resident = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+        total += resident
+        if proc == root:
+            parent = resident
+        for task in (proc / "task").glob("*/children"):
+            try:
+                pending.extend(Path("/proc") / child for child in task.read_text().split())
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+    return cpu / os.sysconf("SC_CLK_TCK"), parent, total
+
+
+def measure_desktop(pid, seconds):
+    start = time.monotonic()
+    initial, parent, total = desktop_sample(pid)
+    children = total - parent
+    while time.monotonic() - start < seconds:
+        time.sleep(0.25)
+        cpu, rss, combined = desktop_sample(pid)
+        parent = max(parent, rss)
+        total = max(total, combined)
+        children = max(children, combined - rss)
+    elapsed = time.monotonic() - start
+    return {
+        "agent": "desktop", "seconds": round(elapsed, 3),
+        "parent_peak_sampled_rss_MB": round(parent / 1e6, 2),
+        "children_peak_sampled_rss_MB": round(children / 1e6, 2),
+        "total_peak_sampled_rss_MB": round(total / 1e6, 2),
+        "cpu_pct_one_core": round(100 * (cpu - initial) / elapsed, 3) if cpu >= initial else None,
+    }
+
+
 def sample(process, status=None):
     if process.poll() is not None:
         raise RuntimeError(f"Agente encerrou com código {process.returncode}")
@@ -25,13 +75,25 @@ def sample(process, status=None):
     cpu = sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
     rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
     children = 0
-    for task in (proc / "task").glob("*/children"):
-        try:
-            for pid in task.read_text().split():
-                fields = (Path("/proc") / pid / "statm").read_text().split()
-                children += int(fields[1]) * os.sysconf("SC_PAGE_SIZE")
-        except (FileNotFoundError, ProcessLookupError):
-            continue
+    pending = [proc]
+    seen = {proc}
+    while pending:
+        for task in (pending.pop() / "task").glob("*/children"):
+            try:
+                pids = task.read_text().split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            for pid in pids:
+                path = Path("/proc") / pid
+                if path in seen:
+                    continue
+                seen.add(path)
+                try:
+                    pages = (path / "statm").read_text().split()
+                    children += int(pages[1]) * os.sysconf("SC_PAGE_SIZE")
+                    pending.append(path)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
     return cpu, rss, children, status.stat().st_mtime_ns if status else None
 
 
@@ -132,7 +194,7 @@ def run_agent(agent, root, seconds, polling, library, url, maintenance):
             elapsed = time.monotonic() - start
             return {
                 "agent": agent, "games": len(library), "destination": "webdav" if url else "local",
-                "maintenance": maintenance,
+                "maintenance": maintenance, "polling": polling,
                 "startup_cpu_s": round(initial_cpu, 3),
                 "startup_total_peak_sampled_rss_MB": round(max(startup_peak, initial_peak) / 1e6, 2),
                 "startup_observed_s": round(start - launch, 3),
@@ -157,6 +219,7 @@ def run_agent(agent, root, seconds, polling, library, url, maintenance):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=60, help="Sample duration per agent")
+    parser.add_argument("--desktop-pid", type=int, help="Measure just this running MemCard Desktop and its descendants")
     parser.add_argument("--games", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--maintenance", action="store_true", help="Enable remote config and agent update checks")
@@ -167,6 +230,10 @@ def main():
         parser.error("Use pelo menos uma rodada e um jogo.")
     if args.seconds < 1 or not sys.platform.startswith("linux") or not shutil.which("rclone"):
         parser.error("Use Linux com rclone e pelo menos um segundo por agente.")
+    if args.desktop_pid is not None:
+        for run in range(1, args.runs + 1):
+            print(json.dumps(dict(measure_desktop(args.desktop_pid, args.seconds), run=run)), flush=True)
+        return
     with tempfile.TemporaryDirectory(prefix="memcard-idle-") as tmp:
         for run in range(1, args.runs + 1):
             for agent in ("pc_save_sync", "switch_pc_sync"):

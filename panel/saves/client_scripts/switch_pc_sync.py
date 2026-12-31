@@ -73,7 +73,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.18"
+AGENT_VERSION = "2.6.19"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -1202,6 +1202,44 @@ class RcloneBackend:
             and not str(item.get("Name") or "").strip("/").startswith(".")
         )
 
+    def empty_remote_folders(self) -> set[str]:
+        """One short-lived listing for the first pass over a large, empty library.
+
+        Only directories positively identified as empty are eligible. Any error,
+        nested directory, game file or pending panel decision keeps the normal scan.
+        """
+        if os.path.isabs(self.remote):
+            return set()
+        try:
+            with tempfile.TemporaryFile() as listing:
+                proc = subprocess.run(
+                    [self.rclone_bin, "lsjson", self.remote, "--recursive", "--max-depth", "2",
+                     "--no-modtime", "--no-mimetype", "--checkers", "4"],
+                    stdout=listing, stderr=subprocess.DEVNULL, check=False, timeout=12,
+                )
+                if proc.returncode or listing.tell() > 1024 * 1024:
+                    return set()
+                listing.seek(0)
+                rows = json.load(listing)
+            if not isinstance(rows, list):
+                return set()
+            known = set()
+            occupied = set()
+            for item in rows:
+                path = item["Path"]
+                if not isinstance(path, str) or not path or path.startswith("/"):
+                    return set()
+                folder, slash, _ = path.partition("/")
+                if slash and folder in {REMOTE_DELETED_DIR, REMOTE_CONFLICTS_DIR}:
+                    return set()
+                if not slash and item["IsDir"] is True:
+                    known.add(folder)
+                else:
+                    occupied.add(folder.casefold())
+            return {name for name in known if name.casefold() not in occupied}
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            return set()
+
     def list_zips(self, jksv_folder: str) -> list[RemoteZipEntry]:
         target = self._remote_folder(jksv_folder)
         if os.path.isabs(self.remote):
@@ -1854,6 +1892,7 @@ def sync_game(
     profile_override: str | None = None,
     process_checker=find_running_processes,
     session_held: bool = False,
+    empty_at_start: set[str] | None = None,
 ) -> GameSyncResult:
     if not game.enabled:
         return GameSyncResult(game=game.name, action="skipped_disabled", detail="Jogo desativado.")
@@ -1916,6 +1955,12 @@ def sync_game(
         elif not force_pull:
             return GameSyncResult(game.name, "conflict", "Restauração interrompida. Confira a cópia em "
                                   + (interrupted.get("backup") or str(config.state_dir)))
+
+    if (empty_at_start and game.jksv_folder in empty_at_start and mode == "sync"
+            and not effective_profile and not gstate and not force_pull and not force_push
+            and not local_payload and game.local_dir.is_dir() and not game.local_dir.is_symlink()
+            and not any(game.local_dir.iterdir())):
+        return GameSyncResult(game.name, "up_to_date", "Aguardando o primeiro save.")
 
     remote_folder, remote_entries = _resolve_remote_folder_and_zips(
         backend, game.jksv_folder, effective_profile, config.pc_prefix
@@ -5764,6 +5809,13 @@ def run_watch_loop(
                                     )
                                 games = list(config.games) + discovered_recomps
                                 watcher.update_games(games)
+                                empty_at_start = set()
+                                if not initial_discovery_done and len(games) >= 8:
+                                    candidates = [g for g in games if g.enabled and not g.jksv_profile
+                                                  and not _set_dir(config, g).exists()
+                                                  and not state.get("games", {}).get(g.slug)]
+                                    if len(candidates) >= 8:
+                                        empty_at_start = backend.empty_remote_folders()
                                 recorded: list[tuple[GameMapping, GameSyncResult, str]] = []
                                 for game in games:
                                     if event_queue.has_session(game.slug):
@@ -5783,6 +5835,7 @@ def run_watch_loop(
                                             mode="sync",
                                             dry_run=dry_run,
                                             ignore_running=ignore_running,
+                                            empty_at_start=empty_at_start,
                                         )
                                         logger.info("[watch:%s] %s: %s", res.game, res.action, res.detail)
                                         recorded.append((game, res, eff_prof))
@@ -5803,6 +5856,9 @@ def run_watch_loop(
                                 publish_pc_sync_status(
                                     backend, recorded, config=config, dry_run=dry_run
                                 )
+                                if not initial_discovery_done:
+                                    empty_at_start.clear()
+                                    _release_startup_memory()
                                 initial_discovery_done = True
                                 last_marker = marker
                                 current_remote_interval = base_interval
