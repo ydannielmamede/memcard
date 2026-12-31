@@ -51,4 +51,14 @@ describe("Ativação de atalhos", () => {
     )} refresh={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });
+  it("explica a pausa do Heroic sem oferecer uma segunda sincronização", async () => {
+    render(<ShortcutSetup agent={agent(
+      game("Epic", { wrapperState: "heroic_cloud", preRegistered: true }),
+      game("GOG", { wrapperState: "heroic_uninstalled" })
+    )} refresh={vi.fn()} />);
+    await userEvent.setup().click(screen.getByText(/Sincronizar ao abrir/));
+    expect(screen.getByText(/Epic · A nuvem da loja/)).toBeVisible();
+    expect(screen.getByText(/GOG · Jogo desinstalado/)).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
 });

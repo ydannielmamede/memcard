@@ -346,10 +346,14 @@ export function buildLocalOnlyGames(
   const keyToIdx = new Map<string, number>();
   const appIdToIdx = new Map<string, number>();
 
+  function storeId(pc: PcConfiguredGameDto) {
+    const id = pc.appId?.trim();
+    return id && pc.launcher === "heroic" ? `heroic-${id}` : id || "";
+  }
   for (const pc of pcGames) {
     const key = normalizeGameKey(pc.name);
     if (!key) continue;
-    const appId = pc.appId?.trim() || "";
+    const appId = storeId(pc);
     const existingByKey = keyToIdx.get(key);
     const existingByAppId = appId ? appIdToIdx.get(appId) : undefined;
     const targetIdx = existingByKey ?? existingByAppId;
@@ -360,7 +364,7 @@ export function buildLocalOnlyGames(
       const winKey = normalizeGameKey(winner.name);
       if (winKey) keyToIdx.set(winKey, targetIdx);
       if (appId) appIdToIdx.set(appId, targetIdx);
-      if (winner.appId?.trim()) appIdToIdx.set(winner.appId.trim(), targetIdx);
+      if (storeId(winner)) appIdToIdx.set(storeId(winner), targetIdx);
     } else {
       const idx = dedupedPc.length;
       dedupedPc.push(pc);

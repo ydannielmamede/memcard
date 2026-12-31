@@ -1,3 +1,4 @@
+import { heroicPauseReason } from "../heroicStatus";
 import { useRef, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { tauriClient } from "../../../services/tauriClient";
@@ -12,6 +13,7 @@ type Props = {
 
 function classify(game: Game) {
   if (!game.enabled || game.autoSyncDisabled || game.wrapperState === "pending_disable") return "manual";
+  if (heroicPauseReason(game)) return "heroic";
   if (game.wrapped || game.wrapperState === "active" || game.wrapperState === "pending_steam_close") return "active";
   if (!game.path || !game.accessible || game.preRegistered) return "access";
   if (game.lastError || game.wrapperState === "error") return "review";
@@ -31,11 +33,12 @@ export function ShortcutSetup({ agent, refresh }: Props) {
   const [result, setResult] = useState<string[]>([]);
   const running = useRef(false);
   const games = agent?.games ?? [];
+  const paused = games.filter((g) => classify(g) === "heroic");
   const ready = games.filter((g) => classify(g) === "ready");
   const access = games.filter((g) => classify(g) === "access");
   const review = games.filter((g) => classify(g) === "review");
   const selected = ready.filter((g) => selection.includes(identity(g)));
-  if (!agent?.installed || (!ready.length && !access.length && !review.length && !progress && !result.length)) {
+  if (!agent?.installed || (!paused.length && !ready.length && !access.length && !review.length && !progress && !result.length)) {
     return null;
   }
 
@@ -107,6 +110,7 @@ export function ShortcutSetup({ agent, refresh }: Props) {
             Ativar nos selecionados ({selected.length})
           </Button>
         </>}
+        {paused.map((game) => <p key={identity(game)}>{game.name} · {heroicPauseReason(game)}</p>)}
         {access.length > 0 && <p>Confira o acesso à pasta de {access.map((g) => g.name).join(", ")}.</p>}
         {review.length > 0 && <p>Revise o atalho e a nuvem de cada jogo antes de ativar individualmente — {review.map((g) => g.name).join(", ")}.</p>}
         <div role="status" aria-live="polite">

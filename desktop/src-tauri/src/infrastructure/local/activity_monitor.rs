@@ -80,6 +80,9 @@ pub fn scan_libraries_for_new_games(
         if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&raw) {
             if let Some(games) = doc.get("games").and_then(|v| v.as_array()) {
                 for g in games {
+                    if let Some(root) = g.pointer("/heroic/install_path").and_then(|v| v.as_str()) {
+                        known_paths.insert(root.trim_end_matches('/').to_lowercase());
+                    }
                     if let Some(exe) = g.get("exe_path").and_then(|v| v.as_str()) {
                         let clean = exe.trim().trim_matches('"').trim();
                         if !clean.is_empty() {
@@ -308,7 +311,7 @@ fn load_configured_process_names(
                         .get("auto_sync_disabled")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
-                    if !enabled || auto_sync_disabled {
+                    if !enabled || auto_sync_disabled || g.get("heroic").is_some() {
                         return None;
                     }
                     let wrapped = g.get("wrapped").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -478,6 +481,10 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
         let mut last_library_scan_at = Instant::now();
         let mut stability_tracker: HashMap<String, ((i64, i64), u8)> = HashMap::new();
         let mut was_steam_running = is_steam_running();
+        let mut heroic = super::heroic::Monitor::default();
+        if heroic.refresh(&state, was_steam_running, false).await {
+            let _ = app.emit(AUTOSYNC_EVENT_NAME, serde_json::json!({ "heroic": true }));
+        }
         let mut active_unwrapped: HashSet<String> = HashSet::new();
 
         loop {
@@ -653,6 +660,9 @@ pub fn spawn_activity_monitor<R: Runtime>(app: AppHandle<R>, state: Arc<AppState
                         );
                     }
                 }
+            }
+            if heroic.refresh(&state, steam_now, was_steam_running && !steam_now).await {
+                let _ = app.emit(AUTOSYNC_EVENT_NAME, serde_json::json!({ "heroic": true }));
             }
             was_steam_running = steam_now;
 

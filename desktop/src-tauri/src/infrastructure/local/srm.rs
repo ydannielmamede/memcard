@@ -877,6 +877,11 @@ pub async fn sync_desktop_launchers_with_options(
     let mut items = Vec::with_capacity(shortcuts.len());
 
     for shortcut in shortcuts {
+        if shortcut.entry.launch_options.contains("heroic://launch")
+            && apps_dir.join(format!("memcard-heroic-{}.desktop", shortcut.entry.app_id)).is_file()
+        {
+            continue;
+        }
         let (mut icon, mut icon_source) =
             resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         if icon.is_none() && fetch_sgdb_icons {

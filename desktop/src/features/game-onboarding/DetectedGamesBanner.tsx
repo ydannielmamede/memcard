@@ -84,7 +84,7 @@ export function DetectedGamesBanner({
             ) : null}
           </div>
           <p className={styles.sectionSubtitle}>
-            Descobertos automaticamente em MemCardLibrary/pc-games e recomps (fora da Steam).
+            Inclui as pastas pc-games e recomps da MemCardLibrary. A importação automática também acompanha Epic, GOG e Amazon pelo Heroic.
           </p>
         </div>
         {onToggleAutoImport ? (

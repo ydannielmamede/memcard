@@ -620,6 +620,9 @@ pub fn pc_agent_status(state: &AppState) -> PcAgentStatusDto {
         .map(|op| (op.game_name.to_lowercase(), op.enabled))
         .collect();
     for g in &mut dto.games {
+        if g.wrapper_state.starts_with("heroic_") {
+            continue;
+        }
         if let Some(&pending_enabled) = pending_map.get(&g.name.to_lowercase()) {
             if pending_enabled {
                 g.wrapper_state = "pending_steam_close".to_string();
@@ -1030,7 +1033,7 @@ pub async fn reconcile_autosync_wrappers(state: &AppState, notify: bool) -> (usi
             );
             let mut needs_bulk_wrap = false;
             for g in &status.games {
-                if !g.enabled || g.auto_sync_disabled || g.wrapped {
+                if !g.enabled || g.auto_sync_disabled || g.wrapped || g.wrapper_state.starts_with("heroic_") {
                     continue;
                 }
                 if g.launcher == "steam" {
@@ -1119,7 +1122,7 @@ pub async fn reconcile_autosync_wrappers(state: &AppState, notify: bool) -> (usi
         }
     }
     for g in &status.games {
-        if !g.enabled || g.auto_sync_disabled || g.wrapped {
+        if !g.enabled || g.auto_sync_disabled || g.wrapped || g.wrapper_state.starts_with("heroic_") {
             continue;
         }
         if g.launcher == "steam" {

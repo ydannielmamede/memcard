@@ -1,3 +1,4 @@
+import { heroicPauseReason } from "./heroicStatus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackend } from "../../app/providers/BackendContext";
@@ -1117,18 +1118,24 @@ export function GameDetailPage({
     }
   };
 
+  const heroicPause = heroicPauseReason(matchedPcGame);
+  const heroicDescription = matchedPcGame?.launcher === "heroic"
+    ? matchedPcGame.preRegistered
+      ? "Jogo reconhecido. Salve uma partida e feche o jogo para o MemCard localizar o progresso."
+      : "Sincroniza ao abrir e fechar pelo Heroic ou pelos atalhos que usam o Heroic."
+    : null;
   const autoSyncConfig = autoSyncSupported
     ? {
         supported: true,
         enabled: autoSyncEnabled,
         busy: autoSyncBusy || syncActionBusy,
-        disabled: matchedPcGame ? !backend.pcAgent?.installed : !backend.switchAgent?.installed,
+        disabled: matchedPcGame ? Boolean(heroicPause) || !backend.pcAgent?.installed : !backend.switchAgent?.installed,
         pendingSteamClose: autoSyncPendingSteam,
         pendingDisable: autoSyncPendingDisable,
         error: autoSyncError,
-        description: matchedSwitchGame
+        description: heroicPause ?? heroicDescription ?? (matchedSwitchGame
           ? "Sincroniza automaticamente ao abrir e fechar jogos nativos/recompilados."
-          : "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop.",
+          : "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop."),
         onToggle: (next: boolean) => void handleToggleAutoSync(next),
         onCloseSteamAndApply: matchedPcGame ? () => void handleCloseSteamAndApply() : undefined,
       }
@@ -1229,7 +1236,7 @@ export function GameDetailPage({
                 canRestore={false}
                 deleteBusy={false}
                 showRefresh={false}
-                showTestAutosync={Boolean(matchedPcGame)}
+                showTestAutosync={Boolean(matchedPcGame && !heroicPause)}
                 testingAutosync={testingAutosync}
                 showDeleteAll={false}
                 onRefresh={() => {}}
@@ -1490,7 +1497,7 @@ export function GameDetailPage({
                   deleteBusy={deleteBusy || restoreBusy}
                   showForcePull={canPullFromComparison}
                   forcePullBusy={pullBusy || syncActionBusy}
-                  showTestAutosync={Boolean(matchedPcGame)}
+                  showTestAutosync={Boolean(matchedPcGame && !heroicPause)}
                   testingAutosync={testingAutosync}
                   showUninstall={Boolean(isPcGame || matchedPcGame)}
                   onRefresh={() => void loadDetail()}

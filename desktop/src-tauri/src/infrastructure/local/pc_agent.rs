@@ -2520,7 +2520,11 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
                 wrapped = probe.active;
             }
         }
-        let wrapper_state = if wrapped {
+        let heroic_status = obj.get("heroic").and_then(|v| v.get("status")).and_then(Value::as_str);
+        let wrapper_state = if let Some(status) = heroic_status.filter(|s| *s != "ready") {
+            wrapped = false;
+            format!("heroic_{status}")
+        } else if wrapped {
             "active".to_string()
         } else {
             "inactive".to_string()
@@ -3266,6 +3270,8 @@ pub(crate) fn is_version_newer(candidate: &str, current: &str) -> bool {
 fn validate_pc_agent_args(args: &[&str]) -> AppResult<()> {
     match args {
         ["--status"]
+        | ["--heroic-refresh"]
+        | ["--heroic-refresh", "--known-only"]
         | ["--scan"]
         | ["--scan", "--no-auto-wrap"]
         | ["--mode", "sync"]
@@ -3706,6 +3712,9 @@ mod tests {
     #[test]
     fn allowlist_rejects_forbidden_arguments() {
         assert!(validate_pc_agent_args(&["--status"]).is_ok());
+        assert!(validate_pc_agent_args(&["--heroic-refresh"]).is_ok());
+        assert!(validate_pc_agent_args(&["--heroic-refresh", "--known-only"]).is_ok());
+        assert!(validate_pc_agent_args(&["--heroic-refresh", "--wrap"]).is_err());
         assert!(validate_pc_agent_args(&["--scan"]).is_ok());
         assert!(validate_pc_agent_args(&["--scan", "--no-auto-wrap"]).is_ok());
         assert!(validate_pc_agent_args(&["--mode", "sync"]).is_ok());

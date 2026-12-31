@@ -57,6 +57,14 @@ describe("localGames deduplication", () => {
     expect(hasReleaseNoise("X-COM")).toBe(false);
   });
 
+  it("keeps unrelated Steam and GOG numeric identifiers separate", () => {
+    const out = buildLocalOnlyGames([], [
+      makePcGame({ name: "Portal", appId: "123" }),
+      makePcGame({ name: "Hades", launcher: "heroic", appId: "123", preRegistered: true }),
+    ], []);
+    expect(out.map((g) => g.name)).toEqual(["Portal", "Hades"]);
+  });
+
   it("deduplicates noisy and clean local PC entries preferring the clean one", () => {
     const out = buildLocalOnlyGames(
       [],
