@@ -504,6 +504,44 @@ def check_bound_agents(url, game_id):
             record = json.loads((ca.state_dir / "save-sets" / multi.slug / "binding.json").read_text())
             assert record["roots"] == {"main": dirs[0], "extra1": dirs[1]}
         assert SaveSetRevision.objects.count() == first + 2
+        if "--measure-sessions" in sys.argv:
+            # Only the in-process wrapper and protocol are timed. Secret Service, Python
+            # startup, discovery, process startup and launcher latency are excluded.
+            launch = []
+
+            def ready(*_args, **_kwargs):
+                launch.append(1000 * (time.monotonic() - start))
+                return SimpleNamespace(returncode=0)
+
+            with (
+                patch.object(agent, "_key", return_value=ka),
+                patch.object(agent.LinuxSaveSet, "_download", side_effect=AssertionError("unchanged download")) as get,
+                patch.object(agent.LinuxSaveSet, "_publish", side_effect=AssertionError("unchanged upload")) as put,
+            ):
+                for _ in range(25):
+                    start = time.monotonic()
+                    assert pc.run_wrapped_game(a, ["game"], **args, runner=ready) == 0
+                get.assert_not_called()
+                put.assert_not_called()
+            assert len(launch) == 25
+            p95 = statistics.quantiles(launch, n=100, method="inclusive")[94]
+            print(f"Wrapper to runner, 25 unchanged starts over loopback, p95 {p95:.2f} ms")
+
+            for size in (64 * 1024, 1024 * 1024, 8 * 1024 * 1024):
+                elapsed = []
+                for _ in range(3):
+                    payload = os.urandom(size)
+                    (root / "a/slot").write_bytes(payload)
+                    start = time.monotonic()
+                    with patch.object(agent, "_key", return_value=ka):
+                        assert pc.sync_pc_game(a, **args).action == "pushed"
+                    with patch.object(agent, "_key", return_value=kb):
+                        assert sw.sync_game(b, **other).action == "pulled"
+                    elapsed.append(1000 * (time.monotonic() - start))
+                    assert (root / "b/slot").read_bytes() == payload
+                print(f"PC to B, {size} bytes over loopback, median {statistics.median(elapsed):.2f} ms, "
+                      f"range {min(elapsed):.2f}–{max(elapsed):.2f} ms")
+            assert SaveSetRevision.objects.count() == first + 11
         assert all(ka.encode() not in f.read_bytes() and kb.encode() not in f.read_bytes()
                    for f in root.rglob("*") if f.is_file())
         print("PC → agente Switch → PC, fila offline, pausa de publicação, retomada, modo manual e vínculo por aparelho OK")
