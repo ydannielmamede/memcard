@@ -64,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.29"
+AGENT_VERSION = "1.3.30"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -530,6 +530,7 @@ def deduplicate_pc_game_entries(games: list["PcGameEntry"]) -> tuple[list["PcGam
             pre_registered=all(e.pre_registered for e in all_entries),
             custom_save_paths=merged_custom_paths,
             exe_path=pick_path("exe_path"),
+            heroic=next((dict(e.heroic) for e in all_entries if e.heroic), {}),
         )
         merged_rows.append((first_pos, merged))
 
@@ -908,6 +909,7 @@ class PcGameEntry:
     pre_registered: bool = False
     custom_save_paths: list[str] = field(default_factory=list)
     exe_path: str = ""
+    heroic: dict = field(default_factory=dict)
 
     @property
     def slug(self) -> str:
@@ -932,6 +934,7 @@ class PcGameEntry:
             "pre_registered": self.pre_registered,
             "custom_save_paths": list(self.custom_save_paths),
             "exe_path": self.exe_path,
+            **({"heroic": dict(self.heroic)} if self.heroic else {}),
         }
 
     @classmethod
@@ -971,6 +974,7 @@ class PcGameEntry:
                 if str(p).strip()
             ],
             exe_path=str(raw.get("exe_path") or "").strip(),
+            heroic=dict(raw["heroic"]) if isinstance(raw.get("heroic"), dict) else {},
         )
 
 
@@ -1641,6 +1645,9 @@ def discover_steam_shortcuts(steam_roots: list[Path] | None = None) -> list[dict
             if not isinstance(shortcut, dict):
                 continue
             name = str(shortcut.get("appname") or shortcut.get("AppName") or "").strip()
+            if any("heroic://launch" in str(v).lower() for k, v in shortcut.items()
+                   if k.lower() in ("exe", "launchoptions")):
+                continue
             raw_app_id = shortcut.get("appid")
             if not name or not isinstance(raw_app_id, int):
                 continue
@@ -1767,6 +1774,23 @@ def _heroic_executable(root: Path, raw: str) -> str:
     return ""
 
 
+def _heroic_status(path: Path, cfg: dict | None) -> str:
+    if cfg is None or path.is_symlink() or path.parent.is_symlink():
+        return "invalid"
+    if not _heroic_host_accessible({"config_path": str(path)}):
+        return "flatpak"
+    enabled = cfg.get("autoSyncSaves")
+    if enabled is None:
+        settings = path.parent.parent / "config.json"
+        if settings.exists():
+            data = _heroic_json(settings)
+            defaults = data.get("defaultSettings", {}) if isinstance(data, dict) else None
+            if not isinstance(defaults, dict):
+                return "invalid"
+            enabled = defaults.get("autoSyncSaves")
+    return "cloud" if enabled else "ready"
+
+
 def discover_heroic_installed(heroic_dir: Path | None = None) -> list[dict]:
     """Read installed titles only. Library caches can label an installation, never create one."""
     games = []
@@ -1806,15 +1830,16 @@ def discover_heroic_installed(heroic_dir: Path | None = None) -> list[dict]:
                 if root.is_absolute() and (root == Path("/") or not root.is_dir()):
                     continue
                 cfg_path = base / "GamesConfig" / f"{app_id}.json"
-                data = _heroic_json(cfg_path)
-                cfg = data.get(app_id) if isinstance(data, dict) else None
-                cfg = cfg if isinstance(cfg, dict) else {}
+                parsed = _heroic_wrappers(cfg_path)
+                status = _heroic_status(cfg_path, parsed[1] if parsed else None)
+                cfg = parsed[1] if parsed else {}
                 prefix = Path(str(cfg.get("winePrefix") or ""))
                 if prefix.parts[:1] == ("~",):
                     prefix = prefix.expanduser()
                 seen.add(identity)
                 games.append(dict(
                     name=title.strip(), launcher="heroic", app_id=app_id, runner=runner,
+                    status=status, manifest=str(base / rel),
                     config_path=str(cfg_path), exe_path=_heroic_executable(root, exe),
                     install_path=str(root) if root.is_absolute() else "",
                     prefix=str(prefix) if prefix.is_absolute() and prefix != Path("/") else "",
@@ -1824,10 +1849,13 @@ def discover_heroic_installed(heroic_dir: Path | None = None) -> list[dict]:
 
 def _heroic_install(game: PcGameEntry, installs=None) -> dict | None:
     """A Steam shortcut is an alias only if its .exe belongs to one installed Heroic game."""
-    if game.launcher != "heroic" and not (game.is_non_steam and game.exe_path):
+    if not game.heroic and game.launcher != "heroic" and not (game.is_non_steam and game.exe_path):
         return None
     rows = discover_heroic_installed() if installs is None else installs
-    if game.launcher == "heroic":
+    if game.heroic:
+        matches = [r for r in rows if all(game.heroic.get(k) == r[k]
+                                          for k in ("runner", "app_id", "config_path"))]
+    elif game.launcher == "heroic":
         matches = [r for r in rows if r["app_id"] == game.app_id
                    and (not game.config_path or r["config_path"] == game.config_path)]
     else:
@@ -1842,6 +1870,129 @@ def _heroic_install(game: PcGameEntry, installs=None) -> dict | None:
                        and r["install_path"] and exe.is_relative_to(Path(r["install_path"]).resolve())
                        and slugify_name(r["name"]) == game.slug]
     return matches[0] if len(matches) == 1 else None
+
+
+def _heroic_sync_blocked(game: PcGameEntry, install: dict | None) -> bool:
+    return install["status"] != "ready" if install else bool(game.heroic or game.launcher == "heroic")
+
+
+def _heroic_catalog_names(slugs: set[str]) -> dict[str, str]:
+    # Resolve punctuation and trademarks against local titles only on first import.
+    catalog = default_ludusavi_manifest_path() if slugs else None
+    names = {}
+    if catalog:
+        try:
+            with catalog.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    if line[0].isspace() or not line.rstrip().endswith(":"):
+                        continue
+                    title = _unquote_yaml_scalar(line.rstrip()[:-1])
+                    key = slugify_name(title)
+                    if key in slugs:
+                        names[key] = title if key not in names else ""
+        except OSError:
+            return {}
+    return names
+
+
+def _heroic_missing_status(binding: dict) -> str:
+    # Never treat an incomplete write, missing drive or missing cache as an uninstall.
+    path = Path(binding.get("manifest", ""))
+    data = _heroic_json(path)
+    if isinstance(data, dict):
+        data = data.get("installed", data)
+    if not isinstance(data, (dict, list)):
+        return "unavailable"
+    for key, item in _heroic_rows(data):
+        identity = item.get("app_name") or item.get("appName") or item.get("appId") or item.get("id") or key
+        if str(identity) == binding.get("app_id") and item.get("is_installed") is not False:
+            return "unavailable"
+    return "uninstalled"
+
+
+def refresh_heroic(cfg_path: Path, sync_bin: Path | None, *, import_new: bool = True) -> bool:
+    """Reconcile local metadata only. Never run a backup or contact the remote here."""
+    config = PcSyncConfig.from_file(cfg_path)
+    with acquire_game_lock(config.state_dir, ".heroic-refresh", timeout_s=1):
+        original = cfg_path.read_bytes() if cfg_path.exists() else None
+        raw = json.loads(original) if original else config.to_dict()
+        records = raw.setdefault("games", [])
+        if not isinstance(records, list):
+            raise ValueError("Lista de jogos inválida.")
+        entries = [(PcGameEntry.from_dict(r), r) for r in records if isinstance(r, dict)]
+        installs = discover_heroic_installed()
+        assigned = set()
+        jobs = []
+        changed = False
+        for game, record in entries:
+            row = _heroic_install(game, installs)
+            if row:
+                assigned.add(row["config_path"])
+                jobs.append((game, record, row))
+            elif game.heroic:
+                status = _heroic_missing_status(game.heroic)
+                if game.heroic.get("status") != status or game.wrapped:
+                    record["heroic"] = dict(game.heroic, status=status)
+                    record["wrapped"] = False
+                    changed = True
+
+        candidates = [r for r in installs if import_new and r["config_path"] not in assigned]
+        titles = _heroic_catalog_names({slugify_name(r["name"]) for r in candidates})
+        for row in candidates:
+            slug = slugify_name(row["name"])
+            if slug == "game" and row["name"].lower() != "game":
+                continue
+            if sum(slugify_name(r["name"]) == slug or r["config_path"] == row["config_path"]
+                   for r in installs) != 1:
+                continue
+            matches = [(g, rec) for g, rec in entries if g.slug == slug]
+            if matches:
+                if len(matches) != 1:
+                    continue
+                game, record = matches[0]
+                if game.heroic or game.launcher != "ludusavi" or game.app_id or game.exe_path:
+                    continue
+            else:
+                game = PcGameEntry(name=titles.get(slug) or row["name"], pre_registered=True)
+                record = game.to_dict()
+                records.append(record)
+                entries.append((game, record))
+            game.launcher = "heroic"
+            record.update(launcher="heroic", app_id=row["app_id"], config_path=row["config_path"])
+            jobs.append((game, record, row))
+            changed = True
+
+        for game, record, row in jobs:
+            path = Path(row["config_path"])
+            binding = {k: row[k] for k in ("app_id", "runner", "config_path", "manifest",
+                                            "install_path", "prefix", "status")}
+            if row["status"] == "invalid" and game.heroic:
+                binding["prefix"] = game.heroic.get("prefix", "")
+            if game.launcher == "heroic" and row["exe_path"] and game.exe_path != row["exe_path"]:
+                record["exe_path"] = row["exe_path"]
+                changed = True
+            if game.heroic != binding:
+                record["heroic"] = binding
+                changed = True
+            if row["status"] in ("invalid", "flatpak"):
+                wrapped = False
+            else:
+                if row["status"] == "cloud" or not game.enabled or game.auto_sync_disabled:
+                    changed |= unwrap_heroic_game_config(path)
+                elif sync_bin and config.auto_wrap:
+                    changed |= wrap_heroic_game_config(path, game_name=game.name, sync_bin=sync_bin,
+                                                       app_id=row["app_id"])
+                parsed = _heroic_wrappers(path)
+                wrapped = bool(parsed and any(_is_heroic_wrapper(w) for w in parsed[2]))
+            if game.wrapped != wrapped:
+                record["wrapped"] = wrapped
+                changed = True
+        if changed:
+            if (cfg_path.read_bytes() if cfg_path.exists() else None) != original:
+                raise RuntimeError("A configuração mudou durante a importação do Heroic.")
+            if not original or raw != json.loads(original):
+                _atomic_write_json(cfg_path, raw)
+        return changed
 
 
 def discover_lutris_installed(lutris_dir: Path | None = None) -> list[dict]:
@@ -2569,6 +2720,8 @@ def wrap_heroic_game_config(
     if parsed is None or (app_id and app_id != game_json.stem):
         return False
     data, cfg, wrappers = parsed
+    if _heroic_status(game_json, cfg) != "ready":
+        return False
     # Heroic parses these arguments with shlex. Avoid shell interpolation and
     # keep the title a single token even with launchers that split on spaces.
     managed = {"exe": str(sync_bin),
@@ -3202,8 +3355,10 @@ def apply_wrappers_to_games(
     for g in games:
         if not g.enabled or g.auto_sync_disabled:
             continue
+        heroic = _heroic_install(g, heroic_installs)
+        if (g.heroic and not heroic) or (heroic and heroic["status"] != "ready"):
+            continue
         if g.launcher == "steam" and g.is_non_steam and not dry_run:
-            heroic = _heroic_install(g, heroic_installs)
             if heroic and _heroic_host_accessible(heroic):
                 if wrap_heroic_game_config(Path(heroic["config_path"]), game_name=g.name,
                                            sync_bin=persistent_sync_bin, app_id=heroic["app_id"]):
@@ -5619,7 +5774,11 @@ def sync_pc_game(
     if not game.enabled:
         return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
     heroic = _heroic_install(game)
+    if _heroic_sync_blocked(game, heroic):
+        return PcSyncResult(game.name, "skipped_empty", "Heroic indisponível ou nuvem da loja ativa.")
     if heroic and heroic["prefix"] and not Path(heroic["prefix"]).is_dir():
+        if session_held and game.pre_registered and not game.save_dirs and not game.custom_save_paths:
+            return PcSyncResult(game.name, "skipped_empty", "Aguardando a criação do prefixo pelo Heroic.")
         return PcSyncResult(game.name, "error", "Prefixo do Heroic indisponível. Confira o disco e o acesso.")
 
     if _set_dir(config, game).exists():
@@ -6200,6 +6359,8 @@ def _pc_pending_key(config: PcSyncConfig, game: PcGameEntry) -> str:
     heroic = _heroic_install(game)
     if heroic:
         binding.append([heroic[k] for k in ("runner", "app_id", "config_path", "prefix", "install_path")])
+        if heroic["status"] != "ready":
+            binding.append(heroic["status"])
     digest = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
     return f"wrap:{game.slug}:{digest}"
 
@@ -6303,8 +6464,8 @@ def run_wrapped_game(
     if (_set_dir(config, game) / "restore.json").exists():
         logger.error("Restauração interrompida. Confira o backup de %s.", game.name)
         return 1
-    if not game.enabled or game.auto_sync_disabled:
-        logger.info("Auto sync desativado explicitamente para %s; executando sem sync.", game.name)
+    if not game.enabled or game.auto_sync_disabled or _heroic_sync_blocked(game, _heroic_install(game)):
+        logger.info("Auto sync indisponível para %s; executando sem sync.", game.name)
         proc = runner(command)
         return int(proc.returncode)
     with acquire_game_lock(config.state_dir, ".session-" + game.slug):
@@ -7157,6 +7318,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
     sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--heroic-refresh", action="store_true", help="Atualiza instalações locais do Heroic.")
+    parser.add_argument("--known-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--heroic-session", default="", help=argparse.SUPPRESS)
     parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
@@ -7184,6 +7347,14 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     cfg_path = _expand_path(args.config)
+    if args.heroic_refresh or (args.scan and not args.dry_run):
+        if not args.dry_run:
+            agent = None if args.no_auto_wrap else resolve_persistent_sync_bin(Path(sys.argv[0]).resolve())
+            changed = refresh_heroic(cfg_path, agent, import_new=not args.known_only)
+            if args.heroic_refresh and changed:
+                print("heroic-updated")
+        if args.heroic_refresh:
+            return 0
     config = PcSyncConfig.from_file(cfg_path)
     if args.bind_set is not None or args.review_set or args.choose_set:
         try:
@@ -7249,7 +7420,7 @@ def main(argv: list[str] | None = None) -> int:
                     existing.save_dirs = entry.save_dirs
                 if entry.exe_path and not existing.exe_path:
                     existing.exe_path = entry.exe_path
-                if entry.launcher != "ludusavi":
+                if entry.launcher != "ludusavi" and not existing.heroic:
                     existing.launcher = entry.launcher
                     if entry.app_id:
                         existing.app_id = entry.app_id
@@ -7431,7 +7602,7 @@ def main(argv: list[str] | None = None) -> int:
                     or os.environ.get("HEROIC_APP_RUNNER", install["runner"]) != install["runner"]):
                 logger.error("O vínculo do Heroic mudou. Confira o jogo antes de sincronizar.")
                 return 1
-            if not args.dry_run and target.enabled and not target.auto_sync_disabled:
+            if not args.dry_run and target.enabled and not target.auto_sync_disabled and install["status"] == "ready":
                 ensure_ludusavi_roots(
                     heroic_only=True, heroic_dir=Path(install["config_path"]).parent.parent
                 )
@@ -7456,6 +7627,10 @@ def main(argv: list[str] | None = None) -> int:
                 current = _find_config_game(latest.games, target.name)
                 if current and current.to_dict() == before_target and latest.remote == config.remote:
                     current.pre_registered = False
+                    if current.heroic and not current.save_dirs:
+                        entry_state = _load_state(config.state_dir).get("games", {}).get(current.slug, {})
+                        current.save_dirs = [d for d in entry_state.get("ludusavi_resolved_dirs", [])
+                                             if Path(d).is_dir()]
                     latest.save(cfg_path)
             except (OSError, ValueError, TypeError) as exc:
                 logger.warning("Não foi possível atualizar o cadastro de %s: %s", target.name, exc)

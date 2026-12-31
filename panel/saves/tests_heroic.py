@@ -248,3 +248,119 @@ class HeroicTests(SimpleTestCase):
         updated, _ = pc.check_and_apply_self_update(backend=backend, target_path=self.bin)
         self.assertFalse(updated)
         self.assertEqual(self.bin.read_bytes(), b"current")
+
+    def refresh(self, **kwargs):
+        cfg = pc.default_config_path()
+        self.bin.parent.mkdir(exist_ok=True)
+        self.bin.touch(mode=0o755)
+        return pc.refresh_heroic(cfg, self.bin, **kwargs)
+
+    def registered(self):
+        return pc.PcSyncConfig.from_file(pc.default_config_path()).games
+
+    def test_register_before_first_save_without_backup_and_repair_wrapper(self):
+        self.save_json(self.base / "gog_store/installed.json", {"installed": [{"appName": "42", "title": "GOG Game"}]})
+        self.save_json(self.base / "nile_config/nile/installed.json", [{"id": "amazon.1", "title": "Nile Game"}])
+        manifest = self.home / "manifest.yaml"
+        manifest.write_text(f'"{self.game.name}":\n  files:\n')
+        with patch.object(pc, "default_ludusavi_manifest_path", return_value=manifest):
+            self.assertFalse(self.refresh(import_new=False))
+            self.assertTrue(self.refresh())
+        games = {g.heroic["runner"]: g for g in self.registered()}
+        self.assertEqual(set(games), {"legendary", "gog", "nile"})
+        self.assertEqual(games["legendary"].name, self.game.name)
+        for game in games.values():
+            self.assertTrue(game.pre_registered and game.wrapped)
+            self.assertIn("--heroic-session=" + game.app_id, Path(game.config_path).read_text())
+        with patch.object(pc, "_atomic_write_json") as write:
+            self.assertFalse(self.refresh())
+            write.assert_not_called()
+        self.cfg.unlink()
+        self.assertTrue(self.refresh())
+        self.assertIn("--heroic-session", self.cfg.read_text())
+
+    def test_cloud_manual_and_steam_alias(self):
+        self.config.save(pc.default_config_path())
+        self.refresh()
+        game, = self.registered()
+        self.assertEqual((game.launcher, game.app_id), ("steam", "123"))
+        settings = self.base / "config.json"
+        self.save_json(settings, {"defaultSettings": {"autoSyncSaves": True}})
+        self.refresh()
+        game, = self.registered()
+        self.assertEqual(game.heroic["status"], "cloud")
+        self.assertFalse(game.wrapped)
+        self.assertIn("mangohud", self.cfg.read_text())
+        self.assertNotIn("--heroic-session", self.cfg.read_text())
+        runner = Mock(return_value=Mock(returncode=3))
+        with patch.object(pc, "sync_pc_game") as sync:
+            rc = pc.run_wrapped_game(game, ["play"], config=self.config, runner=runner,
+                                     backend=None, ludusavi=None, state={})
+            self.assertEqual(rc, 3)
+            sync.assert_not_called()
+        data = json.loads(self.cfg.read_text())
+        data["epic-id"]["autoSyncSaves"] = False
+        self.save_json(self.cfg, data)
+        self.refresh()
+        self.assertIn("--heroic-session", self.cfg.read_text())
+        self.game.auto_sync_disabled = True
+        self.config.save(pc.default_config_path())
+        self.refresh()
+        self.assertNotIn("--heroic-session", self.cfg.read_text())
+        self.assertTrue(self.registered()[0].auto_sync_disabled)
+
+    def test_uninstall_reinstall_and_interrupted_heroic_writes(self):
+        self.refresh()
+        first, = self.registered()
+        self.epic_path.write_text("{")
+        self.refresh()
+        game, = self.registered()
+        self.assertEqual(game.heroic["status"], "unavailable")
+        self.save_json(self.epic_path, {})
+        self.refresh()
+        game, = self.registered()
+        self.assertEqual(game.heroic["status"], "uninstalled")
+        self.assertTrue(pc._heroic_sync_blocked(game, pc._heroic_install(game)))
+        moved = self.home / "Moved"
+        self.exe.parent.rename(moved)
+        self.save_json(self.epic_path, {"epic-id": dict(self.item, install_path=str(moved))})
+        self.cfg.write_text("{")
+        self.refresh()
+        self.assertEqual(self.cfg.read_text(), "{")
+        self.assertEqual(self.registered()[0].heroic["status"], "invalid")
+        self.save_json(self.cfg, {"epic-id": {"winePrefix": str(moved)}})
+        self.refresh()
+        game, = self.registered()
+        self.assertEqual(game.slug, first.slug)
+        self.assertEqual(game.exe_path, str(moved / self.exe.name))
+        self.assertEqual(game.heroic["prefix"], str(moved))
+        self.assertTrue(game.wrapped)
+
+    def test_no_import_for_ambiguous_game_or_native_steam(self):
+        self.game.is_non_steam = False
+        self.config.save(pc.default_config_path())
+        self.assertFalse(self.refresh())
+        self.save_json(self.epic_path, {"one": self.item, "two": self.item})
+        pc.default_config_path().unlink()
+        self.assertFalse(self.refresh())
+
+    def test_first_launch_creates_prefix_and_uploads_only_after_exit(self):
+        self.config.games = []
+        self.config.save(pc.default_config_path())
+        self.refresh()
+        game, = self.registered()
+        backend = _FakeBackend()
+        slot = self.prefix / "drive_c/users/steamuser/Documents/Saves/Slot1.sav"
+
+        def play(command, check):
+            self.assertFalse(backend.pushed_dirs)
+            slot.parent.mkdir(parents=True)
+            slot.write_bytes(b"progress")
+            return Mock(returncode=0)
+
+        rc = pc.run_wrapped_game(game, ["play"], runner=play, config=self.config,
+                                 backend=backend, ludusavi=_FakeLudusavi([slot]), state={})
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(backend.pushed_dirs), 1)
+        self.assertFalse(game.pre_registered)
+        self.assertIn(str(slot.parent), pc._load_state(self.config.state_dir)["games"][game.slug]["ludusavi_resolved_dirs"])
