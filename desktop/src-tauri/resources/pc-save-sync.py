@@ -3572,10 +3572,21 @@ class LudusaviRunner:
     def __init__(self, binary: str = "ludusavi"):
         self.binary = binary
 
-    def backup(self, game_name: str, dest_root: Path) -> None:
+    def backup(self, game_name: str, dest_root: Path, *, heroic: dict | None = None) -> None:
         dest_root.mkdir(parents=True, exist_ok=True)
+        cmd = [self.binary]
+        if heroic and default_ludusavi_manifest_path():
+            # An offline manifest update must never turn existing progress into an empty scan.
+            cmd.append("--no-manifest-update")
+        cmd.extend(["backup", "--force", "--path", str(dest_root)])
+        if heroic and heroic.get("prefix"):
+            base = Path(heroic["prefix"])
+            for prefix in (base / "pfx", base):
+                if (prefix / "drive_c").is_dir():
+                    cmd.extend(["--wine-prefix", str(prefix)])
+                    break
         proc = subprocess.run(
-            [self.binary, "backup", "--force", "--path", str(dest_root), game_name],
+            [*cmd, game_name],
             capture_output=True,
             text=True,
             check=False,
@@ -5796,6 +5807,7 @@ def sync_pc_game(
     if not game.enabled:
         return PcSyncResult(game=game.name, action="skipped_empty", detail="Jogo desativado.")
     heroic = _heroic_install(game)
+    backup_options = {"heroic": heroic} if heroic else {}
     if _heroic_sync_blocked(game, heroic):
         return PcSyncResult(game.name, "skipped_empty", "Heroic indisponível ou nuvem da loja ativa.")
     if heroic and heroic["prefix"] and not Path(heroic["prefix"]).is_dir():
@@ -5847,7 +5859,7 @@ def sync_pc_game(
             inactive_local_dir: Path | None = None
             ludusavi_exc: Exception | None = None
             try:
-                ludusavi.backup(game.name, local_stage_root)
+                ludusavi.backup(game.name, local_stage_root, **backup_options)
                 local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
                 if active_prefix is not None and local_game_dir.is_dir():
                     raw_local_hash = hash_ludusavi_game_dir(local_game_dir)
@@ -5881,6 +5893,8 @@ def sync_pc_game(
                             action="error",
                             detail=f"Ferramenta Ludusavi indisponível: {ludusavi_exc}",
                         )
+                elif heroic and "manifest" in str(ludusavi_exc).lower() and not game.custom_save_paths:
+                    return PcSyncResult(game.name, "error", "Catálogo do Ludusavi indisponível. Tente novamente com conexão.")
                 elif mode == "push" and not game.custom_save_paths:
                     return PcSyncResult(game=game.name, action="error", detail=str(ludusavi_exc))
 
@@ -6082,7 +6096,7 @@ def sync_pc_game(
                 if seeded_cnt > 0:
                     try:
                         shutil.rmtree(local_stage_root, ignore_errors=True)
-                        ludusavi.backup(game.name, local_stage_root)
+                        ludusavi.backup(game.name, local_stage_root, **backup_options)
                         local_game_dir = _resolve_staged_game_dir(local_stage_root, game.name)
                         _prune_inactive_prefixes_from_stage(local_game_dir, active_prefix)
                         local_hash = hash_ludusavi_game_dir(local_game_dir)

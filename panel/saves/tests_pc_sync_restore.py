@@ -36,7 +36,7 @@ class _FakeLudusavi:
         self.restore_error = restore_error
         self.restore_calls = 0
 
-    def backup(self, game_name: str, dest_root: Path) -> None:
+    def backup(self, game_name: str, dest_root: Path, *, heroic=None) -> None:
         gdir = dest_root / game_name
         gdir.mkdir(parents=True, exist_ok=True)
         for src in self.backup_files:

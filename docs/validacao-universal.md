@@ -40,6 +40,8 @@ Mantenha o MemCard Desktop aberto ou na bandeja. Ative **Importar automaticament
 - A opção de sincronização de saves da loja no Heroic pausa o MemCard para esse título. A configuração individual tem prioridade sobre o padrão global. O modo manual permanece válido após uma reinstalação.
 - Ao desinstalar, o cadastro e o histórico permanecem. Uma reinstalação com a mesma loja, identificador e raiz de configuração do Heroic pode mudar de pasta ou prefixo. A ausência temporária do disco e arquivos incompletos impedem a sincronização.
 
+Em ambiente isolado, os três formatos de instalação foram simulados com um título do catálogo e um save sintético criado durante a sessão. O Ludusavi 0.31.0 e o rclone reais gravaram um ZIP local por execução. O teste conferiu o conteúdo e o caminho do primeiro save. A captura usa o catálogo local quando disponível e informa ao Ludusavi o prefixo Wine ou Proton do Heroic. O primeiro download do catálogo ainda requer conexão.
+
 Para reconciliar os arquivos locais sem transferências, execute `~/.local/share/memcard-desktop/agents/memcard-pc-sync --heroic-refresh`. Use `--known-only` para restringir a atualização aos jogos cadastrados.
 
 O agente PC desde a versão 1.3.29 exige uma versão superior, o SHA-256 correto e a versão correspondente no script para aceitar uma atualização automática. Um servidor antigo pode continuar usando o protocolo de saves sem substituir o comando de abertura do Heroic.

@@ -405,3 +405,12 @@ class HeroicTests(SimpleTestCase):
         self.assertEqual(result["other"], 7)
         self.assertFalse(result["games"][0]["pre_registered"])
         self.assertEqual(result["games"][0]["save_dirs"], [str(slot.parent)])
+
+    def test_real_runner_uses_local_catalog_and_proton_prefix(self):
+        (self.prefix / "pfx/drive_c").mkdir(parents=True)
+        with patch.object(pc, "default_ludusavi_manifest_path", return_value=self.home / "manifest.yaml"), \
+             patch.object(pc.subprocess, "run", return_value=Mock(returncode=0)) as run:
+            pc.LudusaviRunner().backup(self.game.name, self.home / "stage", heroic=pc._heroic_install(self.game))
+        args = run.call_args.args[0]
+        self.assertEqual(args[1:3], ["--no-manifest-update", "backup"])
+        self.assertEqual(args[args.index("--wine-prefix") + 1], str(self.prefix / "pfx"))
