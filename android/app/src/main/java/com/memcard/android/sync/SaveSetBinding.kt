@@ -50,7 +50,9 @@ internal class SaveSetBinding private constructor(
 
     private val alternatives get() = SafetyRingBuffer(File(file.parentFile, "set-alternatives"), 2)
 
-    fun preserveChoice(gameId: Long, files: List<Pair<String, File>>, winner: String, expected: String) {
+    fun preserveChoice(gameId: Long, files: List<Pair<String, File>>, winner: String, expected: String,
+                       revision: String? = null, operation: String? = null) {
+        require((revision != null) xor (operation != null))
         val snapshot = alternatives.createSnapshot(gameId, files)
         val checkDir = Files.createTempDirectory(requireNotNull(file.parentFile).toPath(), "verify-").toFile()
         try {
@@ -61,6 +63,7 @@ internal class SaveSetBinding private constructor(
             java.io.FileOutputStream(snapshot.file, true).use { it.fd.sync() }
             state.put("choice", JSONObject()
                 .put("archive", snapshot.file.name).put("sha", snapshot.sha256)
+                .put("expectedRevision", revision).put("expectedOperation", operation)
                 .put("winner", winner).put("alternative", expected))
             persist()
         } finally {
@@ -94,12 +97,14 @@ internal class SaveSetBinding private constructor(
     fun acknowledge(head: SetHead) {
         val content = requireNotNull(head.tree?.content)
         if (base == content && state.optString("revision") == head.revision && !state.has("pending")) return
-        recordBase(content, requireNotNull(head.revision))
+        recordBase(content, requireNotNull(head.revision), head.localOperation)
     }
 
-    private fun recordBase(content: String, revision: String) {
+    private fun recordBase(content: String, revision: String, localOperation: String?) {
         state.optJSONObject("choice")?.let { choice ->
-            if (choice.getString("winner") == content && !choice.has("revision")) {
+            val matches = choice.optString("expectedRevision") == revision ||
+                (localOperation != null && choice.optString("expectedOperation") == localOperation)
+            if (matches && choice.getString("winner") == content && !choice.has("revision")) {
                 choice.put("revision", revision)
             } else if (choice.optString("revision") != revision) {
                 state.remove("choice")

@@ -93,6 +93,7 @@ internal data class SetHead(
     val set: String, val device: Long, val revision: String?, val tree: SetTree?,
     val confirmed: Boolean, val origin: String, val created: String?,
     val recoveredRevision: String? = null,
+    val localOperation: String? = null,
 )
 
 internal class SaveSetTransport(private val endpoint: String, private val token: String) {
@@ -145,9 +146,11 @@ internal class SaveSetTransport(private val endpoint: String, private val token:
         val head = data.getJSONObject("head")
         val manifest = head.getJSONObject("manifest")
         val tree = SetTree.parse(manifest)
-        val id = receipt(head.getJSONObject("receipt"), set, manifest.getString("operation"), tree.content)
+        val publication = head.getJSONObject("receipt")
+        val id = receipt(publication, set, manifest.getString("operation"), tree.content)
+        val localOperation = publication.getString("operation").takeIf { publication.optLong("device") == device }
         return SetHead(set, device, id, tree, head.getBoolean("confirmed_here"),
-            head.optString("device_name", "Nuvem"), head.optString("created_at", ""), recovered)
+            head.optString("device_name", "Nuvem"), head.optString("created_at", ""), recovered, localOperation)
     }
 
     fun publish(head: SetHead, local: SetTree, files: Map<String, File>, operation: String): String {

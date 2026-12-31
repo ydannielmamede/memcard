@@ -201,12 +201,6 @@ class SyncEngine(
             check(remote != null && remote.paths == local.paths) {
                 "As versões têm arquivos diferentes. Confira os backups antes de escolher."
             }
-            if (choice == SaveSetPolicy.Decision.PUBLISH) {
-                val alternate = link.transport.download(head, File(workDir, "alternative"))
-                link.preserveChoice(game.id, alternate, requireNotNull(local.content), requireNotNull(remote.content))
-            } else {
-                link.preserveChoice(game.id, staged, requireNotNull(remote.content), requireNotNull(local.content))
-            }
         }
         var transferred = 0L
         var revision = head.revision
@@ -237,7 +231,12 @@ class SyncEngine(
                 checkSession()
                 val repeated = stageLocalFiles(game, provider, File(workDir, "stable"))
                 check(SetTree.local(repeated).content == local.content) { "Save em gravação. Tente novamente." }
+                val alternate = if (expected != null) link.transport.download(head, File(workDir, "alternative")) else null
                 val operation = link.operation(requireNotNull(local.content), head)
+                if (alternate != null) {
+                    link.preserveChoice(game.id, alternate, requireNotNull(local.content),
+                        requireNotNull(remote?.content), operation = operation)
+                }
                 checkSession()
                 revision = link.transport.publish(head, local, staged.toMap(), operation)
                 transferred = local.bytes
@@ -249,6 +248,11 @@ class SyncEngine(
                 val incoming = link.transport.download(head, File(workDir, "incoming"))
                 checkSession()
                 check(link.head().revision == revision && link.inspect(game) == sizes) { "O progresso mudou." }
+                if (expected != null) {
+                    link.preserveChoice(game.id, staged, requireNotNull(remote.content),
+                        requireNotNull(local.content), revision = requireNotNull(head.revision))
+                    checkSession()
+                }
                 backupCurrent(game, staged, "Antes de aplicar conjunto")
                 applyAndVerify(game, staged, incoming, workDir)
                 finalFiles = incoming

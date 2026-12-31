@@ -89,7 +89,7 @@ class SaveSetBindingTest {
                 item.path to tmp.newFile("alternative-$index").apply { writeText("previous-$index") }
             }
             val expected = requireNotNull(SetTree.local(alternate).content)
-            link.preserveChoice(game.id, alternate, requireNotNull(current.content), expected)
+            link.preserveChoice(game.id, alternate, requireNotNull(current.content), expected, revision = head.revision)
             assertNull(link.undoRevision)
             link.acknowledge(head)
             val reopened = SaveSetBinding.open(file, game, url, "token")
@@ -103,6 +103,13 @@ class SaveSetBindingTest {
             assertTrue(runCatching { reopened.undoFiles(game.id, next, current, revision, tmp.newFolder()) }.isFailure)
             reopened.acknowledge(next)
             assertNull(reopened.undoRevision)
+            val operation = java.util.UUID.randomUUID().toString()
+            reopened.preserveChoice(game.id, alternate, requireNotNull(current.content), expected, operation = operation)
+            reopened.acknowledge(head.copy(localOperation = null))
+            assertNull(reopened.undoRevision)
+            reopened.preserveChoice(game.id, alternate, requireNotNull(current.content), expected, operation = operation)
+            reopened.acknowledge(next.copy(localOperation = operation))
+            assertEquals(next.revision, reopened.undoRevision)
         }
     }
 
