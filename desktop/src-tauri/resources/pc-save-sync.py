@@ -64,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.31"
+AGENT_VERSION = "1.3.32"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -7358,7 +7358,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--heroic-refresh", action="store_true", help="Atualiza instalações locais do Heroic.")
     parser.add_argument("--known-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--heroic-session", default="", help=argparse.SUPPRESS)
-    parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
+    parser.add_argument("--bind-root", action="append", help="Repetir para cada pasta na ordem revisada")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")

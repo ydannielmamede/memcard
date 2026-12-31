@@ -377,6 +377,19 @@ def check_bound_agents(url, game_id):
                 assert pc.main([*cli, "--review-set"]) == 0
             details = json.loads(buffer.getvalue())
             assert details["action"] == "confirm" and details["remote_name"] == "Agent B"
+            # Review two roots in the UI, then change the order or omit one before binding.
+            dirs = [str(root / name) for name in ("zeta", "alpha")]
+            for directory in dirs:
+                Path(directory).mkdir()
+            multi = pc.PcGameEntry("Multi", save_dirs=dirs, wrapped=True)
+            ca.games.append(multi)
+            cfg_path.write_text(json.dumps(ca.to_dict()))
+            cli = ["--config", str(cfg_path), "--game=Multi", "--bind-set", str(game_id), "--set-profile=multi"]
+            assert pc.main([*cli, "--bind-root", dirs[0]]) == 2
+            assert pc.main([*cli, "--bind-root", dirs[1], "--bind-root", dirs[0]]) == 2
+            assert pc.main([*cli, "--bind-root", dirs[0], "--bind-root", dirs[1]]) == 0
+            record = json.loads((ca.state_dir / "save-sets" / multi.slug / "binding.json").read_text())
+            assert record["roots"] == {"main": dirs[0], "extra1": dirs[1]}
         assert SaveSetRevision.objects.count() == first + 2
         assert all(ka.encode() not in f.read_bytes() and kb.encode() not in f.read_bytes()
                    for f in root.rglob("*") if f.is_file())

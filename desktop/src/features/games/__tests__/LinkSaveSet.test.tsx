@@ -30,4 +30,17 @@ describe("Vincular pasta", () => {
     });
     expect(await screen.findByText(/Vinculado a alex/)).toBeVisible();
   });
+  it("confirma todas as pastas na ordem apresentada", async () => {
+    const user = userEvent.setup();
+    const props = { game: "Multi", agent: "pc" as const, gameId: 18, root: "/demo/b", extraRoots: ["/demo/a"] };
+    render(<LinkSaveSet {...props} />);
+    await user.click(screen.getByText(/Vincular progresso/));
+    expect(screen.getAllByRole("listitem").map((node) => node.textContent)).toEqual(["/demo/b", "/demo/a"]);
+    await user.click(screen.getByRole("button", { name: "Vincular pastas…" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("/demo/b · /demo/a");
+    await user.click(screen.getByRole("button", { name: "Vincular pastas" }));
+    expect(tauriClient.linkSaveSet).toHaveBeenCalledWith({
+      ...props, player: "default", profile: "default", format: "raw-v1",
+    });
+  });
 });

@@ -645,6 +645,8 @@ pub struct OperationProgressEventDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PcConfiguredGameDto {
+    #[serde(default)]
+    pub save_dirs: Vec<String>,
     pub name: String,
     pub enabled: bool,
     pub wrapped: bool,

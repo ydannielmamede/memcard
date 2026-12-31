@@ -136,9 +136,14 @@ pub async fn link_save_set(
     profile: String,
     format: String,
     root: String,
+    extra_roots: Option<Vec<String>>,
 ) -> Result<(), CommandErrorDto> {
     tokio::task::spawn_blocking(move || -> AppResult<()> {
-        if game_id == 0
+        let extra_roots = extra_roots.unwrap_or_default();
+        if extra_roots.len() > 15
+            || (agent != "pc" && !extra_roots.is_empty())
+            || extra_roots.iter().any(|path| !Path::new(path).is_absolute())
+            || game_id == 0
             || !valid_profile(&player)
             || !valid_profile(&profile)
             || !matches!(format.as_str(), "raw-v1" | "retroarch-sram-v1" | "jksv-v1")
@@ -154,6 +159,9 @@ pub async fn link_save_set(
             .arg(format!("--set-profile={profile}"))
             .arg(format!("--set-format={format}"))
             .arg(format!("--bind-root={root}"));
+        for path in extra_roots {
+            cmd.arg(format!("--bind-root={path}"));
+        }
         run_agent(cmd)?;
         Ok(())
     })

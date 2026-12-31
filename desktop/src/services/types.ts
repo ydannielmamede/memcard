@@ -499,6 +499,7 @@ export type OperationProgressEventDto = {
 };
 
 export type PcConfiguredGameDto = {
+  saveDirs?: string[];
   name: string;
   enabled: boolean;
   wrapped: boolean;

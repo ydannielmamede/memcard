@@ -73,7 +73,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.19"
+AGENT_VERSION = "2.6.20"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -6185,7 +6185,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
     parser.add_argument("--import-from", help="Pasta externa de saves já extraídos para comparar")
     sets.add_argument("--choose-set", choices=("local", "remote", "undo", "import"), help="Escolher ou desfazer a versão revisada")
-    parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
+    parser.add_argument("--bind-root", action="append", help="Repetir para cada pasta na ordem revisada")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
     parser.add_argument("--set-profile",default="default")

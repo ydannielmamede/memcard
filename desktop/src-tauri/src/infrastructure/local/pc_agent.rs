@@ -2565,7 +2565,17 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
+        let save_dirs = obj
+            .get("save_dirs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|path| !path.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
         out.push(PcConfiguredGameDto {
+            save_dirs,
             name: name.to_string(),
             enabled,
             wrapped,

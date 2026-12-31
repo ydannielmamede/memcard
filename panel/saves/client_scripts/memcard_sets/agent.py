@@ -50,7 +50,7 @@ def _key():
 
 def _roots(game):
     paths = [game.local_dir] if hasattr(game, "local_dir") else game.save_dirs
-    if not paths or any(not Path(p).is_absolute() for p in paths):
+    if not paths or len(paths) > 16 or any(not Path(p).is_absolute() for p in paths):
         raise InvalidSet("Selecione pastas de save locais e dedicadas.")
     roots = resolve_roots(
         {("main" if i == 0 else f"extra{i}"): Path(path) for i, path in enumerate(paths)}
@@ -98,8 +98,13 @@ def _validated_roots(config, game):
     return roots
 
 
-def bind(config, game, game_id, player, profile, format_id, local_profile=""):
+def bind(config, game, game_id, player, profile, format_id, local_profile="", reviewed=None):
     roots = _validated_roots(config, game)
+    if reviewed is not None and (
+        any(not Path(path).is_absolute() for path in reviewed)
+        or list(roots.values()) != [Path(path).resolve(strict=True) for path in reviewed]
+    ):
+        raise InvalidSet("As pastas ou a ordem mudaram. Revise o vínculo.")
     server = _profile()
     spec = _spec(game, roots, config.remote, local_profile)
     record = dict(
@@ -177,10 +182,6 @@ def set_cli(args, config, guard, running):
             if running(game):
                 raise InvalidSet("Feche o jogo antes de revisar ou vincular.")
             if args.bind_set is not None:
-                if args.bind_root is not None:
-                    expected = Path(args.bind_root).resolve(strict=True)
-                    if _validated_roots(config, game) != {"main": expected}:
-                        raise InvalidSet("Confira a pasta. O vínculo visual exige uma única raiz.")
                 bind(
                     config,
                     game,
@@ -189,6 +190,7 @@ def set_cli(args, config, guard, running):
                     args.set_profile,
                     args.set_format,
                     local_profile,
+                    reviewed=args.bind_root,
                 )
                 print(
                     "Conjunto vinculado. A próxima sincronização vai conferir os dois progressos."

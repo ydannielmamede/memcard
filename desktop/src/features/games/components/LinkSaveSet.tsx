@@ -5,9 +5,14 @@ import { Panel } from "../../../components/ui/Panel";
 import { normalizeCommandError, tauriClient, type LinkedSaveSet } from "../../../services/tauriClient";
 import styles from "../GameDetailPage.module.css";
 
-type Target = Pick<LinkedSaveSet, "agent" | "game"> & { gameId: number; root: string };
+type Target = Pick<LinkedSaveSet, "agent" | "game"> & { gameId: number; root: string; extraRoots?: string[] };
 
-export function LinkSaveSet({ agent, game, gameId, root }: Target) {
+export function LinkSaveSet({ agent, game, gameId, root, extraRoots = [] }: Target) {
+  const paths = [root, ...extraRoots];
+  const multiple = paths.length > 1;
+  const foldersOk = paths.length <= 16 && new Set(paths).size === paths.length
+    && paths.every((path) => path.startsWith("/")) && (!multiple || agent === "pc");
+  const label = multiple ? "Vincular pastas" : "Vincular pasta";
   const [linked, setLinked] = useState<LinkedSaveSet | null>(null);
   const [profile, setProfile] = useState("default");
   const [player, setPlayer] = useState("default");
@@ -27,12 +32,12 @@ export function LinkSaveSet({ agent, game, gameId, root }: Target) {
   }, [agent, game]);
 
   async function link() {
-    if (busy || !valid || linked) return;
+    if (busy || !valid || !foldersOk || linked) return;
     setBusy(true);
     setError("");
     try {
       const item = { agent, game, profile, player };
-      await tauriClient.linkSaveSet({ ...item, gameId, root, format });
+      await tauriClient.linkSaveSet({ ...item, gameId, root, format, ...(multiple ? { extraRoots } : {}) });
       setLinked(item);
     } catch (err) {
       setError(normalizeCommandError(err).message);
@@ -50,9 +55,12 @@ export function LinkSaveSet({ agent, game, gameId, root }: Target) {
           <p role="status">Vinculado a {linked.player} · {linked.profile}. Compare as cópias em Pendências.</p>
         ) : (
           <div style={{ display: "grid", gap: 10, marginTop: 12, overflowWrap: "anywhere" }}>
-            <p>{game} · {root}</p>
+            <p>{game}</p>
+            <ol>{paths.map((path, i) => <li key={i}>{path}</li>)}</ol>
+            {multiple && <p>Confira se as pastas estão na mesma ordem nos dois PCs. A primeira corresponde à primeira do outro PC e assim por diante.</p>}
+            {!foldersOk && <p role="alert">Confira os caminhos completos. Use até 16 pastas distintas no PC e uma no recompilado.</p>}
             <p className={styles.meta}>
-              Use uma pasta exclusiva e o mesmo jogador, perfil e formato nos dois aparelhos.
+              Use pastas exclusivas deste jogo e o mesmo jogador, perfil e formato nos dois aparelhos.
               Guarde uma cópia separada e feche o jogo antes de vincular.
             </p>
             <label className={styles.policyField}>
@@ -72,15 +80,15 @@ export function LinkSaveSet({ agent, game, gameId, root }: Target) {
                 <option value="jksv-v1">JKSV</option>
               </select>
             </label>
-            <Button disabled={busy || !valid} onClick={() => setConfirm(true)}>Vincular pasta…</Button>
+            <Button disabled={busy || !valid || !foldersOk} onClick={() => setConfirm(true)}>{label}…</Button>
             {error && <p role="alert">{error}</p>}
           </div>
         )}
       </details>
-      <ConfirmDialog open={confirm} busy={busy} title="Usar esta pasta no piloto?"
-        description={`${game} · ${player} · ${profile} · ${format} · ${root}`}
-        consequence="A próxima sincronização poderá transferir todos os arquivos da pasta. Este jogo passará a usar conjuntos em lugar do WebDAV. Não há conversão de saves."
-        confirmLabel="Vincular pasta" onConfirm={() => void link()} onCancel={() => setConfirm(false)} />
+      <ConfirmDialog open={confirm} busy={busy} title={multiple ? "Usar estas pastas no piloto?" : "Usar esta pasta no piloto?"}
+        description={`${game} · ${player} · ${profile} · ${format} · ${paths.join(" · ")}`}
+        consequence="A próxima sincronização poderá transferir todos os arquivos das pastas indicadas. Este jogo passará a usar conjuntos em lugar do WebDAV. Não há conversão de saves."
+        confirmLabel={label} onConfirm={() => void link()} onCancel={() => setConfirm(false)} />
     </Panel>
   );
 }

@@ -1912,9 +1912,9 @@ export function GameDetailPage({
       {detail && detailTab === "options" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           {canRestore && backend.isTauri && <>
-            {matchedPcGame?.accessible && matchedPcGame.path && matchedPcGame.enabled && (
+            {matchedPcGame?.accessible && matchedPcGame.saveDirs?.[0] && matchedPcGame.enabled && (
               <LinkSaveSet key={`pc-${detail.id}`} agent="pc" game={matchedPcGame.name}
-                gameId={detail.id} root={matchedPcGame.path} />
+                gameId={detail.id} root={matchedPcGame.saveDirs[0]} extraRoots={matchedPcGame.saveDirs.slice(1)} />
             )}
             {matchedSwitchGame?.exists && (
               <LinkSaveSet key={`switch-${detail.id}`} agent="switch" game={matchedSwitchGame.name}
