@@ -216,6 +216,18 @@ def parse_manifest(raw: str) -> dict:
     return data
 
 
+def validate_format(format_id: str, manifest: dict) -> None:
+    if format_id == "retroarch-sram-v1":
+        for entry in manifest["files"] + manifest["deleted"]:
+            path = PurePosixPath(entry["path"].lower())
+            if (
+                "states" in path.parts
+                or ".state" in path.name
+                or path.suffix not in {".srm", ".sav", ".rtc"}
+            ):
+                raise InvalidSet("Use uma pasta exclusiva de SRAM, sem estados de emulação.")
+
+
 def validate_successor(base: dict | None, proposed: dict) -> None:
     """Absence alone is never authorization to remove an existing file."""
     if base is not None and proposed["roots"] != base["roots"]:

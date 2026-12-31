@@ -241,3 +241,30 @@ class SaveSetApiTests(TestCase):
                 self.send(manifest(entry(), base=receipt["revision"]), url=url).status_code, 400
             )
         self.assertEqual(SaveSet.objects.count(), 1)
+
+    def test_recover_receipt_is_scoped_to_device_and_binding(self):
+        first = self.send(manifest(entry())).json()["receipt"]
+        second = self.send(
+            manifest(entry(payload=b"2"), base=first["revision"]), b"2", self.b
+        ).json()["receipt"]
+        url = self.url + "?operation=" + first["operation"]
+        data = self.a.get(url).json()
+        self.assertEqual(data["operation_receipt"], first)
+        self.assertEqual(data["head"]["receipt"], second)
+        self.assertIsNone(self.b.get(url).json()["operation_receipt"])
+        self.assertIsNone(self.a.get(url.replace("/main/", "/other/")).json()["operation_receipt"])
+        self.assertEqual(self.a.get(self.url + "?operation=bad").status_code, 400)
+        self.assertIsNone(data["head"]["confirmed_at"])
+        self.a.post(
+            self.revision(second) + "confirm/",
+            {"content_id": second["content_id"]},
+            content_type="application/json",
+        )
+        self.assertTrue(self.a.get(url).json()["head"]["confirmed_at"])
+
+    def test_retroarch_sram_rejects_states_even_from_legacy_clients(self):
+        url = self.url.replace("raw-v1", "retroarch-sram-v1")
+        for path in ("slot.state", "States/slot.srm", "game.state1.sav", "game.bin"):
+            self.assertEqual(self.send(manifest(entry(path)), url=url).status_code, 400)
+        self.assertFalse(SaveSetRevision.objects.exists())
+        self.assertEqual(self.send(manifest(entry("snes/slot.srm")), url=url).status_code, 200)

@@ -92,6 +92,7 @@ internal class SetTree(entries: List<SetEntry>) {
 internal data class SetHead(
     val set: String, val device: Long, val revision: String?, val tree: SetTree?,
     val confirmed: Boolean, val origin: String, val created: String?,
+    val recoveredRevision: String? = null,
 )
 
 internal class SaveSetTransport(private val endpoint: String, private val token: String) {
@@ -129,19 +130,24 @@ internal class SaveSetTransport(private val endpoint: String, private val token:
         return id
     }
 
-    fun head(): SetHead {
-        val data = json()
+    fun head(operation: String? = null, content: String? = null): SetHead {
+        val suffix = if (operation != null) "?operation=" + UUID.fromString(operation) else ""
+        val data = json(suffix)
         require(data.getInt("schema") == 1 && data.getBoolean("uploads_enabled"))
         val set = data.getString("set")
         val device = data.getLong("device")
         require(digestPattern.matches(set) && device > 0 && data.has("head"))
         if (data.isNull("head")) return SetHead(set, device, null, null, false, "", null)
+        val recovered = data.optJSONObject("operation_receipt")?.takeIf { it.getBoolean("accepted") }?.let {
+            require(it.getLong("device") == device && content != null && digestPattern.matches(content))
+            receipt(it, set, requireNotNull(operation), content)
+        }
         val head = data.getJSONObject("head")
         val manifest = head.getJSONObject("manifest")
         val tree = SetTree.parse(manifest)
         val id = receipt(head.getJSONObject("receipt"), set, manifest.getString("operation"), tree.content)
         return SetHead(set, device, id, tree, head.getBoolean("confirmed_here"),
-            head.optString("device_name", "Nuvem"), head.optString("created_at", ""))
+            head.optString("device_name", "Nuvem"), head.optString("created_at", ""), recovered)
     }
 
     fun publish(head: SetHead, local: SetTree, files: Map<String, File>, operation: String): String {

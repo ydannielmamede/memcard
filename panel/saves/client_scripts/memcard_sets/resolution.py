@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from .contract import InvalidSet, decide
+from .contract import InvalidSet, decide, validate_format
 from .linux import _apply, _atomic_write_json, _capture, _identity, _paths, _sync_directory
 
 
@@ -29,6 +29,7 @@ def _review(client):
     remote = head["manifest"]
     if not local or _paths(local) != _paths(remote):
         raise InvalidSet("Os arquivos das versões diferem. Revise as pastas e os backups.")
+    validate_format(client.url.path.split("/")[-2], local)
     receipt = head["receipt"]
     base = state["base"]
     decision = decide(
@@ -55,6 +56,10 @@ def _review(client):
         "remote": receipt["device"],
         "remote_name": head.get("device_name"),
         "uploaded": head.get("created_at"),
+        "confirmed_at": head.get("confirmed_at"),
+        "confirmed_here": head["confirmed_here"] and base == receipt and decision == "confirm",
+        "pending": bool(state.get("pending")),
+        "format": client.url.path.split("/")[-2],
         "revision": receipt["revision"],
         "action": decision,
         "undo": can_undo,

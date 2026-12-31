@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from functools import wraps
+from uuid import UUID
 
 from django.conf import settings
 from django.core.paginator import EmptyPage, Paginator
@@ -67,6 +68,9 @@ def _receipt(revision):
 
 
 def _metadata(revision, device):
+    applied = (
+        revision.confirmations.filter(device_id=device).values_list("applied_at", flat=True).first()
+    )
     return {
         "receipt": _receipt(revision),
         "manifest": revision.manifest,
@@ -74,7 +78,8 @@ def _metadata(revision, device):
         "device_name": Device.objects.filter(pk=revision.device_id)
         .values_list("name", flat=True)
         .first(),
-        "confirmed_here": revision.confirmations.filter(device_id=device).exists(),
+        "confirmed_here": applied is not None,
+        "confirmed_at": applied.isoformat() if applied else None,
     }
 
 
@@ -85,11 +90,22 @@ def save_set(request, binding, device):
     keys = settings.SAVE_SET_PUBLISH_KEYS
     enabled = settings.ALLOW_RESTORE and ("*" in keys or binding.key in keys)
     if request.method == "GET":
+        previous = None
+        if "operation" in request.GET:
+            try:
+                operation = UUID(request.GET["operation"])
+            except ValueError as exc:
+                raise InvalidSet("Identificador de operação inválido.") from exc
+            previous = SaveSetRevision.objects.filter(
+                collection_id=binding.key, device_id=device, operation=operation
+            ).first()
         collection = SaveSet.objects.select_related("head").filter(pk=binding.key).first()
         return JsonResponse(
             {
                 "schema": 1,
                 "uploads_enabled": enabled,
+                "operation_receipt": _receipt(previous) if previous else None,
+                "capabilities": ["operation-receipt-v1", "confirmed-at-v1"],
                 "set": binding.key,
                 "device": device,
                 "head": _metadata(collection.head, device)

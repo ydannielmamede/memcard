@@ -43,6 +43,36 @@ class SaveSetBindingTest {
         }
     }
 
+    @Test fun recoveredReceiptDoesNotMarkNewerHeadAsApplied() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/save_set_main.json"))
+            .bufferedReader().use { it.readText() }
+        MockWebServer().use { server ->
+            val url = "http://127.0.0.1:${server.port}"
+            val file = File(tmp.root, "link.json")
+            val game = game(tmp.newFolder())
+            server.enqueue(MockResponse().setBody(fixture))
+            val link = SaveSetBinding.bind(file, game, url, "token", 1, "default", "main", "raw-v1")
+            server.enqueue(MockResponse().setBody(fixture))
+            val old = link.head()
+            val content = digest("previous upload")
+            val operation = link.operation(content, old)
+            val revision = java.util.UUID.randomUUID().toString()
+            val prior = JSONObject().put("device", old.device).put("set", old.set)
+                .put("revision", revision).put("head_at_decision", revision)
+                .put("accepted", true).put("content_id", content).put("operation", operation)
+            server.enqueue(MockResponse().setBody(JSONObject(fixture).put("operation_receipt", prior).toString()))
+            val restarted = SaveSetBinding.open(file, game, url, "token")
+            val current = restarted.head()
+            assertEquals(content, restarted.comparisonBase(current))
+            assertEquals(revision, current.recoveredRevision)
+            assertNull(restarted.base)
+            assertEquals(SaveSetPolicy.Decision.APPLY, SaveSetPolicy.decide(
+                restarted.comparisonBase(current), content, current.tree?.content, true, true, false))
+            assertEquals(SaveSetPolicy.Decision.CONFLICT, SaveSetPolicy.decide(
+                restarted.comparisonBase(current), digest("offline"), current.tree?.content, true, true, false))
+        }
+    }
+
     @Test fun retroArchOptInDoesNotIncludeStateFiles() {
         val folder = tmp.newFolder()
         File(folder, "sample.state1").writeText("paused")

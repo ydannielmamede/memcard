@@ -17,7 +17,19 @@ internal class SaveSetBinding private constructor(
     val label: String get() = "${state.getString("player")} · ${state.getString("profile")} · ${state.getString("format")}"
     val base: String? get() = state.optString("base").ifEmpty { null }
 
-    fun head(): SetHead = transport.head().also {
+    fun head(): SetHead {
+        val content = state.optString("pendingContent").ifEmpty { null }
+        val operation = if (content != null) state.getString("operation") else null
+        val head = transport.head(operation, content)
+        verify(head)
+        return head
+    }
+
+    // A receipt proves publication only. The phone must still reread the files before acknowledging.
+    fun comparisonBase(head: SetHead): String? =
+        if (head.recoveredRevision == null) base else state.getString("pendingContent")
+
+    private fun verify(it: SetHead) {
         if (state.getString("format") == "retroarch-sram-v1") {
             check(it.tree?.paths?.all { path -> !DirectTree.isState(path) &&
                 File(path).extension.lowercase() in setOf("srm", "sav", "rtc") } != false)
@@ -31,7 +43,7 @@ internal class SaveSetBinding private constructor(
         val pending = digest("${head.revision}/$content")
         if (state.optString("pending") == pending) return state.getString("operation")
         val operation = UUID.randomUUID().toString()
-        state.put("pending", pending).put("operation", operation)
+        state.put("pending", pending).put("operation", operation).put("pendingContent", content)
         persist()
         return operation
     }
@@ -39,7 +51,12 @@ internal class SaveSetBinding private constructor(
     fun acknowledge(head: SetHead) {
         val content = requireNotNull(head.tree?.content)
         if (base == content && state.optString("revision") == head.revision && !state.has("pending")) return
-        state.put("base", content).put("revision", head.revision)
+        recordBase(content, requireNotNull(head.revision))
+    }
+
+    private fun recordBase(content: String, revision: String) {
+        state.put("base", content).put("revision", revision)
+        state.remove("pendingContent")
         state.remove("pending")
         state.remove("operation")
         persist()

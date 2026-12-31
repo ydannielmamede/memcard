@@ -160,7 +160,7 @@ class SyncEngine(
         val staged = stageLocalFiles(game, provider, workDir)
         val local = SetTree.local(staged)
         check(sizes == local.files.associate { it.path to it.size } && link.inspect(game) == sizes)
-        val decision = SaveSetPolicy.decide(link.base, local.content, remote?.content, true, true, busy(game))
+        val decision = SaveSetPolicy.decide(link.comparisonBase(head), local.content, remote?.content, true, true, busy(game))
         val tag = "set:${head.revision}"
         val dao = db.cachedConflictDao()
         val choice = if (force == null) decision else {
@@ -224,10 +224,15 @@ class SyncEngine(
         check(final.revision == revision && result.content == (if (choice == SaveSetPolicy.Decision.PUBLISH) local.content else remote?.content))
         if (choice != SaveSetPolicy.Decision.CONFIRM || !final.confirmed) {
             val readBack = stageLocalFiles(game, provider, File(workDir, "confirm"))
-            check(SetTree.local(readBack).content == result.content) { "O aparelho ainda precisa confirmar a versão." }
+            check(SetTree.local(readBack).content == result.content &&
+                link.inspect(game) == result.files.associate { it.path to it.size }) {
+                "O aparelho ainda precisa confirmar a versão."
+            }
             checkSession()
+            link.acknowledge(final)
             if (!final.confirmed) link.transport.confirm(final)
-            check(link.head().revision == revision) { "Uma nova revisão está disponível." }
+            val latest = link.head()
+            check(latest.revision == revision && latest.confirmed) { "Uma nova revisão está disponível." }
         }
         link.acknowledge(final)
         val current = requireNotNull(db.monitoredGameDao().getById(game.id))

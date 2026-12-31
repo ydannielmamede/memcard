@@ -13,6 +13,7 @@ from ..client_scripts.memcard_sets.contract import (
     InvalidSet,
     content_id,
     parse_manifest,
+    validate_format,
     validate_successor,
 )
 from ..models import SaveSet, SaveSetChunk, SaveSetConfirmation, SaveSetRevision
@@ -45,6 +46,7 @@ def _stage(manifest, payload, staged):
 
 def publish(binding: Binding, device_id: int, raw: str, payload) -> SaveSetRevision:
     manifest = parse_manifest(raw)
+    validate_format(binding.format, manifest)
     with tempfile.TemporaryFile() as staged:
         _stage(manifest, payload, staged)
         return _publish_verified(binding, device_id, manifest, staged)

@@ -10,6 +10,12 @@ A rota base é `/api/v1/games/{game_id}/save-sets/{player}/{profile}/{format}/`.
 
 Um GET retorna `schema`, `set`, `device`, `uploads_enabled` e `head`. No primeiro acesso, `head` vale `null`. Um cliente deve suspender o envio automático se a rota estiver indisponível ou se o servidor não reconhecer o formato. Guardar o vínculo e o endereço do servidor junto à última base aplicada.
 
+### Recuperar uma resposta perdida
+
+Quando o GET anuncia `operation-receipt-v1` em `capabilities`, a consulta `?operation=<uuid>` também devolve `operation_receipt`. A resposta é nula se o identificador não pertence a esse aparelho e conjunto. O cliente confere operação, conteúdo, aparelho, conjunto e aceitação. Uma publicação recuperada serve de base comum para comparar a cópia local com a revisão atual. Uma confirmação continua exigindo a verificação dos arquivos. O horário `confirmed_at` é exclusivo do aparelho autenticado.
+
+No formato `retroarch-sram-v1`, cada caminho deve terminar em `.srm`, `.sav` ou `.rtc`. Pastas `states` e arquivos com `.state` no nome são recusados mesmo com uma dessas extensões. Use o mesmo núcleo, versão e região nas duas pontas.
+
 ## Publicação
 
 POST na rota base com `multipart/form-data`. O campo textual `manifest` contém o JSON. O arquivo `payload` contém os bytes concatenados na ordem crescente de raiz e caminho, comparados por ponto de código Unicode. Abaixo, o arquivo da raiz `meta` contém a letra ASCII a e o da raiz `slots` contém a letra ASCII b. O corpo binário é `ab`, sem quebra de linha.

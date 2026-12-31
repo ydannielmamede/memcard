@@ -193,10 +193,16 @@ def check_linux_round_trip(url, game_id):
                 pass
             else:
                 raise AssertionError("expected lost receipt")
-        assert a.sync() == "confirm"
         assert b.sync() == "apply"
         verify(b, b"third")
         assert SaveSetRevision.objects.count() == initial_count + 3
+        save(b, b"fourth")
+        assert b.sync() == "publish"
+        with patch.object(a, "_publish", side_effect=AssertionError("lost receipt replayed")):
+            assert a.sync() == "apply"
+        verify(a, b"fourth")
+        assert SaveSetRevision.objects.count() == initial_count + 4
+        print("Receipt recovered after a second device advanced. No duplicate revision.")
         save(a, b"offline")
         save(b, b"online")
         assert b.sync() == "publish"

@@ -25,6 +25,7 @@ from .contract import (
     local_path,
     parse_manifest,
     resolve_roots,
+    validate_format,
 )
 
 BLOCK = 128 * 1024
@@ -403,7 +404,12 @@ class LinuxSaveSet:
         return _Reply(response)
 
     def _head(self):
-        info = self._request("GET").json()
+        suffix = ""
+        if self.state_file.exists():
+            pending = json.loads(self.state_file.read_text()).get("pending")
+            if pending:
+                suffix = "?operation=" + str(UUID(pending["operation"]))
+        info = self._request("GET", suffix).json()
         if self.expected and self.expected != (info["set"], info["device"]):
             raise InvalidSet("Conta ou aparelho divergente. Confira o pareamento.")
         if info["schema"] != 1:
@@ -412,6 +418,7 @@ class LinuxSaveSet:
         if head:
             receipt = head["receipt"]
             parsed = parse_manifest(json.dumps(head["manifest"]))
+            validate_format(self.url.path.split("/")[-2], parsed)
             if (
                 not receipt["accepted"]
                 or receipt["set"] != info["set"]
@@ -434,7 +441,7 @@ class LinuxSaveSet:
             )
             body.write(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode())
             body.write(
-                f'\r\n--{boundary}\r\nContent-Disposition: form-data; '
+                f"\r\n--{boundary}\r\nContent-Disposition: form-data; "
                 'name="payload"; filename="set.bin"\r\n\r\n'.encode()
             )
             for root, path in sorted(_paths(snapshot)):
@@ -539,6 +546,24 @@ class LinuxSaveSet:
             return "confirm"
         local = _capture(self.roots)
         local_id = _identity(local)
+        if local:
+            validate_format(self.url.path.split("/")[-2], local)
+        pending = state.get("pending")
+        recovered = info.get("operation_receipt")
+        if pending and recovered and not reviewed:
+            if (
+                recovered["device"] != info["device"]
+                or recovered["set"] != info["set"]
+                or recovered["operation"] != pending["operation"]
+                or recovered["content_id"] != pending["content"]
+                or recovered["revision"] != str(UUID(recovered["revision"]))
+            ):
+                raise InvalidSet("Recibo da operação pendente incompatível.")
+            if recovered["accepted"] and recovered["head_at_decision"] == recovered["revision"]:
+                # The server committed our snapshot before the reply was lost. This is
+                # the common ancestor even if both players have since made new progress.
+                base = recovered
+                _atomic_write_json(self.state_file, {"binding": binding, "base": base})
         if reviewed and local_id != reviewed[1]:
             return "defer"
         remote_id = head["receipt"]["content_id"] if head else None
@@ -603,4 +628,6 @@ class LinuxSaveSet:
         if not ack["ok"] or ack["revision"] != revision or ack["device"] != info["device"]:
             raise InvalidSet("Confirmação de aparelho inválida.")
         latest = self._head()["head"]
-        return action if latest and latest["receipt"] == receipt else "defer"
+        if not latest or latest["receipt"] != receipt or not latest["confirmed_here"]:
+            return "defer"
+        return action
