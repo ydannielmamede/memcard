@@ -209,6 +209,7 @@ export function LocalLibrariesPanel({ isTauri }: LocalLibrariesPanelProps) {
           [id]: {
             libraryId: id,
             pcGamesFound: ["Hades II", "Megabonk"],
+            heroicGamesFound: ["Example"],
             recompsFound: ["TotK Recomp"],
             prefixesFound: ["hades-ii"],
             romFoldersFound: ["snes"],

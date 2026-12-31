@@ -1108,6 +1108,7 @@ pub fn hydrate_install_dir_save_paths_in_config(config_path: &Path) -> AppResult
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SteamWrapperProbe {
+    pub heroic_runner: Option<String>,
     pub is_non_steam: bool,
     pub active: bool,
     pub matched: bool,
@@ -1525,6 +1526,7 @@ pub fn probe_steam_game_wrapper_in_files(
         return None;
     }
 
+    let mut shortcut_runner = None;
     let mut sc_matched_any = false;
     let mut sc_all_active = true;
     let mut sc_stale = false;
@@ -1536,6 +1538,9 @@ pub fn probe_steam_game_wrapper_in_files(
         for aid in &clean_ids {
             if let Some(lo) = entries.get(*aid) {
                 sc_matched_any = true;
+                if let Some((runner, _)) = super::heroic::shortcut_identity(lo) {
+                    shortcut_runner = Some(runner.to_owned());
+                }
                 if lo.contains("/.mount_") {
                     sc_stale = true;
                     sc_all_active = false;
@@ -1547,6 +1552,7 @@ pub fn probe_steam_game_wrapper_in_files(
     }
     if sc_matched_any {
         return Some(SteamWrapperProbe {
+            heroic_runner: shortcut_runner,
             is_non_steam: true,
             active: sc_all_active,
             matched: true,
@@ -1556,6 +1562,7 @@ pub fn probe_steam_game_wrapper_in_files(
     }
     if config_is_non_steam && !shortcuts_files.is_empty() {
         return Some(SteamWrapperProbe {
+            heroic_runner: None,
             is_non_steam: true,
             active: false,
             matched: false,
@@ -1585,6 +1592,7 @@ pub fn probe_steam_game_wrapper_in_files(
     }
     if lc_matched_any {
         return Some(SteamWrapperProbe {
+            heroic_runner: None,
             is_non_steam: false,
             active: lc_all_active,
             matched: true,
@@ -2495,6 +2503,12 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             .get("auto_sync_disabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        // A Steam shortcut can launch a Heroic installation. Keep its Steam identity intact.
+        let mut heroic_runner = obj.get("heroic")
+            .and_then(|binding| binding.get("runner"))
+            .and_then(Value::as_str)
+            .filter(|runner| matches!(*runner, "legendary" | "gog" | "nile"))
+            .map(str::to_owned);
         if launcher == "steam" {
             let mut ids: Vec<String> = Vec::new();
             if let Some(id) = obj.get("app_id").and_then(Value::as_str).map(str::trim) {
@@ -2517,6 +2531,7 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
                 .unwrap_or("");
             if let Some(probe) = probe_steam_game_wrapper(&ids, is_non_steam, sc_path) {
                 is_non_steam = probe.is_non_steam;
+                heroic_runner = heroic_runner.or(probe.heroic_runner);
                 wrapped = probe.active;
             }
         }
@@ -2555,6 +2570,7 @@ fn parse_configured_games(raw_json: &str) -> AppResult<Vec<PcConfiguredGameDto>>
             enabled,
             wrapped,
             launcher,
+            heroic_runner,
             path,
             accessible,
             conflict_policy,
@@ -4009,6 +4025,30 @@ mod tests {
         buf.push(8);
         buf.push(8);
         buf
+    }
+
+    #[test]
+    fn heroic_store_survives_steam_alias_and_explicit_shortcut() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shortcuts.vdf");
+        let raw = build_sample_shortcuts_vdf(&[(
+            3021000234, "Example", r#"--no-gui "heroic://launch?appName=123&runner=gog""#,
+        )]);
+        fs::write(&path, raw).unwrap();
+        let config = serde_json::json!({"games": [
+            {"name":"Example", "launcher":"steam", "app_id":"3021000234", "shortcuts_vdf_path":path},
+            {"name":"Other", "launcher":"steam", "is_non_steam":true,
+             "heroic":{"runner":"legendary", "app_id":"epic-id", "status":"ready"}},
+            {"name":"Standalone", "launcher":"steam", "is_non_steam":true},
+            {"name":"Native", "launcher":"steam"}
+        ]});
+        let games = parse_configured_games(&config.to_string()).unwrap();
+        assert_eq!(games[0].heroic_runner.as_deref(), Some("gog"));
+        assert_eq!(games[0].launcher, "steam");
+        assert!(games[0].is_non_steam);
+        assert_eq!(games[1].heroic_runner.as_deref(), Some("legendary"));
+        assert!(games[2].heroic_runner.is_none() && games[2].is_non_steam);
+        assert!(games[3].heroic_runner.is_none() && !games[3].is_non_steam);
     }
 
     #[test]

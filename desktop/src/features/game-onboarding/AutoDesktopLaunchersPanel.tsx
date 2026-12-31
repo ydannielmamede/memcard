@@ -80,8 +80,8 @@ export function AutoDesktopLaunchersPanel({
             </span>
           </div>
           <p className={styles.subtitle}>
-            Gerados com ícone real (grid → librarycache → SGDB Icons) usando{" "}
-            <code>steam://rungameid/&lt;id&gt;</code>.
+            Jogos vinculados ao Heroic abrem direto por ele. Para jogar pela Steam,
+            use a biblioteca, o Big Picture ou a opção “Abrir pela Steam” no menu do atalho.
           </p>
         </div>
         <div className={styles.controls}>

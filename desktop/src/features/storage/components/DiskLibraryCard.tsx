@@ -57,7 +57,7 @@ function statusMeta(status: LibraryStatus): {
 }
 
 const SUBDIR_LABELS: Array<{ key: keyof StorageLibrarySubdirsDto; label: string }> = [
-  { key: "pcGames", label: "Windows (Proton)" },
+  { key: "pcGames", label: "PC e Heroic" },
   { key: "recomps", label: "Nativos / Recompilados" },
   { key: "prefixes", label: "Prefixos Proton" },
   { key: "roms", label: "ROMs" },
@@ -282,6 +282,12 @@ export function DiskLibraryCard({
           : "Nenhuma subpasta habilitada."}
       </p>
 
+      {library.isDefault && library.subdirs.pcGames && library.status === "online" ? (
+        <p className={styles.libraryPath}>
+          Pasta do Heroic <code>{library.rootPath}/heroic/</code>
+        </p>
+      ) : null}
+
       {library.issues.length > 0 ? (
         <Callout tone={library.status === "offline" ? "info" : "warning"}>
           <ul className={styles.issuesList}>
@@ -295,6 +301,7 @@ export function DiskLibraryCard({
       {scanResult ? (
         <Callout tone="info">
           Scan rápido ({scanResult.durationMs} ms): {pluralize(scanResult.pcGamesFound.length, "jogo Windows", "jogos Windows")} ·{" "}
+          {pluralize(scanResult.heroicGamesFound.length, "pasta do Heroic", "pastas do Heroic")} ·{" "}
           {pluralize(scanResult.recompsFound.length, "nativo/recompilado", "nativos/recompilados")} ·{" "}
           {pluralize(scanResult.prefixesFound.length, "ambiente", "ambientes")} ·{" "}
           {pluralize(scanResult.romFoldersFound.length, "pasta de ROM", "pastas de ROM")}.

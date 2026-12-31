@@ -325,7 +325,7 @@ export function AddLibraryDialog({
                   checked={subdirs.pcGames}
                   onChange={(e) => setSubdirs((p) => ({ ...p, pcGames: e.target.checked }))}
                 />
-                <span>pc-games/ (Windows · Proton)</span>
+                <span>pc-games/ e heroic/ (jogos de PC)</span>
               </label>
               <label className={styles.checkboxLabel}>
                 <input

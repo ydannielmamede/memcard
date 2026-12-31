@@ -503,6 +503,7 @@ export type PcConfiguredGameDto = {
   enabled: boolean;
   wrapped: boolean;
   launcher: string;
+  heroicRunner?: "legendary" | "gog" | "nile" | null;
   path: string | null;
   accessible: boolean;
   conflictPolicy?: string;
@@ -863,6 +864,7 @@ export type StorageLibrarySyncResultDto = {
 export type StorageLibraryScanResultDto = {
   libraryId: string;
   pcGamesFound: string[];
+  heroicGamesFound: string[];
   recompsFound: string[];
   prefixesFound: string[];
   romFoldersFound: string[];

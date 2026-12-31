@@ -27,7 +27,7 @@ import type {
 import { AddGameSheet } from "../game-onboarding/AddGameSheet";
 import { UninstallGameSheet } from "../game-onboarding/UninstallGameSheet";
 import { findSelectedJksvProfile } from "../switch-sync/jksvProfiles";
-import { buildLocalOnlyGames, type LocalOnlyGame } from "./localGames";
+import { buildLocalOnlyGames, catalogOrigins, pcOrigin, type LocalOnlyGame, type PcOrigin } from "./localGames";
 import { GameCard } from "./components/GameCard";
 import { GameCover, pickFallbackPalette, shortCoverLabel } from "./components/GameCover";
 import { GamesTable } from "./components/GamesTable";
@@ -48,8 +48,8 @@ function computeGridCols(containerWidth: number): number {
 }
 
 type UnifiedGameItem =
-  | { kind: "local"; local: LocalOnlyGame }
-  | { kind: "server"; game: GameSummaryDto };
+  | { kind: "local"; local: LocalOnlyGame; origin: PcOrigin | null }
+  | { kind: "server"; game: GameSummaryDto; origin: PcOrigin | null };
 
 /**
  * Catálogo de jogos — Figma frame `3:133` (Obsidian + Electric Lime).
@@ -82,6 +82,7 @@ export function GamesPage({ variant }: { variant?: string }) {
     isPc?: boolean;
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [originFilter, setOriginFilter] = useState("");
   const [platform, setPlatform] = useState(activeVariant === "platform-pc" ? "PC" : "");
   const [favoritesOnly, setFavoritesOnly] = useState(activeVariant === "favorites");
   const [conflictsOnly, setConflictsOnly] = useState(false);
@@ -115,6 +116,7 @@ export function GamesPage({ variant }: { variant?: string }) {
   }, [backend.isTauri]);
 
   useEffect(() => {
+    setOriginFilter("");
     setPlatform(activeVariant === "platform-pc" ? "PC" : "");
     setFavoritesOnly(activeVariant === "favorites");
     setViewMode(activeVariant === "table" ? "table" : "cards");
@@ -348,17 +350,28 @@ export function GamesPage({ variant }: { variant?: string }) {
     return base;
   }, [backend.switchAgent?.games, conflictsOnly, data, isDisplaySplitPlatform, pendingOnly, platform, syncStatusMap]);
 
+  const origins = useMemo(() => {
+    const games = backend.pcAgent?.games ?? [];
+    const available = new Set(games.map(pcOrigin).filter((value): value is PcOrigin => value !== null));
+    return {
+      available: [...available].sort(),
+      catalog: catalogOrigins(games, data?.games ?? []),
+    };
+  }, [backend.pcAgent?.games, data?.games]);
+
   const unifiedItems = useMemo<UnifiedGameItem[]>(() => {
     const locals: UnifiedGameItem[] = filteredLocalOnlyGames.map((local) => ({
       kind: "local",
       local,
+      origin: pcOrigin(local.pcGame),
     }));
     const servers: UnifiedGameItem[] = displayedLiveGames.map((game) => ({
       kind: "server",
       game,
+      origin: origins.catalog.get(game.id) ?? null,
     }));
-    return [...locals, ...servers];
-  }, [displayedLiveGames, filteredLocalOnlyGames]);
+    return [...locals, ...servers].filter((item) => !originFilter || item.origin === originFilter);
+  }, [displayedLiveGames, filteredLocalOnlyGames, originFilter, origins]);
 
   const totalPages = Math.max(1, Math.ceil(unifiedItems.length / itemsPerPage));
   const safePage = Math.min(page, totalPages);
@@ -486,7 +499,9 @@ export function GamesPage({ variant }: { variant?: string }) {
         subtitle={
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span>
-              {data
+              {originFilter
+                ? `${pluralize(unifiedItems.length, "jogo", "jogos")} · ${originFilter}`
+                : data
                 ? localOnlyGames.length > 0
                   ? `${pluralize(data.total + localOnlyGames.length, "jogo", "jogos")} (${pluralize(data.total, "no servidor", "no servidor")} · ${pluralize(localOnlyGames.length, "só neste PC", "só neste PC")})`
                   : pluralize(data.total, "jogo catalogado", "jogos catalogados")
@@ -545,13 +560,14 @@ export function GamesPage({ variant }: { variant?: string }) {
           <div className={styles.pills}>
             <button
               type="button"
-              className={`${styles.pill} ${!favoritesOnly && !conflictsOnly && !pendingOnly && !platform ? styles.pillActive : ""}`}
+              className={`${styles.pill} ${!favoritesOnly && !conflictsOnly && !pendingOnly && !platform && !originFilter ? styles.pillActive : ""}`}
               onClick={() => {
                 setPage(1);
                 setFavoritesOnly(false);
                 setConflictsOnly(false);
                 setPendingOnly(false);
                 setPlatform("");
+                setOriginFilter("");
               }}
             >
               Todos
@@ -588,6 +604,20 @@ export function GamesPage({ variant }: { variant?: string }) {
                 {plat}
               </button>
             ))}
+            {origins.available.length > 0 || originFilter ? (
+              <select
+                aria-label="Origem do jogo"
+                className={`${styles.pill} ${styles.originFilter} ${originFilter ? styles.pillActive : ""}`}
+                value={originFilter}
+                onChange={(event) => {
+                  setPage(1);
+                  setOriginFilter(event.target.value);
+                }}
+              >
+                <option value="">Todas as origens</option>
+                {origins.available.map((origin) => <option key={origin}>{origin}</option>)}
+              </select>
+            ) : null}
             <button
               type="button"
               className={`${styles.pill} ${conflictsOnly ? styles.pillActive : ""}`}
@@ -624,7 +654,7 @@ export function GamesPage({ variant }: { variant?: string }) {
           <GameCardSkeletonGrid count={itemsPerPage} />
         ) : !loading &&
         !errorMsg &&
-        (data || localOnlyGames.length === 0) &&
+        (data || localOnlyGames.length === 0 || originFilter) &&
         unifiedItems.length === 0 ? (
           <Panel>
             <h2 className={styles.emptyTitle}>Nenhum jogo encontrado</h2>
@@ -678,7 +708,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                      {local.kind === "recomp" ? "Recompilados" : "PC"}
+                      {local.kind === "recomp" ? "Recompilados" : "PC"}{item.origin && ` · ${item.origin}`}
                     </span>
                     <span role="cell">0</span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
@@ -718,7 +748,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                       </span>
                     </span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
-                      {resolveGamePlatformLabel(game, backend.switchAgent?.games)}
+                      {resolveGamePlatformLabel(game, backend.switchAgent?.games)}{item.origin && ` · ${item.origin}`}
                     </span>
                     <span role="cell">{game.versionCount}</span>
                     <span role="cell" style={{ color: "var(--text-secondary)", fontSize: 13 }}>
@@ -851,7 +881,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                     <div className={styles.cardMetaRow}>
                       <div className={styles.cardMetaLeft}>
                         <span className={styles.platformPill}>
-                          {local.kind === "recomp" ? "Recompilados" : "PC"}
+                          {local.kind === "recomp" ? "Recompilados" : "PC"}{item.origin && ` · ${item.origin}`}
                         </span>
                       </div>
                       <span
@@ -973,7 +1003,7 @@ export function GamesPage({ variant }: { variant?: string }) {
                   </div>
                   <div className={styles.cardMetaRow}>
                     <div className={styles.cardMetaLeft}>
-                      <span className={styles.platformPill}>{platLabel}</span>
+                      <span className={styles.platformPill}>{platLabel}{item.origin && ` · ${item.origin}`}</span>
                       {prof ? <span className={styles.profilePill}>{prof}</span> : null}
                     </div>
                     {showConflict ? (

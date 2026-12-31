@@ -30,12 +30,23 @@ O agente reconhece o executável instalado e desconsidera DLCs. Para GOG e Nile 
 
 No Flatpak, a descoberta e a abertura não garantem que o aplicativo tenha acesso ao agente do host. A ativação automática do comando interno fica restrita ao Heroic nativo. Não use dois serviços de sincronização gravando simultaneamente na mesma pasta. A presença de um arquivo de configuração no prefixo criado pela Steam não comprova que o progresso foi capturado.
 
+### Instalação na biblioteca local
+
+Ao habilitar jogos de PC em uma biblioteca, o MemCard Desktop prepara `pc-games/` para jogos standalone e `heroic/` para instalações gerenciadas pelo Heroic. O monitor também cria a pasta em bibliotecas existentes quando o disco está disponível. A varredura de jogos standalone ignora `heroic/`. A identificação desses jogos continua a cargo do catálogo de instalações do Heroic.
+
+Para novas instalações, o MemCard usa `MemCardLibrary/heroic/` da biblioteca padrão de PC. Se o Heroic nativo estiver aberto, a atualização aguarda o fechamento. O MemCard faz backup das preferências antes de substituir o caminho original `~/Games/Heroic` ou um destino anterior em `MemCardLibrary/heroic/`. Outros destinos personalizados são preservados. No Flatpak, selecione a pasta no Heroic e confira o acesso ao disco. Jogos instalados e prefixos existentes permanecem onde estão.
+
+### Origem dos jogos de PC
+
+Em **Jogos**, use **Todas as origens** para filtrar a grade ou a lista. O MemCard identifica a origem pelos dados do agente local. Uma instalação do Heroic mantém essa identificação mesmo com um atalho na Steam. Os detalhes também mostram a loja quando disponível. Entradas nativas da Steam aparecem como **Steam**. Atalhos não Steam sem vínculo reconhecido com outro launcher e jogos cadastrados pelo executável de desktop aparecem como **Standalone**. Jogos identificados pelo Lutris têm categoria própria. Um save no servidor sem correspondência local fica sem indicação de origem.
+
 ### Detecção automática a partir do agente PC 1.3.30
 
 Mantenha o MemCard Desktop aberto ou na bandeja. Ative **Importar automaticamente** em **Jogos detectados nas pastas** para cadastrar instalações novas. O monitor verifica os arquivos de instalação e configuração do Heroic ao iniciar e em ciclos de aproximadamente cinco segundos. Alterações acionam uma conciliação local, sem backup ou consulta ao servidor durante a descoberta. A opção de descoberta completa do Ludusavi é independente.
 
 - Aguarde o jogo aparecer antes da primeira partida. Abra pelo Heroic ou por um atalho que chame o Heroic. Um executável aberto diretamente pode pular a autenticação e o monitor de partida.
 - Com a sincronização de atalhos ativada, o MemCard pode criar atalhos do Heroic no menu e, conforme a preferência, na área de trabalho. A criação na Steam exige um perfil único e a Steam fechada. Atalhos existentes têm prioridade.
+- Quando o agente identifica um jogo do Heroic em um atalho não Steam, o MemCard Desktop atualiza o `.desktop` gerenciado para abrir pelo Heroic. O ícone e o identificador da Steam são mantidos. Para abrir pela Steam, use a biblioteca, o Big Picture ou **Abrir pela Steam** nos menus de contexto compatíveis. Se a atualização automática estiver desativada, use **Sincronizar .desktop**.
 - O cadastro inicial pode existir sem save. Jogue, salve e feche. Confira a versão enviada antes de trocar de aparelho. O reconhecimento do título não garante cobertura dos caminhos de save pelo Ludusavi.
 - A opção de sincronização de saves da loja no Heroic pausa o MemCard para esse título. A configuração individual tem prioridade sobre o padrão global. O modo manual permanece válido após uma reinstalação.
 - Ao desinstalar, o cadastro e o histórico permanecem. Uma reinstalação com a mesma loja, identificador e raiz de configuração do Heroic pode mudar de pasta ou prefixo. A ausência temporária do disco e arquivos incompletos impedem a sincronização.

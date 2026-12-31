@@ -13,8 +13,8 @@ use crate::domain::models::{
     DesktopLauncherApplyResultDto, DesktopLauncherItemDto, DesktopLauncherPreviewDto,
     SteamDetectionDto,
 };
-use crate::infrastructure::local::pc_agent;
 use crate::infrastructure::local::vdf::{parse_shortcuts_file, ShortcutEntry};
+use crate::infrastructure::local::{heroic, pc_agent};
 
 const MANAGED_MARKER: &str = "X-MemCard-Managed=true";
 const LEGACY_SRM_MARKER: &str = "X-MemCard-SRM=true";
@@ -387,17 +387,18 @@ pub fn find_explicit_local_icon(entry: &ShortcutEntry, icon_dirs: &[PathBuf]) ->
         ids.push(entry.raw_app_id.as_str());
     }
 
-    for id in ids {
-        for dir in icon_dirs {
-            for ext in ICON_EXTENSIONS {
-                let candidate = dir.join(format!("{id}_icon.{ext}"));
-                if candidate.is_file() && is_valid_image_magic(&candidate) {
-                    return Some(candidate);
-                }
+    ids.into_iter().find_map(|id| find_grid_icon(id, icon_dirs))
+}
+
+pub(super) fn find_grid_icon(id: &str, icon_dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in icon_dirs {
+        for ext in ICON_EXTENSIONS {
+            let candidate = dir.join(format!("{id}_icon.{ext}"));
+            if candidate.is_file() && is_valid_image_magic(&candidate) {
+                return Some(candidate);
             }
         }
     }
-
     None
 }
 
@@ -427,38 +428,104 @@ pub fn steam_rungameid_64(app_id: &str) -> Option<u64> {
     Some((u64::from(parsed) << 32) | 0x0200_0000)
 }
 
-fn launcher_contents(entry: &ShortcutEntry, icon_path: Option<&Path>) -> String {
+fn launcher_contents(shortcut: &DiscoveredShortcut, icon_path: Option<&Path>) -> String {
+    let entry = &shortcut.entry;
     let launch_id = steam_rungameid_64(&entry.app_id)
         .map(|id| id.to_string())
         .unwrap_or_else(|| entry.app_id.clone());
+    let steam = format!("xdg-open steam://rungameid/{launch_id}");
+    let (program, command) = match &shortcut.heroic {
+        Some(launch) => (
+            launch.program,
+            format!("{} {}", launch.program, launch.args),
+        ),
+        None => ("xdg-open", steam.clone()),
+    };
     let mut lines = vec![
         "[Desktop Entry]".to_string(),
         "Version=1.0".to_string(),
         "Type=Application".to_string(),
         format!("Name={}", desktop_escape(&entry.name)),
-        format!("Exec=xdg-open steam://rungameid/{launch_id}"),
+        format!("Exec={command}"),
     ];
     if let Some(icon) = icon_path {
         lines.push(format!("Icon={}", desktop_escape(&icon.to_string_lossy())));
     }
-    lines.push("TryExec=xdg-open".to_string());
+    lines.push(format!("TryExec={program}"));
     lines.push("Terminal=false".to_string());
     lines.push("Categories=Game;".to_string());
     lines.push("StartupNotify=true".to_string());
     lines.push(MANAGED_MARKER.to_string());
     lines.push(format!("{APP_ID_KEY}={}", entry.app_id));
+    if shortcut.heroic.is_some() {
+        lines.push("Actions=Steam;".to_string());
+        lines.push("\n[Desktop Action Steam]".to_string());
+        lines.push("Name=Abrir pela Steam".to_string());
+        lines.push("Icon=steam".to_string());
+        lines.push(format!("Exec={steam}"));
+    }
 
     let mut content = lines.join("\n");
     content.push('\n');
     content
 }
 
+const HEROIC_MARKER: &str = "X-MemCard-Heroic=true";
+
+pub(super) fn heroic_contents(
+    name: &str,
+    program: &str,
+    args: &str,
+    icon: Option<&Path>,
+) -> String {
+    let icon = icon
+        .map(|path| desktop_escape(&path.to_string_lossy()))
+        .unwrap_or_else(|| "heroic".into());
+    format!("[Desktop Entry]\nType=Application\nName={}\nExec={program} {args}\nIcon={icon}\nTerminal=false\nCategories=Game;\n{HEROIC_MARKER}\n", desktop_escape(name))
+}
+
+fn desktop_target(
+    shortcut: &DiscoveredShortcut,
+    dirs: &[PathBuf],
+    icon: Option<&Path>,
+) -> (String, String) {
+    let entry = &shortcut.entry;
+    if let Some(launch) = &shortcut.heroic {
+        let filename = format!("memcard-heroic-{}.desktop", entry.app_id);
+        if entry.launch_options.contains("heroic://launch")
+            && dirs.iter().any(|dir| dir.join(&filename).is_file())
+        {
+            return (
+                filename,
+                heroic_contents(&entry.name, launch.program, &launch.args, icon),
+            );
+        }
+    }
+    (
+        format!("memcard-srm-{}.desktop", entry.app_id),
+        launcher_contents(shortcut, icon),
+    )
+}
+
 struct DiscoveredShortcut {
     entry: ShortcutEntry,
     icon_dirs: Vec<PathBuf>,
+    heroic: Option<heroic::DesktopLaunch>,
 }
 
 fn discover_all_shortcuts(steam_roots: &[PathBuf]) -> AppResult<Vec<DiscoveredShortcut>> {
+    let config = fs::read(pc_agent::default_pc_agent_config_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let games = config.as_ref().and_then(|doc| doc["games"].as_array());
+    let bindings = heroic::steam_bindings(games.map_or(&[], Vec::as_slice));
+    discover_with_bindings(steam_roots, &bindings)
+}
+
+fn discover_with_bindings(
+    steam_roots: &[PathBuf],
+    bindings: &heroic::SteamBindings<'_>,
+) -> AppResult<Vec<DiscoveredShortcut>> {
     let files = discover_shortcuts_files(steam_roots);
     let mut by_id: BTreeMap<String, DiscoveredShortcut> = BTreeMap::new();
 
@@ -489,6 +556,13 @@ fn discover_all_shortcuts(steam_roots: &[PathBuf]) -> AppResult<Vec<DiscoveredSh
                 by_id.insert(
                     entry.app_id.clone(),
                     DiscoveredShortcut {
+                        heroic: heroic::DesktopLaunch::for_shortcut(
+                            &entry,
+                            bindings
+                                .get(&(entry.app_id.as_str(), entry.exe.as_str()))
+                                .copied()
+                                .flatten(),
+                        ),
                         entry,
                         icon_dirs: icon_dirs.clone(),
                     },
@@ -585,6 +659,9 @@ enum TargetAction {
 }
 
 fn inspect_target_file(path: &Path, desired_content: &str) -> AppResult<TargetAction> {
+    if path.is_symlink() {
+        return Ok(TargetAction::PreserveExternal);
+    }
     if !path.exists() {
         return Ok(TargetAction::Create);
     }
@@ -594,12 +671,38 @@ fn inspect_target_file(path: &Path, desired_content: &str) -> AppResult<TargetAc
             path.display()
         ))
     })?;
+    // Only upgrade the exact generic shortcut generated by the Heroic monitor.
+    // A user-edited command or icon must survive subsequent artwork syncs.
+    if desired_content.lines().any(|line| line == HEROIC_MARKER) {
+        if existing == desired_content {
+            return Ok(TargetAction::Update { unchanged: true });
+        }
+        if let Some(icon) = desired_content
+            .lines()
+            .find(|line| line.starts_with("Icon="))
+        {
+            if existing == desired_content.replacen(icon, "Icon=heroic", 1) {
+                return Ok(TargetAction::Update { unchanged: false });
+            }
+        }
+        return Ok(TargetAction::PreserveExternal);
+    }
     if !is_managed_desktop_content(&existing) {
         return Ok(TargetAction::PreserveExternal);
     }
     Ok(TargetAction::Update {
         unchanged: existing == desired_content,
     })
+}
+
+pub(super) fn sync_heroic_desktop(path: &Path, content: &str) -> AppResult<()> {
+    if matches!(
+        inspect_target_file(path, content)?,
+        TargetAction::Create | TargetAction::Update { unchanged: false }
+    ) {
+        write_file_atomic(path, content.as_bytes(), Some(0o755))?;
+    }
+    Ok(())
 }
 
 fn resolve_icon_with_source(
@@ -655,9 +758,8 @@ pub fn preview_desktop_launchers(
     let mut preserved_external_count = 0usize;
 
     for shortcut in shortcuts {
-        let icon = find_explicit_local_icon(&shortcut.entry, &shortcut.icon_dirs);
-        let content = launcher_contents(&shortcut.entry, icon.as_deref());
-        let filename = format!("memcard-srm-{}.desktop", shortcut.entry.app_id);
+        let (icon, icon_source) = resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
+        let (filename, content) = desktop_target(&shortcut, &target_dirs, icon.as_deref());
 
         let mut preserved_path: Option<PathBuf> = None;
         let mut any_update = false;
@@ -686,18 +788,16 @@ pub fn preview_desktop_launchers(
         let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
             .map(|id| id.to_string())
             .unwrap_or_else(|| shortcut.entry.app_id.clone());
-        let (effective_icon, icon_source) =
-            resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
             launch_id,
             name: shortcut.entry.name,
-            icon_status: if effective_icon.is_some() {
+            icon_status: if icon.is_some() {
                 "local".to_string()
             } else {
                 "missing".to_string()
             },
-            icon_path: effective_icon.map(|p| p.to_string_lossy().into_owned()),
+            icon_path: icon.map(|p| p.to_string_lossy().into_owned()),
             desktop_path: display_path.to_string_lossy().into_owned(),
             action,
             icon_source,
@@ -726,6 +826,27 @@ pub fn apply_desktop_launchers(
     desktop_dir: &Path,
 ) -> AppResult<DesktopLauncherApplyResultDto> {
     let shortcuts = discover_all_shortcuts(steam_roots)?;
+    apply_shortcuts(shortcuts, apps_dir, desktop_dir)
+}
+
+// A new binding can arrive after the original Steam .desktop was already written.
+pub(super) fn refresh_heroic_launchers(
+    steam_roots: &[PathBuf],
+    apps_dir: &Path,
+    desktop_dir: &Path,
+    bindings: &heroic::SteamBindings<'_>,
+) -> AppResult<DesktopLauncherApplyResultDto> {
+    let mut shortcuts = discover_with_bindings(steam_roots, bindings)?;
+    shortcuts
+        .retain(|sc| bindings.contains_key(&(sc.entry.app_id.as_str(), sc.entry.exe.as_str())));
+    apply_shortcuts(shortcuts, apps_dir, desktop_dir)
+}
+
+fn apply_shortcuts(
+    shortcuts: Vec<DiscoveredShortcut>,
+    apps_dir: &Path,
+    desktop_dir: &Path,
+) -> AppResult<DesktopLauncherApplyResultDto> {
     let target_dirs = unique_target_dirs(apps_dir, desktop_dir);
 
     let mut created = 0usize;
@@ -735,12 +856,11 @@ pub fn apply_desktop_launchers(
     let mut items = Vec::with_capacity(shortcuts.len());
 
     for shortcut in shortcuts {
-        let icon = find_explicit_local_icon(&shortcut.entry, &shortcut.icon_dirs);
+        let (icon, icon_source) = resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         if icon.is_none() {
             icons_missing += 1;
         }
-        let content = launcher_contents(&shortcut.entry, icon.as_deref());
-        let filename = format!("memcard-srm-{}.desktop", shortcut.entry.app_id);
+        let (filename, content) = desktop_target(&shortcut, &target_dirs, icon.as_deref());
 
         let mut preserved_path: Option<PathBuf> = None;
         let mut any_update = false;
@@ -778,18 +898,16 @@ pub fn apply_desktop_launchers(
         let launch_id = steam_rungameid_64(&shortcut.entry.app_id)
             .map(|id| id.to_string())
             .unwrap_or_else(|| shortcut.entry.app_id.clone());
-        let (effective_icon, icon_source) =
-            resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         items.push(DesktopLauncherItemDto {
             app_id: shortcut.entry.app_id,
             launch_id,
             name: shortcut.entry.name,
-            icon_status: if effective_icon.is_some() {
+            icon_status: if icon.is_some() {
                 "local".to_string()
             } else {
                 "missing".to_string()
             },
-            icon_path: effective_icon.map(|p| p.to_string_lossy().into_owned()),
+            icon_path: icon.map(|p| p.to_string_lossy().into_owned()),
             desktop_path: display_path.to_string_lossy().into_owned(),
             action,
             icon_source,
@@ -877,11 +995,6 @@ pub async fn sync_desktop_launchers_with_options(
     let mut items = Vec::with_capacity(shortcuts.len());
 
     for shortcut in shortcuts {
-        if shortcut.entry.launch_options.contains("heroic://launch")
-            && apps_dir.join(format!("memcard-heroic-{}.desktop", shortcut.entry.app_id)).is_file()
-        {
-            continue;
-        }
         let (mut icon, mut icon_source) =
             resolve_icon_with_source(&shortcut.entry, &shortcut.icon_dirs);
         if icon.is_none() && fetch_sgdb_icons {
@@ -900,8 +1013,7 @@ pub async fn sync_desktop_launchers_with_options(
         if icon.is_none() {
             icons_missing += 1;
         }
-        let content = launcher_contents(&shortcut.entry, icon.as_deref());
-        let filename = format!("memcard-srm-{}.desktop", shortcut.entry.app_id);
+        let (filename, content) = desktop_target(&shortcut, &target_dirs, icon.as_deref());
 
         let mut preserved_path: Option<PathBuf> = None;
         let mut any_update = false;
@@ -1088,6 +1200,147 @@ mod tests {
     }
 
     #[test]
+    fn heroic_shortcut_gets_its_icon_after_artwork_sync_without_duplicates() {
+        use super::super::vdf::{upsert_shortcut_in_vdf, ShortcutUpsertSpec};
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join("Steam")];
+        let cfg = roots[0].join("userdata/42/config");
+        let apps = dir.path().join("apps");
+        let desktop = dir.path().join("Desktop");
+        let spec = ShortcutUpsertSpec {
+            app_id: 3332100123,
+            app_name: "Heroic Game".into(),
+            exe: "/usr/bin/heroic".into(),
+            start_dir: "/usr/bin".into(),
+            icon: String::new(),
+            launch_options: r#"--no-gui "heroic://launch?appName=test-id&runner=legendary""#.into(),
+            tags: vec![],
+        };
+        upsert_shortcut_in_vdf(&cfg.join("shortcuts.vdf"), &spec).unwrap();
+        let sl = discover_all_shortcuts(&roots).unwrap();
+        let launch = sl[0].heroic.as_ref().unwrap();
+        let original = heroic_contents(&spec.app_name, launch.program, &launch.args, None);
+        let filename = "memcard-heroic-3332100123.desktop";
+        for target in [&apps, &desktop] {
+            sync_heroic_desktop(&target.join(filename), &original).unwrap();
+        }
+        let icon = cfg.join("grid/3332100123_icon.png");
+        fs::create_dir_all(icon.parent().unwrap()).unwrap();
+        fs::write(&icon, PNG_SIGNATURE).unwrap();
+        let preview = preview_desktop_launchers(&roots, &apps, &desktop).unwrap();
+        assert!(preview.items[0].desktop_path.ends_with(filename));
+        assert_eq!(preview.items[0].action, "update");
+        let result = apply_desktop_launchers(&roots, &apps, &desktop).unwrap();
+        assert_eq!((result.created, result.updated), (0, 2));
+        let upgraded = original.replace("Icon=heroic", &format!("Icon={}", icon.display()));
+        for target in [&apps, &desktop] {
+            assert_eq!(fs::read_to_string(target.join(filename)).unwrap(), upgraded);
+            assert!(!target.join("memcard-srm-3332100123.desktop").exists());
+            sync_heroic_desktop(&target.join(filename), &original).unwrap();
+            assert_eq!(fs::read_to_string(target.join(filename)).unwrap(), upgraded);
+        }
+        let custom = original.replace("Icon=heroic", "Icon=custom");
+        fs::write(apps.join(filename), &custom).unwrap();
+        let again = apply_desktop_launchers(&roots, &apps, &desktop).unwrap();
+        assert_eq!(
+            (again.created, again.updated, again.preserved_external),
+            (0, 0, 1)
+        );
+        assert_eq!(fs::read_to_string(apps.join(filename)).unwrap(), custom);
+    }
+
+    #[test]
+    fn heroic_binding_updates_existing_launchers_and_preserves_big_picture() {
+        use super::super::vdf::{upsert_shortcut_in_vdf, ShortcutUpsertSpec};
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = [tmp.path().join("Steam")];
+        let vdf = roots[0].join("userdata/42/config/shortcuts.vdf");
+        let apps = tmp.path().join("applications");
+        let desktop = tmp.path().join("Desktop");
+        let spec = ShortcutUpsertSpec {
+            app_id: 2980540710,
+            app_name: "Game".into(),
+            exe: "/games/Game/game.exe".into(),
+            start_dir: "/games/Game".into(),
+            icon: String::new(),
+            launch_options: "memcard-pc-sync --game Game --wrap -- %command%".into(),
+            tags: vec![],
+        };
+        upsert_shortcut_in_vdf(&vdf, &spec).unwrap();
+        let original = fs::read(&vdf).unwrap();
+        let games = [serde_json::json!({
+            "launcher":"steam", "is_non_steam":true, "app_id":"2980540710",
+            "exe_path":spec.exe,
+            "heroic":{"runner":"legendary","app_id":"epic-id","status":"ready"}
+        })];
+        let file = "memcard-srm-2980540710.desktop";
+        let steam_exec = "Exec=xdg-open steam://rungameid/12801324873880174592";
+        let initial = discover_with_bindings(&roots, &heroic::SteamBindings::new()).unwrap();
+        apply_shortcuts(initial, &apps, &desktop).unwrap();
+        assert!(fs::read_to_string(apps.join(file))
+            .unwrap()
+            .contains(steam_exec));
+
+        let refresh = |games: &[serde_json::Value]| {
+            refresh_heroic_launchers(&roots, &apps, &desktop, &heroic::steam_bindings(games))
+                .unwrap()
+        };
+        assert_eq!(refresh(&games).updated, 2);
+        assert_eq!(refresh(&games).updated, 0);
+        for dir in [&apps, &desktop] {
+            let text = fs::read_to_string(dir.join(file)).unwrap();
+            let (main, action) = text.split_once("[Desktop Action Steam]").unwrap();
+            assert!(main.contains(r#""heroic://launch?appName=epic-id&runner=legendary""#));
+            assert!(main.contains("Actions=Steam;"));
+            assert!(!main.contains("steam://"));
+            assert!(!main.contains("memcard-pc-sync"));
+            assert!(action.contains(steam_exec));
+        }
+        assert_eq!(fs::read(&vdf).unwrap(), original);
+
+        let mut changed = games.clone();
+        changed[0]["exe_path"] = serde_json::json!("/games/Other.exe");
+        assert!(
+            discover_with_bindings(&roots, &heroic::steam_bindings(&changed)).unwrap()[0]
+                .heroic
+                .is_none()
+        );
+        changed[0] = games[0].clone();
+        changed[0]["heroic"]["status"] = serde_json::json!("uninstalled");
+        assert_eq!(refresh(&changed).updated, 2);
+        assert!(fs::read_to_string(apps.join(file))
+            .unwrap()
+            .contains(steam_exec));
+    }
+
+    #[test]
+    fn heroic_uri_only_uses_validated_store_fields() {
+        let mut entry = ShortcutEntry {
+            app_id: "123".into(),
+            raw_app_id: "123".into(),
+            name: "Game".into(),
+            exe: "flatpak".into(),
+            icon: String::new(),
+            start_dir: String::new(),
+            launch_options: r#"run com.heroicgameslauncher.hgl "heroic://launch?runner=gog&appName=123" --extra"#.into(),
+        };
+        let launch = heroic::DesktopLaunch::for_shortcut(&entry, None).unwrap();
+        assert_eq!(launch.program, "flatpak");
+        assert_eq!(
+            launch.args,
+            r#"run com.heroicgameslauncher.hgl --no-gui "heroic://launch?appName=123&runner=gog""#
+        );
+        for query in [
+            "runner=nile&appName=%f",
+            "runner=gog&appName=x&appName=y",
+            "runner=unknown&appName=x",
+        ] {
+            entry.launch_options = format!("heroic://launch?{query}");
+            assert!(heroic::DesktopLaunch::for_shortcut(&entry, None).is_none());
+        }
+    }
+
+    #[test]
     fn steam_rungameid_64_computes_non_steam_shortcut_id() {
         assert_eq!(
             steam_rungameid_64("3472891030"),
@@ -1148,7 +1401,11 @@ mod tests {
             &crate::infrastructure::local::vdf::ShortcutUpsertSpec {
                 app_id: 3400058245,
                 app_name: "ULTRAKILL SteamRIP com".into(),
-                exe: dir.path().join("missing/ULTRAKILL.exe").to_string_lossy().into_owned(),
+                exe: dir
+                    .path()
+                    .join("missing/ULTRAKILL.exe")
+                    .to_string_lossy()
+                    .into_owned(),
                 start_dir: String::new(),
                 icon: String::new(),
                 launch_options: "memcard-pc-sync".into(),

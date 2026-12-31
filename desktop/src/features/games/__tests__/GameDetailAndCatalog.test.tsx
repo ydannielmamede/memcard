@@ -220,6 +220,7 @@ describe("Unified Games catalog & per-game sync controls", () => {
                 enabled: true,
                 wrapped: true,
                 launcher: "steam",
+                isNonSteam: true,
                 path: "/saves/lego-batman",
                 accessible: true,
                 wrapperState: "active",
@@ -279,6 +280,32 @@ describe("Unified Games catalog & per-game sync controls", () => {
     );
   });
 
+  it("filtra a grade e a lista pela origem real e mantém o vínculo com o servidor", async () => {
+    const user = userEvent.setup();
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await baseImpl(cmd, args);
+      if (cmd === "pc_agent_status") {
+        result.games[0] = { ...result.games[0], isNonSteam: true, heroicRunner: "legendary" };
+      }
+      return result;
+    });
+    renderWithProviders("/games");
+    expect(await screen.findByText("PC · Heroic")).toBeInTheDocument();
+    expect(screen.getByText("PC · Standalone")).toBeInTheDocument();
+    const filter = screen.getByRole("combobox", { name: "Origem do jogo" });
+    await user.selectOptions(filter, "Standalone");
+    expect(screen.queryByText("Stardew Valley")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Lista" }));
+    expect(screen.getByRole("cell", { name: "PC · Standalone" })).toBeInTheDocument();
+    await user.selectOptions(filter, "Heroic");
+    expect(screen.queryByText("Lego Batman")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Todos" }));
+    expect(screen.getByText("Lego Batman")).toBeInTheDocument();
+    await user.click(screen.getByText("Stardew Valley"));
+    expect(await screen.findByText("Heroic · Epic Games")).toBeInTheDocument();
+  });
+
   it("GameDetailPage shows pending Steam close status, Auto sync toggle and HeroMoreMenu test action", async () => {
     const user = userEvent.setup();
     renderWithProviders("/games/7");
@@ -310,6 +337,7 @@ describe("Unified Games catalog & per-game sync controls", () => {
     renderWithProviders("/games/local/lego-batman");
 
     expect(await screen.findByRole("heading", { name: "Lego Batman" })).toBeInTheDocument();
+    expect(screen.getByText("Standalone")).toBeInTheDocument();
     expect(screen.getByText(/Aguardando 1º save|Só neste PC/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sincronizar" })).toBeInTheDocument();
     expect(screen.getByText(/ainda não possui histórico no servidor/i)).toBeInTheDocument();

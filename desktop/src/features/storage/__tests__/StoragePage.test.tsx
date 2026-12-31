@@ -70,6 +70,7 @@ describe("StoragePage", () => {
       screen.getByRole("heading", { level: 2, name: "Bibliotecas Locais (Discos)" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Biblioteca SSD Sistema" })).toBeInTheDocument();
+    expect(screen.getByText("/home/MemCardLibrary/heroic/")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Biblioteca HD 500GB" })).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Biblioteca HD Externo" })).toBeInTheDocument();
     expect(
@@ -140,6 +141,7 @@ describe("StoragePage", () => {
     await user.click(within(card).getByRole("button", { name: "Escanear" }));
     expect(within(card).getByText(/Scan rápido \(\d+ ms\)/i)).toBeInTheDocument();
     expect(within(card).getByText(/2 jogos Windows/i)).toBeInTheDocument();
+    expect(within(card).getByText(/1 pasta do Heroic/i)).toBeInTheDocument();
   });
 
   it("exibe ação para gerenciar ambientes na biblioteca POSIX online", async () => {

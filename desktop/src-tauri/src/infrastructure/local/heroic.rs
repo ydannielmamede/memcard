@@ -1,6 +1,10 @@
 //! Monitor local do Heroic. Só invoca o agente quando a instalação ou a configuração muda.
-use super::{pc_agent, srm, vdf};
+use super::{pc_agent, srm, storage_libraries, vdf};
 use crate::application::state::AppState;
+use crate::domain::errors::{AppResult, DomainError};
+use crate::infrastructure::filesystem::atomic::{
+    atomic_write_bytes, create_timestamped_backup, map_io_error,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -61,14 +65,119 @@ fn snapshot(home: &Path, config_home: &Path, config: &Path) -> Snapshot {
     files
 }
 
+fn heroic_open(root: &Path) -> bool {
+    // Electron's lock is normally a dangling symlink containing the host and PID.
+    root.join("SingletonLock").symlink_metadata().is_ok()
+}
+
+fn sync_install_path(home: &Path, root: &Path, destination: &Path) -> AppResult<()> {
+    if heroic_open(root) || !root.join("config.json").is_file() {
+        return Ok(());
+    }
+    let mut updates = Vec::new();
+    for (relative, key) in [
+        ("config.json", "/defaultSettings/defaultInstallPath"),
+        ("store/config.json", "/settings/defaultInstallPath"),
+    ] {
+        let path = root.join(relative);
+        if !path.exists() {
+            continue;
+        }
+        if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
+            return Err(DomainError::Validation(format!(
+                "Configuração do Heroic redirecionada em {}",
+                path.display()
+            )));
+        }
+        let original =
+            fs::read(&path).map_err(|e| map_io_error("Falha ao ler Heroic", &path, e))?;
+        let mut doc: Value = serde_json::from_slice(&original).map_err(|e| {
+            DomainError::Validation(format!(
+                "Configuração do Heroic inválida em {}: {e}",
+                path.display()
+            ))
+        })?;
+        let Some(value) = doc.pointer_mut(key) else {
+            continue;
+        };
+        let Some(current) = value.as_str().map(Path::new) else {
+            return Ok(());
+        };
+        if current == destination {
+            continue;
+        }
+        // Preserve custom destinations selected in Heroic.
+        if !current.as_os_str().is_empty()
+            && current != home.join("Games/Heroic")
+            && !current.ends_with("MemCardLibrary/heroic")
+        {
+            return Ok(());
+        }
+        *value = Value::String(destination.to_string_lossy().into_owned());
+        let updated = serde_json::to_vec_pretty(&doc).map_err(|e| {
+            DomainError::Unexpected(format!("Falha ao preparar configuração do Heroic: {e}"))
+        })?;
+        updates.push((path, original, updated));
+    }
+    for (path, original, updated) in updates {
+        if heroic_open(root) || fs::read(&path).ok().as_ref() != Some(&original) {
+            return Err(DomainError::Conflict(
+                "O Heroic alterou a configuração durante a atualização.".into(),
+            ));
+        }
+        create_timestamped_backup(&path, "memcard.bak")?;
+        atomic_write_bytes(&path, &updated, true)?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Monitor {
     previous: Snapshot,
+    install_state: Option<(Snapshot, Option<String>, bool)>,
     retry_at: Option<Instant>,
     preferences: Option<(bool, bool, bool)>,
 }
 
 impl Monitor {
+    fn refresh_install_dirs(&mut self, state: &AppState, home: &Path, config_home: &Path) {
+        let Ok(libraries) = state.repo.list_storage_libraries() else {
+            return;
+        };
+        let mut files = Snapshot::new();
+        let mut default = None;
+        for library in libraries.iter().filter(|lib| lib.subdirs.pc_games) {
+            let root = Path::new(&library.root_path);
+            stamp(&mut files, root.join(storage_libraries::MANIFEST_FILENAME));
+            stamp(&mut files, root.join(storage_libraries::SUBDIR_HEROIC));
+            if library.is_default {
+                default = Some(library.id.clone());
+            }
+        }
+        let root = config_home.join("heroic");
+        stamp(&mut files, root.join("config.json"));
+        stamp(&mut files, root.join("store/config.json"));
+        let current = (files, default, heroic_open(&root));
+        if self.install_state.as_ref() == Some(&current) {
+            return;
+        }
+        self.install_state = Some(current);
+        for library in &libraries {
+            let result = storage_libraries::ensure_heroic_dir(library).and_then(|dir| {
+                if let Some(destination) = dir.filter(|_| library.is_default) {
+                    sync_install_path(home, &root, &destination)?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                state.logger.info(
+                    Some("heroic"),
+                    &format!("Pasta do Heroic em {}. {error}", library.label),
+                );
+            }
+        }
+    }
+
     pub(super) async fn refresh(
         &mut self,
         state: &AppState,
@@ -82,6 +191,7 @@ impl Monitor {
             return false;
         };
         let config_home = env_path("XDG_CONFIG_HOME", home.join(".config"));
+        self.refresh_install_dirs(state, &home, &config_home);
         let config = pc_agent::default_pc_agent_config_path();
         let current = snapshot(&home, &config_home, &config);
         if current.is_empty() && self.previous.is_empty() {
@@ -129,9 +239,9 @@ impl Monitor {
         self.retry_at = None;
         self.previous = current;
         self.preferences = Some(prefs);
-        if prefs.0 && prefs.1 {
+        if prefs.1 {
             let _ = tokio::task::spawn_blocking(move || {
-                sync_launchers(&home, &config, prefs.2, steam_running);
+                sync_launchers(&home, &config, prefs.2, steam_running, prefs.0);
             })
             .await;
         }
@@ -146,30 +256,122 @@ fn env_path(key: &str, fallback: PathBuf) -> PathBuf {
         .unwrap_or(fallback)
 }
 
+fn valid_identity(runner: &str, id: &str) -> bool {
+    matches!(runner, "legendary" | "gog" | "nile")
+        && !id.is_empty()
+        && id.len() <= 200
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn launch_uri(runner: &str, id: &str) -> Option<String> {
+    valid_identity(runner, id).then(|| format!("heroic://launch?appName={id}&runner={runner}"))
+}
+
+// Steam keeps its original AppID and executable even after the agent detects Heroic.
+pub(super) type SteamBindings<'a> = BTreeMap<(&'a str, &'a str), Option<&'a Value>>;
+
+pub(super) fn steam_bindings(games: &[Value]) -> SteamBindings<'_> {
+    let mut bindings = SteamBindings::new();
+    for game in games {
+        if game["launcher"] != "steam"
+            || game["is_non_steam"] != true
+            || !game["heroic"].is_object()
+        {
+            continue;
+        }
+        if let (Some(id), Some(exe)) = (game["app_id"].as_str(), game["exe_path"].as_str()) {
+            let exe = exe.trim_matches('"');
+            if !exe.is_empty() {
+                bindings
+                    .entry((id, exe))
+                    .and_modify(|b| *b = None)
+                    .or_insert(Some(&game["heroic"]));
+            }
+        }
+    }
+    bindings
+}
+
+// Only use validated store identifiers. Never copy Steam command lines into Exec.
+pub(super) fn shortcut_identity(options: &str) -> Option<(&str, &str)> {
+    let mut uris = options
+        .split_whitespace()
+        .map(|arg| arg.trim_matches(['"', '\'']))
+        .filter_map(|arg| arg.strip_prefix("heroic://launch?"));
+    let query = uris.next()?;
+    if uris.next().is_some() {
+        return None;
+    }
+    let mut id = None;
+    let mut runner = None;
+    for field in query.split('&') {
+        match field.split_once('=')? {
+            ("appName", value) if id.is_none() => id = Some(value),
+            ("runner", value) if runner.is_none() => runner = Some(value),
+            _ => return None,
+        }
+    }
+    let (runner, id) = (runner?, id?);
+    valid_identity(runner, id).then_some((runner, id))
+}
+
+pub(super) struct DesktopLaunch {
+    pub program: &'static str,
+    pub args: String,
+}
+
+impl DesktopLaunch {
+    pub(super) fn for_shortcut(
+        entry: &vdf::ShortcutEntry,
+        binding: Option<&Value>,
+    ) -> Option<Self> {
+        let (uri, flatpak) = if entry.launch_options.contains("heroic://launch?") {
+            let (runner, id) = shortcut_identity(&entry.launch_options)?;
+            (
+                launch_uri(runner, id)?,
+                entry.launch_options.contains("com.heroicgameslauncher.hgl"),
+            )
+        } else {
+            let binding = binding?;
+            let flatpak = match binding["status"].as_str()? {
+                "ready" | "cloud" => false,
+                "flatpak" => true,
+                _ => return None,
+            };
+            (
+                launch_uri(binding["runner"].as_str()?, binding["app_id"].as_str()?)?,
+                flatpak,
+            )
+        };
+        let (program, flags) = if flatpak {
+            ("flatpak", "run com.heroicgameslauncher.hgl --no-gui ")
+        } else if pc_agent::find_host_binary("heroic").is_some() {
+            ("heroic", "--no-gui ")
+        } else {
+            ("xdg-open", "")
+        };
+        Some(Self {
+            program,
+            args: format!("{flags}\"{uri}\""),
+        })
+    }
+}
+
 fn shortcut(game: &Value, binary: &Path) -> Option<vdf::ShortcutUpsertSpec> {
+    let name = game["name"].as_str()?.trim();
     if game["launcher"] != "heroic"
         || game["enabled"] == false
         || game["auto_sync_disabled"] == true
-    {
-        return None;
-    }
-    let binding = &game["heroic"];
-    let runner = binding["runner"].as_str()?;
-    let id = binding["app_id"].as_str()?;
-    let name = game["name"].as_str()?.trim();
-    if !matches!(runner, "legendary" | "gog" | "nile")
-        || id.is_empty()
-        || id.len() > 200
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         || name.is_empty()
         || name.chars().any(char::is_control)
     {
         return None;
     }
+    let binding = &game["heroic"];
+    let uri = launch_uri(binding["runner"].as_str()?, binding["app_id"].as_str()?)?;
     let exe = binary.to_str()?.to_owned();
-    let uri = format!("heroic://launch?appName={id}&runner={runner}");
     let flag = if binary.ends_with("heroic") {
         "--no-gui "
     } else {
@@ -239,7 +441,13 @@ fn add_steam(path: &Path, spec: &vdf::ShortcutUpsertSpec, game: &Value) -> bool 
     vdf::upsert_shortcut_in_vdf(path, spec).unwrap_or(false)
 }
 
-fn sync_launchers(home: &Path, config: &Path, desktop: bool, steam_running: bool) {
+fn sync_launchers(
+    home: &Path,
+    config: &Path,
+    desktop: bool,
+    steam_running: bool,
+    import_new: bool,
+) {
     let Some(doc) = fs::read(config)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -249,20 +457,36 @@ fn sync_launchers(home: &Path, config: &Path, desktop: bool, steam_running: bool
     let Some(games) = doc["games"].as_array() else {
         return;
     };
+    let apps = env_path("XDG_DATA_HOME", home.join(".local/share")).join("applications");
+    let desktop = desktop.then(|| env_path("XDG_DESKTOP_DIR", home.join("Desktop")));
+    let steam = srm::detect_steam_env(&[]);
+    let bindings = steam_bindings(games);
+    if !bindings.is_empty() {
+        let roots: Vec<_> = steam.steam_roots.iter().map(PathBuf::from).collect();
+        let _ = srm::refresh_heroic_launchers(
+            &roots,
+            &apps,
+            desktop.as_deref().unwrap_or(&apps),
+            &bindings,
+        );
+    }
+    if !import_new {
+        return;
+    }
     let Some(binary) =
         pc_agent::find_host_binary("heroic").or_else(|| pc_agent::find_host_binary("xdg-open"))
     else {
         return;
     };
-    let mut targets =
-        vec![env_path("XDG_DATA_HOME", home.join(".local/share")).join("applications")];
-    if desktop {
-        targets.push(env_path("XDG_DESKTOP_DIR", home.join("Desktop")));
-    }
+    let grids: Vec<_> = steam
+        .shortcuts_files
+        .iter()
+        .filter_map(|path| Path::new(path).parent().map(|dir| dir.join("grid")))
+        .collect();
     let profile = if steam_running {
         None
     } else {
-        single_profile(&srm::detect_steam_env(&[]).steam_roots)
+        single_profile(&steam.steam_roots)
     };
     for game in games {
         let Some(spec) = shortcut(game, &binary) else {
@@ -277,23 +501,26 @@ fn sync_launchers(home: &Path, config: &Path, desktop: bool, steam_running: bool
                 add_steam(path, &spec, game);
             }
         }
-        for dir in &targets {
-            let path = dir.join(format!("memcard-heroic-{}.desktop", spec.app_id));
-            if path.exists()
-                || path.is_symlink()
-                || dir
-                    .join(format!("memcard-srm-{}.desktop", spec.app_id))
-                    .exists()
-            {
+        let id = spec.app_id.to_string();
+        let icon = srm::find_grid_icon(&id, &grids)
+            .or_else(|| crate::infrastructure::network::sgdb_client::find_cached_sgdb_icon(&id));
+        let command = if binary.ends_with("heroic") {
+            "heroic"
+        } else {
+            "xdg-open"
+        };
+        let text = srm::heroic_contents(
+            &spec.app_name,
+            command,
+            &spec.launch_options,
+            icon.as_deref(),
+        );
+        for dir in std::iter::once(&apps).chain(desktop.iter()) {
+            if dir.join(format!("memcard-srm-{id}.desktop")).exists() {
                 continue;
             }
-            let command = if binary.ends_with("heroic") {
-                "heroic"
-            } else {
-                "xdg-open"
-            };
-            let text = format!("[Desktop Entry]\nType=Application\nName={}\nExec={} {}\nIcon=heroic\nTerminal=false\nCategories=Game;\nX-MemCard-Heroic=true\n", spec.app_name.replace('\\', "\\\\"), command, spec.launch_options);
-            let _ = srm::write_file_atomic(&path, text.as_bytes(), Some(0o755));
+            let path = dir.join(format!("memcard-heroic-{id}.desktop"));
+            let _ = srm::sync_heroic_desktop(&path, &text);
         }
     }
 }
@@ -302,6 +529,78 @@ fn sync_launchers(home: &Path, config: &Path, desktop: bool, steam_running: bool
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn install_path_tracks_default_library_after_heroic_closes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let config = home.join(".config/heroic");
+        let main = config.join("config.json");
+        let store = config.join("store/config.json");
+        let old = home.join("Games/Heroic");
+        let dest = home.join("HD 500/MemCardLibrary/heroic");
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        fs::write(
+            &main,
+            json!({"defaultSettings":{"defaultInstallPath":old, "winePrefix":"unchanged"}})
+                .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            &store,
+            json!({"settings":{"defaultInstallPath":old},"games":["original"]}).to_string(),
+        )
+        .unwrap();
+        let read = |file: &Path| serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap();
+
+        let lock = config.join("SingletonLock");
+        std::os::unix::fs::symlink("host-123", &lock).unwrap();
+        sync_install_path(home, &config, &dest).unwrap();
+        assert_eq!(
+            read(&main)["defaultSettings"]["defaultInstallPath"],
+            json!(old)
+        );
+        fs::remove_file(lock).unwrap();
+        sync_install_path(home, &config, &dest).unwrap();
+        assert_eq!(
+            read(&main)["defaultSettings"],
+            json!({"defaultInstallPath":dest,"winePrefix":"unchanged"})
+        );
+        assert_eq!(
+            read(&store),
+            json!({"settings":{"defaultInstallPath":dest},"games":["original"]})
+        );
+        let count = fs::read_dir(&config).unwrap().count();
+        sync_install_path(home, &config, &dest).unwrap();
+        assert_eq!(fs::read_dir(&config).unwrap().count(), count);
+        let next = home.join("MemCardLibrary/heroic");
+        sync_install_path(home, &config, &next).unwrap();
+        assert_eq!(
+            read(&main)["defaultSettings"]["defaultInstallPath"],
+            json!(next)
+        );
+        assert_eq!(read(&store)["settings"]["defaultInstallPath"], json!(next));
+    }
+
+    #[test]
+    fn install_path_preserves_custom_paths_and_incomplete_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let main = root.join("config.json");
+        let store = root.join("store/config.json");
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let original =
+            json!({"defaultSettings":{"defaultInstallPath":root.join("Games/Heroic")}}).to_string();
+        fs::write(&main, &original).unwrap();
+        fs::write(&store, "{").unwrap();
+        assert!(sync_install_path(root, root, &root.join("new")).is_err());
+        assert_eq!(fs::read_to_string(&main).unwrap(), original);
+        let custom = json!({"settings":{"defaultInstallPath":"/mnt/custom"}}).to_string();
+        fs::write(&store, &custom).unwrap();
+        sync_install_path(root, root, &root.join("new")).unwrap();
+        assert_eq!(fs::read_to_string(&main).unwrap(), original);
+        assert_eq!(fs::read_to_string(&store).unwrap(), custom);
+    }
 
     #[test]
     fn detects_installs_in_place_updates_and_removals_only() {

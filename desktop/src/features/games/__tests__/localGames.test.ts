@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameSummaryDto, PcConfiguredGameDto } from "../../../services/types";
-import { buildLocalOnlyGames, hasReleaseNoise, normalizeGameKey } from "../localGames";
+import { buildLocalOnlyGames, catalogOrigins, hasReleaseNoise, normalizeGameKey, pcOrigin, pcOriginDetail } from "../localGames";
 
 function makePcGame(overrides: Partial<PcConfiguredGameDto>): PcConfiguredGameDto {
   return {
@@ -88,5 +88,34 @@ describe("localGames deduplication", () => {
       [],
     );
     expect(out).toHaveLength(0);
+  });
+});
+
+describe("Origem da instalação", () => {
+  it("distingue a instalação do atalho da Steam e reconhece as lojas do Heroic", () => {
+    expect(pcOrigin(makePcGame({ isNonSteam: false }))).toBe("Steam");
+    expect(pcOrigin(makePcGame({ isNonSteam: true }))).toBe("Standalone");
+    expect(pcOrigin(makePcGame({ launcher: "desktop" }))).toBe("Standalone");
+    expect(pcOrigin(makePcGame({ launcher: "ludusavi" }))).toBeNull();
+    expect(pcOrigin(makePcGame({ launcher: "lutris" }))).toBe("Lutris");
+    expect(pcOrigin(makePcGame({ launcher: "heroic" }))).toBe("Heroic");
+    expect(pcOriginDetail(makePcGame({ heroicRunner: "legendary" }))).toBe("Heroic · Epic Games");
+    expect(pcOriginDetail(makePcGame({ heroicRunner: "gog" }))).toBe("Heroic · GOG");
+    expect(pcOriginDetail(makePcGame({ heroicRunner: "nile" }))).toBe("Heroic · Amazon Games");
+  });
+
+  it("associa o catálogo a registros locais sem atribuir origens a títulos ambíguos, outros sistemas ou jogos remotos", () => {
+    const origins = catalogOrigins([
+      makePcGame({ name: "Skywalker", heroicRunner: "legendary" }),
+      makePcGame({ name: "Portal", isNonSteam: false }),
+      makePcGame({ name: "Portal", launcher: "heroic" }),
+    ], [
+      makeServerGame(1, "Skywalker"),
+      { ...makeServerGame(2, "Skywalker"), platform: "Switch" },
+      makeServerGame(3, "Portal"),
+      makeServerGame(4, "Portal 2"),
+      { ...makeServerGame(5, "Game"), latestRelativePath: "pc/Skywalker/save.zip" },
+    ]);
+    expect([...origins]).toEqual([[1, "Heroic"], [5, "Heroic"]]);
   });
 });

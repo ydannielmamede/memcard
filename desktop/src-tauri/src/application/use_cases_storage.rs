@@ -311,6 +311,7 @@ pub fn storage_scan_library(state: &AppState, id: &str) -> AppResult<StorageLibr
         .mark_storage_library_scanned(id, &result.scanned_at)?;
 
     let total_items = result.pc_games_found.len()
+        + result.heroic_games_found.len()
         + result.recomps_found.len()
         + result.prefixes_found.len()
         + result.rom_folders_found.len();

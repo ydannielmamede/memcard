@@ -33,6 +33,7 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const MANAGED_BY: &str = "memcard-desktop";
 
 pub const SUBDIR_PC_GAMES: &str = "pc-games";
+pub const SUBDIR_HEROIC: &str = "heroic";
 pub const SUBDIR_RECOMPS: &str = "recomps";
 pub const SUBDIR_PREFIXES: &str = "prefixes";
 pub const SUBDIR_ROMS: &str = "roms";
@@ -182,6 +183,7 @@ fn enabled_subdir_names(subdirs: &StorageLibrarySubdirsDto) -> Vec<&'static str>
     let mut names = Vec::new();
     if subdirs.pc_games {
         names.push(SUBDIR_PC_GAMES);
+        names.push(SUBDIR_HEROIC);
     }
     if subdirs.recomps {
         names.push(SUBDIR_RECOMPS);
@@ -214,10 +216,38 @@ fn map_fs_create_err(path: &Path, err: std::io::Error) -> DomainError {
 
 fn ensure_enabled_subdirs(root_path: &Path, subdirs: &StorageLibrarySubdirsDto) -> AppResult<()> {
     for name in enabled_subdir_names(subdirs) {
+        if name == SUBDIR_HEROIC && root_path.join(name).is_symlink() {
+            return Err(DomainError::Validation(
+                "A pasta heroic/ não pode ser um link simbólico.".into(),
+            ));
+        }
         let dir = ensure_within_root(root_path, &root_path.join(name))?;
         fs::create_dir_all(&dir).map_err(|err| map_fs_create_err(&dir, err))?;
     }
     Ok(())
+}
+
+/// Upgrade existing PC libraries without recreating missing mounts or following a redirected folder.
+pub(super) fn ensure_heroic_dir(record: &StorageLibraryRecord) -> AppResult<Option<PathBuf>> {
+    let root = Path::new(&record.root_path);
+    if !record.subdirs.pc_games || !root.join(MANIFEST_FILENAME).is_file() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(root)?;
+    if manifest.library_id != record.id || manifest.managed_by != MANAGED_BY {
+        return Ok(None);
+    }
+    let dir = root.join(SUBDIR_HEROIC);
+    if dir.is_symlink() {
+        return Err(DomainError::Validation(format!(
+            "A pasta {} é um link simbólico.",
+            dir.display()
+        )));
+    }
+    if !dir.is_dir() {
+        fs::create_dir(&dir).map_err(|err| map_fs_create_err(&dir, err))?;
+    }
+    Ok(is_path_writable(&dir).then_some(dir))
 }
 
 fn default_label_for_path(parent: &Path, mount_point: Option<&str>) -> String {
@@ -571,6 +601,11 @@ pub fn scan_library_shallow(record: &StorageLibraryRecord) -> AppResult<StorageL
     } else {
         Vec::new()
     };
+    let heroic_games_found = if record.subdirs.pc_games && !root.join(SUBDIR_HEROIC).is_symlink() {
+        read_level1_subdirs(&root.join(SUBDIR_HEROIC), false)
+    } else {
+        Vec::new()
+    };
     let recomps_found = if record.subdirs.recomps {
         read_level1_subdirs(&root.join(SUBDIR_RECOMPS), false)
     } else {
@@ -590,6 +625,7 @@ pub fn scan_library_shallow(record: &StorageLibraryRecord) -> AppResult<StorageL
     Ok(StorageLibraryScanResultDto {
         library_id: record.id.clone(),
         pc_games_found,
+        heroic_games_found,
         recomps_found,
         prefixes_found,
         rom_folders_found,
@@ -644,6 +680,7 @@ mod tests {
         let root = PathBuf::from(&created.root_path);
         assert!(root.join(MANIFEST_FILENAME).is_file());
         assert!(root.join(SUBDIR_PC_GAMES).is_dir());
+        assert!(root.join(SUBDIR_HEROIC).is_dir());
         assert!(root.join(SUBDIR_RECOMPS).is_dir());
         assert!(root.join(SUBDIR_PREFIXES).is_dir());
         assert!(root.join(SUBDIR_STAGING).is_dir());
@@ -670,6 +707,37 @@ mod tests {
 
         let reread: Value = serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         assert_eq!(reread["future_field"], "preserve-me");
+    }
+
+    #[test]
+    fn heroic_upgrades_only_matching_mounted_pc_libraries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = StorageLibraryCreateInputDto {
+            parent_path: tmp.path().to_string_lossy().into_owned(),
+            label: None,
+            is_default: Some(true),
+            subdirs: StorageLibrarySubdirsDto::default(),
+            allow_incompatible_prefixes: None,
+        };
+        let (mut library, _) =
+            create_or_adopt_library_with(&input, &ext4_mount(tmp.path()), tmp.path()).unwrap();
+        let dir = Path::new(&library.root_path).join(SUBDIR_HEROIC);
+        fs::remove_dir(&dir).unwrap();
+        library.subdirs.pc_games = false;
+        assert!(ensure_heroic_dir(&library).unwrap().is_none());
+        library.subdirs.pc_games = true;
+        assert_eq!(ensure_heroic_dir(&library).unwrap().as_ref(), Some(&dir));
+        assert!(dir.is_dir());
+        fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), &dir).unwrap();
+        assert!(ensure_heroic_dir(&library).is_err());
+        fs::remove_file(&dir).unwrap();
+        library.id = "another-library".into();
+        assert!(ensure_heroic_dir(&library).unwrap().is_none());
+        assert!(!dir.exists());
+        library.root_path = tmp.path().join("unmounted").to_string_lossy().into_owned();
+        assert!(ensure_heroic_dir(&library).unwrap().is_none());
+        assert!(!Path::new(&library.root_path).exists());
     }
 
     #[test]
@@ -772,6 +840,7 @@ mod tests {
 
         fs::create_dir_all(root.join("pc-games/Hades II/deep/nested")).unwrap();
         fs::create_dir_all(root.join("pc-games/.hidden")).unwrap();
+        fs::create_dir_all(root.join("heroic/Example/bin")).unwrap();
         fs::create_dir_all(root.join("recomps/TotK/mods")).unwrap();
         fs::create_dir_all(root.join("prefixes/hades-ii/pfx")).unwrap();
         fs::create_dir_all(root.join("prefixes/incomplete-no-pfx")).unwrap();
@@ -779,6 +848,7 @@ mod tests {
 
         let scan = scan_library_shallow(&record).unwrap();
         assert_eq!(scan.pc_games_found, vec!["Hades II"]);
+        assert_eq!(scan.heroic_games_found, vec!["Example"]);
         assert_eq!(scan.recomps_found, vec!["TotK"]);
         assert_eq!(scan.prefixes_found, vec!["hades-ii"]);
         assert_eq!(scan.rom_folders_found, vec!["snes"]);

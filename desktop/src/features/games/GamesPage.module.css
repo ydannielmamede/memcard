@@ -65,6 +65,16 @@
   transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
 }
 
+.originFilter {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.originFilter option {
+  background: var(--surface-panel);
+  color: var(--text-primary);
+}
+
 .pill:hover {
   border-color: var(--border-control);
   color: var(--text-primary);
@@ -305,6 +315,7 @@
 
 .cardMetaRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

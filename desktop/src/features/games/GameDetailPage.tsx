@@ -40,7 +40,7 @@ import {
   extractJksvFolderFromVersions,
   extractJksvProfilesFromVersions,
 } from "../switch-sync/jksvProfiles";
-import { normalizeGameKey, slugifyLocalGame } from "./localGames";
+import { normalizeGameKey, pcOrigin, pcOriginDetail, slugifyLocalGame } from "./localGames";
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
@@ -1119,7 +1119,10 @@ export function GameDetailPage({
   };
 
   const heroicPause = heroicPauseReason(matchedPcGame);
-  const heroicDescription = matchedPcGame?.launcher === "heroic"
+  const origin = localOnly || detail?.platform.trim().toLowerCase() === "pc"
+    ? pcOriginDetail(matchedPcGame)
+    : null;
+  const heroicDescription = matchedPcGame && pcOrigin(matchedPcGame) === "Heroic"
     ? matchedPcGame.preRegistered
       ? "Jogo reconhecido. Salve uma partida e feche o jogo para o MemCard localizar o progresso."
       : "Sincroniza ao abrir e fechar pelo Heroic ou pelos atalhos que usam o Heroic."
@@ -1272,6 +1275,7 @@ export function GameDetailPage({
                   <Tag tone="selection">
                     {localOnlyTarget.kind === "recomp" ? "Nativo / Recomp" : "PC (Windows)"}
                   </Tag>
+                  {origin && <Tag tone="neutral">{origin}</Tag>}
                   <StatusBadge tone="info" label="Aguardando 1º save" />
                   <span className={styles.meta}>
                     Configurado neste PC · Sem versões no servidor
@@ -1407,8 +1411,8 @@ export function GameDetailPage({
                   Nenhum save no servidor ainda
                 </strong>
                 <p className={styles.meta} style={{ maxWidth: 460 }}>
-                  Clique em &ldquo;Sincronizar&rdquo; acima ou abra o jogo pela Steam para enviar o
-                  primeiro backup e começar o histórico de versões.
+                  Salve uma partida e feche o jogo. Clique em &ldquo;Sincronizar&rdquo; para enviar
+                  o primeiro backup e começar o histórico de versões.
                 </p>
               </div>
             </Panel>
@@ -1547,6 +1551,7 @@ export function GameDetailPage({
                         backend.switchAgent?.games,
                       )}
                     </Tag>
+                    {origin && <Tag tone="neutral">{origin}</Tag>}
                     {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
                     <span className={styles.meta}>
                       {pluralize(detail.versions.length, "versão", "versões")}

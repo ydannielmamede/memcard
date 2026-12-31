@@ -648,6 +648,8 @@ pub struct PcConfiguredGameDto {
     pub name: String,
     pub enabled: bool,
     pub wrapped: bool,
+    #[serde(default)]
+    pub heroic_runner: Option<String>,
     pub launcher: String,
     pub path: Option<String>,
     pub accessible: bool,
@@ -1195,6 +1197,7 @@ pub struct StorageLibrarySyncResultDto {
 pub struct StorageLibraryScanResultDto {
     pub library_id: String,
     pub pc_games_found: Vec<String>,
+    pub heroic_games_found: Vec<String>,
     pub recomps_found: Vec<String>,
     pub prefixes_found: Vec<String>,
     pub rom_folders_found: Vec<String>,

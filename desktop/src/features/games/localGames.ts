@@ -308,6 +308,49 @@ export type LocalOnlyGame = {
   switchGame?: SwitchGameDto;
 };
 
+export type PcOrigin = "Steam" | "Heroic" | "Standalone" | "Lutris";
+
+export function pcOrigin(game?: PcConfiguredGameDto | null): PcOrigin | null {
+  if (!game) return null;
+  if (game.heroicRunner || game.launcher === "heroic" || game.wrapperState?.startsWith("heroic_")) {
+    return "Heroic";
+  }
+  switch (game.launcher) {
+    case "steam": return game.isNonSteam ? "Standalone" : "Steam";
+    case "desktop":
+    case "standalone": return "Standalone";
+    case "lutris": return "Lutris";
+    default: return null;
+  }
+}
+
+export function pcOriginDetail(game?: PcConfiguredGameDto | null) {
+  const origin = pcOrigin(game);
+  if (!game?.heroicRunner) return origin;
+  const store = { legendary: "Epic Games", gog: "GOG", nile: "Amazon Games" }[game.heroicRunner];
+  return `Heroic · ${store}`;
+}
+
+// The server holds saves across devices. Only label PC games with a local match.
+export function catalogOrigins(pcGames: readonly PcConfiguredGameDto[], games: readonly GameSummaryDto[]) {
+  const byTitle = new Map<string, PcOrigin | null>();
+  for (const pc of pcGames) {
+    const key = normalizeGameKey(pc.name);
+    const origin = pcOrigin(pc);
+    if (!key || !origin) continue;
+    byTitle.set(key, byTitle.has(key) && byTitle.get(key) !== origin ? null : origin);
+  }
+  const result = new Map<number, PcOrigin>();
+  for (const game of games) {
+    if (game.platform.trim().toLowerCase() !== "pc") continue;
+    const key = normalizeGameKey(game.name);
+    const folder = game.latestRelativePath?.replace(/\\/g, "/").match(/^\/*pc\/([^/]+)/i)?.[1];
+    const origin = byTitle.has(key) ? byTitle.get(key) : folder && byTitle.get(normalizeGameKey(folder));
+    if (origin) result.set(game.id, origin);
+  }
+  return result;
+}
+
 function scorePcGame(pc: PcConfiguredGameDto): number {
   let score = 0;
   if (!hasReleaseNoise(pc.name)) score += 1000;
