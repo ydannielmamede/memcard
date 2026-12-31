@@ -518,3 +518,43 @@
   border-color: var(--border-error);
   background: var(--surface-error);
 }
+
+.pcSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pcSettings > section {
+  padding-inline: 20px;
+  border-radius: var(--radius-lg);
+}
+
+.localCompatibility > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 14px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+}
+
+.localCompatibility > summary::-webkit-details-marker {
+  display: none;
+}
+
+.localCompatibility > summary > svg:last-child {
+  margin-left: auto;
+}
+
+.localCompatibility[open] > summary {
+  margin-bottom: 10px;
+}
+
+.localCompatibility[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}

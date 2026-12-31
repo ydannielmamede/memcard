@@ -1,172 +1,108 @@
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px 22px;
+  background: var(--surface-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--surface-panel);
+  padding-inline: 20px;
+  color: var(--text-secondary);
+  font-size: 0.84375rem;
+  overflow-wrap: anywhere;
 }
 
-.header {
+.pending {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.titleGroup {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.card > :not(.editor, .technical) {
+  padding-block: 18px;
 }
 
-.title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  color: var(--text-primary);
+.card > :not(:first-child, .editor) {
+  border-top: 1px solid var(--border-default);
+}
+
+.warning,
+.pending {
+  color: var(--text-warning);
 }
 
 .actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  justify-content: flex-end;
 }
 
-.compactBtn {
-  min-height: 30px;
-  padding: 5px 11px;
-  font-size: 12px;
+.card button {
+  white-space: normal;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-@media (max-width: 1120px) {
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.tile {
+.editor {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 12px;
+  padding: 0 0 18px 38px;
+}
+
+.editor select {
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-window);
+  width: 100%;
+  max-width: 32rem;
+  font-size: 0.875rem;
 }
 
-.tileLabel {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-muted-soft);
-}
-
-.tileValue {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.tileValueMono {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.tileHintOk {
-  font-size: 11.5px;
-  color: var(--text-success);
-}
-
-.tileHintInfo {
-  font-size: 11.5px;
-  color: var(--text-info);
-}
-
-.tileHintWarn {
-  font-size: 11.5px;
-  color: var(--text-warning);
-}
-
-.tileHintMuted {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.commandStrip {
+.technical summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 9px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-window);
-}
-
-.commandCode {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.commandSource {
-  flex-shrink: 0;
-  font-size: 11px;
   font-weight: 500;
-  color: var(--text-muted-soft);
+  padding-block: 15px;
+  cursor: pointer;
+  list-style: none;
 }
 
-.quickProtonBar {
+.technical summary::-webkit-details-marker {
+  display: none;
+}
+
+.technical summary:hover,
+.technical[open] summary {
+  color: var(--text-primary);
+}
+
+.technical[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.technical dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, 25%) 1fr;
+  gap: 14px 20px;
+  margin: 0 0 18px;
+  user-select: text;
+}
+
+.technical dd {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-focus);
-  border-radius: var(--radius-md);
-  background: var(--surface-window);
-}
-
-.quickProtonTop {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.quickProtonPicker {
-  flex: 1 1 260px;
-  min-width: 220px;
-}
-
-.quickProtonActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.quickProtonHint {
+  min-width: 0;
   margin: 0;
-  font-size: 11.5px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
+}
+
+.technical code {
+  max-width: 100%;
+  font-size: 0.8125rem;
+}
+
+@container (max-width: 540px) {
+  .card { padding-inline: 14px; }
+  .editor { padding-left: 0; }
+  .actions { justify-content: flex-start; }
+  .technical dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .technical dd + dt { margin-top: 10px; }
 }

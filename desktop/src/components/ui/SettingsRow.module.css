@@ -1,0 +1,39 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-secondary);
+  font-size: 0.84375rem;
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.copy h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions button {
+  white-space: normal;
+}
+
+@container (max-width: 540px) {
+  .row { gap: 12px; }
+  .copy { flex-basis: calc(100% - 36px); }
+  .actions { margin-left: 36px; }
+}

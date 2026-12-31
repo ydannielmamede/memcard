@@ -325,6 +325,80 @@ describe("Prefixes module", () => {
     expect(screen.getByRole("button", { name: /Externo NTFS/i })).toBeDisabled();
   });
 
+  it("mantém caminho e comando nos detalhes e abre a pasta correta", async () => {
+    const user = userEvent.setup();
+    const prefix = SAMPLE_PREFIXES[0];
+    const onOpenDir = vi.fn();
+    const onChangePrefix = vi.fn();
+    render(
+      <GamePrefixCard
+        prefix={prefix}
+        binding={null}
+        protonLabel="Proton - Experimental"
+        isOverride={false}
+        onChangePrefix={onChangePrefix}
+        onOpenDir={onOpenDir}
+      />,
+    );
+
+    expect(screen.getByText("Pasta própria em SSD Principal")).toBeVisible();
+    expect(screen.getByText("Proton - Experimental")).toBeVisible();
+    const details = screen.getByText("Detalhes técnicos");
+    expect(details.closest("details")).not.toHaveAttribute("open");
+    await user.click(details);
+    expect(screen.getByText(prefix.path)).toBeVisible();
+    expect(screen.getByText(prefix.launchOptionsPreview!)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Abrir pasta do ambiente" }));
+    expect(onOpenDir).toHaveBeenCalledWith(prefix.path);
+    await user.click(screen.getByRole("button", { name: "Configurar ambiente…" }));
+    expect(onChangePrefix).toHaveBeenCalledOnce();
+  });
+
+  it("avisa sobre danos e permite reparar apenas ambientes graváveis", async () => {
+    const user = userEvent.setup();
+    const onRepair = vi.fn();
+    const props = { binding: null, protonLabel: "Padrão Steam", isOverride: false, onChangePrefix: vi.fn(), onRepair };
+    const { rerender } = render(
+      <GamePrefixCard {...props} prefix={{ ...SAMPLE_PREFIXES[0], health: "corrupted" }} />,
+    );
+    expect(screen.getByText(/Há arquivos danificados/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Reparar" }));
+    expect(onRepair).toHaveBeenCalledWith(SAMPLE_PREFIXES[0].path);
+    rerender(<GamePrefixCard {...props} prefix={{ ...SAMPLE_PREFIXES[2], health: "corrupted" }} />);
+    expect(screen.getByText("Heroic · Somente leitura")).toBeVisible();
+    expect(screen.getByText(/Repare o ambiente no aplicativo de origem/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reparar" })).not.toBeInTheDocument();
+  });
+
+  it("permite voltar ao padrão ao fechar a Steam e avisa sobre versões danificadas", async () => {
+    const user = userEvent.setup();
+    const onQuickChangeProton = vi.fn();
+    render(
+      <GamePrefixCard
+        prefix={{ ...SAMPLE_PREFIXES[0], protonSource: "override" }}
+        binding={null}
+        protonLabel="Proton - Experimental"
+        isOverride
+        protonTools={SAMPLE_TOOLS}
+        steamRunning
+        onChangePrefix={vi.fn()}
+        onQuickChangeProton={onQuickChangeProton}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Trocar versão" }));
+    const picker = screen.getByRole("combobox", { name: "Versão do Proton" });
+    expect(picker).toHaveValue("proton_experimental");
+    await user.selectOptions(picker, "custom_broken");
+    expect(screen.getByRole("alert")).toHaveTextContent("DLL 0-byte detectada");
+    await user.selectOptions(picker, "");
+    await user.click(screen.getByRole("button", { name: "Aplicar ao fechar a Steam" }));
+    expect(onQuickChangeProton).toHaveBeenCalledWith(null, false);
+    await user.click(await screen.findByRole("button", { name: "Trocar versão" }));
+    await user.selectOptions(screen.getByRole("combobox"), "");
+    await user.click(screen.getByRole("button", { name: "Fechar Steam e aplicar" }));
+    expect(onQuickChangeProton).toHaveBeenLastCalledWith(null, true);
+  });
+
   it("switches only Proton quickly from GamePrefixCard without opening prefix sheet", async () => {
     const user = userEvent.setup();
     const onQuickChangeProton = vi.fn();
@@ -355,11 +429,13 @@ describe("Prefixes module", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Trocar só Proton" }));
-    expect(screen.getByText(/Altera somente o Proton/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Selecionar versão rápida do Proton/i }));
-    await user.click(screen.getByRole("option", { name: /Proton 11\.0/i }));
-    await user.click(screen.getByRole("button", { name: "Aplicar só Proton" }));
+    await user.click(screen.getByRole("button", { name: "Trocar versão" }));
+    expect(screen.getByText(/mantém seus saves/i)).toBeVisible();
+    const picker = screen.getByRole("combobox", { name: "Versão do Proton" });
+    expect(picker).toHaveValue("proton_experimental");
+    expect(screen.getByRole("button", { name: "Aplicar versão" })).toBeDisabled();
+    await user.selectOptions(picker, "proton_11");
+    await user.click(screen.getByRole("button", { name: "Aplicar versão" }));
 
     expect(onQuickChangeProton).toHaveBeenCalledWith("proton_11", false);
     expect(onChangePrefix).not.toHaveBeenCalled();

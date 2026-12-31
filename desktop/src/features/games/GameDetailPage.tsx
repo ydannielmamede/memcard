@@ -13,9 +13,9 @@ import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { StatusBadge } from "../../components/ui/StatusBadge";
+import { SettingsRow } from "../../components/ui/SettingsRow";
 import { Tag } from "../../components/ui/Tag";
-import { pluralize } from "../../services/formatters";
+import { formatBytes, pluralize } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   GameDetailDto,
@@ -34,7 +34,7 @@ import { SaveVersionInfo } from "./components/SaveVersionInfo";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
 import { LinkSaveSet } from "./components/LinkSaveSet";
 import { TimelineIcon } from "./components/TimelineIcons";
-import { resolveGamePlatformLabel } from "../../services/platformLabels";
+import { isRecompPlatform, resolveGamePlatformLabel } from "../../services/platformLabels";
 import type { PendingSteamShortcutDto } from "../../services/types";
 import { SwitchProfilePicker } from "../switch-sync/components/SwitchProfilePicker";
 import {
@@ -150,9 +150,9 @@ export function GameDetailPage({
     details: string[];
   } | null>(null);
   const [pendingQueue, setPendingQueue] = useState<PendingSteamShortcutDto[]>([]);
-  const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>(null);
+  // undefined durante a consulta inicial, null quando a leitura falha.
+  const [prefixSnapshot, setPrefixSnapshot] = useState<PrefixHubSnapshotDto | null>();
   const [prefixSheetOpen, setPrefixSheetOpen] = useState(false);
-  const [prefixExpanded, setPrefixExpanded] = useState(false);
   const [prefixBusy, setPrefixBusy] = useState(false);
   const autoFetchedRef = useRef<Set<string>>(new Set());
 
@@ -273,9 +273,12 @@ export function GameDetailPage({
   const canWrite = !backend.isReadOnlySession && !readOnly;
   const canRestore = canWrite && backend.allowRestore;
   const versionPcFolder = detail ? extractPcFolderFromVersions(detail.versions) : null;
+  const versionJksvFolder = detail ? extractJksvFolderFromVersions(detail.versions) : null;
+  // A mesma edição pode ter nomes diferentes, mas títulos iguais também existem em plataformas distintas.
+  const switchOnly = detail && (isRecompPlatform(detail.platform) || (versionJksvFolder && !versionPcFolder));
   const matchedPcGame = localOnly
     ? localOnlyTarget?.pcGame ?? null
-    : detail
+    : detail && !switchOnly
       ? (backend.pcAgent?.games.find(
           (g) => g.name.trim().toLowerCase() === detail.name.trim().toLowerCase(),
         ) ??
@@ -290,15 +293,16 @@ export function GameDetailPage({
       : null;
   const isPcGame = localOnly
     ? Boolean(localOnlyTarget?.kind === "pc" || matchedPcGame)
-    : Boolean(detail && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"));
+    : Boolean(detail && !switchOnly && (matchedPcGame || detail.platform.trim().toLowerCase() === "pc"));
   const canForcePullLocal = Boolean(isPcGame && backend.pcAgent?.installed);
   const localPcGameName = matchedPcGame?.name ?? detail?.name ?? localOnlyTarget?.name ?? "";
 
   const loadPrefixSnapshot = useCallback(async () => {
     if (!backend.isTauri || !isPcGame) return;
+    setPrefixSnapshot((previous) => previous ?? undefined);
     try {
       const snap = await tauriClient.prefixListAll();
-      setPrefixSnapshot(snap);
+      setPrefixSnapshot(snap ?? null);
     } catch {
       setPrefixSnapshot(null);
     }
@@ -325,7 +329,7 @@ export function GameDetailPage({
     try {
       const res = await tauriClient.prefixAssignGame(input);
       if (res.queuedForSteamClose) {
-        toast.warning("Steam aberta: prefixo enfileirado para aplicar ao fechar a Steam.");
+        toast.warning("O ambiente será atualizado quando a Steam fechar.");
       } else {
         const parts: string[] = [];
         if (res.copiedSaveFiles > 0) {
@@ -336,8 +340,8 @@ export function GameDetailPage({
         }
         toast.success(
           parts.length > 0
-            ? `Prefixo aplicado (${parts.join(" · ")}).`
-            : "Prefixo aplicado com sucesso.",
+            ? `Ambiente Windows atualizado (${parts.join(" · ")}).`
+            : "Ambiente Windows atualizado.",
         );
       }
       if (res.warnings.length > 0) {
@@ -373,9 +377,9 @@ export function GameDetailPage({
         closeSteamFirst,
       });
       if (res.queuedForSteamClose) {
-        toast.warning("Steam aberta: versão do Proton enfileirada para aplicar ao fechar a Steam.");
+        toast.warning("A nova versão do Proton será usada quando a Steam fechar.");
       } else {
-        toast.success("Versão do Proton atualizada. Prefixo e saves preservados.");
+        toast.success("Versão do Proton atualizada. Seus saves foram preservados.");
       }
       if (res.warnings.length > 0) {
         toast.warning(res.warnings.join(" · "));
@@ -402,7 +406,7 @@ export function GameDetailPage({
     setPrefixBusy(true);
     try {
       const res = await tauriClient.prefixRepair(prefixPath);
-      toast.success(`Prefixo reparado (${pluralize(res.preservedFiles, "save preservado", "saves preservados")}).`);
+      toast.success(`Ambiente Windows reparado (${pluralize(res.preservedFiles, "save preservado", "saves preservados")}).`);
       await loadPrefixSnapshot();
     } catch (err) {
       toast.error(normalizeCommandError(err).message);
@@ -411,10 +415,9 @@ export function GameDetailPage({
     }
   };
 
-  const versionJksvFolder = detail ? extractJksvFolderFromVersions(detail.versions) : null;
   const matchedSwitchGame = localOnly
     ? localOnlyTarget?.switchGame ?? null
-    : detail
+    : detail && (versionJksvFolder || !versionPcFolder)
       ? (backend.switchAgent?.games.find((g) => {
           const nameLow = detail.name.trim().toLowerCase();
           const folderLow = versionJksvFolder?.toLowerCase() ?? "";
@@ -874,6 +877,10 @@ export function GameDetailPage({
       ? syncComparison.local.path
       : (matchedPcGame?.path ?? matchedSwitchGame?.localDir ?? null);
 
+  const canOpenSaveDir = Boolean(
+    localSaveDir && (syncComparison?.local?.exists || matchedPcGame?.accessible || matchedSwitchGame?.exists),
+  );
+
   const handleOpenLocalSaveDir = async () => {
     if (!localSaveDir) return;
     setErrorMsg(null);
@@ -1191,6 +1198,24 @@ export function GameDetailPage({
     detailOpenConflicts > 0 || (syncComparison?.server?.openConflicts ?? 0) > 0,
   );
 
+  const prefixCard = isPcGame && prefixSnapshot && gamePrefixCtx ? (
+    <GamePrefixCard
+      key={localPcGameName}
+      prefix={gamePrefixCtx.activePrefix}
+      binding={gamePrefixCtx.binding}
+      protonLabel={gamePrefixCtx.protonLabel}
+      isOverride={gamePrefixCtx.isOverride}
+      protonTools={prefixSnapshot.protonTools}
+      currentProtonTool={gamePrefixCtx.binding?.protonTool}
+      steamRunning={prefixSnapshot.steamRunning}
+      busy={prefixBusy}
+      onOpenDir={handleOpenPrefixDir}
+      onRepair={handleRepairPrefix}
+      onChangePrefix={() => setPrefixSheetOpen(true)}
+      onQuickChangeProton={handleQuickChangeProton}
+    />
+  ) : null;
+
   if (localOnly) {
     if (!localOnlyTarget) {
       return (
@@ -1316,72 +1341,23 @@ export function GameDetailPage({
           autoSync={autoSyncConfig}
         />
 
-        {isPcGame && backend.isTauri && prefixSnapshot ? (
-          <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <button
-              type="button"
-              aria-expanded={prefixExpanded}
-              onClick={() => setPrefixExpanded((v) => !v)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                width: "100%",
-                padding: "13px 18px",
-                borderRadius: "var(--radius-lg)",
-                border: "1px solid var(--border-default)",
-                background: "var(--surface-panel)",
-                color: "var(--text-primary)",
-                fontSize: 13.5,
-                fontWeight: 600,
-              }}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <span style={{ display: "inline-flex" }} aria-hidden="true">
-                  <ActionIcon name={prefixExpanded ? "chevron-down" : "chevron-right"} size={14} />
-                </span>
-                <span>Ambiente Windows e compatibilidade</span>
-                <StatusBadge
-                  tone={
-                    gamePrefixCtx?.activePrefix?.health === "corrupted"
-                      ? "danger"
-                      : gamePrefixCtx?.activePrefix
-                        ? "success"
-                        : "neutral"
-                  }
-                  label={
-                    gamePrefixCtx?.activePrefix?.health === "corrupted"
-                      ? "Corrompido"
-                      : gamePrefixCtx?.activePrefix
-                        ? "Ativo"
-                        : "Não detectado"
-                  }
-                />
-                <span style={{ fontSize: 12.5, fontWeight: 400, color: "var(--text-muted-soft)" }}>
-                  {gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
-                  {matchedPcGame?.isNonSteam ? " · Atalho da Steam" : ""}
-                </span>
-              </span>
-            </button>
-            {prefixExpanded ? (
-              <GamePrefixCard
-                prefix={gamePrefixCtx?.activePrefix ?? null}
-                binding={gamePrefixCtx?.binding ?? null}
-                protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
-                isOverride={Boolean(gamePrefixCtx?.isOverride)}
-                protonTools={prefixSnapshot.protonTools}
-                currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
-                steamRunning={prefixSnapshot.steamRunning}
-                busy={prefixBusy}
-                onOpenDir={(p) => void handleOpenPrefixDir(p)}
-                onRepair={(p) => void handleRepairPrefix(p)}
-                onChangePrefix={() => setPrefixSheetOpen(true)}
-                onQuickChangeProton={handleQuickChangeProton}
-              />
-            ) : null}
-          </section>
-        ) : null}
+        {prefixCard && (
+          <details
+            className={styles.localCompatibility}
+            open={Boolean(
+              gamePrefixCtx?.binding?.pendingApply ||
+              gamePrefixCtx?.activePrefix?.health === "corrupted" ||
+              gamePrefixCtx?.activePrefix?.health === "missing",
+            )}
+          >
+            <summary>
+              <ActionIcon name="monitor" size={20} />
+              Compatibilidade neste PC
+              <ActionIcon name="chevron-down" size={16} />
+            </summary>
+            {prefixCard}
+          </details>
+        )}
 
         <Panel className={styles.policyCard}>
           <h2 className={styles.versionsTitle}>Aguardando 1º save</h2>
@@ -1695,38 +1671,53 @@ export function GameDetailPage({
       ) : null}
 
       {detail && detailTab === "pc" ? (
-        <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {isPcGame && backend.isTauri && prefixSnapshot ? (
-            <GamePrefixCard
-              prefix={gamePrefixCtx?.activePrefix ?? null}
-              binding={gamePrefixCtx?.binding ?? null}
-              protonLabel={gamePrefixCtx?.protonLabel ?? "Padrão Steam"}
-              isOverride={Boolean(gamePrefixCtx?.isOverride)}
-              protonTools={prefixSnapshot.protonTools}
-              currentProtonTool={gamePrefixCtx?.binding?.protonTool ?? null}
-              steamRunning={prefixSnapshot.steamRunning}
-              busy={prefixBusy}
-              onOpenDir={(p) => void handleOpenPrefixDir(p)}
-              onRepair={(p) => void handleRepairPrefix(p)}
-              onChangePrefix={() => setPrefixSheetOpen(true)}
-              onQuickChangeProton={handleQuickChangeProton}
-            />
-          ) : !jksvFolder ? (
+        <section className={styles.pcSettings} aria-label="Configurações neste PC">
+          {canOpenSaveDir && (
             <Panel>
-              <h2 className={styles.versionsTitle}>Sem configuração local necessária</h2>
-              <p className={styles.meta}>
-                Este jogo sincroniza diretamente pelo servidor ou emulador (ex.: RetroArch), sem prefixo Proton vinculado.
-              </p>
+              <SettingsRow
+                icon="folder"
+                title="Saves neste PC"
+                actions={<Button onClick={handleOpenLocalSaveDir}>Abrir pasta de saves</Button>}
+              >
+                {syncComparison?.local?.exists && (
+                  <p>
+                    {pluralize(syncComparison.local.fileCount, "arquivo", "arquivos")}
+                    {" · "}{formatBytes(syncComparison.local.totalBytes)}
+                  </p>
+                )}
+              </SettingsRow>
             </Panel>
-          ) : null}
-          {jksvFolder ? (
+          )}
+          {prefixCard}
+          {isPcGame && !prefixCard && (
+            <Panel>
+              {prefixSnapshot === undefined ? (
+                <p role="status" className={styles.meta}>Verificando a compatibilidade…</p>
+              ) : (
+                <SettingsRow
+                  icon="alert"
+                  title="Não foi possível verificar a compatibilidade"
+                  actions={<Button onClick={loadPrefixSnapshot}>Tentar novamente</Button>}
+                />
+              )}
+            </Panel>
+          )}
+          {!isPcGame && !jksvFolder && (
+            <Panel>
+              <SettingsRow icon="check-circle" title="Nenhum ajuste necessário">
+                <p>Este jogo não precisa de um ambiente Windows para sincronizar os saves.</p>
+              </SettingsRow>
+            </Panel>
+          )}
+          {jksvFolder && (
             <Panel>
               <SwitchProfilePicker
+                key={jksvFolder}
                 jksvFolder={jksvFolder}
                 initialProfiles={jksvVersionProfiles}
               />
             </Panel>
-          ) : null}
+          )}
         </section>
       ) : null}
 

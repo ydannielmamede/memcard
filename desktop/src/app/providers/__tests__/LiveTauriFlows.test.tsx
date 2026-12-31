@@ -1367,6 +1367,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     renderLive("/games/7");
     await user.click(await screen.findByRole("tab", { name: "Este PC" }));
     expect(await screen.findByTestId("switch-profile-picker")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Trocar perfil" }));
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("switch_agent_set_game_profile", {
@@ -1428,6 +1429,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
 
     renderLive("/games/7");
     await user.click(await screen.findByRole("tab", { name: "Este PC" }));
+    await user.click(await screen.findByRole("button", { name: "Trocar perfil" }));
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     expect(
       await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),

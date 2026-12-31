@@ -1,0 +1,30 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 0.84375rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: 38px;
+}
+
+.options input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.picker button,
+.picker a {
+  white-space: normal;
+}
+
+@container (max-width: 540px) {
+  .options { margin-left: 0; }
+}

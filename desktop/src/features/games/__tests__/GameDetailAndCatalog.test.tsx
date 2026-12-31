@@ -306,6 +306,43 @@ describe("Unified Games catalog & per-game sync controls", () => {
     expect(await screen.findByText("Heroic · Epic Games")).toBeInTheDocument();
   });
 
+  it("abre os saves locais e permite repetir a verificação de compatibilidade", async () => {
+    const user = userEvent.setup();
+    const baseImpl = invokeMock.getMockImplementation()!;
+    let attempts = 0;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "prefix_list_all") {
+        if (++attempts === 1) throw new Error("offline");
+        return { prefixes: [], bindings: [], protonTools: [], steamRunning: false };
+      }
+      return baseImpl(cmd, args);
+    });
+    renderWithProviders("/games/7?tab=pc");
+    await user.click(await screen.findByRole("button", { name: "Abrir pasta de saves" }));
+    expect(invokeMock).toHaveBeenCalledWith("local_open_save_dir", { path: "/saves/stardew" });
+    await user.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Nenhum ambiente detectado")).toBeVisible();
+    expect(screen.queryByText("Nenhum ajuste necessário")).not.toBeInTheDocument();
+  });
+
+  it("separa o perfil do Switch da instalação de PC com o mesmo título", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "game_local_sync_status") return null;
+      const result = await baseImpl(cmd, args);
+      if (cmd === "server_get_game_detail") {
+        result.platform = "Nintendo Switch";
+        result.versions[0].relativePath = "jksv/Stardew Valley/Daniel - 2026-12-28.zip";
+      }
+      return result;
+    });
+    renderWithProviders("/games/7?tab=pc");
+    expect(await screen.findByRole("button", { name: "Trocar perfil" })).toBeVisible();
+    expect(screen.queryByText("Saves neste PC")).not.toBeInTheDocument();
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "prefix_list_all")).toBe(false);
+    expect(screen.queryByText("Ambiente Windows")).not.toBeInTheDocument();
+  });
+
   it("mostra a data e revela o arquivo e o SHA-256 ao expandir a versão", async () => {
     const user = userEvent.setup();
     renderWithProviders("/games/7");
