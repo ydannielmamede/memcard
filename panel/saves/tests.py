@@ -4324,9 +4324,8 @@ class SwitchAgentCycle2Tests(TestCase):
                 return False
 
         # Reject mismatched SHA-256
-        with patch.object(
-            mod.urllib.request,
-            "urlopen",
+        with patch(
+            "urllib.request.urlopen",
             return_value=_FakeHTTPResp(new_src, "0" * 64, "2.9.9"),
         ):
             with self.assertRaises(RuntimeError):
@@ -4336,9 +4335,8 @@ class SwitchAgentCycle2Tests(TestCase):
                 )
 
         # Accept valid SHA-256
-        with patch.object(
-            mod.urllib.request,
-            "urlopen",
+        with patch(
+            "urllib.request.urlopen",
             return_value=_FakeHTTPResp(new_src, new_sha, "2.9.9"),
         ):
             updated, msg = mod.self_update_agent(

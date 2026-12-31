@@ -55,7 +55,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -73,7 +72,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.21"
+AGENT_VERSION = "2.6.22"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (

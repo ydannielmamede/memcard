@@ -1,11 +1,11 @@
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
 import shutil
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
@@ -634,7 +634,7 @@ class UniversalSyncTests(SimpleTestCase):
         backend = self.pc.RclonePcBackend("test:")
         backend._http_probe_loaded = True
         backend._http_base_url = "https://example.invalid/pc"
-        with patch.object(self.pc.urllib.request, "urlopen") as request:
+        with patch("urllib.request.urlopen") as request:
             headers = request.return_value.__enter__.return_value.headers = {"Content-Length": "32"}
             self.assertIsNone(backend._archive_revision("A B", "X #.zip"))
             self.assertEqual(request.call_args.args[0].full_url, "https://example.invalid/pc/A%20B/X%20%23.zip")

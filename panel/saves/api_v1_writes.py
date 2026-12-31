@@ -18,13 +18,13 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from .models import ApiToken, AuditEvent, Conflict, Device, Game, SaveVersion
 from .services.archive import (
+    UploadBaseChanged,
     cleanup_sync_conflict_files,
     delete_game_saves_everywhere,
     delete_save_version_everywhere,
     read_version_bytes,
     restore_pre_restore_snapshot,
     restore_version_to_active_safe,
-    UploadBaseChanged,
 )
 from .services.audit import (
     authenticate_api_token_any,

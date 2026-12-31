@@ -4,12 +4,12 @@ import hashlib
 import json
 import os
 import secrets
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import statistics
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -209,7 +209,7 @@ def check_linux_round_trip(url, game_id):
         assert a.sync() == "conflict"
         verify(a, b"offline")
         verify(b, b"online")
-        from saves.client_scripts.memcard_sets.resolution import choose_set, review_set, InvalidSet
+        from saves.client_scripts.memcard_sets.resolution import InvalidSet, choose_set, review_set
         stale = review_set(a)
         assert stale["action"] == "conflict"
         save(b, b"advance")
@@ -350,7 +350,8 @@ def check_bound_agents(url, game_id):
     from unittest.mock import patch
 
     from django.contrib.auth import get_user_model
-    from saves.client_scripts import pc_save_sync as pc, switch_pc_sync as sw
+    from saves.client_scripts import pc_save_sync as pc
+    from saves.client_scripts import switch_pc_sync as sw
     from saves.client_scripts.memcard_sets import agent
     from saves.models import Device, SaveSetRevision
     from saves.services.audit import create_api_token
@@ -477,6 +478,7 @@ def check_bound_agents(url, game_id):
 def check_android_agent(url, game_id, environment):
     """Run the Kotlin HTTP client against this loopback-only, disposable database."""
     from contextlib import closing
+
     from django.contrib.auth import get_user_model
     from saves.client_scripts.memcard_sets.linux import LinuxSaveSet
     from saves.models import Device, SaveSetRevision

@@ -1,14 +1,15 @@
 import io
 import json
 import os
-from types import SimpleNamespace
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
-from .client_scripts.memcard_sets import agent, linux as pilot
+from .client_scripts.memcard_sets import agent
+from .client_scripts.memcard_sets import linux as pilot
 from .client_scripts.memcard_sets.contract import InvalidSet, content_id
 from .tests_save_set import entry, manifest
 

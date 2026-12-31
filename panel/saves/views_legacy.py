@@ -44,6 +44,7 @@ from .models import (
     UserAccessProfile,
 )
 from .services.archive import (
+    UploadBaseChanged,
     build_conflict_zip_bundle,
     build_saves_zip_bundle,
     cleanup_sync_conflict_files,
@@ -57,7 +58,6 @@ from .services.archive import (
     resolve_state_screenshot_path,
     restore_version_to_active,
     safe_resolve_under,
-    UploadBaseChanged,
 )
 from .services.audit import (
     authenticate_api_token,
@@ -183,9 +183,9 @@ from .services.runtime_settings import (
     save_runtime_settings,
 )
 from .services.scanner import (
-    publish_uploaded_save,
     cleanup_ignored_records,
     merge_games,
+    publish_uploaded_save,
     rename_game,
     reprocess_serial_games,
     scan_saves,
