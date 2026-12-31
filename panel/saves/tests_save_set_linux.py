@@ -1,12 +1,14 @@
 import io
 import json
+import os
+from types import SimpleNamespace
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
-from .client_scripts.memcard_sets import linux as pilot
+from .client_scripts.memcard_sets import agent, linux as pilot
 from .client_scripts.memcard_sets.contract import InvalidSet, content_id
 from .tests_save_set import entry, manifest
 
@@ -25,6 +27,28 @@ class LinuxPilotTests(SimpleTestCase):
         self.agent = pilot.LinuxSaveSet(self.url, "temporary", self.roots, self.state)
         self.addCleanup(self.agent.close)
         self.info = {"set": "demo", "device": 1, "schema": 1, "head": None, "uploads_enabled": True}
+
+    def test_peer_agent_ownership_is_revalidated_and_follows_aliases(self):
+        alias = self.base / "alias"
+        alias.symlink_to(self.roots["slots"], target_is_directory=True)
+        pc = SimpleNamespace(slug="pc", enabled=True, save_dirs=[str(alias)])
+        switch = SimpleNamespace(slug="switch", enabled=True, local_dir=self.roots["slots"])
+        with patch.dict(os.environ, {"HOME": str(self.base), "XDG_CONFIG_HOME": str(self.base)}):
+            for game, peer, row in [
+                (pc, "memcard/switch-sync.json", {"local_dir": str(alias / "nested")}),
+                (switch, "memcard-pc-sync/config.json", {"custom_save_paths": [str(alias)]}),
+            ]:
+                config = SimpleNamespace(games=[game], state_dir=self.state)
+                path = self.base / peer
+                path.parent.mkdir()
+                path.write_text(json.dumps({"games": [dict(row, enabled=False)]}))
+                self.assertEqual(agent._validated_roots(config, game), {"main": self.roots["slots"]})
+                path.write_text(json.dumps({"games": [row]}))
+                with self.assertRaisesRegex(InvalidSet, "outro jogo ou agente"):
+                    agent._validated_roots(config, game)
+                path.write_text("{")
+                with self.assertRaisesRegex(InvalidSet, "configuração"):
+                    agent._validated_roots(config, game)
 
     def test_only_verified_unchanged_revision_can_skip_reading_content(self):
         manifest = pilot._capture(self.roots)

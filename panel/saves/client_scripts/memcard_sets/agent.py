@@ -76,22 +76,60 @@ def _endpoint(server, record):
     return f"{server}/api/v1/games/{b.game}/save-sets/{b.player}/{b.profile}/{b.format}/"
 
 
+def _peer_directories(game):
+    """Check the other desktop-managed agent on every bind, review and sync."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    pc_peer = hasattr(game, "local_dir")
+    paths = {base / ("memcard-pc-sync/config.json" if pc_peer else "memcard/switch-sync.json")}
+    if not pc_peer:
+        paths.add(Path.home() / ".config/memcard/switch-sync.json")
+    for path in paths:
+        try:
+            with path.open("rb") as stream:
+                limit = 4 * 1024 * 1024
+                raw = stream.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError
+            games = json.loads(raw).get("games", [])
+            if not isinstance(games, list):
+                raise ValueError
+            for row in games:
+                if not row.get("enabled", True):
+                    continue
+                if pc_peer:
+                    folders = row.get("save_dirs", []) + row.get("custom_save_paths", [])
+                else:
+                    folders = [row.get("local_dir")]
+                if not isinstance(folders, list) or not all(isinstance(p, str) for p in folders):
+                    raise ValueError
+                yield from folders
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise InvalidSet("Confira a configuração do outro agente antes de vincular.") from exc
+
+
 def _validated_roots(config, game):
     if not game.enabled or len([g for g in config.games if g.slug == game.slug]) != 1:
         raise InvalidSet("O jogo precisa estar ativo e ter um único vínculo.")
     if getattr(game, "slot_map", None):
         raise InvalidSet("Este jogo requer conversão de slots. Mantenha o modo anterior.")
     roots = _roots(game)
+    directories = list(_peer_directories(game))
     for other in config.games:
         if other.slug == game.slug or not other.enabled:
             continue
-        dirs = [other.local_dir] if hasattr(other, "local_dir") else other.save_dirs
-        for directory in dirs:
-            path = Path(directory).resolve()
-            if any(
-                path.is_relative_to(root) or root.is_relative_to(path) for root in roots.values()
-            ):
-                raise InvalidSet("Esta pasta já pertence a outro jogo.")
+        if hasattr(other, "local_dir"):
+            directories.append(other.local_dir)
+        else:
+            directories.extend(other.save_dirs)
+            directories.extend(getattr(other, "custom_save_paths", ()))
+    for directory in directories:
+        if not str(directory).strip():
+            continue
+        path = Path(os.path.expandvars(directory)).expanduser().resolve()
+        if any(path.is_relative_to(root) or root.is_relative_to(path) for root in roots.values()):
+            raise InvalidSet("Esta pasta já pertence a outro jogo ou agente.")
     state = config.state_dir.resolve()
     if any(state.is_relative_to(r) or r.is_relative_to(state) for r in roots.values()):
         raise InvalidSet("Use uma pasta de estado separada dos saves.")
@@ -167,7 +205,7 @@ def synchronize(config, game, local_profile="", *, dry_run=False, forced=False):
     }[decision]
 
 
-def set_cli(args, config, guard, running):
+def set_cli(args, config, guard, running, blocked=None):
     try:
         matches = [g for g in config.games if g.name == args.game]
         if len(matches) != 1 or args.dry_run:
@@ -179,6 +217,8 @@ def set_cli(args, config, guard, running):
                 game.jksv_profile or config.profile_for_folder(game.jksv_folder) or ""
             ).strip()
         with guard(game):
+            if blocked and blocked(game):
+                raise InvalidSet("Heroic indisponível ou nuvem da loja ativa. Confira a instalação.")
             if running(game):
                 raise InvalidSet("Feche o jogo antes de revisar ou vincular.")
             if args.bind_set is not None:

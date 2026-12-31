@@ -275,6 +275,46 @@ def check_linux_round_trip(url, game_id):
         verify(b, b"other choice")
         assert slot.read_bytes() == b"slotslegacy"
         print("External import, response loss, recovery and undo passed.")
+
+        # Kill the download after writing a partial staging file. Neither live root may change.
+        count = SaveSetRevision.objects.count()
+        save(a, b"after-undo")
+        assert a.sync() == "publish"
+
+        def interrupted_download(head, stage):
+            (stage / "truncated").write_bytes(b"partial")
+            raise requests.Timeout("partial download")
+
+        with patch.object(b, "_download", side_effect=interrupted_download):
+            try:
+                b.sync()
+            except requests.Timeout:
+                pass
+            else:
+                raise AssertionError("expected partial download")
+        verify(b, b"other choice")
+        request = b._request
+
+        def lost_confirmation(method, suffix="", **kwargs):
+            response = request(method, suffix, **kwargs)
+            if method == "POST" and suffix.endswith("/confirm/"):
+                assert response.json()["ok"]
+                raise requests.Timeout("confirmation lost")
+            return response
+
+        with patch.object(b, "_request", side_effect=lost_confirmation):
+            try:
+                b.sync()
+            except requests.Timeout:
+                pass
+            else:
+                raise AssertionError("expected missing confirmation reply")
+        verify(b, b"after-undo")
+        b.close()
+        with patch.object(b, "_download", side_effect=AssertionError("downloaded again")):
+            assert b.sync() == "confirm"
+        assert SaveSetRevision.objects.count() == count + 1
+        print("Interrupted staging and lost confirmation recovered without another transfer.")
         a.close()
         b.close()
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
@@ -302,7 +342,9 @@ def check_bound_agents(url, game_id):
     import sqlite3
     from contextlib import closing, redirect_stdout
 
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+        "XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp, "HOME": tmp,
+    }):
         root = Path(tmp)
         home = root / "br.memcard.desktop"
         home.mkdir()
@@ -332,6 +374,8 @@ def check_bound_agents(url, game_id):
             cfg_path.write_text(json.dumps(ca.to_dict()))
             cli = ["--config", str(cfg_path), "--game=Pilot"]
             link = [*cli, "--bind-set", str(game_id), "--set-player", "demo", "--set-profile", "bound"]
+            with patch.object(pc, "_heroic_install", return_value={"status": "cloud_active"}):
+                assert pc.main([*link, "--bind-root", str(root / "a")]) == 2
             assert pc.main([*link, "--bind-root", str(root / "b")]) == 2
             assert pc.main([*link, "--bind-root", str(root / "a")]) == 0
             with patch.object(agent.LinuxSaveSet, "_publish", side_effect=agent.OfflineError()):
@@ -376,6 +420,8 @@ def check_bound_agents(url, game_id):
             with redirect_stdout(buffer):
                 assert pc.main([*cli, "--review-set"]) == 0
             details = json.loads(buffer.getvalue())
+            with patch.object(pc, "_heroic_install", return_value={"status": "cloud_active"}):
+                assert pc.main([*cli, "--review-set"]) == 2
             assert details["action"] == "confirm" and details["remote_name"] == "Agent B"
             # Review two roots in the UI, then change the order or omit one before binding.
             dirs = [str(root / name) for name in ("zeta", "alpha")]

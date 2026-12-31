@@ -73,7 +73,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.20"
+AGENT_VERSION = "2.6.21"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (

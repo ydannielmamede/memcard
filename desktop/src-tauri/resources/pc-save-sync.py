@@ -64,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.32"
+AGENT_VERSION = "1.3.33"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -7403,6 +7403,7 @@ def main(argv: list[str] | None = None) -> int:
             args, config,
             lambda g: acquire_game_lock(config.state_dir, ".session-" + g.slug, timeout_s=0),
             lambda g: is_pc_game_running(g) != "stopped",
+            blocked=lambda g: _heroic_sync_blocked(g, _heroic_install(g)),
         )
     state = _load_state(config.state_dir)
     backend = RclonePcBackend(
