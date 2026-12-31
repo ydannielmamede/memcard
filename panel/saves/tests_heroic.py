@@ -320,6 +320,7 @@ class HeroicTests(SimpleTestCase):
         self.refresh()
         game, = self.registered()
         self.assertEqual(game.heroic["status"], "uninstalled")
+        self.assertNotIn("--heroic-session", self.cfg.read_text())
         self.assertTrue(pc._heroic_sync_blocked(game, pc._heroic_install(game)))
         moved = self.home / "Moved"
         self.exe.parent.rename(moved)
@@ -364,3 +365,43 @@ class HeroicTests(SimpleTestCase):
         self.assertEqual(len(backend.pushed_dirs), 1)
         self.assertFalse(game.pre_registered)
         self.assertIn(str(slot.parent), pc._load_state(self.config.state_dir)["games"][game.slug]["ludusavi_resolved_dirs"])
+
+    def test_concurrent_heroic_settings_change_wins(self):
+        stale = json.loads(self.cfg.read_text())
+        self.save_json(self.cfg, {"epic-id": {"autoSyncSaves": True}})
+        with self.assertRaises(RuntimeError):
+            pc._save_heroic_wrappers(self.cfg, stale, [])
+        self.assertTrue(json.loads(self.cfg.read_text())["epic-id"]["autoSyncSaves"])
+
+    def test_prefix_change_retires_only_previous_prefix_and_rearms_first_save(self):
+        self.game.save_dirs = [str(self.prefix / "drive_c/users/test/Saves")]
+        self.config.save(pc.default_config_path())
+        self.refresh()
+        self.save_json(self.cfg, {"epic-id": {"winePrefix": str(self.home / "Moved")}})
+        self.refresh()
+        game, = self.registered()
+        self.assertTrue(game.pre_registered)
+        self.assertEqual(game.save_dirs, [])
+        self.assertEqual(game.app_id, "123")
+
+    def test_session_persists_first_save_without_overwriting_unrelated_settings(self):
+        self.config.notify_on_problem = False
+        self.config.games = []
+        self.config.save(pc.default_config_path())
+        self.refresh()
+        config = json.loads(pc.default_config_path().read_text())
+        config["other"] = 7
+        self.save_json(pc.default_config_path(), config)
+        slot = self.prefix / "drive_c/users/steamuser/Documents/Game/slot1.sav"
+        slot.parent.mkdir(parents=True)
+        slot.write_bytes(b"first")
+        arguments = json.loads(self.cfg.read_text())["epic-id"]["wrapperOptions"][0]["args"]
+        with (
+            patch.object(pc, "RclonePcBackend", return_value=_FakeBackend()),
+            patch.object(pc, "LudusaviRunner", return_value=_FakeLudusavi([slot])),
+        ):
+            self.assertEqual(pc.main([*shlex.split(arguments), "/usr/bin/true"]), 0)
+        result = json.loads(pc.default_config_path().read_text())
+        self.assertEqual(result["other"], 7)
+        self.assertFalse(result["games"][0]["pre_registered"])
+        self.assertEqual(result["games"][0]["save_dirs"], [str(slot.parent)])

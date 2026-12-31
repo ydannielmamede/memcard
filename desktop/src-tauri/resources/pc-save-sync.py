@@ -1912,6 +1912,8 @@ def _heroic_missing_status(binding: dict) -> str:
 
 def refresh_heroic(cfg_path: Path, sync_bin: Path | None, *, import_new: bool = True) -> bool:
     """Reconcile local metadata only. Never run a backup or contact the remote here."""
+    if sync_bin and (sync_bin.name != WRAPPER_MARKER or not sync_bin.is_file() or not os.access(sync_bin, os.X_OK)):
+        sync_bin = None
     config = PcSyncConfig.from_file(cfg_path)
     with acquire_game_lock(config.state_dir, ".heroic-refresh", timeout_s=1):
         original = cfg_path.read_bytes() if cfg_path.exists() else None
@@ -1931,6 +1933,11 @@ def refresh_heroic(cfg_path: Path, sync_bin: Path | None, *, import_new: bool = 
                 jobs.append((game, record, row))
             elif game.heroic:
                 status = _heroic_missing_status(game.heroic)
+                if status == "uninstalled":
+                    path = Path(game.heroic.get("config_path", ""))
+                    if (path.stem == game.heroic.get("app_id") and path.parent.name == "GamesConfig"
+                            and path.parent.parent in _heroic_roots() and _heroic_host_accessible(game.heroic)):
+                        changed |= unwrap_heroic_game_config(path)
                 if game.heroic.get("status") != status or game.wrapped:
                     record["heroic"] = dict(game.heroic, status=status)
                     record["wrapped"] = False
@@ -1971,6 +1978,12 @@ def refresh_heroic(cfg_path: Path, sync_bin: Path | None, *, import_new: bool = 
             if game.launcher == "heroic" and row["exe_path"] and game.exe_path != row["exe_path"]:
                 record["exe_path"] = row["exe_path"]
                 changed = True
+            old_prefix = game.heroic.get("prefix")
+            if old_prefix and binding["prefix"] and old_prefix != binding["prefix"] and not game.custom_save_paths:
+                # Keep manual paths. Only retire save directories resolved inside the previous prefix.
+                retained = [d for d in game.save_dirs if not _prefix_contains_logical_path(Path(old_prefix), d)]
+                if retained != game.save_dirs:
+                    record.update(save_dirs=retained, pre_registered=not retained)
             if game.heroic != binding:
                 record["heroic"] = binding
                 changed = True
@@ -2692,7 +2705,7 @@ def unwrap_steam_launch_options(localconfig_vdf: Path, *, app_id: str) -> bool:
 
 
 def _heroic_wrappers(game_json: Path):
-    if game_json.is_symlink() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", game_json.stem):
+    if game_json.is_symlink() or game_json.parent.is_symlink() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", game_json.stem):
         return None
     data = _heroic_json(game_json) if game_json.exists() else {game_json.stem: {}}
     cfg = data.get(game_json.stem) if isinstance(data, dict) else None
@@ -2729,8 +2742,16 @@ def wrap_heroic_game_config(
     updated = [managed, *(w for w in wrappers if not _is_heroic_wrapper(w))]
     if updated == wrappers:
         return False
+    return _save_heroic_wrappers(game_json, data, updated)
+
+
+def _save_heroic_wrappers(game_json: Path, data: dict, updated: list[dict]) -> bool:
+    # Heroic can save settings concurrently, including its own cloud switch.
+    current = _heroic_wrappers(game_json)
+    if current is None or current[0] != data:
+        raise RuntimeError("O Heroic alterou as configurações durante a atualização.")
     _backup_once(game_json)
-    cfg["wrapperOptions"] = updated
+    data[game_json.stem]["wrapperOptions"] = updated
     _atomic_write_json(game_json, data)
     return True
 
@@ -2743,10 +2764,7 @@ def unwrap_heroic_game_config(game_json: Path) -> bool:
     updated = [w for w in wrappers if not _is_heroic_wrapper(w)]
     if updated == wrappers:
         return False
-    _backup_once(game_json)
-    cfg["wrapperOptions"] = updated
-    _atomic_write_json(game_json, data)
-    return True
+    return _save_heroic_wrappers(game_json, data, updated)
 
 
 def wrap_lutris_game_config(
@@ -4641,8 +4659,12 @@ def repair_all_steam_proton_prefixes(
 def _resolve_explicit_active_prefix(game: PcGameEntry) -> Path | None:
     """Prefer Heroic's real Wine prefix over the Steam shortcut's temporary one."""
     heroic = _heroic_install(game)
-    if heroic and heroic["prefix"]:
-        return Path(heroic["prefix"])
+    if heroic:
+        if heroic["prefix"]:
+            return Path(heroic["prefix"])
+        # The Steam shortcut can carry an unrelated compatibility directory.
+        prefix = Path(os.environ.get("WINEPREFIX") or "")
+        return prefix if prefix.is_absolute() and prefix != Path("/") else None
     env_compat = (os.environ.get("STEAM_COMPAT_DATA_PATH") or "").strip()
     if env_compat:
         return Path(env_compat)
@@ -4657,7 +4679,7 @@ def _resolve_active_prefix_for_game(game: PcGameEntry) -> Path | None:
     explicit = _resolve_explicit_active_prefix(game)
     if explicit is not None:
         return explicit
-    if game.launcher != "steam":
+    if game.launcher != "steam" or game.heroic:
         return None
     app_id = str(getattr(game, "app_id", "") or "").strip()
     if not app_id or not app_id.isdigit():
@@ -7623,7 +7645,9 @@ def main(argv: list[str] | None = None) -> int:
         if not args.dry_run and before_target["pre_registered"] and not target.pre_registered:
             # Never write a pre-launch copy of the configuration after a long session.
             try:
-                latest = PcSyncConfig.from_file(cfg_path)
+                snapshot = cfg_path.read_bytes()
+                document = json.loads(snapshot)
+                latest = PcSyncConfig.from_dict(document)
                 current = _find_config_game(latest.games, target.name)
                 if current and current.to_dict() == before_target and latest.remote == config.remote:
                     current.pre_registered = False
@@ -7631,7 +7655,13 @@ def main(argv: list[str] | None = None) -> int:
                         entry_state = _load_state(config.state_dir).get("games", {}).get(current.slug, {})
                         current.save_dirs = [d for d in entry_state.get("ludusavi_resolved_dirs", [])
                                              if Path(d).is_dir()]
-                    latest.save(cfg_path)
+                    matches = [row for row in document.get("games", []) if isinstance(row, dict)
+                               and row.get("name") == current.name]
+                    if len(matches) == 1 and cfg_path.read_bytes() == snapshot:
+                        matches[0]["pre_registered"] = False
+                        if current.heroic and current.save_dirs:
+                            matches[0]["save_dirs"] = current.save_dirs
+                        _atomic_write_json(cfg_path, document)
             except (OSError, ValueError, TypeError) as exc:
                 logger.warning("Não foi possível atualizar o cadastro de %s: %s", target.name, exc)
         return rc
