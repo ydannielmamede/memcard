@@ -1365,7 +1365,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    await user.click(await screen.findByRole("tab", { name: "Este PC e compatibilidade" }));
+    await user.click(await screen.findByRole("tab", { name: "Este PC" }));
     expect(await screen.findByTestId("switch-profile-picker")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     await waitFor(() => {
@@ -1427,7 +1427,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     });
 
     renderLive("/games/7");
-    await user.click(await screen.findByRole("tab", { name: "Este PC e compatibilidade" }));
+    await user.click(await screen.findByRole("tab", { name: "Este PC" }));
     await user.click(await screen.findByRole("button", { name: "Maria" }));
     expect(
       await screen.findByText(/Nenhum emulador de Switch foi encontrado configurado/),
@@ -1555,7 +1555,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
     expect(screen.getByRole("menuitem", { name: "Desafixar versão" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    await user.click(screen.getByRole("button", { name: "Enviar save manual…" }));
+    await user.click(screen.getByRole("button", { name: "Enviar save…" }));
     expect(screen.getByRole("dialog", { name: "Enviar save manual" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Escolher arquivo…" }));
     await waitFor(() => {
@@ -1581,7 +1581,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
       return prev?.(cmd, args);
     });
     renderLive("/games/7");
-    await user.click(await screen.findByRole("button", { name: "Enviar save manual…" }));
+    await user.click(await screen.findByRole("button", { name: "Enviar save…" }));
     await user.type(screen.getByLabelText("Arquivo local"), "/tmp/slot.srm");
     await user.click(screen.getByRole("button", { name: "Enviar save" }));
     expect((await screen.findAllByText(/Seu arquivo local foi preservado/)).length).toBeGreaterThan(0);
@@ -1604,7 +1604,7 @@ describe("Live Tauri IPC flows (isTauri = true)", () => {
         };
       });
       renderLive("/games/7");
-      await user.click(await screen.findByRole("button", { name: "Enviar save manual…" }));
+      await user.click(await screen.findByRole("button", { name: "Enviar save…" }));
       await user.type(screen.getByLabelText("Arquivo local"), "/tmp/slot.srm");
       const submit = screen.getByRole("button", { name: "Enviar save" });
       expect(submit).toBeDisabled();

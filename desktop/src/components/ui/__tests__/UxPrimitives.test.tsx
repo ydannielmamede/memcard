@@ -110,13 +110,34 @@ describe("ConfirmDialog", () => {
 });
 
 describe("SaveOriginComparisonCard", () => {
-  it("never shows placeholder 'Última sinc. + data' and keeps zero primary buttons when synced", () => {
+  it("resume a sincronização e só revela os arquivos ao abrir os detalhes", async () => {
+    const user = userEvent.setup();
     render(<SaveOriginComparisonCard comparison={makeComparison()} canPush canPull />);
-
-    expect(screen.queryByText(/Última sinc\. \+ data/i)).not.toBeInTheDocument();
-    expect(screen.getByText("Sincronizado")).toBeInTheDocument();
-    expect(screen.getByText(/nenhuma ação necessária/i)).toBeInTheDocument();
+    expect(screen.getByText("Saves em dia")).toBeVisible();
+    expect(screen.getByText(/Última sincronização/)).toBeVisible();
+    const disclosure = screen.getByText("Detalhes");
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    await user.click(disclosure);
+    expect(screen.getByText("/saves/hollow")).toBeVisible();
+    expect(screen.getByText("save.zip")).toBeVisible();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("expõe as duas versões e as ações quando os saves divergem", async () => {
+    const user = userEvent.setup();
+    const onPull = vi.fn();
+    render(
+      <SaveOriginComparisonCard
+        comparison={makeComparison({ state: "diverged" })}
+        canPush canPull onPush={vi.fn()} onPull={onPull}
+      />,
+    );
+    expect(screen.getByText("Detalhes").closest("details")).toHaveAttribute("open");
+    expect(screen.getByText("/saves/hollow")).toBeVisible();
+    expect(screen.getByText("save.zip")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Enviar deste PC" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Baixar do servidor" }));
+    expect(onPull).toHaveBeenCalledOnce();
   });
 
   it("renders honest 'Sem verificação local' instead of 'Sincronizado' when unverified", () => {
@@ -142,7 +163,7 @@ describe("SaveOriginComparisonCard", () => {
       />,
     );
 
-    expect(screen.getByText("Sem verificação local")).toBeInTheDocument();
-    expect(screen.queryByText("Sincronizado")).not.toBeInTheDocument();
+    expect(screen.getByText("Não foi possível verificar o save neste PC")).toBeVisible();
+    expect(screen.queryByText("Saves em dia")).not.toBeInTheDocument();
   });
 });

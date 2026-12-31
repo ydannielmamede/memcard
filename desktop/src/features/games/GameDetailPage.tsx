@@ -9,13 +9,13 @@ import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Button, LinkButton } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
-import { DataStateBanner, formatShortTimestamp } from "../../components/ui/DataStateBanner";
+import { DataStateBanner } from "../../components/ui/DataStateBanner";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel } from "../../components/ui/Panel";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Tag } from "../../components/ui/Tag";
-import { formatCleanBytes, pluralize } from "../../services/formatters";
+import { pluralize } from "../../services/formatters";
 import { mapErrorCodeToDialogId, normalizeCommandError, tauriClient } from "../../services/tauriClient";
 import type {
   GameDetailDto,
@@ -30,6 +30,7 @@ import { resolveGamePrefixContext } from "../prefixes/prefixFormat";
 import { GameCover, invalidateGameMedia } from "./components/GameCover";
 import { HeroMoreMenu } from "./components/HeroMoreMenu";
 import { ManualSaveUploadDialog } from "./components/ManualSaveUploadDialog";
+import { SaveVersionInfo } from "./components/SaveVersionInfo";
 import { SaveOriginComparisonCard } from "./components/SaveOriginComparisonCard";
 import { LinkSaveSet } from "./components/LinkSaveSet";
 import { TimelineIcon } from "./components/TimelineIcons";
@@ -44,10 +45,6 @@ import { normalizeGameKey, pcOrigin, pcOriginDetail, slugifyLocalGame } from "./
 import { VersionTimeline } from "./components/VersionTimeline";
 import { findGameBySlug, GAMES_DIALOG_IDS } from "./mocks/catalog";
 import styles from "./GameDetailPage.module.css";
-
-function formatBytes(bytes: number): string {
-  return formatCleanBytes(bytes);
-}
 
 function extractPcFolderFromVersions(versions: Array<{ relativePath: string }>): string | null {
   for (const v of versions) {
@@ -1004,8 +1001,8 @@ export function GameDetailPage({
         const msg =
           op.message ??
           (next
-            ? `Auto sync ativado para "${matchedPcGame.name}".`
-            : `Auto sync desativado para "${matchedPcGame.name}".`);
+            ? `Sincronização automática ativada para "${matchedPcGame.name}".`
+            : `Sincronização automática desativada para "${matchedPcGame.name}".`);
         setFeedback(msg);
         toast.success(msg);
         await backend.refreshPcAgent();
@@ -1017,8 +1014,8 @@ export function GameDetailPage({
         const msg =
           op.message ??
           (next
-            ? "Auto sync ativado para Nativos / Recompilados."
-            : "Auto sync removido dos atalhos.");
+            ? "Sincronização automática ativada para Nativos / Recompilados."
+            : "Sincronização automática removida dos atalhos.");
         setFeedback(msg);
         toast.success(msg);
         await backend.refreshSwitchAgent();
@@ -1125,7 +1122,7 @@ export function GameDetailPage({
   const heroicDescription = matchedPcGame && pcOrigin(matchedPcGame) === "Heroic"
     ? matchedPcGame.preRegistered
       ? "Jogo reconhecido. Salve uma partida e feche o jogo para o MemCard localizar o progresso."
-      : "Sincroniza ao abrir e fechar pelo Heroic ou pelos atalhos que usam o Heroic."
+      : "Ao abrir e fechar o jogo pelo Heroic ou por seus atalhos."
     : null;
   const autoSyncConfig = autoSyncSupported
     ? {
@@ -1137,8 +1134,8 @@ export function GameDetailPage({
         pendingDisable: autoSyncPendingDisable,
         error: autoSyncError,
         description: heroicPause ?? heroicDescription ?? (matchedSwitchGame
-          ? "Sincroniza automaticamente ao abrir e fechar jogos nativos/recompilados."
-          : "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop."),
+          ? "Ao abrir e fechar o jogo."
+          : "Ao abrir e fechar o jogo pela Steam ou pelo atalho."),
         onToggle: (next: boolean) => void handleToggleAutoSync(next),
         onCloseSteamAndApply: matchedPcGame ? () => void handleCloseSteamAndApply() : undefined,
       }
@@ -1228,7 +1225,7 @@ export function GameDetailPage({
         >
           <div className={styles.steamHeroInner}>
             <div className={styles.steamHeroTopBar}>
-              <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+              <LinkButton to="/games" tone="ghost">← Voltar aos jogos</LinkButton>
               <HeroMoreMenu
                 loading={false}
                 mediaBusy={null}
@@ -1272,14 +1269,8 @@ export function GameDetailPage({
               <div className={styles.heroInfo}>
                 <h1 className={styles.steamHeroTitle}>{localOnlyTarget.name}</h1>
                 <div className={styles.steamHeroMeta}>
-                  <Tag tone="selection">
-                    {localOnlyTarget.kind === "recomp" ? "Nativo / Recomp" : "PC (Windows)"}
-                  </Tag>
-                  {origin && <Tag tone="neutral">{origin}</Tag>}
-                  <StatusBadge tone="info" label="Aguardando 1º save" />
-                  <span className={styles.meta}>
-                    Configurado neste PC · Sem versões no servidor
-                  </span>
+                  <span>{localOnlyTarget.kind === "recomp" ? "Nativo / Recomp" : "PC"}</span>
+                  {origin && <span>{origin}</span>}
                 </div>
                 <div className={styles.steamHeroCtas}>
                   <Button
@@ -1392,41 +1383,13 @@ export function GameDetailPage({
           </section>
         ) : null}
 
-        <div className={styles.detailGrid}>
-          <section className={styles.timelineSection}>
-            <h2 className={styles.versionsTitle}>Linha do tempo · 0 versões</h2>
-            <Panel>
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  textAlign: "center",
-                  gap: 10,
-                  padding: "20px 16px",
-                }}
-              >
-                <TimelineIcon name="upload" size={28} />
-                <strong style={{ fontSize: 15, color: "var(--text-primary)" }}>
-                  Nenhum save no servidor ainda
-                </strong>
-                <p className={styles.meta} style={{ maxWidth: 460 }}>
-                  Salve uma partida e feche o jogo. Clique em &ldquo;Sincronizar&rdquo; para enviar
-                  o primeiro backup e começar o histórico de versões.
-                </p>
-              </div>
-            </Panel>
-          </section>
-
-          <Panel className={styles.policyCard}>
-            <h2 className={styles.versionsTitle}>Política deste jogo</h2>
-            <p className={styles.meta}>
-              A retenção personalizada e os favoritos ficam disponíveis após a primeira
-              sincronização com o servidor.
-            </p>
-            <Tag tone="neutral">Disponível após o 1º save</Tag>
-          </Panel>
-        </div>
+        <Panel className={styles.policyCard}>
+          <h2 className={styles.versionsTitle}>Aguardando 1º save</h2>
+          <p className={styles.meta}>
+            Salve uma partida e feche o jogo. Use “Sincronizar” para enviar o primeiro save
+            e liberar o histórico, os favoritos e as opções de armazenamento.
+          </p>
+        </Panel>
 
         {prefixSheetOpen && isPcGame && prefixSnapshot ? (
           <PrefixAssignSheet
@@ -1486,9 +1449,26 @@ export function GameDetailPage({
 
         <div className={styles.steamHeroInner}>
           <div className={styles.steamHeroTopBar}>
-            <LinkButton to="/games">← Voltar aos jogos</LinkButton>
+            <LinkButton to="/games" tone="ghost">← Voltar aos jogos</LinkButton>
             <div className={styles.actions}>
               {!canWrite ? <Tag tone="warning">Somente leitura</Tag> : null}
+              {detail && (
+                <button
+                  type="button"
+                  className={[
+                    styles.heroIconBtn,
+                    detail.isFavorite ? styles.heroFavActive : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  disabled={!canWrite}
+                  aria-label={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
+                  title={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
+                  onClick={() => void handleToggleFavorite()}
+                >
+                  <TimelineIcon name={detail.isFavorite ? "star-filled" : "star"} size={16} />
+                </button>
+              )}
               {detail ? (
                 <HeroMoreMenu
                   loading={loading}
@@ -1542,7 +1522,7 @@ export function GameDetailPage({
               <div className={styles.steamHeroMeta}>
                 {detail ? (
                   <>
-                    <Tag tone="selection">
+                    <span>
                       {resolveGamePlatformLabel(
                         {
                           platform: detail.platform,
@@ -1550,19 +1530,12 @@ export function GameDetailPage({
                         },
                         backend.switchAgent?.games,
                       )}
-                    </Tag>
-                    {origin && <Tag tone="neutral">{origin}</Tag>}
-                    {detail.core ? <Tag tone="neutral">{detail.core}</Tag> : null}
-                    <span className={styles.meta}>
-                      {pluralize(detail.versions.length, "versão", "versões")}
-                      {detail.versions[0]?.modifiedAt
-                        ? ` · Último save em ${formatShortTimestamp(detail.versions[0].modifiedAt)}`
-                        : ""}
                     </span>
+                    {origin && <span>{origin}</span>}
                   </>
                 ) : (
                   <p className={styles.steamHeroSubtitle}>
-                    Carregando histórico real de versões no servidor MemCard...
+                    Carregando saves…
                   </p>
                 )}
               </div>
@@ -1587,21 +1560,6 @@ export function GameDetailPage({
                       {syncActionBusy ? "Sincronizando…" : "Sincronizar"}
                     </Button>
                   ) : null}
-                  <button
-                    type="button"
-                    className={[
-                      styles.heroIconBtn,
-                      detail.isFavorite ? styles.heroFavActive : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    disabled={!canWrite}
-                    aria-label={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
-                    title={detail.isFavorite ? "Remover dos favoritos" : "Favoritar jogo"}
-                    onClick={() => void handleToggleFavorite()}
-                  >
-                    <TimelineIcon name={detail.isFavorite ? "star-filled" : "star"} size={16} />
-                  </button>
                 </div>
               ) : null}
             </div>
@@ -1683,7 +1641,7 @@ export function GameDetailPage({
                 disabled={autoSyncBusy}
                 onClick={() => void handleToggleAutoSync(true)}
               >
-                Ativar auto sync
+                Ativar sincronização automática
               </Button>
             ) : undefined
           }
@@ -1701,11 +1659,12 @@ export function GameDetailPage({
       {detail ? (
         <SegmentedControl<"saves" | "pc" | "options">
           ariaLabel="Seções do jogo"
+          className={styles.tabs}
           value={detailTab}
           onChange={handleSelectDetailTab}
           options={[
-            { value: "saves", label: "Saves e histórico" },
-            { value: "pc", label: "Este PC e compatibilidade" },
+            { value: "saves", label: "Saves" },
+            { value: "pc", label: "Este PC" },
             { value: "options", label: "Opções" },
           ]}
         />
@@ -1714,6 +1673,7 @@ export function GameDetailPage({
       {detail && detailTab === "saves" ? (
         <SaveOriginComparisonCard
           comparison={syncComparison}
+          core={detail.core}
           loading={syncComparisonLoading}
           busy={syncActionBusy}
           canPush={canPushFromComparison}
@@ -1771,237 +1731,191 @@ export function GameDetailPage({
       ) : null}
 
       {detail && detailTab === "saves" ? (
-        <div className={styles.detailGridSingle}>
-          <section className={styles.timelineSection}>
-            <div className={styles.timelineHeader} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <div>
-                <h2 className={styles.versionsTitle}>
-                  Linha do tempo · {pluralize(detail.versions.length, "versão", "versões")}
-                </h2>
-                <p className={styles.meta}>
-                  Restaure uma versão ou fixe um save para protegê-lo da retenção automática.
-                </p>
-              </div>
-              <Button
-                disabled={!canRestore || deleteBusy || restoreBusy}
-                title={
-                  !canRestore
-                    ? "Upload direto protegido: requer permissão de escrita e restauração habilitada no servidor."
-                    : "Enviar arquivo de save manualmente para o servidor"
-                }
-                onClick={() => setUploadSnapshot(detail)}
-              >
-                <TimelineIcon name="upload" size={14} />
-                Enviar save manual…
-              </Button>
-            </div>
-            <div className={styles.timelineList}>
-              {detail.versions.map((v, idx) => {
-                const isCurrent = idx === 0;
-                return (
-                  <div
-                    key={v.id}
-                    className={[
-                      styles.versionCard,
-                      isCurrent ? styles.versionCardCurrent : "",
-                      v.pinned ? styles.versionCardPinned : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    {v.pinned ? <span className={styles.pinnedLeftBar} aria-hidden="true" /> : null}
-                    <div className={styles.versionRow}>
-                      <div className={styles.versionInfo}>
-                        <div className={styles.versionHeadline}>
-                          <span>{v.filename}</span>
-                          {isCurrent ? (
-                            <span className={styles.currentPill}>
-                              Atual
-                            </span>
-                          ) : null}
-                          {v.pinned ? (
-                            <span className={styles.pinnedPill}>
-                              <TimelineIcon name="pin-filled" size={12} />
-                              Fixado
-                            </span>
-                          ) : null}
-                          {v.integrityStatus !== "ok" ? (
-                            <Tag tone="warning">{v.integrityStatus}</Tag>
-                          ) : null}
-                        </div>
-                        <div className={styles.versionMeta}>
-                          {v.device ?? "dispositivo desconhecido"} · {formatBytes(v.size)} ·{" "}
-                          {formatShortTimestamp(v.modifiedAt) || "data indisponível"} · SHA{" "}
-                          <code>{v.sha256.slice(0, 12)}</code>
-                        </div>
-                        {v.note ? (
-                          <div
-                            className={[
-                              styles.versionNote,
-                              v.pinned ? styles.versionNotePinned : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                          >
-                            &ldquo;{v.note}&rdquo;
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className={styles.versionActions}>
-                        <Button
-                          aria-label="Baixar cópia (.zip)"
-                          title="Baixar cópia (.zip)"
-                          onClick={() => void handleDownload(v.id, v.sha256)}
+        <section className={styles.timelineSection}>
+          <div className={styles.timelineHeader}>
+            <h2 className={styles.versionsTitle}>
+              Histórico{" "}
+              <span className={styles.versionCount}>
+                {pluralize(detail.versions.length, "versão", "versões")}
+              </span>
+            </h2>
+            <Button
+              disabled={!canRestore || deleteBusy || restoreBusy}
+              title={
+                !canRestore
+                  ? "É preciso ter permissão para enviar e restaurar saves."
+                  : "Enviar arquivo de save manualmente para o servidor"
+              }
+              onClick={() => setUploadSnapshot(detail)}
+            >
+              <TimelineIcon name="upload" size={14} />
+              Enviar save…
+            </Button>
+          </div>
+          {detail.versions.length === 0 && <p className={styles.meta}>Nenhum save no servidor ainda.</p>}
+          <div className={styles.timelineList}>
+            {detail.versions.map((v, idx) => {
+              const isCurrent = idx === 0;
+              return (
+                <div key={v.id} className={styles.versionCard}>
+                  <div className={styles.versionRow}>
+                    <SaveVersionInfo version={v} current={isCurrent} />
+                    <div className={styles.versionActions}>
+                      <Button
+                        tone="ghost"
+                        aria-label="Baixar cópia (.zip)"
+                        title="Baixar cópia (.zip)"
+                        onClick={() => void handleDownload(v.id, v.sha256)}
+                      >
+                        <TimelineIcon name="download" size={14} />
+                        Baixar
+                      </Button>
+                      {!isCurrent ? (
+                        <button
+                          type="button"
+                          className={styles.restoreSlotBtn}
+                          disabled={!canRestore || deleteBusy}
+                          aria-label="Restaurar"
+                          title={
+                            !canRestore
+                              ? "Requer permissão de restauração no servidor."
+                              : "Restaurar esta versão como save ativo no servidor"
+                          }
+                          onClick={() => {
+                            setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
+                            setDeleteVersionId(null);
+                            setConfirmText("");
+                          }}
                         >
-                          <TimelineIcon name="download" size={14} />
-                          Baixar
-                        </Button>
-                        {!isCurrent ? (
-                          <button
-                            type="button"
-                            className={styles.restoreSlotBtn}
-                            disabled={!canRestore || deleteBusy}
-                            aria-label="Restaurar"
-                            title={
-                              !canRestore
-                                ? "Requer permissão de restauração no servidor."
-                                : "Restaurar esta versão como save ativo no servidor"
-                            }
-                            onClick={() => {
-                              setRestoreVersionId(restoreVersionId === v.id ? null : v.id);
-                              setDeleteVersionId(null);
-                              setConfirmText("");
-                            }}
-                          >
-                            <TimelineIcon name="restore" size={14} />
-                            Restaurar
-                          </button>
-                        ) : null}
-                        <ActionMenu
-                          ariaLabel={`Mais ações para ${v.filename}`}
-                          items={[
-                            {
-                              id: "note",
-                              label: "Editar nota",
-                              disabled: !canWrite,
-                              onSelect: () => {
-                                setEditingNoteId(editingNoteId === v.id ? null : v.id);
-                                setNoteDraft(v.note);
-                              },
+                          <TimelineIcon name="restore" size={14} />
+                          Restaurar
+                        </button>
+                      ) : null}
+                      <ActionMenu
+                        ariaLabel={`Mais ações para ${v.filename}`}
+                        items={[
+                          {
+                            id: "note",
+                            label: "Editar nota",
+                            disabled: !canWrite,
+                            onSelect: () => {
+                              setEditingNoteId(editingNoteId === v.id ? null : v.id);
+                              setNoteDraft(v.note);
                             },
-                            {
-                              id: "pin",
-                              label: v.pinned ? "Desafixar versão" : "Fixar versão",
-                              disabled: !canWrite,
-                              onSelect: () => void handleTogglePin(v.id, v.pinned),
+                          },
+                          {
+                            id: "pin",
+                            label: v.pinned ? "Desafixar versão" : "Fixar versão",
+                            title: v.pinned ? undefined : "Proteger esta versão da limpeza automática",
+                            disabled: !canWrite,
+                            onSelect: () => void handleTogglePin(v.id, v.pinned),
+                          },
+                          {
+                            id: "delete",
+                            label: "Excluir versão…",
+                            danger: true,
+                            dividerBefore: true,
+                            disabled: !canRestore || deleteBusy,
+                            description: v.pinned ? "Versão fixada" : undefined,
+                            onSelect: () => {
+                              setDeleteVersionId(v.id);
+                              setRestoreVersionId(null);
+                              setShowGameDeleteConfirm(false);
                             },
-                            {
-                              id: "delete",
-                              label: "Excluir versão…",
-                              danger: true,
-                              dividerBefore: true,
-                              disabled: !canRestore || deleteBusy,
-                              description: v.pinned ? "Versão fixada" : undefined,
-                              onSelect: () => {
-                                setDeleteVersionId(v.id);
-                                setRestoreVersionId(null);
-                                setShowGameDeleteConfirm(false);
-                              },
-                            },
-                          ]}
-                        />
-                      </div>
+                          },
+                        ]}
+                      />
                     </div>
-                    {editingNoteId === v.id ? (
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  </div>
+                  {editingNoteId === v.id ? (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        placeholder="Ex.: antes do chefe final"
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        style={{ flex: "1 1 240px" }}
+                      />
+                      <Button tone="accent" onClick={() => void handleSaveNote(v.id)}>
+                        Salvar nota
+                      </Button>
+                      <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
+                    </div>
+                  ) : null}
+                  {restoreVersionId === v.id ? (
+                    <div
+                      role="region"
+                      aria-label={`Confirmar restauração de ${v.filename}`}
+                      className={styles.confirmBox}
+                    >
+                      <h4 style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
+                        Confirmar restauração de {v.filename} (#{v.id})
+                      </h4>
+                      <p className={styles.meta}>
+                        Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
+                      </p>
+                      {canForcePullLocal ? (
+                        <label
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            fontSize: 12.5,
+                            color: "var(--text-primary)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={applyToPcAfterRestore}
+                            disabled={restoreBusy}
+                            onChange={(e) => setApplyToPcAfterRestore(e.target.checked)}
+                          />
+                          Também aplicar este save neste PC agora (feche o jogo antes)
+                        </label>
+                      ) : null}
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                         <input
                           type="text"
-                          placeholder="Ex.: antes do chefe final"
-                          value={noteDraft}
-                          onChange={(e) => setNoteDraft(e.target.value)}
-                          style={{ flex: "1 1 240px" }}
+                          autoFocus
+                          aria-label="Digite CONFIRMAR para aplicar restauração"
+                          placeholder="CONFIRMAR"
+                          value={confirmText}
+                          onChange={(e) => setConfirmText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              confirmText.trim().toUpperCase() === "CONFIRMAR" &&
+                              !restoreBusy
+                            ) {
+                              void handleRestoreConfirm();
+                            }
+                          }}
                         />
-                        <Button tone="accent" onClick={() => void handleSaveNote(v.id)}>
-                          Salvar nota
+                        <Button
+                          tone="accent"
+                          disabled={restoreBusy || confirmText.trim().toUpperCase() !== "CONFIRMAR"}
+                          onClick={() => void handleRestoreConfirm()}
+                        >
+                          {restoreBusy ? "Restaurando..." : "Aplicar restauração"}
                         </Button>
-                        <Button onClick={() => setEditingNoteId(null)}>Cancelar</Button>
+                        <Button
+                          disabled={restoreBusy}
+                          onClick={() => {
+                            setRestoreVersionId(null);
+                            setConfirmText("");
+                          }}
+                        >
+                          Cancelar
+                        </Button>
                       </div>
-                    ) : null}
-                    {restoreVersionId === v.id ? (
-                      <div
-                        role="region"
-                        aria-label={`Confirmar restauração de ${v.filename}`}
-                        className={styles.confirmBox}
-                      >
-                        <h4 style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-                          Confirmar restauração de {v.filename} (#{v.id})
-                        </h4>
-                        <p className={styles.meta}>
-                          Digite <code>CONFIRMAR</code> para substituir o save ativo no servidor.
-                        </p>
-                        {canForcePullLocal ? (
-                          <label
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 8,
-                              fontSize: 12.5,
-                              color: "var(--text-primary)",
-                              cursor: "pointer",
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={applyToPcAfterRestore}
-                              disabled={restoreBusy}
-                              onChange={(e) => setApplyToPcAfterRestore(e.target.checked)}
-                            />
-                            Também aplicar este save neste PC agora (feche o jogo antes)
-                          </label>
-                        ) : null}
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                          <input
-                            type="text"
-                            autoFocus
-                            aria-label="Digite CONFIRMAR para aplicar restauração"
-                            placeholder="CONFIRMAR"
-                            value={confirmText}
-                            onChange={(e) => setConfirmText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (
-                                e.key === "Enter" &&
-                                confirmText.trim().toUpperCase() === "CONFIRMAR" &&
-                                !restoreBusy
-                              ) {
-                                void handleRestoreConfirm();
-                              }
-                            }}
-                          />
-                          <Button
-                            tone="accent"
-                            disabled={restoreBusy || confirmText.trim().toUpperCase() !== "CONFIRMAR"}
-                            onClick={() => void handleRestoreConfirm()}
-                          >
-                            {restoreBusy ? "Restaurando..." : "Aplicar restauração"}
-                          </Button>
-                          <Button
-                            disabled={restoreBusy}
-                            onClick={() => {
-                              setRestoreVersionId(null);
-                              setConfirmText("");
-                            }}
-                          >
-                            Cancelar
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       ) : null}
 
       {detail && detailTab === "options" ? (

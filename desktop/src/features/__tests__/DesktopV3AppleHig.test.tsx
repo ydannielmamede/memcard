@@ -324,16 +324,16 @@ describe("Desktop v3 Apple HIG screens (live Tauri)", () => {
     renderApp("/games/7");
 
     expect(await screen.findByRole("heading", { name: "Hollow Knight" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Saves e histórico" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Saves" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("tab", { name: "Este PC e compatibilidade" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Este PC" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Opções" })).toBeInTheDocument();
-    expect(screen.getByText(/Linha do tempo/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Histórico/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Este PC e compatibilidade" }));
-    expect(screen.getByRole("tab", { name: "Este PC e compatibilidade" })).toHaveAttribute(
+    await user.click(screen.getByRole("tab", { name: "Este PC" }));
+    expect(screen.getByRole("tab", { name: "Este PC" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

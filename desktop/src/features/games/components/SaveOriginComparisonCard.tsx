@@ -1,95 +1,35 @@
+import { ActionIcon } from "../../../components/ui/ActionIcon";
 import { Button } from "../../../components/ui/Button";
-import { StatusBadge, type StatusTone } from "../../../components/ui/StatusBadge";
+import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { ToggleSwitch } from "../../../components/ui/ToggleSwitch";
-import { formatDateTime, pluralize } from "../../../services/formatters";
+import { formatBytes, pluralize } from "../../../services/formatters";
 import type { GameSyncComparisonDto } from "../../../services/types";
+import { saveDate } from "../saveDate";
 import styles from "./SaveOriginComparisonCard.module.css";
 
-function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  return `${(kb / 1024).toFixed(2)} MB`;
-}
-
-function confidenceDescription(confidence: string, lastSyncedAt?: string | null): string {
-  const syncSuffix = lastSyncedAt ? ` · última sincronização em ${formatDateTime(lastSyncedAt)}` : "";
+function confidenceDescription(confidence: string): string {
   switch (confidence) {
     case "exact_hash":
-      return `Comparado pela integridade do arquivo${syncSuffix}`;
+      return "Comparação pelo conteúdo dos arquivos.";
     case "state_and_mtime":
-      return `Comparado pela data do arquivo${syncSuffix}`;
+      return "Comparação pela data dos arquivos.";
     case "agent_only":
-      return `Sem leitura direta dos arquivos neste PC${syncSuffix}`;
+      return "Sem leitura direta dos arquivos neste PC.";
     default:
-      return `Comparado com os dados disponíveis no servidor${syncSuffix}`;
+      return "Comparação pelos dados do servidor.";
   }
 }
 
-function headlineAndBadge(comparison: GameSyncComparisonDto): {
-  headline: string;
-  tone: StatusTone;
-  badgeLabel: string;
-} {
-  switch (comparison.state) {
-    case "synced":
-      return {
-        headline: "Seus saves estão em dia — nenhuma ação necessária.",
-        tone: "success",
-        badgeLabel: "Sincronizado",
-      };
-    case "local_ahead":
-      return {
-        headline: "Há um save mais novo neste PC — envie para o servidor.",
-        tone: "warning",
-        badgeLabel: "Novo no local",
-      };
-    case "local_only":
-      return {
-        headline: "Save encontrado apenas neste PC — envie para proteger na nuvem.",
-        tone: "warning",
-        badgeLabel: "Só no local",
-      };
-    case "server_ahead":
-      return {
-        headline: "Há uma versão mais recente no servidor — baixe para este PC.",
-        tone: "info",
-        badgeLabel: "Novo no servidor",
-      };
-    case "server_only":
-      return {
-        headline: "Save disponível apenas no servidor — baixe para jogar neste PC.",
-        tone: "info",
-        badgeLabel: "Só no servidor",
-      };
-    case "diverged":
-      if ((comparison.server?.openConflicts ?? 0) > 0) {
-        return {
-          headline: "Este PC e o servidor mudaram — compare as versões antes de decidir.",
-          tone: "danger",
-          badgeLabel: "Conflito",
-        };
-      }
-      return {
-        headline: "O arquivo neste PC difere do servidor — escolha qual versão manter.",
-        tone: "danger",
-        badgeLabel: "Divergência local",
-      };
-    case "unverified":
-      return {
-        headline: "Não foi possível verificar os arquivos locais deste jogo.",
-        tone: "neutral",
-        badgeLabel: "Sem verificação local",
-      };
-    default:
-      return {
-        headline: "Nenhum save registrado para este jogo ainda.",
-        tone: "neutral",
-        badgeLabel: "Sem save",
-      };
-  }
-}
+const statusByState = {
+  synced: { title: "Saves em dia", icon: "check-circle", tone: "success" },
+  local_ahead: { title: "O save mais recente está neste PC", icon: "upload", tone: "warning" },
+  local_only: { title: "Save disponível só neste PC", icon: "upload", tone: "warning" },
+  server_ahead: { title: "O save mais recente está no servidor", icon: "download", tone: "info" },
+  server_only: { title: "Save disponível só no servidor", icon: "download", tone: "info" },
+  diverged: { title: "Os saves são diferentes. Compare as versões", icon: "alert", tone: "error" },
+  unverified: { title: "Não foi possível verificar o save neste PC", icon: "info", tone: "neutral" },
+  untracked: { title: "Nenhum save encontrado", icon: "info", tone: "neutral" },
+} as const;
 
 export type SaveOriginAutoSyncProps = {
   supported: boolean;
@@ -111,6 +51,7 @@ export type SaveOriginComparisonCardProps = {
   canPush?: boolean;
   canPull?: boolean;
   hideRecommendedActionButton?: boolean;
+  core?: string;
   autoSync?: SaveOriginAutoSyncProps;
   onPush?: () => void;
   onPull?: () => void;
@@ -126,6 +67,7 @@ export function SaveOriginComparisonCard({
   canPush = false,
   canPull = false,
   hideRecommendedActionButton = false,
+  core,
   autoSync,
   onPush,
   onPull,
@@ -144,231 +86,152 @@ export function SaveOriginComparisonCard({
   }
   if (!comparison) return null;
 
-  const stateClass =
-    comparison.state === "synced"
-      ? styles.cardSynced
-      : comparison.state === "local_ahead" || comparison.state === "local_only"
-        ? styles.cardLocalAhead
-        : comparison.state === "server_ahead"
-          ? styles.cardServerAhead
-          : comparison.state === "diverged"
-            ? styles.cardDiverged
-            : "";
-
-  const local = comparison.local;
-  const server = comparison.server;
-  const { headline, tone, badgeLabel } = headlineAndBadge(comparison);
-  const localTime = formatDateTime(local?.modifiedAt);
-  const lastSyncTime = formatDateTime(local?.lastSyncedAt);
+  const { state, local, server } = comparison;
+  const status = statusByState[state] ?? statusByState.untracked;
+  const lastSync = saveDate(local?.lastSyncedAt);
+  const conflicts = server?.openConflicts ?? 0;
+  const needsComparison = state === "diverged" || conflicts > 0;
 
   return (
-    <section
-      className={[styles.card, stateClass].filter(Boolean).join(" ")}
-      aria-label="Comparação entre local e servidor"
-    >
-      <div className={styles.header}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-          <div className={styles.titleGroup}>
-            <h2 className={styles.title}>{headline}</h2>
-            <StatusBadge tone={tone} label={badgeLabel} />
-          </div>
-          <span className={styles.reason}>
-            {confidenceDescription(comparison.confidence, local?.lastSyncedAt)}
+    <section className={styles.card} aria-label="Comparação entre local e servidor">
+      <details key={comparison.gameId} open={needsComparison}>
+        <summary className={styles.summary}>
+          <span className={styles[conflicts ? "error" : status.tone]}>
+            <ActionIcon name={conflicts ? "alert" : status.icon} size={24} />
           </span>
-        </div>
-
-        {!hideRecommendedActionButton ? (
-          <div>
-            {comparison.state === "diverged" && (comparison.server?.openConflicts ?? 0) === 0 ? (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {canPush && onPush ? (
-                  <Button disabled={busy} onClick={onPush}>
-                    Enviar deste PC
-                  </Button>
-                ) : onUploadManual ? (
-                  <Button disabled={busy} onClick={onUploadManual}>
-                    Enviar deste PC…
-                  </Button>
-                ) : null}
-                {canPull && onPull ? (
-                  <Button disabled={busy} onClick={onPull}>
-                    Baixar do servidor
-                  </Button>
-                ) : onDownloadLatest ? (
-                  <Button disabled={busy} onClick={onDownloadLatest}>
-                    Baixar do servidor
-                  </Button>
-                ) : null}
-              </div>
-            ) : comparison.recommendedAction === "push" && onPush ? (
-              <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
-                Enviar para o servidor
-              </Button>
-            ) : comparison.recommendedAction === "pull" && onPull ? (
-              <Button
-                tone={comparison.state === "server_ahead" ? "accent" : "default"}
-                disabled={busy || !canPull}
-                onClick={onPull}
-              >
-                Baixar para o local
-              </Button>
-            ) : comparison.recommendedAction === "resolve_conflict" &&
-              (comparison.server?.openConflicts ?? 0) > 0 &&
-              onResolveConflict ? (
-              <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
-                Comparar e resolver
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      <div className={styles.grid}>
-        <div className={styles.side}>
-          <div className={styles.sideHeader}>
-            <span className={styles.sideTitle}>Este PC</span>
-            <span
-              className={[
-                styles.sideTag,
-                comparison.state === "local_ahead" || comparison.state === "local_only"
-                  ? styles.sideTagWarn
-                  : local?.exists
-                    ? styles.sideTagOk
-                    : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {local?.exists
-                ? local.source === "retroarch"
-                  ? "RetroArch"
-                  : local.source === "switch_agent"
-                    ? "Nativo / Recomp"
-                    : "Agente local"
-                : comparison.state === "unverified"
-                  ? "Pasta gerenciada pelo agente"
-                  : "Não encontrado"}
+          <span className={styles.copy}>
+            <span className={styles.title}>
+              {conflicts ? pluralize(conflicts, "conflito de saves", "conflitos de saves") : status.title}
             </span>
+            {lastSync && <span className={styles.reason}>Última sincronização · {lastSync}</span>}
+          </span>
+          <span className={styles.disclosure}>
+            Detalhes <ActionIcon name="chevron-down" size={16} />
+          </span>
+        </summary>
+        <div className={styles.grid}>
+          <div className={styles.side}>
+            <h3>Este PC</h3>
+            {local?.exists ? (
+              <span>
+                {[
+                  saveDate(local.modifiedAt),
+                  formatBytes(local.totalBytes),
+                  pluralize(local.fileCount, "arquivo", "arquivos"),
+                ].filter(Boolean).join(" · ")}
+              </span>
+            ) : (
+              <span>{state === "unverified" ? "Sem verificação local" : "Save não encontrado"}</span>
+            )}
+            {local?.path && <code>{local.path}</code>}
           </div>
-          {local ? (
-            <>
-              <span className={styles.mono} title={local.path ?? undefined}>
-                {local.path ?? "Pasta gerenciada dinamicamente pelo agente"}
-              </span>
-              <span className={styles.stats}>
-                {local.exists && localTime
-                  ? `${localTime} · ${formatBytes(local.totalBytes)} · ${pluralize(local.fileCount, "arquivo", "arquivos")}`
-                  : local.exists
-                    ? `${formatBytes(local.totalBytes)} · ${pluralize(local.fileCount, "arquivo", "arquivos")}`
-                    : lastSyncTime
-                      ? `Última sincronização em ${lastSyncTime}`
-                      : "Save ainda não baixado neste PC"}
-              </span>
-              <span className={styles.reason}>{comparison.reason}</span>
-            </>
-          ) : (
-            <>
-              <span className={styles.mono}>Nenhuma pasta local vinculada</span>
-              <span className={styles.stats}>Este jogo ainda não está rastreado neste PC</span>
-              <span className={styles.reason}>{comparison.reason}</span>
-            </>
-          )}
+          <div className={styles.side}>
+            <h3>Servidor</h3>
+            {server ? (
+              <>
+                <span>
+                  {[
+                    saveDate(server.modifiedAt),
+                    server.device,
+                    server.size != null && formatBytes(server.size),
+                  ].filter(Boolean).join(" · ")}
+                </span>
+                {server.filename && <code>{server.filename}</code>}
+              </>
+            ) : <span>Nenhum save enviado</span>}
+          </div>
         </div>
+        <p className={styles.reason}>
+          {core && <strong>{core} · </strong>}
+          {confidenceDescription(comparison.confidence)} {comparison.reason}
+        </p>
+      </details>
 
-        <div className={styles.side}>
-          <div className={styles.sideHeader}>
-            <span className={styles.sideTitle}>Servidor</span>
-            <span
-              className={[
-                styles.sideTag,
-                comparison.state === "server_ahead"
-                  ? styles.sideTagInfo
-                  : server
-                    ? styles.sideTagOk
-                    : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {server ? "Última versão" : "Sem versão"}
-            </span>
-          </div>
-          {server ? (
-            <>
-              <span className={styles.mono} title={server.filename ?? undefined}>
-                {server.filename ?? "Versão salva no servidor"}
-              </span>
-              <span className={styles.stats}>
-                {formatDateTime(server.modifiedAt) || "data indisponível"} ·{" "}
-                {server.device ?? "dispositivo desconhecido"} · {formatBytes(server.size)}
-              </span>
-              <span className={styles.reason}>
-                {server.openConflicts > 0
-                  ? `${pluralize(server.openConflicts, "conflito aberto", "conflitos abertos")} no servidor.`
-                  : server.sha256
-                    ? "Integridade do arquivo verificada automaticamente."
-                    : "Versão atual guardada no servidor."}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className={styles.mono}>Sem arquivos enviados</span>
-              <span className={styles.stats}>
-                Envie o save deste PC para criar a primeira versão
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-      {autoSync?.supported ? (
-        <>
-          <div className={styles.autoSyncDivider} aria-hidden="true" />
-          <div className={styles.autoSyncRow}>
-            <div className={styles.autoSyncCopy}>
-              <div className={styles.autoSyncHeadline}>
-                <span className={styles.autoSyncTitle}>Auto sync</span>
-                {autoSync.pendingSteamClose ? (
-                  <StatusBadge tone="warning" label="Pendente fechar Steam" />
-                ) : autoSync.pendingDisable ? (
-                  <StatusBadge tone="neutral" label="Desativando" />
-                ) : autoSync.error ? (
-                  <StatusBadge tone="danger" label="Erro" title={autoSync.error} />
-                ) : null}
-              </div>
-              <span className={styles.reason}>
-                {autoSync.error
-                  ? autoSync.error
-                  : autoSync.pendingSteamClose
-                    ? "A automação será gravada assim que a Steam encerrar."
-                    : autoSync.description ??
-                      "Sincroniza automaticamente ao abrir e fechar o jogo pela Steam ou atalho .desktop."}
-              </span>
-            </div>
-            <div className={styles.autoSyncActions}>
-              {autoSync.pendingSteamClose && autoSync.onCloseSteamAndApply ? (
-                <Button
-                  tone="warning"
-                  disabled={autoSync.busy || autoSync.disabled}
-                  onClick={autoSync.onCloseSteamAndApply}
-                >
-                  Fechar Steam e aplicar
+      {!hideRecommendedActionButton ? (
+        <div className={styles.recommendation}>
+          {state === "diverged" && !conflicts ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {canPush && onPush ? (
+                <Button disabled={busy} onClick={onPush}>
+                  Enviar deste PC
+                </Button>
+              ) : onUploadManual ? (
+                <Button disabled={busy} onClick={onUploadManual}>
+                  Enviar deste PC…
                 </Button>
               ) : null}
-              <ToggleSwitch
-                variant="pill"
-                label={autoSync.enabled ? "Ligado" : "Desligado"}
-                ariaLabel={
-                  autoSync.enabled
-                    ? "Desativar auto sync deste jogo"
-                    : "Ativar auto sync deste jogo ao abrir e fechar"
-                }
-                checked={autoSync.enabled}
-                disabled={autoSync.busy || autoSync.disabled}
-                onChange={autoSync.onToggle}
-              />
+              {canPull && onPull ? (
+                <Button disabled={busy} onClick={onPull}>
+                  Baixar do servidor
+                </Button>
+              ) : onDownloadLatest ? (
+                <Button disabled={busy} onClick={onDownloadLatest}>
+                  Baixar do servidor
+                </Button>
+              ) : null}
             </div>
+          ) : comparison.recommendedAction === "push" && onPush ? (
+            <Button tone="accent" disabled={busy || !canPush} onClick={onPush}>
+              Enviar para o servidor
+            </Button>
+          ) : comparison.recommendedAction === "pull" && onPull ? (
+            <Button
+              tone={comparison.state === "server_ahead" ? "accent" : "default"}
+              disabled={busy || !canPull}
+              onClick={onPull}
+            >
+              Baixar para este PC
+            </Button>
+          ) : comparison.recommendedAction === "resolve_conflict" &&
+            (comparison.server?.openConflicts ?? 0) > 0 &&
+            onResolveConflict ? (
+            <Button tone="danger" disabled={busy} onClick={onResolveConflict}>
+              Comparar e resolver
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {autoSync?.supported ? (
+        <div className={styles.autoSyncRow}>
+          <ActionIcon name="sync" size={24} />
+          <div className={styles.copy}>
+            <div className={styles.autoSyncHeadline}>
+              <span className={styles.autoSyncTitle}>Sincronização automática</span>
+              {autoSync.pendingSteamClose ? (
+                <StatusBadge tone="warning" label="Pendente fechar Steam" />
+              ) : autoSync.pendingDisable ? (
+                <StatusBadge tone="neutral" label="Desativando" />
+              ) : autoSync.error ? (
+                <StatusBadge tone="danger" label="Erro" title={autoSync.error} />
+              ) : null}
+            </div>
+            <span className={styles.reason}>
+              {autoSync.error
+                ? autoSync.error
+                : autoSync.pendingSteamClose
+                  ? "A mudança será aplicada quando a Steam fechar."
+                  : autoSync.description ??
+                    "Ao abrir e fechar o jogo pela Steam ou pelo atalho."}
+            </span>
           </div>
-        </>
+          <div className={styles.autoSyncActions}>
+            {autoSync.pendingSteamClose && autoSync.onCloseSteamAndApply ? (
+              <Button
+                tone="warning"
+                disabled={autoSync.busy || autoSync.disabled}
+                onClick={autoSync.onCloseSteamAndApply}
+              >
+                Fechar Steam e aplicar
+              </Button>
+            ) : null}
+            <ToggleSwitch
+              ariaLabel="Sincronização automática"
+              checked={autoSync.enabled}
+              disabled={autoSync.busy || autoSync.disabled}
+              onChange={autoSync.onToggle}
+            />
+          </div>
+        </div>
       ) : null}
     </section>
   );

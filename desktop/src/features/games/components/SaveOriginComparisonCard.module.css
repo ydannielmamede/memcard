@@ -1,182 +1,130 @@
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border-radius: var(--radius-lg);
+  padding: 0 20px;
   border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   background: var(--surface-panel);
+  overflow-wrap: anywhere;
 }
 
-.cardSynced {
-  border-color: var(--border-success);
-}
-
-.cardLocalAhead,
-.cardLocalOnly {
-  border-color: var(--border-warning);
-}
-
-.cardServerAhead {
-  border-color: rgba(125, 211, 252, 0.45);
-}
-
-.cardDiverged {
-  border-color: var(--border-error);
-}
-
+.summary,
+.autoSyncRow,
 .header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 14px;
+  padding-block: 18px;
 }
 
-.titleGroup {
+.summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary > span:first-child {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+}
+
+.success { color: var(--text-success); }
+.warning { color: var(--text-warning); }
+.error { color: var(--text-error); }
+.info { color: var(--text-info); }
+.neutral { color: var(--text-secondary); }
+
+.copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .title {
-  font-size: 15px;
+  font-size: 1rem;
   font-weight: 600;
-  color: var(--text-primary);
 }
 
-.confidence {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-default);
-  background: var(--surface-panel-elevated);
-  font-size: 11.5px;
-  font-weight: 500;
+.reason,
+.disclosure,
+.side {
+  font-size: 0.84375rem;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
-.calmStatus {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-success);
+.disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.summary:hover .disclosure,
+details[open] .disclosure {
+  color: var(--text-primary);
+}
+
+details[open] .disclosure svg {
+  transform: rotate(180deg);
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-@media (max-width: 780px) {
-  .grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border-default);
 }
 
 .side {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
-  background: var(--surface-panel-elevated);
+  gap: 4px;
   min-width: 0;
 }
 
-.sideHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sideTitle {
-  font-size: 13.5px;
+.side h3,
+.autoSyncTitle {
+  font-size: 0.90625rem;
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.sideTag {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.sideTagOk {
-  color: var(--text-success);
-}
-
-.sideTagWarn {
-  color: var(--text-warning);
-}
-
-.sideTagInfo {
-  color: var(--text-info);
-}
-
-.mono {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted-soft);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stats {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.reason {
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.autoSyncDivider {
-  width: 100%;
-  height: 1px;
-  background: var(--border-subtle);
+.card details > p,
+.recommendation:not(:empty) {
+  padding-bottom: 16px;
 }
 
 .autoSyncRow {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  border-top: 1px solid var(--border-default);
+  padding-block: 16px;
 }
 
-.autoSyncCopy {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 280px;
+.autoSyncRow > svg {
+  color: var(--text-secondary);
 }
 
-.autoSyncHeadline {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.autoSyncRow .copy {
+  flex: 1 1 200px;
 }
 
-.autoSyncTitle {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
+.autoSyncHeadline,
 .autoSyncActions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+@container (max-width: 420px) {
+  .card { padding-inline: 14px; }
+  .summary, .autoSyncRow { gap: 8px; }
+  .autoSyncRow .copy { flex-basis: 170px; }
+  .disclosure { font-size: 0; gap: 0; }
 }

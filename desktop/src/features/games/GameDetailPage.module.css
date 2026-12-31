@@ -4,14 +4,17 @@
   gap: 20px;
   width: 100%;
   max-width: 980px;
+  container-type: inline-size;
   margin: 0 auto;
 }
 
-.detailGridSingle {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 100%;
+.tabs {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.tabs button {
+  font-size: 0.875rem;
 }
 
 .actions {
@@ -78,7 +81,7 @@
 }
 
 .versionsTitle {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.25;
   color: var(--text-primary);
@@ -115,7 +118,6 @@
 
 .steamHero {
   position: relative;
-  overflow: hidden;
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
@@ -126,18 +128,8 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  animation: hero-banner-reveal 560ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
-}
-
-@keyframes hero-banner-reveal {
-  from {
-    opacity: 0;
-    transform: scale(1.07);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+  border-radius: inherit;
+  overflow: hidden;
 }
 
 .steamHeroScrim {
@@ -145,47 +137,27 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background:
-    linear-gradient(
-      90deg,
-      rgba(11, 12, 14, 0.92) 0%,
-      rgba(11, 12, 14, 0.78) 55%,
-      rgba(11, 12, 14, 0.35) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(11, 12, 14, 0.3) 0%,
-      rgba(23, 25, 29, 0.85) 100%
-    );
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0b0c0ef5, #0b0c0ec9 48%, #0b0c0e33);
 }
 
 :global([data-theme="light"]) .steamHeroScrim {
-  background:
-    linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.95) 0%,
-      rgba(255, 255, 255, 0.82) 55%,
-      rgba(255, 255, 255, 0.38) 100%
-    );
+  background: linear-gradient(90deg, #fffffff5, #ffffffdb 48%, #ffffff33);
 }
 
 .steamHeroInner {
   position: relative;
   z-index: 2;
-  padding: 22px 26px;
-  min-height: 220px;
+  padding: 14px 22px 22px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 18px;
+  gap: 12px;
 }
 
-.steamHeroMain .liveCoverFrame {
-  animation: mc-modal-in 320ms var(--ease-out-expo, ease-out) both;
-}
-
-.steamHeroMain .heroInfo {
-  animation: mc-page-enter 320ms var(--ease-out-expo, ease-out) 60ms both;
+.steamHeroTopBar a {
+  margin-left: -10px;
+  padding-inline: 10px;
+  color: var(--text-primary);
 }
 
 .steamHeroTopBar {
@@ -204,7 +176,7 @@
 }
 
 .liveCoverFrame {
-  width: 120px;
+  width: 96px;
   aspect-ratio: 2 / 3;
   border-radius: 12px;
   overflow: hidden;
@@ -217,8 +189,13 @@
   justify-content: center;
 }
 
+.steamHeroMain .heroInfo {
+  max-width: 56%;
+}
+
 .steamHeroTitle {
-  font-size: 32px;
+  font-size: 1.875rem;
+  overflow-wrap: anywhere;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.025em;
@@ -231,10 +208,18 @@
 }
 
 .steamHeroMeta {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+  color: var(--text-primary);
+  font-size: 0.90625rem;
+}
+
+.steamHeroMeta span + span::before {
+  content: "·";
+  margin-right: 6px;
 }
 
 .steamHeroCtas {
@@ -304,46 +289,36 @@
 
 .timelineHeader {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.timelineList {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.versionCount {
+  margin-left: 6px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--text-secondary);
+}
+
+.timelineList:not(:empty) {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
 }
 
 .versionCard {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-panel);
-  overflow: hidden;
+  gap: 12px;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
 }
 
-.versionCardCurrent {
-  background: var(--timeline-current-bg);
-  border-color: var(--timeline-current-border);
-}
-
-.versionCardPinned {
-  background: var(--timeline-pinned-bg);
-  border-color: var(--timeline-pinned-border);
-}
-
-.pinnedLeftBar {
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--timeline-pinned-accent);
+.versionCard + .versionCard {
+  border-top: 1px solid var(--border-default);
 }
 
 .currentPill,
@@ -353,7 +328,7 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 16px;
   white-space: nowrap;
@@ -369,78 +344,16 @@
   color: var(--timeline-pinned-pill-fg);
 }
 
-.versionNotePinned {
-  color: var(--timeline-pinned-note);
-  font-style: normal;
-  font-weight: 500;
-}
-
-.iconActionBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 34px;
-  padding: 0;
-  border-radius: 8px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-panel);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
-}
-
-.iconActionBtn:hover:not(:disabled) {
-  background: var(--surface-button-hover);
-  border-color: var(--border-hover);
-  color: var(--text-primary);
-}
-
-.iconActionBtn:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
-}
-
-.iconActionBtn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.iconActionBtnPinActive {
-  background: var(--timeline-pinned-pill-bg);
-  border-color: var(--timeline-pinned-border);
-  color: var(--timeline-pinned-pill-fg);
-}
-
-.iconActionBtnDanger:hover:not(:disabled) {
-  background: var(--timeline-danger-hover-bg);
-  border-color: var(--border-error);
-  color: var(--status-danger);
-}
-
-.inUsePill,
 .restoreSlotBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 106px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 12.5px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84375rem;
   font-weight: 600;
-  white-space: nowrap;
-}
-
-.inUsePill {
-  border: 1px solid var(--timeline-current-border);
-  background: var(--timeline-current-pill-bg);
-  color: var(--timeline-current-pill-fg);
-  cursor: default;
-}
-
-.restoreSlotBtn {
   border: 1px solid var(--border-selection);
   background: var(--surface-panel-elevated);
   color: var(--text-primary);
@@ -465,17 +378,56 @@
 
 .versionRow {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
 }
 
 .versionInfo {
+  flex: 1 1 230px;
+  min-width: 0;
+}
+
+.versionInfo summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.versionInfo summary::-webkit-details-marker {
+  display: none;
+}
+
+.versionInfo summary > svg {
+  flex-shrink: 0;
+}
+
+.versionInfo summary:hover > svg,
+.versionInfo[open] summary > svg {
+  color: var(--text-accent);
+}
+
+.versionInfo[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.versionCopy,
+.fileDetails {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  font-size: 0.84375rem;
+  color: var(--text-secondary);
+}
+
+.fileDetails {
+  margin: 10px 0 0 28px;
+  user-select: text;
 }
 
 .versionHeadline {
@@ -483,27 +435,51 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 14px;
+  font-size: 0.9375rem;
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.versionMeta {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
 .versionNote {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  font-style: italic;
+  color: var(--text-primary);
 }
 
 .versionActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
+  margin-left: auto;
+  padding-top: 4px;
+}
+
+.versionActions button {
+  min-height: 36px;
+  padding-inline: 10px;
+}
+
+@container (max-width: 560px) {
+  .steamHeroInner { padding: 12px 16px 16px; }
+  .steamHeroMain { gap: 14px; }
+  .steamHeroMain .heroInfo { max-width: none; }
+  .steamHeroScrim { background: #0b0c0ec9; }
+  :global([data-theme="light"]) .steamHeroScrim { background: #ffffffdb; }
+  .liveCoverFrame { width: 72px; }
+  .steamHeroMain .heroInfo {
+  max-width: 56%;
+}
+
+.steamHeroTitle { font-size: 1.375rem; }
+  .steamHeroCtas button { white-space: normal; }
+  .versionCard { padding: 14px; }
+  .versionActions { margin-left: 20px; }
+  .versionRow { flex-direction: column; gap: 4px; }
+  .versionInfo { flex: auto; width: 100%; }
+  .tabs button { padding-inline: 10px; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .steamHeroBanner { display: none; }
 }
 
 .policyCard {

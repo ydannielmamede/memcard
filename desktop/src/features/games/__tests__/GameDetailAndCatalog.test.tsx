@@ -306,6 +306,20 @@ describe("Unified Games catalog & per-game sync controls", () => {
     expect(await screen.findByText("Heroic · Epic Games")).toBeInTheDocument();
   });
 
+  it("mostra a data e revela o arquivo e o SHA-256 ao expandir a versão", async () => {
+    const user = userEvent.setup();
+    renderWithProviders("/games/7");
+    const summary = (await screen.findByText("Atual")).closest("summary")!;
+    const version = summary.closest("details")!;
+    expect(summary).toHaveTextContent(/\d{2}:\d{2}/);
+    expect(summary).not.toHaveTextContent("stardew.zip");
+    expect(version).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(version).toHaveAttribute("open");
+    expect(version).toHaveTextContent("stardew.zip");
+    expect(version).toHaveTextContent("a".repeat(64));
+  });
+
   it("GameDetailPage shows pending Steam close status, Auto sync toggle and HeroMoreMenu test action", async () => {
     const user = userEvent.setup();
     renderWithProviders("/games/7");
@@ -315,7 +329,7 @@ describe("Unified Games catalog & per-game sync controls", () => {
     expect(screen.getByRole("button", { name: "Fechar Steam e aplicar" })).toBeInTheDocument();
 
     const autoSyncSwitch = screen.getByRole("switch", {
-      name: "Desativar auto sync deste jogo",
+      name: "Sincronização automática",
     });
     expect(autoSyncSwitch).toBeChecked();
     await user.click(autoSyncSwitch);
