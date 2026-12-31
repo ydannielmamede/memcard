@@ -73,6 +73,39 @@ class SaveSetBindingTest {
         }
     }
 
+    @Test fun choiceSurvivesRestartButCannotUndoAfterAnotherRevisionOrEdit() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/save_set_main.json"))
+            .bufferedReader().use { it.readText() }
+        MockWebServer().use { server ->
+            val url = "http://127.0.0.1:${server.port}"
+            val file = File(tmp.root, "state.json")
+            val game = game(tmp.newFolder())
+            server.enqueue(MockResponse().setBody(fixture))
+            val link = SaveSetBinding.bind(file, game, url, "token", 1, "default", "main", "raw-v1")
+            server.enqueue(MockResponse().setBody(fixture))
+            val head = link.head().copy(confirmed = true)
+            val current = requireNotNull(head.tree)
+            val alternate = current.files.mapIndexed { index, item ->
+                item.path to tmp.newFile("alternative-$index").apply { writeText("previous-$index") }
+            }
+            val expected = requireNotNull(SetTree.local(alternate).content)
+            link.preserveChoice(game.id, alternate, requireNotNull(current.content), expected)
+            assertNull(link.undoRevision)
+            link.acknowledge(head)
+            val reopened = SaveSetBinding.open(file, game, url, "token")
+            val revision = requireNotNull(reopened.undoRevision)
+            assertEquals(head.revision, revision)
+            val restored = reopened.undoFiles(game.id, head, current, revision, tmp.newFolder())
+            assertEquals(expected, SetTree.local(restored).content)
+            assertTrue(runCatching { reopened.undoFiles(game.id, head, SetTree.local(alternate), revision, tmp.newFolder()) }.isFailure)
+            assertTrue(runCatching { reopened.undoFiles(game.id, head.copy(confirmed = false), current, revision, tmp.newFolder()) }.isFailure)
+            val next = head.copy(revision = java.util.UUID.randomUUID().toString())
+            assertTrue(runCatching { reopened.undoFiles(game.id, next, current, revision, tmp.newFolder()) }.isFailure)
+            reopened.acknowledge(next)
+            assertNull(reopened.undoRevision)
+        }
+    }
+
     @Test fun retroArchOptInDoesNotIncludeStateFiles() {
         val folder = tmp.newFolder()
         File(folder, "sample.state1").writeText("paused")

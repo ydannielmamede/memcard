@@ -48,6 +48,49 @@ internal class SaveSetBinding private constructor(
         return operation
     }
 
+    private val alternatives get() = SafetyRingBuffer(File(file.parentFile, "set-alternatives"), 2)
+
+    fun preserveChoice(gameId: Long, files: List<Pair<String, File>>, winner: String, expected: String) {
+        val snapshot = alternatives.createSnapshot(gameId, files)
+        val checkDir = Files.createTempDirectory(requireNotNull(file.parentFile).toPath(), "verify-").toFile()
+        try {
+            val restored = alternatives.restoreSnapshot(snapshot.file, checkDir, snapshot.sha256)
+            check(SetTree.local(restored.map { it to File(checkDir, it) }).content == expected) {
+                "A cópia para desfazer não confere."
+            }
+            java.io.FileOutputStream(snapshot.file, true).use { it.fd.sync() }
+            state.put("choice", JSONObject()
+                .put("archive", snapshot.file.name).put("sha", snapshot.sha256)
+                .put("winner", winner).put("alternative", expected))
+            persist()
+        } finally {
+            checkDir.deleteRecursively()
+        }
+    }
+
+    val undoRevision: String? get() {
+        val choice = state.optJSONObject("choice") ?: return null
+        return choice.optString("revision").takeIf {
+            it.isNotEmpty() && it == state.optString("revision") && choice.getString("winner") == base
+        }
+    }
+
+    fun undoFiles(gameId: Long, head: SetHead, current: SetTree, expected: String, dir: File): List<Pair<String, File>> {
+        check(undoRevision == expected && head.revision == expected && head.confirmed &&
+            head.tree?.content == base && current.content == base && !state.has("pending")) {
+            "O progresso mudou. Compare as versões novamente."
+        }
+        val choice = state.getJSONObject("choice")
+        val archive = alternatives.listSnapshots(gameId).single { it.name == choice.getString("archive") }
+        val paths = alternatives.restoreSnapshot(archive, dir, choice.getString("sha"))
+        val files = paths.map { it to ZipSafety.resolveSafeChild(dir, it) }
+        val restored = SetTree.local(files)
+        check(restored.content == choice.getString("alternative") && restored.paths == current.paths) {
+            "A cópia anterior não corresponde ao conjunto."
+        }
+        return files
+    }
+
     fun acknowledge(head: SetHead) {
         val content = requireNotNull(head.tree?.content)
         if (base == content && state.optString("revision") == head.revision && !state.has("pending")) return
@@ -55,6 +98,13 @@ internal class SaveSetBinding private constructor(
     }
 
     private fun recordBase(content: String, revision: String) {
+        state.optJSONObject("choice")?.let { choice ->
+            if (choice.getString("winner") == content && !choice.has("revision")) {
+                choice.put("revision", revision)
+            } else if (choice.optString("revision") != revision) {
+                state.remove("choice")
+            }
+        }
         state.put("base", content).put("revision", revision)
         state.remove("pendingContent")
         state.remove("pending")

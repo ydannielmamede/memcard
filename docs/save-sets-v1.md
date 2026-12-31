@@ -116,3 +116,7 @@ Em **Pendências**, compare o progresso do jogo vinculado. Quando a cópia local
 Confira a quantidade de arquivos diferentes, o jogo e o perfil antes de importar. O agente compara novamente os arquivos e a revisão na confirmação. Uma mudança invalida a escolha. O histórico preserva a revisão anterior e **Desfazer escolha** fica disponível enquanto a nova revisão continuar confirmada e o progresso estiver intacto. A pasta externa fica fora da sincronização automática. A conferência não detecta inconsistências internas do formato do jogo.
 
 Os dois agentes aceitam `--game "Nome" --review-set --import-from /pasta` e, após conferir a comparação, `--game "Nome" --choose-set import --import-from /pasta --review-id ID`. Execute com o jogo fechado. O comando espera o identificador da comparação e recusa um vínculo sem base confirmada.
+
+### Desfazer uma escolha no Android
+
+Para conjuntos v1 com os mesmos caminhos, o Android conserva a outra versão em um arquivo privado e verifica o conteúdo antes de aceitar a escolha. Em **Jogos**, abra o jogo e use **Desfazer escolha de progresso**. O aplicativo exige a mesma revisão confirmada, o mesmo conteúdo local e o jogo fechado. A ação prepara um backup e sincroniza de novo a partir da base conferida. Se o servidor avançar durante a troca, a comparação normal protege a nova versão. Uma restauração de backup offline continua sendo uma ação separada.

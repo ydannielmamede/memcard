@@ -97,6 +97,21 @@ class SyncEngine(
         runCatching { openSet(effectiveGame(game)).label }.getOrDefault("Vínculo precisa de revisão")
     }
 
+    suspend fun undoRevision(game: MonitoredGameEntity): String? = withContext(Dispatchers.IO) {
+        if (!setFile(game.id).exists()) return@withContext null
+        runCatching { openSet(effectiveGame(game)).undoRevision }.getOrNull()
+            ?.takeIf { game.lastSyncedRemoteTag == "set:$it" }
+    }
+
+    suspend fun undoSetChoice(game: MonitoredGameEntity, revision: String): SyncOutcome = operationLock.withLock {
+        val current = db.monitoredGameDao().getById(game.id)
+        if (current != game || !game.enabled || busy(game) || undoRevision(game) != revision ||
+            db.cachedConflictDao().getOpenForGame(game.id) != null || ApplyGuard(context.filesDir, game.id).pending) {
+            return@withLock SyncOutcome(game.id, false, "blocked", "A escolha mudou ou o jogo está aberto.")
+        }
+        syncLocked(game, "undo:$revision", true, null)
+    }
+
     private suspend fun checkDedicated(game: MonitoredGameEntity) {
         val path = File(game.rootPath).canonicalFile.toPath()
         check(game.accessLayer == "PUBLIC" && path.nameCount >= 2 && !path.startsWith(context.filesDir.toPath()))
@@ -163,12 +178,35 @@ class SyncEngine(
         val decision = SaveSetPolicy.decide(link.comparisonBase(head), local.content, remote?.content, true, true, busy(game))
         val tag = "set:${head.revision}"
         val dao = db.cachedConflictDao()
+        val undo = force?.takeIf { it.startsWith("undo:") }?.removePrefix("undo:")
+        if (undo != null) {
+            val previous = link.undoFiles(game.id, head, local, undo, File(workDir, "undo"))
+            checkedPaths(game, previous.map { it.first }.toSet())
+            check(File(game.rootPath).usableSpace > SetTree.local(previous).bytes + 65536)
+            backupCurrent(game, staged, "Antes de desfazer a escolha")
+            checkSession()
+            check(link.head().revision == undo) { "A revisão mudou. Compare novamente." }
+            applyAndVerify(game, staged, previous, workDir)
+            // The old winner remains the base. A concurrent change becomes a conflict.
+            return syncSet(game, File(workDir, "after-undo").apply { mkdirs() }, start, true, null, null)
+        }
         val choice = if (force == null) decision else {
             check(expected != null && expected.localSha256 == local.content && expected.remoteSha256 == tag &&
                 expected.remotePath == "set/${head.set}" && decision == SaveSetPolicy.Decision.CONFLICT) {
                 "A escolha mudou. Compare os dois progressos novamente."
             }
             if (force == "push") SaveSetPolicy.Decision.PUBLISH else SaveSetPolicy.Decision.APPLY
+        }
+        if (expected != null) {
+            check(remote != null && remote.paths == local.paths) {
+                "As versões têm arquivos diferentes. Confira os backups antes de escolher."
+            }
+            if (choice == SaveSetPolicy.Decision.PUBLISH) {
+                val alternate = link.transport.download(head, File(workDir, "alternative"))
+                link.preserveChoice(game.id, alternate, requireNotNull(local.content), requireNotNull(remote.content))
+            } else {
+                link.preserveChoice(game.id, staged, requireNotNull(remote.content), requireNotNull(local.content))
+            }
         }
         var transferred = 0L
         var revision = head.revision
@@ -319,6 +357,9 @@ class SyncEngine(
     ): SyncOutcome = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
         val provider = router.providerForName(game.accessLayer)
+        if (forceDirection?.startsWith("undo:") == true && !setFile(game.id).exists()) {
+            return@withContext SyncOutcome(game.id, false, "blocked", "Vínculo indisponível.")
+        }
         if (!provider.isAvailable()) {
             if (game.accessLayer == "SHIZUKU") {
                 enqueueDeferred(

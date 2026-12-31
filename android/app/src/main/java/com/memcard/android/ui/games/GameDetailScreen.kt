@@ -95,9 +95,12 @@ fun GameDetailScreen(
     var remoteVersionCount by remember(gameId) { mutableStateOf<Int?>(null) }
 
     var setLabel by remember(gameId) { mutableStateOf<String?>(null) }
+    var undoRevision by remember(gameId) { mutableStateOf<String?>(null) }
+    var pendingUndo by remember(gameId) { mutableStateOf<String?>(null) }
     var linkOpen by remember(gameId) { mutableStateOf(false) }
     val g = game ?: return
-    LaunchedEffect(g.id, g.remoteGameId, g.rootPath) {
+    LaunchedEffect(g.id, g.remoteGameId, g.rootPath, g.lastSyncedRemoteTag, g.lastKnownStatus) {
+        undoRevision = app.syncEngine.undoRevision(g)
         setLabel = app.syncEngine.setLabel(g)
     }
     val state = runCatching { SyncStateBadge.valueOf(g.lastKnownStatus) }.getOrDefault(SyncStateBadge.CLOUD_ONLY)
@@ -228,6 +231,11 @@ fun GameDetailScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(if (setLabel == null) "Servidor · /${g.serverBucket}/" else "Progresso entre aparelhos", style = MaterialTheme.typography.labelMedium, color = c.TextSecondary, fontWeight = FontWeight.SemiBold)
                             Text(setLabel ?: g.remoteTargetPath, fontFamily = MemCardTokens.MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = c.TextMuted)
+                        }
+                    }
+                    undoRevision?.let { revision ->
+                        OutlinedButton(onClick = { pendingUndo = revision }, enabled = !busy) {
+                            Text("Desfazer escolha de progresso")
                         }
                     }
                     PrimaryLimeButton(
@@ -478,6 +486,28 @@ fun GameDetailScreen(
                 }
             },
             onDismiss = { showPullConfirm = false },
+        )
+    }
+
+    pendingUndo?.let { revision ->
+        SafetyConfirmBottomSheet(
+            title = "Desfazer a escolha?",
+            description = "O MemCard vai conferir a versão de " + g.title + " e recuperar o outro progresso neste aparelho.",
+            backupSlotNote = "A cópia atual ficará no histórico. Se outra pessoa já avançou, a troca será interrompida.",
+            confirmLabel = "Desfazer e sincronizar",
+            onConfirm = {
+                pendingUndo = null
+                busy = true
+                scope.launch {
+                    try {
+                        feedback = app.syncEngine.undoSetChoice(g, revision).message
+                        undoRevision = app.syncEngine.undoRevision(g)
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onDismiss = { pendingUndo = null },
         )
     }
 
