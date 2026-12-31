@@ -159,6 +159,7 @@ def check_linux_round_trip(url, game_id):
         b = install(Path(tmp), "Pilot B")
         initial_count = SaveSetRevision.objects.count()
         assert a.run_session(lambda: save(a, b"first")) == "publish"
+        first_receipt = a._head()["head"]["receipt"]
 
         def play_b():
             verify(b, b"first")
@@ -315,6 +316,39 @@ def check_linux_round_trip(url, game_id):
             assert b.sync() == "confirm"
         assert SaveSetRevision.objects.count() == count + 1
         print("Interrupted staging and lost confirmation recovered without another transfer.")
+
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        # Recover the first confirmed revision while promotions are paused. The export
+        # must be usable independently of the server and cannot replace either live copy.
+        backup = Path(tmp) / "recovery"
+        backup.mkdir(mode=0o700)
+        with override_settings(SAVE_SET_PUBLISH_KEYS=frozenset()):
+            exported = Path(call_command("export_save_set", first_receipt["set"],
+                                         first_receipt["revision"], str(backup)))
+            for name in a.roots:
+                assert (exported / name / "slot.dat").read_bytes() == name.encode() + b"first"
+            verify(a, b"after-undo")
+            verify(b, b"after-undo")
+            try:
+                import_candidate(a, exported)
+            except InvalidSet:
+                pass
+            else:
+                raise AssertionError("paused set accepted import")
+            assert SaveSetRevision.objects.count() == count + 1
+        candidate = import_candidate(a, exported)
+        assert import_candidate(a, exported, candidate["review"]) == "apply"
+        assert b.sync() == "apply"
+        verify(a, b"first")
+        verify(b, b"first")
+        assert choose_set(a, "undo", review_set(a)["review"]) == "publish"
+        assert b.sync() == "apply"
+        verify(a, b"after-undo")
+        verify(b, b"after-undo")
+        assert SaveSetRevision.objects.count() == count + 3
+        print("Paused, exported, restored and reversed across both clients with intact history.")
         a.close()
         b.close()
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
