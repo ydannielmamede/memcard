@@ -160,7 +160,12 @@ export type LinkedSaveSet = {
 };
 
 export type SaveSetChoice = "local" | "remote" | "undo";
+export type ExternalSaveReview = { review: string; files: number; bytes: number; changed: number };
 export type SaveSetReview = {
+  confirmed_at?: string | null;
+  confirmed_here?: boolean;
+  pending?: boolean;
+  format?: string;
   review: string;
   action: string;
   remote: number;
@@ -176,6 +181,10 @@ export const tauriClient = {
   linkSaveSet: (input: LinkedSaveSet & { gameId: number; format: string; root: string }) =>
     call<void>("link_save_set", input),
   listSaveSets: () => call<LinkedSaveSet[]>("list_save_sets"),
+  reviewExternalSave: ({ agent, game }: LinkedSaveSet, importFrom: string) =>
+    call<ExternalSaveReview>("review_save_set", { agent, game, importFrom }),
+  importExternalSave: ({ agent, game }: LinkedSaveSet, importFrom: string, reviewId: string) =>
+    call<void>("review_save_set", { agent, game, importFrom, choice: "import", reviewId }),
   reviewSaveSet: ({ agent, game }: LinkedSaveSet) =>
     call<SaveSetReview>("review_save_set", { agent, game }),
   chooseSaveSet: ({ agent, game }: LinkedSaveSet, choice: SaveSetChoice, reviewId: string) =>

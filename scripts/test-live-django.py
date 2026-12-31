@@ -239,6 +239,42 @@ def check_linux_round_trip(url, game_id):
         verify(b, b"other choice")
         assert not review_set(a)["undo"]
         print("Stale conflict refused and both choices undone on two installations.")
+        from saves.client_scripts.memcard_sets.resolution import import_candidate
+        external = Path(tmp) / "mounted"
+        for name in a.roots:
+            (external / name).mkdir(parents=True)
+            (external / name / "slot.dat").write_bytes(name.encode() + b"legacy")
+        proposed = import_candidate(a, external)
+        assert proposed["changed"] == 2
+        slot = external / "slots/slot.dat"
+        slot.unlink()
+        for content in (None, b"unexpected"):
+            if content:
+                slot.write_bytes(content)
+            try:
+                import_candidate(a, external, proposed["review"])
+            except InvalidSet:
+                pass
+            else:
+                raise AssertionError("stale or incomplete external save was imported")
+            verify(a, b"other choice")
+        slot.write_bytes(b"slotslegacy")
+        with patch.object(a, "_publish", side_effect=lose_receipt):
+            try:
+                import_candidate(a, external, proposed["review"])
+            except requests.Timeout:
+                pass
+            else:
+                raise AssertionError("expected lost import receipt")
+        assert a.sync() == "apply"
+        assert b.sync() == "apply"
+        verify(b, b"legacy")
+        assert review_set(a)["undo"]
+        assert choose_set(a, "undo", review_set(a)["review"]) == "publish"
+        assert b.sync() == "apply"
+        verify(b, b"other choice")
+        assert slot.read_bytes() == b"slotslegacy"
+        print("External import, response loss, recovery and undo passed.")
         a.close()
         b.close()
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
@@ -422,6 +458,8 @@ def main():
         # Reuse the same synthetic versions, conflict and scopes as the Django API tests.
         fixture = ApiV1WritesTests()
         fixture.setUp()
+        # All clients and scopes in this test share one loopback IP in the same minute.
+        settings.API_V1_WRITE_RATE_LIMIT_MAX = 180
         try:
             TrackedFile.objects.create(
                 relative_path=fixture.ver_a.relative_path, size=fixture.ver_a.size,
@@ -442,7 +480,7 @@ def main():
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    code = subprocess.run(
+                    code = 0 if '--sets-only' in sys.argv else subprocess.run(
                         ["cargo", "test", "--locked", "--offline", "--test", "live_django_e2e", "--", "--ignored"],
                         cwd=ROOT / "desktop/src-tauri", env=cargo_env, check=False,
                     ).returncode

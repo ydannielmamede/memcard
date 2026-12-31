@@ -194,9 +194,21 @@ def set_cli(args, config, guard, running):
                     "Conjunto vinculado. A próxima sincronização vai conferir os dois progressos."
                 )
                 return 0
-            from .resolution import choose_set, review_set
+            from .resolution import choose_set, import_candidate, review_set
 
             with closing(client_for(config, game, local_profile)) as client:
+                if args.import_from is not None:
+                    if not args.review_set and args.choose_set != "import":
+                        raise InvalidSet("Confira a cópia externa antes de escolher.")
+                    if args.choose_set and not args.review_id:
+                        raise InvalidSet("Confirme o identificador da comparação.")
+                    result = import_candidate(
+                        client, Path(args.import_from), None if args.review_set else args.review_id
+                    )
+                    print(
+                        json.dumps(result) if args.review_set else "Cópia importada e confirmada."
+                    )
+                    return 0
                 if args.review_set:
                     print(json.dumps(review_set(client)))
                     return 0

@@ -167,6 +167,7 @@ fn review(
     game: String,
     choice: Option<String>,
     review_id: Option<String>,
+    import_from: Option<String>,
 ) -> AppResult<Value> {
     let mut cmd = agent_command(&agent, &game)?;
     if !bindings()?
@@ -177,12 +178,22 @@ fn review(
             "O vínculo mudou. Reabra Pendências.".into(),
         ));
     }
+    if let Some(source) = &import_from {
+        if !Path::new(source).is_absolute() || choice.as_deref().is_some_and(|s| s != "import") {
+            return Err(DomainError::Validation(
+                "Selecione uma pasta de origem.".into(),
+            ));
+        }
+        cmd.arg(format!("--import-from={source}"));
+    }
     match (choice.as_deref(), review_id.as_deref()) {
         (None, None) => {
             cmd.arg("--review-set");
         }
-        (Some(action @ ("local" | "remote" | "undo")), Some(id))
-            if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        (Some(action @ ("local" | "remote" | "undo" | "import")), Some(id))
+            if (action != "import" || import_from.is_some())
+                && id.len() == 64
+                && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
         {
             cmd.args(["--choose-set", action, "--review-id", id]);
         }
@@ -206,8 +217,9 @@ pub async fn review_save_set(
     game: String,
     choice: Option<String>,
     review_id: Option<String>,
+    import_from: Option<String>,
 ) -> Result<Value, CommandErrorDto> {
-    tokio::task::spawn_blocking(move || review(agent, game, choice, review_id))
+    tokio::task::spawn_blocking(move || review(agent, game, choice, review_id, import_from))
         .await
         .map_err(|e| DomainError::Unexpected(e.to_string()).to_dto())?
         .map_err(Into::into)

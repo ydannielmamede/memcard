@@ -108,3 +108,11 @@ A operação exige os mesmos caminhos nas duas versões. Se algum slot estiver a
 5. Com os jogos fechados, sincronize a instalação que contém o progresso desejado e depois confira a segunda. Se ambas já tiverem progresso diferente, examine **Pendências**. Os dados WebDAV antigos continuam separados. SAF, Shizuku e root continuam no fluxo legado.
 
 O protocolo admite até 512 arquivos e 64 MiB de dados por revisão. Consulte a [matriz de validação](validacao-universal.md) para os limites dos ensaios e os comandos de reprodução.
+
+### Importar um save de outra origem no Linux
+
+Em **Pendências**, compare o progresso do jogo vinculado. Quando a cópia local e a revisão confirmada coincidirem, use **Importar uma cópia externa**. Selecione uma pasta local extraída ou um WebDAV montado, separado dos saves e da pasta de estado. Pause gravações nessa origem. O conteúdo deve usar o mesmo formato e os mesmos caminhos do conjunto confirmado. Para várias raízes, selecione a pasta que contém uma subpasta por raiz, com os nomes do vínculo.
+
+Confira a quantidade de arquivos diferentes, o jogo e o perfil antes de importar. O agente compara novamente os arquivos e a revisão na confirmação. Uma mudança invalida a escolha. O histórico preserva a revisão anterior e **Desfazer escolha** fica disponível enquanto a nova revisão continuar confirmada e o progresso estiver intacto. A pasta externa fica fora da sincronização automática. A conferência não detecta inconsistências internas do formato do jogo.
+
+Os dois agentes aceitam `--game "Nome" --review-set --import-from /pasta` e, após conferir a comparação, `--game "Nome" --choose-set import --import-from /pasta --review-id ID`. Execute com o jogo fechado. O comando espera o identificador da comparação e recusa um vínculo sem base confirmada.

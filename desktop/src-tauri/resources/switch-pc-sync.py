@@ -73,7 +73,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 logger = logging.getLogger("memcard.switch_sync")
 
-AGENT_VERSION = "2.6.17"
+AGENT_VERSION = "2.6.18"
 
 if sys.platform == "win32":
     DEFAULT_CONFIG_PATH = (
@@ -6127,7 +6127,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets = parser.add_mutually_exclusive_group()
     sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
-    sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--import-from", help="Pasta externa de saves já extraídos para comparar")
+    sets.add_argument("--choose-set", choices=("local", "remote", "undo", "import"), help="Escolher ou desfazer a versão revisada")
     parser.add_argument("--bind-root", help="Conferir a pasta antes da vinculação")
     parser.add_argument("--review-id", help="Identificador exibido por --review-set")
     parser.add_argument("--set-player",default="default")
@@ -6466,7 +6467,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Configuração inválida em %s: %s", args.config, exc)
         return 2
 
-    if args.bind_set is not None or args.review_set or args.choose_set:
+    if args.bind_set is not None or args.review_set or args.choose_set or args.import_from is not None:
         try:
             adapter = _set_agent()
         except ImportError:

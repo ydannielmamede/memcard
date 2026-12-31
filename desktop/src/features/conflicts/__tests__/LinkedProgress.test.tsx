@@ -5,7 +5,7 @@ import { tauriClient, type LinkedSaveSet } from "../../../services/tauriClient";
 import { LinkedProgress } from "../components/LinkedProgress";
 
 vi.mock("../../../services/tauriClient", () => ({
-  tauriClient: { listSaveSets: vi.fn(), reviewSaveSet: vi.fn(), chooseSaveSet: vi.fn() },
+  tauriClient: { pickLocalDirectory: vi.fn(), reviewExternalSave: vi.fn(), importExternalSave: vi.fn(), listSaveSets: vi.fn(), reviewSaveSet: vi.fn(), chooseSaveSet: vi.fn() },
   normalizeCommandError: (error: Error) => error,
 }));
 
@@ -46,6 +46,23 @@ describe("Progresso vinculado", () => {
     await user.click(await screen.findByText("Confirmar escolha"));
     expect(tauriClient.chooseSaveSet).toHaveBeenCalledWith(game, "undo", review.review);
     expect(await screen.findByText(/Versão confirmada neste PC/)).toBeVisible();
+  });
+
+  it("confirma a cópia externa pela identidade revisada e descarta a comparação após importar", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriClient.reviewSaveSet).mockResolvedValue({ ...review, action: "confirm", confirmed_here: true });
+    vi.mocked(tauriClient.pickLocalDirectory).mockResolvedValue("/mnt/copy");
+    vi.mocked(tauriClient.reviewExternalSave).mockResolvedValue({ review: "b".repeat(64), files: 2, bytes: 300, changed: 1 });
+    render(<LinkedProgress canWrite />);
+    await user.click(await screen.findByText("Comparar progresso"));
+    await user.click(await screen.findByText("Importar uma cópia externa"));
+    await user.click(screen.getByText("Comparar pasta…"));
+    expect(await screen.findByText(/1 de 2 arquivos diferentes/)).toBeVisible();
+    expect(tauriClient.importExternalSave).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Importar e sincronizar"));
+    expect(tauriClient.importExternalSave).toHaveBeenCalledWith(game, "/mnt/copy", "b".repeat(64));
+    expect(await screen.findByText(/Cópia confirmada neste PC/)).toBeVisible();
+    expect(screen.queryByText("Comparar pasta…")).toBeNull();
   });
 
   it("preserva a consulta em modo de leitura", async () => {

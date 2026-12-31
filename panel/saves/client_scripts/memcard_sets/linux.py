@@ -538,6 +538,27 @@ class LinuxSaveSet:
             _atomic_write_json(self.state_file, state)
         base = state["base"]
         head = info["head"]
+        journal = self.state_dir / "choice.json"
+        if journal.is_file() and head:
+            choice = json.loads(journal.read_text())
+            receipt = head["receipt"]
+            if (
+                choice["binding"] == binding
+                and receipt["device"] == info["device"]
+                and choice["operation"] == receipt["operation"]
+                and choice["selected"] == receipt["content_id"]
+            ):
+                _atomic_write_json(
+                    self.state_dir / "undo.json",
+                    {
+                        "winner": receipt,
+                        "binding": binding,
+                        "content": choice["content"],
+                        "folder": choice["folder"],
+                    },
+                )
+                journal.unlink()
+                _sync_directory(self.state_dir)
         if reviewed and (not head or head["receipt"] != reviewed[0]):
             return "defer"
         confirmed = not reviewed and head and head["confirmed_here"] and head["receipt"] == base

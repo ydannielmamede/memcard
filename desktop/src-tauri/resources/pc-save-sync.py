@@ -64,7 +64,7 @@ try:
 except ImportError:
     msvcrt = None
 
-AGENT_VERSION = "1.3.30"
+AGENT_VERSION = "1.3.31"
 PC_CONFIG_VERSION = 2
 DEFAULT_REMOTE = "memcard-pc:"
 REMOTE_CLIENTS_DIR = ".memcard-clients"
@@ -7353,7 +7353,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sets = parser.add_mutually_exclusive_group()
     sets.add_argument("--bind-set", type=int, metavar="GAME_ID", help="Vincular pastas ao jogo do painel")
     sets.add_argument("--review-set", action="store_true", help="Comparar versões e obter o identificador da revisão")
-    sets.add_argument("--choose-set", choices=("local", "remote", "undo"), help="Escolher ou desfazer a versão revisada")
+    parser.add_argument("--import-from", help="Pasta externa de saves já extraídos para comparar")
+    sets.add_argument("--choose-set", choices=("local", "remote", "undo", "import"), help="Escolher ou desfazer a versão revisada")
     parser.add_argument("--heroic-refresh", action="store_true", help="Atualiza instalações locais do Heroic.")
     parser.add_argument("--known-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--heroic-session", default="", help=argparse.SUPPRESS)
@@ -7392,7 +7393,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.heroic_refresh:
             return 0
     config = PcSyncConfig.from_file(cfg_path)
-    if args.bind_set is not None or args.review_set or args.choose_set:
+    if args.bind_set is not None or args.review_set or args.choose_set or args.import_from is not None:
         try:
             adapter = _set_agent()
         except ImportError:

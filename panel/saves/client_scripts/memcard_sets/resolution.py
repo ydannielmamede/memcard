@@ -75,6 +75,30 @@ def review_set(client):
         return _review(client)[0]
 
 
+def _preserve_choice(client, choice, head, local):
+    directory = client.state_dir / "alternatives" / str(uuid4())
+    directory.mkdir(mode=0o700, parents=True)
+    for key in client.roots:
+        (directory / key).mkdir()
+    if choice == "local":
+        client._download(head, directory)
+        losing = head["manifest"]
+    else:
+        losing = local
+        _capture(client.roots, directory)
+    saved = _capture({key: directory / key for key in client.roots})
+    if _identity(saved) != _identity(losing):
+        raise InvalidSet("A versão alternativa mudou. Compare novamente.")
+    for parent, _, names in os.walk(directory, topdown=False):
+        for name in names:
+            with open(os.path.join(parent, name), "rb") as source:
+                os.fsync(source.fileno())
+        _sync_directory(parent)
+    _sync_directory(directory.parent)
+
+    return directory, losing
+
+
 def choose_set(client, choice, expected):
     """Never select by timestamp. Refuse changes to the local tree or the server head."""
     with client._session():
@@ -106,26 +130,7 @@ def choose_set(client, choice, expected):
         if choice not in ("local", "remote") or review["action"] != "conflict":
             raise InvalidSet("Esta escolha não está disponível para a revisão atual.")
 
-        directory = client.state_dir / "alternatives" / str(uuid4())
-        directory.mkdir(mode=0o700, parents=True)
-        for key in client.roots:
-            (directory / key).mkdir()
-        if choice == "local":
-            client._download(head, directory)
-            losing = head["manifest"]
-        else:
-            losing = local
-            _capture(client.roots, directory)
-        saved = _capture({key: directory / key for key in client.roots})
-        if _identity(saved) != _identity(losing):
-            raise InvalidSet("A versão alternativa mudou. Compare novamente.")
-        for parent, _, names in os.walk(directory, topdown=False):
-            for name in names:
-                with open(os.path.join(parent, name), "rb") as source:
-                    os.fsync(source.fileno())
-            _sync_directory(parent)
-        _sync_directory(directory.parent)
-
+        directory, losing = _preserve_choice(client, choice, head, local)
         with tempfile.TemporaryDirectory(dir=client.state_dir) as tmp:
             stage = Path(tmp)
             if choice == "local":
@@ -138,6 +143,7 @@ def choose_set(client, choice, expected):
             if _review(client)[0]["review"] != expected:
                 raise InvalidSet("A revisão mudou. Compare novamente.")
             if choice == "local":
+                _prepare_undo(client, binding, directory, losing, selected)
                 winner = client._publish(selected, stage, info)
             else:
                 _apply(client.roots, client.state_dir, local, head["manifest"], stage)
@@ -151,8 +157,85 @@ def choose_set(client, choice, expected):
                     "winner": winner,
                 },
             )
+            (client.state_dir / "choice.json").unlink(missing_ok=True)
             if _identity(_capture(client.roots)) != winner["content_id"]:
                 return "defer"
             if client._head()["head"]["receipt"] != winner:
                 return "defer"
             return client._compare(reviewed=(winner, winner["content_id"]))
+
+
+def _prepare_undo(client, binding, directory, losing, selected):
+    # The receipt may be lost after a successful POST. Only a matching published
+    # operation on this device will make its alternative available to the UI.
+    _atomic_write_json(
+        client.state_dir / "choice.json",
+        {
+            "binding": binding,
+            "folder": directory.name,
+            "content": _identity(losing),
+            "operation": selected["operation"],
+            "selected": _identity(selected),
+        },
+    )
+
+
+def _candidate_roots(client, source):
+    if not source.is_absolute() or source.is_symlink() or not source.is_dir():
+        raise InvalidSet("Selecione uma pasta externa com os saves já extraídos.")
+    source = source.resolve(strict=True)
+    for active in (client.state_dir, *client.roots.values()):
+        if source.is_relative_to(active) or active.is_relative_to(source):
+            raise InvalidSet("Use uma cópia separada dos saves e do estado do MemCard.")
+    if len(client.roots) == 1:
+        return {next(iter(client.roots)): source}
+    if {path.name for path in source.iterdir()} != set(client.roots):
+        raise InvalidSet("Confira as subpastas da cópia externa. As raízes precisam coincidir.")
+    return {name: source / name for name in client.roots}
+
+
+def import_candidate(client, source, expected=None):
+    """Explicit import of a complete, read-only local or mounted WebDAV snapshot."""
+    with client._session(), tempfile.TemporaryDirectory(dir=client.state_dir) as tmp:
+        review, info, local, binding, _ = _review(client)
+        if not review["confirmed_here"] or review["pending"] or not info["uploads_enabled"]:
+            raise InvalidSet("Sincronize o conjunto e resolva as pendências antes de importar.")
+        roots = _candidate_roots(client, source)
+        stage = Path(tmp)
+        candidate = _capture(roots, stage if expected is not None else None)
+        if _paths(candidate) != _paths(local):
+            raise InvalidSet(
+                "A cópia precisa conter exatamente os arquivos do conjunto confirmado."
+            )
+        identity = _identity(candidate)
+        if identity == _identity(local):
+            raise InvalidSet("Esta cópia já está sincronizada.")
+        stamp = [review["review"], str(source.resolve()), identity]
+        key = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
+        if expected is None:
+            return {
+                "review": key,
+                "files": len(candidate["files"]),
+                "bytes": sum(row["size"] for row in candidate["files"]),
+                "changed": sum(
+                    a != b for a, b in zip(local["files"], candidate["files"], strict=True)
+                ),
+            }
+        if key != expected:
+            raise InvalidSet("A cópia ou o conjunto mudou. Compare novamente.")
+        head = info["head"]
+        directory, losing = _preserve_choice(client, "remote", head, local)
+        if (
+            _identity(_capture(roots)) != identity
+            or _review(client)[0]["review"] != review["review"]
+        ):
+            raise InvalidSet("As versões mudaram. Compare novamente.")
+        candidate["base"] = head["receipt"]["revision"]
+        _prepare_undo(client, binding, directory, losing, candidate)
+        receipt = client._publish(candidate, stage, info)
+        # Reuse the regular download and recovery journal. The external directory
+        # is never a live save root, even while the client is offline.
+        result = client._compare(reviewed=(receipt, _identity(local)))
+        if result != "apply":
+            raise InvalidSet("Importação publicada. Confira a revisão antes de continuar.")
+        return result
