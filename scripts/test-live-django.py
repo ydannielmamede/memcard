@@ -320,6 +320,30 @@ def check_linux_round_trip(url, game_id):
     print("Linux pilot passed: A to B to A, two roots, lost receipt, offline divergence.")
 
 
+def check_idle_session(slot, attempt):
+    """Observe a real inode while the wrapper waits for a synthetic foreground process."""
+    import ctypes
+    import select
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    try:
+        # IN_ACCESS, IN_MODIFY, IN_DELETE_SELF and IN_MOVE_SELF
+        if libc.inotify_add_watch(fd, os.fsencode(slot), 0x001 | 0x002 | 0x400 | 0x800) < 0:
+            raise OSError(ctypes.get_errno(), "inotify_add_watch")
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.25)"]) as child:
+            for _ in range(3):
+                attempt()
+            assert child.wait(timeout=5) == 0
+        assert not select.select([fd], [], [], 0)[0], "save accessed during controlled session"
+    finally:
+        os.close(fd)
+    print("inotify: no slot accesses during simulated game with three competing sync attempts.")
+    return child
+
+
 def check_bound_agents(url, game_id):
     import json
     from types import SimpleNamespace
@@ -414,6 +438,14 @@ def check_bound_agents(url, game_id):
         with patch.object(agent, "_key", return_value=ka):
             assert pc.sync_pc_game(a, **args).action == "pulled"
             assert (root / "a/slot").read_bytes() == b"B2"
+            if sys.platform.startswith("linux"):
+                def attempt():
+                    assert pc.sync_pc_game(a, **args).action == "error"
+
+                def idle(*_args, **_kwargs):
+                    return check_idle_session(root / "a/slot", attempt)
+
+                assert pc.run_wrapped_game(a, ["game"], **args, runner=idle) == 0
             assert pc.sync_pc_game(a, **args, force_push=True).action == "conflict"
             cfg_path.write_text(json.dumps(ca.to_dict()))
             buffer = io.StringIO()
